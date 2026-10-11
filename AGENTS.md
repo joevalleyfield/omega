@@ -1,0 +1,142 @@
+# Ω Agent Notes & Disciplines
+
+## Purpose
+
+Ω is a lossless representation of markup documents: the *join* of what
+Markdown, reStructuredText (and later other formats) can express, as opposed to
+Pandoc's least-common-denominator AST. Every format, editor, linter, and
+visualization is a **projection** of Ω.
+
+The important split is:
+- **Ω** is canonical durable state (semantic union + concrete-syntax trivia + origin)
+- **format files** are views produced by `project_F` and read back by `embed_F`
+- **editors and other views** (canonical linted output, a block-structure editor,
+  later a spatial world) are views too, writing back only through narrow,
+  well-defined operations
+
+Design context lives in [omega-one-pager.md](omega-one-pager.md) and
+[concept-graph.md](concept-graph.md). They record the founding session and are
+not a spec. The spec will be [README.md](README.md) once written.
+
+## Jujutsu (jj) Workflow
+
+- Workspace VCS is `jj` colocated with Git (`.jj` exists in repository root).
+- `jj commit` = `jj describe && jj new` — the working copy `@` is empty by default.
+- Never do `jj abandon @` — if you want to undo or edit a prior commit, use `jj edit @-`.
+- To inspect the last commit diff: `jj diff --git -r @-`.
+- To inspect the last commit details: `jj show --git @-`.
+
+## Concentric Development Rhythm (RDD -> BDD -> TDD)
+
+```text
+       ┌──────────────────────────────────────────────────┐
+       │ Outer Loop: Readme-Driven Development (RDD)      │
+       │  • README is the contract: Ω model, round-trip   │
+       │    laws, escape-hatch encodings, loss codes      │
+       │  ┌────────────────────────────────────────────┐  │
+       │  │ Middle Loop: Behavior-Driven Dev (BDD)     │  │
+       │  │  • Round-trip scenarios over real corpora  │  │
+       │  │  • F → Ω → G → Ω → F across format pairs   │  │
+       │  │  ┌──────────────────────────────────────┐  │  │
+       │  │  │ Inner Loop: Test-Driven Dev (TDD)    │  │  │
+       │  │  │  • Property tests per law            │  │  │
+       │  │  │  • Unit red/green/refactor           │  │  │
+       │  │  └──────────────────────────────────────┘  │  │
+       │  └────────────────────────────────────────────┘  │
+       └──────────────────────────────────────────────────┘
+```
+
+1. **Outer Loop: Readme-Driven Development (RDD)**
+   - The Ω model, round-trip laws, per-format encodings, and loss-code
+     vocabulary are defined in [README.md](README.md) before code is written.
+   - Any architectural or behavior change begins by aligning the documentation.
+2. **Middle Loop: Behavior-Driven Development (BDD)**
+   - Executable round-trip scenarios over real documents (CommonMark spec
+     examples, rST/docutils test documents, the user's own files).
+   - The all-pairs matrix: every supported format pair, byte-exact.
+3. **Inner Loop: Test-Driven Development (TDD)**
+   - Property-based tests express the laws directly; unit tests drive
+     individual parsers, encoders, and projections.
+
+When the seam is not yet obvious (and early on it often isn't), prefer a short
+**spike first** to find the real ownership boundary, invariant, or failure mode,
+then return to red/green/refactor. Spikes are throwaway unless promoted
+through a task.
+
+## Architectural Invariants
+
+These are the round-trip laws and the rules that protect them. A change that
+weakens one is an architecture change and starts in the README.
+
+- **Lossless embedding**: `embed_F : F → Ω` is injective. Nothing in a source
+  file is discarded, including whitespace, markers, and delimiter choices.
+- **Retraction**: `project_F ∘ embed_F = id_F`, byte for byte.
+- **Cross-format round trip**: `F → Ω → G → Ω → F = id` for every supported
+  pair. Constructs `G` can't express natively travel through `G`'s escape
+  hatches; they are never dropped.
+- **Loss is named, never silent**: any degradation (only ever in an explicitly
+  lossy view, such as canonical formatting) reports a stable diagnostic code
+  (`md/...`, `rst/...`).
+- **Opaque over wrong**: constructs that are computation (macros,
+  substitutions, side-effecting directives) are opaque nodes that round-trip
+  exactly. Never guess their semantics.
+- **Views don't own truth**: views and editors derive from Ω and write back
+  only through named operations. No view keeps state Ω doesn't record.
+- **Build on, then fork, then write**: prefer depending on an existing parser
+  (e.g. Panache for Markdown) over forking it, and forking over writing from
+  scratch. Record the reason in a task when moving down that list.
+
+## Epistemic Status in Docs and Tasks
+
+Carry the concept graph's labels into design docs and task files when the
+distinction matters: **observed**, **decided**, **proposed**, **inferred**,
+**tentative**, **questioned**, **rejected**, **superseded**. Don't let a
+proposal harden into a fact by being restated without its label.
+
+## Task & Commit Discipline
+
+- **Task Naming**: `tasks/open/YYMMDD-short-intent.md` (see [tasks/README.md](tasks/README.md) for taxonomy, template, and lifecycle).
+- **Task Metadata**: Always maintain continuity fields (`Filed as:`, `FKA:`, `AKA:`, `Legacy index:`), `keywords:`, and relationship links (`Parent:`, `Depends on:`, `Blocks:`, `Blocked by:`, `Related:`).
+- **Every change has a task**: repo-modifying work has an associated task in `tasks/open/`, or creates one in the same change.
+- **Opening Tasks**: Open tasks are committed alone or in groups as `tasks: ...` commits (e.g. `tasks: open task for rst parser choice`).
+- **Progress Stitching**: Commits making progress on a task update the task file in the same commit.
+- **Closure Folding**: Task closure (moving from `tasks/open/` to `tasks/closed/` with acceptance evidence) can be folded into the final commit of a feature or fix.
+- **Requirements Parent Pattern**: design truth (the Ω model, the laws, the format mismatch matrix) lives in a requirements parent task; implementation lands as narrower follow-ons once a seam has an owner, acceptance shape, and test story.
+- **Unrelated edits in the working copy**: stop and classify them before starting a new task. If they're coherent and verified, ask whether to commit them first; otherwise keep the new task's edits isolated.
+- **Conventional Commits**: `type(scope): summary` or `type: summary` with types:
+  - `feat`: new feature or functionality
+  - `fix`: bug fix
+  - `docs`: user, contributor, or architectural documentation
+  - `tasks`: opening, retitling, or organizing task files and workboard
+  - `test`: test additions and fixture/corpus improvements
+  - `refactor`: structural changes without changing behavior
+  - `chore` / `build`: build configuration, tooling, and dependencies
+- **Workboard Sync**: Run `python3 tasks/scripts/sync_workboard.py` whenever tasks are created, updated, moved, or closed.
+
+## Verification
+
+### Commands
+
+No implementation language or toolchain has been chosen yet (open question in
+the requirements parent task). Until then:
+
+```bash
+python3 tasks/scripts/sync_workboard.py
+```
+
+Add the test, lint, format, and type-check commands here in the same change
+that introduces the toolchain.
+
+### Mechanical vs. Operator-Perspective Verification
+
+Passing tests is necessary but not sufficient. Tests only check what their
+author thought of, and a round-trip test can pass while both directions agree
+on the same wrong thing. Whenever a change touches a projection, an encoding,
+a loss code, or an editor view:
+
+1. **Inspect the actual output.** Run the real conversion on a real document
+   and read the produced file or rendered view before closing the task.
+2. **Read it as its user would.** Would someone who only knows format `G`
+   recognize the escape-hatch encoding as intentional and leave it alone? Is
+   every loss code self-explanatory? Would the canonical view's formatting
+   survive review by someone with strong house-style opinions?
