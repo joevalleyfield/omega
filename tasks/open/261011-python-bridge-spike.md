@@ -18,6 +18,7 @@ If the rST front end builds on a Python parser (e.g. `rst-fast-parse`), find the
 ## Current Reality
 - observed: the user expects Rust, "or maybe hybrid rust python depending on what we build on."
 - This task only matters if the rST evaluation picks a Python parser. Otherwise close it as not needed.
+- observed (2026-10-11): `rst-fast-parse`, the only Python concrete-syntax candidate, is unavailable, so this task is now unlikely to be needed. docutils remains useful as a semantic reference, which doesn't need a bridge (it can be run as a separate tool).
 
 ## Models / Forecasts / Risks
 Options to compare:

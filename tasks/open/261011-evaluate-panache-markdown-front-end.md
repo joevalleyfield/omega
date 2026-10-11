@@ -8,7 +8,7 @@ keywords: markdown, investigation, inception, fidelity, panache, prior-art
 Parent: `261011-omega-requirements`
 Depends on: `261011-gather-candidate-dependencies`; `261011-roundtrip-harness`
 Blocks:
-Blocked by: `261011-gather-candidate-dependencies`; `261011-roundtrip-harness`
+Blocked by: `261011-roundtrip-harness`
 Related: `261011-choose-rst-concrete-syntax-parser`
 
 # Evaluate Panache as the Markdown front end

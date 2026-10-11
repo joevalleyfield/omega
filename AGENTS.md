@@ -151,6 +151,11 @@ cargo llvm-cov --summary-only   # coverage report; no gate yet
 python3 tasks/scripts/sync_workboard.py
 ```
 
+Dependency candidates: `scripts/fetch-third-party.sh` fetches source-level
+candidates into git-ignored `third_party/` at the pins in
+[docs/dependencies.md](docs/dependencies.md). It's for reading and spikes,
+not a build input; keep the script and the manifest in sync.
+
 There's no coverage gate during exploration (user decision, 2026-10-11).
 Coverage is reported so a gate can be added once there's real code.
 

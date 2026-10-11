@@ -1,0 +1,70 @@
+# Dependency candidates
+
+Everything Ω might build on, with pins, licenses, and status. Per AGENTS.md:
+**depend, then fork, then write**. Record the reason when moving down that
+list.
+
+- **Source-level** candidates are fetched into the git-ignored `third_party/`
+  by `scripts/fetch-third-party.sh` at the pins below. Keep the script and
+  this table in sync.
+- **Crate-level** candidates are listed only. They go into `Cargo.toml` when a
+  spike or crate actually uses them.
+
+Status values: `candidate`, `adopted`, `rejected` (with a reason),
+`unavailable`.
+
+Checked 2026-10-11 against crates.io, PyPI, and GitHub.
+
+## Source-level (fetched into `third_party/`)
+
+| Name | Role in Ω | Pin | License | Status | Builds here? |
+|---|---|---|---|---|---|
+| [panache](https://github.com/jolars/panache) | Markdown front end: lossless `rowan` CST (`panache-parser` 0.32.0), formatter as a possible canonical projector | tag `v3.15.0`, `dbf4d6d6f3d0` | MIT | candidate | yes: `panache-parser` suite 3300 passed, 0 failed, 5 ignored (24 s) |
+| [tree-sitter-markdown](https://github.com/tree-sitter-grammars/tree-sitter-markdown) | Markdown concrete syntax (crate `tree-sitter-md`), alternative to Panache | tag `v0.5.3`, `f969cd3ae3f9` | MIT | candidate | yes: Rust binding smoke tests pass (the grammar's own corpus tests need the tree-sitter CLI) |
+| [tree-sitter-rst](https://github.com/stsewd/tree-sitter-rst) | rST concrete syntax; now the only concrete-syntax rST candidate | `master` at `a60f1070b824` (2026-06-09) | MIT | candidate | yes: Rust binding smoke tests pass (same caveat) |
+| [docutils](https://docutils.sourceforge.io) | rST semantics reference (doctree); not a concrete-syntax parser | sdist `0.23`, SHA-256 `746f5060…` | public domain, with listed BSD-licensed exceptions | candidate (reference) | yes: 2336 tests passed, 4 skipped (Python 3.9.6) |
+
+Pin notes:
+- **tree-sitter-rst** is pinned to `master`, not the `v0.2.0` tag the crate
+  ships: the tag is from 2025-02 and `master` has 16 months of work since.
+- **tree-sitter-rst** lives at `stsewd/tree-sitter-rst`. The
+  `SilverRainZ/tree-sitter-rst` repo cited during the founding prior-art
+  search is a dormant fork (0 stars, last push 2025-03).
+
+## Unavailable or rejected
+
+| Name | Was | Status | Reason |
+|---|---|---|---|
+| rst-fast-parse (Python) | rST concrete-syntax parser | unavailable | The PyPI project page exists but lists no files (JSON API returns 404), and no source repository could be found on GitHub. Leaves tree-sitter-rst as the only concrete-syntax rST candidate and makes a Rust/Python hybrid less likely. |
+
+## Crate-level (listed, not yet in `Cargo.toml`)
+
+| Crate | Version | License | Role | Status |
+|---|---|---|---|---|
+| `panache-parser` | 0.32.0 | MIT | Markdown CST (same code as the fetched source) | candidate |
+| `rowan` | 0.17.0 | MIT OR Apache-2.0 | lossless tree infrastructure (rust-analyzer's) | candidate |
+| `cstree` | 0.14.0 | MIT OR Apache-2.0 | rowan alternative with interning and thread safety | candidate |
+| `tree-sitter` | 0.27.1 | MIT | runtime for the tree-sitter grammars | candidate |
+| `tree-sitter-md` | 0.5.3 | MIT | crate for tree-sitter-markdown | candidate |
+| `tree-sitter-rst` | 0.2.0 | MIT | crate for tree-sitter-rst (stale; prefer a git dependency on the pinned commit) | candidate |
+| `comrak` | 0.56.0 | BSD-2-Clause | CommonMark/GFM with source positions; comparison, not lossless | candidate (comparison) |
+| `pulldown-cmark` | 0.13.4 | MIT | event parser with offsets; comparison | candidate (comparison) |
+| `markdown` (markdown-rs) | 1.0.0 | MIT | mdast with positions; mdast is close to Ω's planned vocabulary | candidate (comparison) |
+| `proptest` | 1.12.0 | MIT OR Apache-2.0 | property tests for the round-trip laws | candidate |
+| `insta` | 1.49.0 | Apache-2.0 | snapshot tests for projections | candidate |
+| `pyo3` | 0.29.3 | MIT OR Apache-2.0 | Python bridge, only if hybrid | candidate (conditional) |
+| `maturin` | 1.15.0 | MIT OR Apache-2.0 | Python packaging, only if hybrid | candidate (conditional) |
+
+## Reference material (documents, not code)
+
+| Name | Role |
+|---|---|
+| [MyST spec](https://mystmd.org/spec) | semantic node vocabulary and directive/role extension model |
+| mdast / unist | the base MyST builds on; `markdown-rs` emits it |
+
+## License compatibility
+
+Ω is MIT. Every candidate above is MIT, BSD-2-Clause, Apache-2.0, dual
+MIT/Apache, or public domain, all compatible with an MIT project as
+dependencies. Copying code from Apache-2.0 sources (e.g. `insta`) would need
+its NOTICE terms kept; depending on it doesn't.

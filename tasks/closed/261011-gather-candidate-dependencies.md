@@ -3,7 +3,7 @@ FKA:
 AKA: third_party; dependency manifest; candidate crates; vendor
 Legacy index:
 
-keywords: tooling, investigation, active, research, prior-art, panache
+keywords: tooling, investigation, historical, research, prior-art, panache
 
 Parent: `261011-omega-requirements`
 Depends on:
@@ -39,10 +39,18 @@ Candidates to start from. Versions and crate names are unverified until this tas
 - For each source-level candidate, run its own test suite once after fetching, to confirm it builds here.
 
 ## Evidence
-The manifest exists with every row's version and license filled in; `scripts/fetch-third-party.sh` runs cleanly on a fresh clone; `third_party/` is git-ignored.
+`docs/dependencies.md` has every row's version, license and status; `scripts/fetch-third-party.sh` fetched all 4 sources in 3.4 s and a rerun is a no-op.
+- Fetched: panache `v3.15.0`, tree-sitter-markdown `v0.5.3`, tree-sitter-rst `master@a60f1070`, docutils 0.23 sdist (SHA-256 verified). About 69 MB, all in git-ignored `third_party/`.
+- Rerun prints `ok` for each; `scripts/fetch-third-party.sh docutils` fetches just one.
+- Own test suites: `panache-parser` 3300 passed / 0 failed / 5 ignored (24 s); docutils 2336 passed / 4 skipped; both tree-sitter grammars' Rust smoke tests pass.
+- `jj st` shows nothing under `third_party/`.
 
 ## Decisions
 - My proposal: a fetch script plus manifest rather than git submodules, because jj handles submodules poorly and these are references for reading and spikes, not build inputs.
+- **rst-fast-parse is unavailable**: its PyPI page lists no files and no source repo was found. tree-sitter-rst is now the only concrete-syntax rST candidate, and a Rust/Python hybrid is less likely.
+- **tree-sitter-rst is `stsewd/tree-sitter-rst`**; the SilverRainZ repo from the founding search is a dormant fork. Pinned to `master` because the `v0.2.0` tag (and crate) is from 2025-02.
+- Added `exclude = ["third_party"]` to the workspace `Cargo.toml`: without it, Cargo treats fetched crates as broken members of Ω's workspace.
+- The grammars' real corpus tests need the tree-sitter CLI (Node); not installed. The Rust bindings' smoke tests were enough to show they build.
 
 ## Next Actions
-- Verify the candidate list, write the manifest, write the fetch script.
+- None; closed.
