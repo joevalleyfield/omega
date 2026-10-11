@@ -39,13 +39,18 @@ Everything in Desired Reality is still to be written. The decisions that gate it
 - **decided (user, 2026-10-11): the round-trip law is `F → Ω → G → Ω → F = id`.** A trip through any other format comes back unchanged. The user considers this strong enough; nothing stronger is required.
 - **decided (user, 2026-10-11): trivia is retained until the user releases it.** Concrete-syntax trivia is what makes `F → F` exact, so Ω keeps it by default and indefinitely. The user can explicitly release it, after which it no longer has to be preserved.
   - consequence: the law becomes `F → Ω → G → Ω → F = id` *modulo released trivia*: round-trip equality up to an equivalence the user chose, not one the system inferred. This is the quotient-lens idea (see the one-pager's prior art).
-  - consequence: answers "is the trivia layer mandatory or opt-in?": it's retained by default, and dropping it is an explicit act. Nothing is ever normalized as a side effect.
-  - inferred: canonicalization (the canonical linted view) is the same act applied in bulk: release all trivia, then project with house style.
+  - consequence: answers "is the trivia layer mandatory or opt-in?": it's retained by default. Ω itself never normalizes anything as a side effect.
+- **refined (user, 2026-10-11): release doesn't have to be fully explicit.** A lint-fix by an opinionated stylizer removes the ambiguity in that representation. Text in canonical form can be projected back exactly without holding extra cues.
+  - inferred: trivia is the set of *choices among equivalent spellings* that the source made differently from the house style. Store it as deviation from a style baseline, not as an absolute record. Canonical text carries zero trivia, and the law holds *exactly* for it, not just modulo something.
+  - inferred: running the stylizer is the release. It's a user-chosen tool in the user's workflow (on save, pre-commit, CI), and the edit it makes is recorded by VCS history like any other edit. No separate release mechanism is needed for this path; an explicit release remains available for cases where no stylizer runs.
+  - inferred: content arriving from `G` and projected into `F` simply takes `F`'s house style, so it never needs `F` trivia.
+  - proposed law (testable): **canonical fixed point**: for any `x` in `F`'s canonical form, `project_F^style(embed_F(x)) = x`, and the stylizer is idempotent.
 
 ## Open Fronts
-- Release granularity: whole document, a region or subtree, a trivia kind across the document (e.g. "list markers don't matter"), or all of these?
-- How a release is recorded in Ω: it must be durable and visible, so a later normalized output is explained by a recorded decision rather than looking like an accidental loss. Does it reuse the loss-code vocabulary?
-- Content authored or edited in `G`: does it gain `G` trivia while keeping its original `F` trivia, and what happens when they conflict? Relates to the origin layer.
+- Style baseline identity: where is "which house style this document follows" recorded (per repo, per document), and what happens to stored deviations when the style itself changes?
+- Stylizer agreement: is Ω's canonical projector *the* stylizer, or must it match an external one (Panache's formatter, mdformat, an rST formatter) exactly? Two implementations of one style will drift.
+- Explicit release, for the no-stylizer case: granularity (document, region, trivia kind) and how it's recorded so normalized output is traceable to a decision. Does it reuse the loss-code vocabulary?
+- Content authored or edited in `G` when `G` has no canonical style yet: does it keep `G` trivia alongside `F` trivia, and how do conflicts resolve? Relates to the origin layer.
 - Implementation language/runtime: a Rust core (Panache, `rowan`) with WASM for browser views, or something else. Gated partly by the two parser investigations.
 - v0 construct list for the mismatch matrix.
 

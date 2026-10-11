@@ -75,9 +75,13 @@ weakens one is an architecture change and starts in the README.
   pair. Constructs `G` can't express natively travel through `G`'s escape
   hatches; they are never dropped.
 - **Trivia is retained until the user releases it**: concrete-syntax trivia is
-  what makes `F → F` exact, so it's kept by default, indefinitely. Only an
-  explicit, recorded user release lets it go, and the laws above then hold
-  modulo the released trivia. Never normalize as a side effect.
+  what makes `F → F` exact, so it's kept by default, indefinitely. Trivia is
+  the source's deviation from its house style's canonical spelling, so
+  canonical text carries none. Release happens when the user brings text into
+  canonical form (e.g. a stylizer's lint-fix) or releases trivia explicitly.
+  Ω itself never normalizes as a side effect.
+- **Canonical fixed point**: for text already in `F`'s canonical form,
+  `project_F^style(embed_F(x)) = x`, and the stylizer is idempotent.
 - **Loss is named, never silent**: any degradation (only ever in an explicitly
   lossy view, such as canonical formatting) reports a stable diagnostic code
   (`md/...`, `rst/...`).
