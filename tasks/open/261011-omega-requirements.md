@@ -45,10 +45,17 @@ Everything in Desired Reality is still to be written. The decisions that gate it
   - inferred: running the stylizer is the release. It's a user-chosen tool in the user's workflow (on save, pre-commit, CI), and the edit it makes is recorded by VCS history like any other edit. No separate release mechanism is needed for this path; an explicit release remains available for cases where no stylizer runs.
   - inferred: content arriving from `G` and projected into `F` simply takes `F`'s house style, so it never needs `F` trivia.
   - proposed law (testable): **canonical fixed point**: for any `x` in `F`'s canonical form, `project_F^style(embed_F(x)) = x`, and the stylizer is idempotent.
+- **refined (user, 2026-10-11): any style, not just the house style.** A short style-selection string, plus the style config it refers to, can replace trivia for whatever style a document follows.
+  - inferred: a document's trivia becomes **style selector + residual deviations from that style**. A file that's canonical under *any* known style stores just the selector.
+  - inferred: the canonical fixed-point law generalizes to every named style `s`: `project_F^s(embed_F(x)) = x` for `x` canonical under `s`.
+  - inferred: selectors must refer to immutable, versioned (or content-addressed) configs. Otherwise a config change silently breaks `F → F` for every document that points at it. Changing a document's style means a new selector, never an edited config.
+  - inferred: this partly answers the style-baseline question below. The baseline is the selector, and a pinned selector is unaffected when a style evolves.
+  - tentative: on ingest, choose the selector that leaves the smallest residual (a minimum-description-length choice), so even hand-written files rarely need much per-node trivia.
 
 ## Open Fronts
-- Style baseline identity: where is "which house style this document follows" recorded (per repo, per document), and what happens to stored deviations when the style itself changes?
-- Stylizer agreement: is Ω's canonical projector *the* stylizer, or must it match an external one (Panache's formatter, mdformat, an rST formatter) exactly? Two implementations of one style will drift.
+- Style selectors: syntax (e.g. `panache@0.32:wrap=80`?), granularity (repo default, per document, per region), and where the referenced configs live and how they're pinned.
+- Stylizer agreement, now per style: every style Ω can name needs a projector that matches that style's formatter exactly. Does Ω implement each one, wrap the external formatter, or only accept styles it can prove it reproduces (by running the fixed-point law against the external tool)?
+- Selector inference on ingest: is choosing the minimal-residual style worth its cost, or should the selector come from configuration only?
 - Explicit release, for the no-stylizer case: granularity (document, region, trivia kind) and how it's recorded so normalized output is traceable to a decision. Does it reuse the loss-code vocabulary?
 - Content authored or edited in `G` when `G` has no canonical style yet: does it keep `G` trivia alongside `F` trivia, and how do conflicts resolve? Relates to the origin layer.
 - Implementation language/runtime: a Rust core (Panache, `rowan`) with WASM for browser views, or something else. Gated partly by the two parser investigations.
