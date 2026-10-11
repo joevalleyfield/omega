@@ -1,10 +1,116 @@
 //! Markdown embedding into and projection from Ω.
 //!
-//! The parser this builds on is being evaluated in
-//! `tasks/open/261011-evaluate-panache-markdown-front-end.md`.
+//! The concrete-syntax front end is [`panache-parser`](https://docs.rs/panache-parser),
+//! whose lossless CST keeps every stylistic choice (markers, delimiters,
+//! line endings) as its own token. Decision record:
+//! `tasks/closed/261011-evaluate-panache-markdown-front-end.md`.
+//!
+//! Known deviation (under the user's triage): a backslash hard break before
+//! CRLF parses as text. Bytes are preserved; the meaning is not.
+
+use omega_roundtrip::{Format, RoundTrip};
+use panache_parser::ParserOptions;
+
+pub use panache_parser::SyntaxNode;
+
+/// Markdown dialect to parse as. Meaning differs between them, e.g. mixed
+/// bullet characters form one list in Pandoc Markdown but separate lists in
+/// CommonMark.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Flavor {
+    /// CommonMark 0.31.2: Ω v0's target.
+    #[default]
+    CommonMark,
+    /// GitHub Flavored Markdown.
+    Gfm,
+    /// Pandoc Markdown.
+    Pandoc,
+}
+
+impl Flavor {
+    /// All flavors, in a stable order.
+    pub const ALL: [Self; 3] = [Self::CommonMark, Self::Gfm, Self::Pandoc];
+
+    /// Lowercase name, as used on the command line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CommonMark => "commonmark",
+            Self::Gfm => "gfm",
+            Self::Pandoc => "pandoc",
+        }
+    }
+
+    /// Parse a name produced by [`Flavor::name`].
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.name() == name)
+    }
+
+    fn panache(self) -> panache_parser::Flavor {
+        match self {
+            Self::CommonMark => panache_parser::Flavor::CommonMark,
+            Self::Gfm => panache_parser::Flavor::Gfm,
+            Self::Pandoc => panache_parser::Flavor::Pandoc,
+        }
+    }
+}
+
+/// Parse `source` into a lossless CST. `parse(s, f).to_string() == s` for
+/// every input.
+pub fn parse(source: &str, flavor: Flavor) -> SyntaxNode {
+    panache_parser::parse(source, Some(ParserOptions::for_flavor(flavor.panache())))
+}
+
+/// The Markdown front end as a round-trip harness adapter.
+#[derive(Debug, Clone)]
+pub struct Panache {
+    flavor: Flavor,
+    name: String,
+}
+
+impl Panache {
+    pub fn new(flavor: Flavor) -> Self {
+        Self {
+            flavor,
+            name: format!("panache:{}", flavor.name()),
+        }
+    }
+}
+
+impl Default for Panache {
+    fn default() -> Self {
+        Self::new(Flavor::default())
+    }
+}
+
+impl RoundTrip for Panache {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn handles(&self, format: Format) -> bool {
+        format == Format::Markdown
+    }
+
+    fn round_trip(&self, source: &str, _format: Format) -> Result<String, String> {
+        Ok(parse(source, self.flavor).to_string())
+    }
+}
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn crate_builds() {}
+    fn flavor_names_round_trip() {
+        for flavor in Flavor::ALL {
+            assert_eq!(Flavor::from_name(flavor.name()), Some(flavor));
+        }
+        assert_eq!(Flavor::from_name("markdown"), None);
+    }
+
+    #[test]
+    fn adapter_names_include_flavor() {
+        assert_eq!(Panache::default().name(), "panache:commonmark");
+        assert_eq!(Panache::new(Flavor::Pandoc).name(), "panache:pandoc");
+    }
 }

@@ -67,3 +67,40 @@ fn empty_root_exits_two() {
     let out = omega(&["roundtrip", "--root", "crates/omega-core/src", "identity"]);
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn panache_adapter_is_exact_on_markdown_and_skips_rst() {
+    for adapter in ["panache", "panache:gfm", "panache:pandoc"] {
+        let out = omega(&["roundtrip", "--only", "corpus", adapter]);
+        assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+        assert!(
+            stdout(&out).contains("0 mismatched, 0 failed, 14 skipped"),
+            "{}",
+            stdout(&out)
+        );
+    }
+}
+
+#[test]
+fn unknown_flavor_is_a_usage_error() {
+    assert_eq!(
+        omega(&["roundtrip", "panache:markdown"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        omega(&["tree", "--flavor", "x", "README.md"]).status.code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn tree_dumps_lossless_cst() {
+    let out = omega(&["tree", "corpus/md/adversarial/mixed-style-crlf.md"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = stdout(&out);
+    assert!(text.starts_with("DOCUMENT@0..612"), "{text}");
+    assert!(
+        text.contains(r#"SETEXT_HEADING_UNDERLINE@14..26 "============""#),
+        "{text}"
+    );
+}

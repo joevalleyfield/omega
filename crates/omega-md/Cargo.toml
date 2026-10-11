@@ -8,6 +8,10 @@ publish.workspace = true
 
 [dependencies]
 omega-core.workspace = true
+omega-roundtrip.workspace = true
+# Exact pin: the README says the API "is still early and may change between
+# releases". See docs/dependencies.md.
+panache-parser = "=0.32.0"
 
 [lints]
 workspace = true

@@ -3,17 +3,23 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use omega_md::{Flavor, Panache};
 use omega_roundtrip::adapters::{Exec, Identity, Lossy};
 use omega_roundtrip::{ALL, CORPUS, DOGFOOD, RoundTrip, discover, run};
 
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
+       omega tree [--flavor FLAVOR] FILE.md
        omega --version
 
 ADAPTER:
   identity              returns input unchanged (everything must pass)
   lossy                 normalizes line endings and whitespace (must fail on adversarial files)
+  panache[:FLAVOR]      Markdown front end (panache-parser); FLAVOR is
+                        commonmark (default), gfm or pandoc
   exec -- PROGRAM ARGS  runs PROGRAM as a stdin -> stdout filter
+
+tree prints the lossless Markdown CST of FILE.md (default flavor commonmark).
 
 Exit status: 0 if every attempted document round-trips exactly, 1 if not,
 2 on usage or I/O errors.";
@@ -22,6 +28,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
+        Some("tree") => tree(&args[1..]),
         Some("--version") => {
             println!("omega {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -49,6 +56,16 @@ fn roundtrip(args: &[String]) -> ExitCode {
             Some("-v" | "--verbose") => verbose = true,
             Some("identity") => break Box::new(Identity),
             Some("lossy") => break Box::new(Lossy),
+            Some(name) if name == "panache" || name.starts_with("panache:") => {
+                let flavor = match name.strip_prefix("panache:") {
+                    None => Flavor::default(),
+                    Some(flavor) => match Flavor::from_name(flavor) {
+                        Some(flavor) => flavor,
+                        None => return usage_error(Some(&format!("unknown flavor: {flavor}"))),
+                    },
+                };
+                break Box::new(Panache::new(flavor));
+            }
             Some("exec") => {
                 if rest.next().map(String::as_str) != Some("--") {
                     return usage_error(Some("exec needs `--` before the program"));
@@ -86,6 +103,27 @@ fn roundtrip(args: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
+    }
+}
+
+fn tree(args: &[String]) -> ExitCode {
+    let (flavor, path) = match args {
+        [path] => (Flavor::default(), path),
+        [flag, flavor, path] if flag == "--flavor" => match Flavor::from_name(flavor) {
+            Some(flavor) => (flavor, path),
+            None => return usage_error(Some(&format!("unknown flavor: {flavor}"))),
+        },
+        _ => return usage_error(Some("tree takes [--flavor FLAVOR] FILE.md")),
+    };
+    match std::fs::read_to_string(path) {
+        Ok(source) => {
+            println!("{:#?}", omega_md::parse(&source, flavor));
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("omega: {path}: {error}");
+            ExitCode::from(2)
+        }
     }
 }
 
