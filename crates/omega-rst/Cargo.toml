@@ -1,0 +1,12 @@
+[package]
+name = "omega-rst"
+description = "reStructuredText embedding into and projection from Ω."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+omega-core.workspace = true
+
+[lints]
+workspace = true

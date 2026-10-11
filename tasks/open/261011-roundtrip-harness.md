@@ -8,7 +8,7 @@ keywords: tooling, implementation, active, fidelity, roundtrip
 Parent: `261011-omega-requirements`
 Depends on: `261011-scaffold-rust-workspace`; `261011-assemble-roundtrip-corpus`
 Blocks: `261011-evaluate-panache-markdown-front-end`; `261011-choose-rst-concrete-syntax-parser`
-Blocked by: `261011-scaffold-rust-workspace`; `261011-assemble-roundtrip-corpus`
+Blocked by: `261011-assemble-roundtrip-corpus`
 
 # Round-trip harness
 

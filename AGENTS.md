@@ -140,15 +140,23 @@ proposal harden into a fact by being restated without its label.
 
 ### Commands
 
-No implementation language or toolchain has been chosen yet (open question in
-the requirements parent task). Until then:
+Rust workspace (`crates/*`), toolchain pinned in `rust-toolchain.toml`:
 
 ```bash
+cargo build
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+cargo llvm-cov --summary-only   # coverage report; no gate yet
 python3 tasks/scripts/sync_workboard.py
 ```
 
-Add the test, lint, format, and type-check commands here in the same change
-that introduces the toolchain.
+There's no coverage gate during exploration (user decision, 2026-10-11).
+Coverage is reported so a gate can be added once there's real code.
+
+Local runner note: on the user's machine `rustup` comes from Homebrew and is
+keg-only. If `cargo` isn't found, prepend `/opt/homebrew/opt/rustup/bin` to
+`PATH`. Shared scripts and task instructions should still just say `cargo`.
 
 ### Mechanical vs. Operator-Perspective Verification
 

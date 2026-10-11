@@ -1,0 +1,18 @@
+[package]
+name = "omega-cli"
+description = "Thin command-line front end for Ω."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "omega"
+path = "src/main.rs"
+
+[dependencies]
+omega-core.workspace = true
+omega-md.workspace = true
+omega-rst.workspace = true
+
+[lints]
+workspace = true

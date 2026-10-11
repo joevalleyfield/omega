@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# Spikes are throwaway: add each one here explicitly (e.g. "spikes/panache")
+# when it's created, and remove it when it's deleted or promoted.
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+omega-core = { path = "crates/omega-core" }
+omega-md = { path = "crates/omega-md" }
+omega-rst = { path = "crates/omega-rst" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

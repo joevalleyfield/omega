@@ -3,7 +3,7 @@ FKA:
 AKA: cargo workspace; toolchain; project skeleton
 Legacy index:
 
-keywords: tooling, implementation, active, maintainability, rust
+keywords: tooling, implementation, historical, maintainability, rust
 
 Parent: `261011-omega-requirements`
 Depends on:
@@ -38,12 +38,26 @@ Stand up a Cargo workspace with the toolchain and verification commands, so the 
 
 ## Decisions
 - decided (user, 2026-10-11): **no coverage gate to start**, but coverage tooling (`cargo-llvm-cov`) is set up and its report command documented. Unlike the sibling repos, which enforce 100%.
+- decided (user, 2026-10-11): the proposed crate layout ("That's a go"). Built as `crates/omega-{core,md,rst,cli}`; the CLI binary is `omega`.
+- decided (user, 2026-10-11): Rust installed via Homebrew `rustup` (keg-only) plus `cargo-llvm-cov`; toolchain pinned to 1.99.0 with clippy, rustfmt, and llvm-tools.
+- Spikes are added to workspace `members` explicitly rather than by glob, so an empty or half-made spike can't break the build (`spikes/README.md`).
+- `corpus/` was not created here; it belongs to `261011-assemble-roundtrip-corpus`.
+- No license is declared in the manifests: that's the user's decision, not the scaffold's. Recorded under Open Fronts.
+- Workspace lints: `unsafe_code = "forbid"`, clippy `all` as warnings (denied in the verification command).
 
 ## Evidence
-`cargo build`, `cargo test`, `cargo clippy -- -D warnings` and `cargo fmt --check` all pass on the empty workspace; `cargo llvm-cov` produces a report; AGENTS.md lists all of them.
+Build, test, clippy and fmt all pass on the empty workspace; `cargo llvm-cov` reports 66.67% regions, and `omega` prints its version.
+- `cargo build`: finished with no warnings (rustc 1.99.0).
+- `cargo test`: 3 smoke tests passed (core, md, rst), 0 failed.
+- `cargo clippy --all-targets -- -D warnings`: clean.
+- `cargo fmt --check`: clean.
+- `cargo llvm-cov --summary-only`: 66.67% regions; the only uncovered code is the CLI's `main`.
+- `cargo run -q -p omega-cli`: printed `omega 0.0.0`.
+- AGENTS.md's Verification section lists all of these commands.
 
 ## Open Fronts
+- License: none declared yet; the user chooses.
 - Python (if hybrid): workspace-level `pyproject.toml` with `uv` like the sibling repos, or only inside a bridge crate? Deferred to `261011-python-bridge-spike`.
 
 ## Next Actions
-- Confirm or adjust the crate layout, then `cargo new` the workspace.
+- None; closed.
