@@ -8,7 +8,7 @@ keywords: rst, investigation, inception, fidelity, prior-art
 Parent: `261011-omega-requirements`
 Depends on: `261011-gather-candidate-dependencies`; `261011-roundtrip-harness`
 Blocks: `261011-python-bridge-spike`
-Blocked by: `261011-roundtrip-harness`
+Blocked by:
 Related: `261011-evaluate-panache-markdown-front-end`
 
 # Choose an rST concrete-syntax parser

@@ -1,0 +1,12 @@
+[package]
+name = "omega-roundtrip"
+description = "Byte-exact round-trip harness: runs any parse → print pair over the corpus."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

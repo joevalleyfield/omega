@@ -1,0 +1,69 @@
+//! `omega roundtrip` exit codes and output, run against the real corpus.
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn omega(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn identity_exits_zero_with_summary() {
+    let out = omega(&["roundtrip", "--only", "corpus", "identity"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(stdout(&out).starts_with("identity: "), "{}", stdout(&out));
+}
+
+#[test]
+fn lossy_exits_one_and_names_the_mismatches() {
+    let out = omega(&["roundtrip", "--only", "corpus", "lossy"]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stdout(&out);
+    assert!(
+        text.contains("MISMATCH  corpus/md/adversarial/mixed-style-crlf.md:1:13"),
+        "{text}"
+    );
+    assert!(text.contains("2 mismatched"), "{text}");
+}
+
+#[test]
+fn exec_passes_arguments_through() {
+    let out = omega(&[
+        "roundtrip",
+        "--only",
+        "corpus",
+        "exec",
+        "--",
+        "sh",
+        "-c",
+        "cat",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    assert!(stdout(&out).starts_with("exec:sh: "));
+}
+
+#[test]
+fn usage_errors_exit_two() {
+    for args in [
+        &["roundtrip"][..],
+        &["roundtrip", "nope"],
+        &["roundtrip", "exec", "cat"],
+        &["bogus"],
+    ] {
+        assert_eq!(omega(args).status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn empty_root_exits_two() {
+    let out = omega(&["roundtrip", "--root", "crates/omega-core/src", "identity"]);
+    assert_eq!(out.status.code(), Some(2));
+}

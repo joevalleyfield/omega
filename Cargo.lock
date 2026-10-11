@@ -8,6 +8,7 @@ version = "0.0.0"
 dependencies = [
  "omega-core",
  "omega-md",
+ "omega-roundtrip",
  "omega-rst",
 ]
 
@@ -21,6 +22,10 @@ version = "0.0.0"
 dependencies = [
  "omega-core",
 ]
+
+[[package]]
+name = "omega-roundtrip"
+version = "0.0.0"
 
 [[package]]
 name = "omega-rst"

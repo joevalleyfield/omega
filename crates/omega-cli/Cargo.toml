@@ -14,6 +14,7 @@ path = "src/main.rs"
 omega-core.workspace = true
 omega-md.workspace = true
 omega-rst.workspace = true
+omega-roundtrip.workspace = true
 
 [lints]
 workspace = true

@@ -15,6 +15,7 @@ publish = false
 omega-core = { path = "crates/omega-core" }
 omega-md = { path = "crates/omega-md" }
 omega-rst = { path = "crates/omega-rst" }
+omega-roundtrip = { path = "crates/omega-roundtrip" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
