@@ -53,6 +53,7 @@ Everything in Desired Reality is still to be written. The decisions that gate it
 - **decided (user, 2026-10-11; assistant's proposal): choose the minimal-residual selector on ingest.** Among the styles Ω can name, pick the one that leaves the smallest residual deviation (a minimum-description-length choice), so even hand-written files rarely need much per-node trivia.
 - **accepted (user: "fine too", 2026-10-11; assistant's proposal): a style is nameable only once proven.** Ω accepts a style selector only after that style has passed the canonical fixed-point law against its real external formatter.
   - consequence: narrows the stylizer-agreement question below from "how do we stay in sync?" to "how is a style proven and re-proven?"
+- **decided (user, 2026-10-11): Rust core**, possibly hybrid with Python depending on which parsers Ω builds on. Exploratory follow-ons: `261011-scaffold-rust-workspace`, `261011-gather-candidate-dependencies`, `261011-assemble-roundtrip-corpus`, `261011-roundtrip-harness`, `261011-python-bridge-spike`.
 - **deferred (user, 2026-10-11): selector scope beyond the document.** Scopes wider than a document (repo, workspace, person, org, ecosystem), narrower ones (region, node) and orthogonal ones (construct kind, origin, time, output target) are recorded in `261011-style-scope-policy`, which is parked. The user didn't want to get "wrapped around the axle" prioritizing it.
   - inferred: v0 uses one selector per document plus per-node residuals, which matches the user's original framing.
 
@@ -61,7 +62,7 @@ Everything in Desired Reality is still to be written. The decisions that gate it
 - Style proof: what corpus proves a style, when does it get re-proven (new formatter versions), and does Ω implement each proven style or wrap its external formatter?
 - Explicit release, for the no-stylizer case: granularity (document, region, trivia kind) and how it's recorded so normalized output is traceable to a decision. Does it reuse the loss-code vocabulary?
 - Content authored or edited in `G` when `G` has no canonical style yet: does it keep `G` trivia alongside `F` trivia, and how do conflicts resolve? Relates to the origin layer.
-- Implementation language/runtime: a Rust core (Panache, `rowan`) with WASM for browser views, or something else. Gated partly by the two parser investigations.
+- Python's role: whether the core goes hybrid depends on the rST parser choice; see `261011-python-bridge-spike`.
 - v0 construct list for the mismatch matrix.
 
 ## Next Actions

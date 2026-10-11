@@ -6,9 +6,9 @@ Legacy index:
 keywords: markdown, investigation, inception, fidelity, panache, prior-art
 
 Parent: `261011-omega-requirements`
-Depends on:
+Depends on: `261011-gather-candidate-dependencies`; `261011-roundtrip-harness`
 Blocks:
-Blocked by:
+Blocked by: `261011-gather-candidate-dependencies`; `261011-roundtrip-harness`
 Related: `261011-choose-rst-concrete-syntax-parser`
 
 # Evaluate Panache as the Markdown front end
@@ -30,4 +30,5 @@ Decide whether `panache-parser` can be Ω's Markdown `embed`/`project` foundatio
 A short findings section here with mismatch counts, API notes, and a recommendation (depend / fork / pass) with its reason.
 
 ## Next Actions
-- Spike in a scratch crate outside `src/`; it's throwaway unless promoted.
+- Spike in `spikes/` (see `261011-scaffold-rust-workspace`); it's throwaway unless promoted.
+- Measure fidelity with the shared `261011-roundtrip-harness` so the numbers compare with the rST candidates.

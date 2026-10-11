@@ -6,9 +6,9 @@ Legacy index:
 keywords: rst, investigation, inception, fidelity, prior-art
 
 Parent: `261011-omega-requirements`
-Depends on:
-Blocks:
-Blocked by:
+Depends on: `261011-gather-candidate-dependencies`; `261011-roundtrip-harness`
+Blocks: `261011-python-bridge-spike`
+Blocked by: `261011-gather-candidate-dependencies`; `261011-roundtrip-harness`
 Related: `261011-evaluate-panache-markdown-front-end`
 
 # Choose an rST concrete-syntax parser
@@ -29,4 +29,5 @@ rST is the weakest part of the ecosystem for lossless parsing. Pick a base for Î
 A comparison table here (fidelity, coverage, maturity, language fit) and a recommendation with its reason.
 
 ## Next Actions
-- Wait on, or run in parallel with, the Panache evaluation, since the two together shape the language decision.
+- Run in parallel with the Panache evaluation, measuring through the shared `261011-roundtrip-harness`.
+- If a Python parser wins, unblock `261011-python-bridge-spike`.
