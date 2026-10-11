@@ -1,0 +1,88 @@
+# Corpus sources
+
+Round-trip test documents. Every file here must survive `parse → print`
+byte for byte, so **never reformat, re-encode, or "fix" anything in
+`corpus/`**. `.gitattributes` marks `corpus/**` as `-text` so no Git or jj
+setting can rewrite line endings.
+
+Total size: about 144 KB, 19 files.
+
+## Dogfood (read in place, not copied)
+
+This project's own files, used where they live so the corpus grows with the
+project:
+
+| Glob | Format | Notes |
+|---|---|---|
+| `*.md` (repo root) | Markdown | `omega-one-pager.md` (tables), `concept-graph.md` (deep nested lists, `[[wiki links]]`), `AGENTS.md` (code blocks, box-drawing diagram) |
+| `tasks/**/*.md` | Markdown | metadata-line-heavy task files |
+| Python docstrings | rST | none yet; Python docstrings use Sphinx-style rST (see `AGENTS.md`) |
+
+## `md/toas/`: real-world Markdown
+
+Copied from `~/Documents/Projects/toas` at commit `8712b9c62775` (the user's
+own project; same author as this repo). Chosen for the widest spread of
+constructs between them.
+
+| File | Lines | Why |
+|---|---|---|
+| `2026-05-09-config-precedence-principles.md` | 94 | tables, nested lists, links, inline HTML |
+| `operator-spike-runbook.md` | 117 | many code fences, nesting, inline HTML |
+| `terminology.md` | 91 | a glossary that's mostly deeply nested lists |
+| `2026-09-26-state-transition-buffers.md` | 190 | tables, links, non-ASCII text |
+
+Source paths in toas: `docs/notes/…` for the two dated notes,
+`docs/acceptance/spikes/…` for the runbook, `docs/` for terminology.
+
+## `rst/docutils/`: core reStructuredText
+
+From the docutils **0.23** sdist on PyPI (`docutils-0.23.tar.gz`, SHA-256
+`746f5060322511280a1e50eb76846ed6bf2342984b2ac04dc42caa1a8d78799e`), path
+`test/functional/input/data/`.
+
+**License:** public domain. `COPYING.rst` (included, and itself valid rST)
+dedicates docutils to the public domain except for a listed set of files; none
+of the test inputs are on that list.
+
+| File | Lines | Why |
+|---|---|---|
+| `standard.rst` | 993 | docutils' comprehensive test document: nearly every construct, non-ASCII text |
+| `header_footer.rst` | 2 | included by `standard.rst` (`.. include::`) |
+| `option_lists.rst` | 18 | a known gap in `tree-sitter-rst` |
+| `table_complex.rst` | 21 | grid table with spans |
+| `list_table.rst` | 36 | `list-table` directive |
+| `custom_roles.rst` | 49 | `.. role::` definitions and use |
+| `section_titles.rst` | 58 | over/underline title variants |
+
+## `rst/sphinx/`: Sphinx-flavored reStructuredText
+
+From the Sphinx **9.1.0** sdist on PyPI (`sphinx-9.1.0.tar.gz`, SHA-256
+`7741722357dd75f8190766926071fed3bdc211c74dd2d7d4df5404da95930ddb`), path
+`doc/usage/restructuredtext/`.
+
+**License:** BSD-2-Clause. Redistribution must keep the copyright notice, so
+`LICENSE.rst` is included alongside.
+
+| File | Lines | Why |
+|---|---|---|
+| `index.rst` | 27 | `toctree` |
+| `basics.rst` | 669 | the Sphinx rST primer: broad construct coverage |
+| `roles.rst` | 332 | Sphinx-only roles (`:ref:`, `:doc:`, `:term:`, …) |
+| `field-lists.rst` | 91 | file-wide metadata field lists |
+
+## `md/adversarial/` and `rst/adversarial/`: hand-written
+
+Written for this project, MIT like the rest of the repo. Everything above is
+tidy (LF only, no trailing whitespace, final newline), so these exist to break
+things:
+
+| File | Covers |
+|---|---|
+| `md/adversarial/mixed-style-crlf.md` | CRLF line endings, no final newline, setext + ATX headings (closing hashes), `*`/`-`/`+` bullets, `)` and `.` ordered lists starting at 7, two-space / backslash hard breaks, trailing tab, both emphasis delimiters, tab-indented code, tilde fence, inline / full / collapsed / auto links with both title quote styles |
+| `rst/adversarial/mixed-style.rst` | over+underline title, `~` subtitle, mixed bullets, `#.` and `(a)` enumerations, substitution, role, trailing spaces and tab, both literal-block forms, unknown directive with options and content (must be kept exactly as an opaque node), multi-line comment, no final newline |
+
+## Not yet
+
+- **Style variety** (the same content in two styles): needs a formatter, so it's
+  generated during `261011-evaluate-panache-markdown-front-end`.
+- **CommonMark spec examples:** optional, only if the files above miss constructs.

@@ -3,7 +3,7 @@ FKA:
 AKA: test corpus; fixtures; CommonMark spec examples; docutils test docs
 Legacy index:
 
-keywords: corpus, investigation, active, fidelity, roundtrip
+keywords: corpus, investigation, historical, fidelity, roundtrip
 
 Parent: `261011-omega-requirements`
 Depends on:
@@ -36,10 +36,16 @@ Collect the real documents that every round-trip test and parser evaluation runs
 - decided (user, 2026-10-11): Python docstrings in this project use Sphinx-style rST (see AGENTS.md), so the project grows its own rST. Until there's enough of it, rST can also be produced by converting Markdown through Ω (the assistant's idea of projecting the project's own docs for Sphinx).
 - inferred: once Python code exists, extracted docstrings become a dogfood rST source alongside the external docutils and Sphinx files.
 
+## Decisions
+- toas files copied from commit `8712b9c62775` via `jj file show` (not the working copy, which had unrelated uncommitted changes), and confirmed identical to the working copy.
+- docutils 0.23 and Sphinx 9.1.0 taken from their PyPI sdists, SHA-256 verified against PyPI's published digests. Chosen files and reasons are in `corpus/SOURCES.md`.
+- Licenses checked against the actual files: docutils' test data is public domain (not in `COPYING.rst`'s exception list); Sphinx is BSD-2-Clause, so its `LICENSE.rst` ships alongside its pages.
+- Every external and toas file turned out tidy (LF, no trailing whitespace, final newline), so two hand-written adversarial files cover CRLF, no final newline, tabs, trailing whitespace, and mixed style choices.
+- `.gitattributes` marks `corpus/**` as `-text` so no VCS setting can rewrite bytes.
+- Style variety moved to `261011-evaluate-panache-markdown-front-end`, where a formatter is available.
+
 ## Evidence
-`corpus/SOURCES.md` lists every file with source and license; the corpus is small enough to run in seconds.
+`corpus/SOURCES.md` inventories 19 files (about 144 KB): 4 toas Markdown, 7 docutils rST + `COPYING.rst`, 4 Sphinx rST + `LICENSE.rst`, 2 adversarial, plus the in-place dogfood globs.
 
 ## Next Actions
-- Pick 3–5 `toas/docs` files that vary in construct mix (tables, nested lists, code blocks, links) and record the toas commit.
-- Wire up the dogfood files.
-- Fetch the docutils and Sphinx files at pinned tags and check their licenses.
+- None; closed.

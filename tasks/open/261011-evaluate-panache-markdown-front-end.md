@@ -25,6 +25,7 @@ Decide whether `panache-parser` can be Ω's Markdown `embed`/`project` foundatio
 - Library surface: can a consumer walk the CST, map nodes to semantic types, and rebuild text without going through the formatter?
 - Read the issue tracker for library-use discussions and how the maintainer responds.
 - Check CommonMark vs Pandoc-flavor coverage: Ω v0 targets CommonMark.
+- Generate the corpus's style-variety files: run Panache's formatter over the dogfood and toas Markdown to get the same content in a second style (moved here from `261011-assemble-roundtrip-corpus`).
 
 ## Evidence
 A short findings section here with mismatch counts, API notes, and a recommendation (depend / fork / pass) with its reason.
