@@ -3,11 +3,11 @@ FKA:
 AKA: panache-parser; markdown CST; rowan
 Legacy index:
 
-keywords: markdown, investigation, active, fidelity, panache, prior-art
+keywords: markdown, investigation, historical, fidelity, panache, prior-art
 
 Parent: `261011-omega-requirements`
 Depends on: `261011-gather-candidate-dependencies`; `261011-roundtrip-harness`
-Blocks:
+Blocks: `261011-omega-md-panache-front-end`
 Blocked by:
 Related: `261011-choose-rst-concrete-syntax-parser`
 
@@ -47,7 +47,11 @@ Byte-exact: `spike-panache` round-trips 33/33 Markdown files in each of the Comm
 ## Recommendation
 **Depend, don't fork**: use `panache-parser` (pinned `=0.32.0`) as `omega-md`'s concrete-syntax front end. Its CST already separates trivia from content at the granularity Ω needs, it's byte-exact on everything we have, and the one bug found is small, specific, and in an actively maintained project. Fork only if a fix we need is refused or stalls. Treat the formatter as a candidate canonical projector for `panache@3.15.0:commonmark`, to be admitted only once it passes the canonical fixed-point law on the corpus (it currently fails one file, because of the bug).
 
+## Decisions
+- decided (user, 2026-10-11): **depend on `panache-parser` for now.** The user is "not committed to not forking in the medium term", so forking stays open as a later option rather than being ruled out.
+- decided (user, 2026-10-11): **the user triages the CRLF bug and decides on an upstream report**; nothing is posted from this project in the meantime.
+- decided (user, 2026-10-11): **short-term workaround is avoidance**: don't depend on backslash hard breaks in CRLF documents.
+- Promotion of the spike's adapter into `omega-md`, and deletion of `spikes/panache`, moves to `261011-omega-md-panache-front-end`.
+
 ## Next Actions
-- User decision: accept the recommendation (depend on `panache-parser`)?
-- User decision: report the CRLF backslash-hard-break bug upstream (a public GitHub issue on `jolars/panache`)?
-- On acceptance: close this task, promote the spike's adapter into `omega-md` through a follow-on, and delete `spikes/panache`.
+- None; closed. Follow-on: `261011-omega-md-panache-front-end`.
