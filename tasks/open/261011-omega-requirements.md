@@ -9,7 +9,7 @@ Parent:
 Depends on:
 Blocks:
 Blocked by:
-Related: `261011-evaluate-panache-markdown-front-end`; `261011-choose-rst-concrete-syntax-parser`; `261011-spatial-world-view`
+Related: `261011-evaluate-panache-markdown-front-end`; `261011-choose-rst-concrete-syntax-parser`; `261011-spatial-world-view`; `261011-style-scope-policy`
 
 # Ω requirements
 
@@ -50,12 +50,15 @@ Everything in Desired Reality is still to be written. The decisions that gate it
   - inferred: the canonical fixed-point law generalizes to every named style `s`: `project_F^s(embed_F(x)) = x` for `x` canonical under `s`.
   - inferred: selectors must refer to immutable, versioned (or content-addressed) configs. Otherwise a config change silently breaks `F → F` for every document that points at it. Changing a document's style means a new selector, never an edited config.
   - inferred: this partly answers the style-baseline question below. The baseline is the selector, and a pinned selector is unaffected when a style evolves.
-  - tentative: on ingest, choose the selector that leaves the smallest residual (a minimum-description-length choice), so even hand-written files rarely need much per-node trivia.
+- **decided (user, 2026-10-11; assistant's proposal): choose the minimal-residual selector on ingest.** Among the styles Ω can name, pick the one that leaves the smallest residual deviation (a minimum-description-length choice), so even hand-written files rarely need much per-node trivia.
+- **accepted (user: "fine too", 2026-10-11; assistant's proposal): a style is nameable only once proven.** Ω accepts a style selector only after that style has passed the canonical fixed-point law against its real external formatter.
+  - consequence: narrows the stylizer-agreement question below from "how do we stay in sync?" to "how is a style proven and re-proven?"
+- **deferred (user, 2026-10-11): selector scope beyond the document.** Scopes wider than a document (repo, workspace, person, org, ecosystem), narrower ones (region, node) and orthogonal ones (construct kind, origin, time, output target) are recorded in `261011-style-scope-policy`, which is parked. The user didn't want to get "wrapped around the axle" prioritizing it.
+  - inferred: v0 uses one selector per document plus per-node residuals, which matches the user's original framing.
 
 ## Open Fronts
-- Style selectors: syntax (e.g. `panache@0.32:wrap=80`?), granularity (repo default, per document, per region), and where the referenced configs live and how they're pinned.
-- Stylizer agreement, now per style: every style Ω can name needs a projector that matches that style's formatter exactly. Does Ω implement each one, wrap the external formatter, or only accept styles it can prove it reproduces (by running the fixed-point law against the external tool)?
-- Selector inference on ingest: is choosing the minimal-residual style worth its cost, or should the selector come from configuration only?
+- Style selectors: syntax (e.g. `panache@0.32:wrap=80`?), and where the referenced configs live and how they're pinned. (Granularity beyond the document is deferred; see `261011-style-scope-policy`.)
+- Style proof: what corpus proves a style, when does it get re-proven (new formatter versions), and does Ω implement each proven style or wrap its external formatter?
 - Explicit release, for the no-stylizer case: granularity (document, region, trivia kind) and how it's recorded so normalized output is traceable to a decision. Does it reuse the loss-code vocabulary?
 - Content authored or edited in `G` when `G` has no canonical style yet: does it keep `G` trivia alongside `F` trivia, and how do conflicts resolve? Relates to the origin layer.
 - Implementation language/runtime: a Rust core (Panache, `rowan`) with WASM for browser views, or something else. Gated partly by the two parser investigations.
