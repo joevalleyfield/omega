@@ -99,6 +99,16 @@ weakens one is an architecture change and starts in the README.
   (e.g. Panache for Markdown) over forking it, and forking over writing from
   scratch. Record the reason in a task when moving down that list.
 
+## Documentation Comments
+
+- **Python docstrings use reStructuredText, Sphinx style**: field lists
+  (`:param name:`, `:returns:`, `:raises Error:`), and Sphinx roles for
+  cross-references (`:func:`, `:class:`). This is more common in Python than
+  Markdown docstrings, and it gives the project real rST written in the
+  course of normal work for the round-trip corpus.
+- **Rust doc comments use Markdown**, because rustdoc requires it.
+- So this repo is mixed-format by construction, which is useful as dogfood.
+
 ## Epistemic Status in Docs and Tasks
 
 Carry the concept graph's labels into design docs and task files when the

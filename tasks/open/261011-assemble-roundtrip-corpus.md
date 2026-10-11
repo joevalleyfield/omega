@@ -33,6 +33,8 @@ Collect the real documents that every round-trip test and parser evaluation runs
 - decided (user, 2026-10-11): rST source left to the assistant's choice ("use whatever you want"). Chosen: docutils functional-test inputs plus a few Sphinx `doc/` pages, pinned to a release tag of each.
 - unverified: licensing. Docutils is believed to be mostly public domain with some BSD-2-Clause files, and Sphinx BSD-2-Clause. Check the actual files' terms before committing them.
 - observed: the user is a Sphinx fan but doesn't currently use it anywhere.
+- decided (user, 2026-10-11): Python docstrings in this project use Sphinx-style rST (see AGENTS.md), so the project grows its own rST. Until there's enough of it, rST can also be produced by converting Markdown through Ω (the assistant's idea of projecting the project's own docs for Sphinx).
+- inferred: once Python code exists, extracted docstrings become a dogfood rST source alongside the external docutils and Sphinx files.
 
 ## Evidence
 `corpus/SOURCES.md` lists every file with source and license; the corpus is small enough to run in seconds.
