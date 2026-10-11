@@ -1,0 +1,15 @@
+[package]
+name = "spike-tree-sitter-rst"
+description = "Spike: tree-sitter-rst as Ω's rST concrete-syntax front end. Throwaway; see tasks/open/261011-choose-rst-concrete-syntax-parser.md."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+omega-roundtrip.workspace = true
+tree-sitter = "0.26"
+tree-sitter-rst = { git = "https://github.com/stsewd/tree-sitter-rst", rev = "a60f1070b824cb8bb8409b4b6d7da0d07997c30e" }
+
+[lints]
+workspace = true

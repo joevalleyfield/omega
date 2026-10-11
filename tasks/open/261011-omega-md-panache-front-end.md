@@ -26,7 +26,7 @@ Move the Panache adapter out of the throwaway spike into `omega-md`, so the Mark
 - `spikes/panache` is deleted and removed from the workspace members.
 
 ## Known Facts / Assumptions / Unknowns
-- observed: upstream bug: a backslash hard break before CRLF parses as text. The user is triaging it and will decide on an upstream report.
+- observed: a backslash hard break before CRLF parses as text, which deviates from the CommonMark spec. It may be a bug or a deliberate choice (the user suggested it may be "a quirky preference"); the user is triaging it and will decide on any upstream report.
 - decided (user): short-term workaround is avoidance.
 - risk (assistant): avoidance has a trap. Panache's formatter normalizes two-space hard breaks *into* backslash breaks, so formatting a CRLF document can create the bug's input even if the author never wrote a backslash break. Upstream issue #306 ("Option to turn off double-space <> backslash normalisation", closed) may provide a setting; check before using the formatter as a canonical projector on CRLF files.
 
@@ -34,7 +34,7 @@ Move the Panache adapter out of the throwaway spike into `omega-md`, so the Mark
 `omega roundtrip panache` reports 33/33 exact on Markdown; `scripts/check.sh` passes; `spikes/panache` no longer exists.
 
 ## Open Fronts
-- Upstream CRLF bug report: the user's call.
+- The CRLF backslash-break deviation: the user's triage and call.
 - Fork or keep depending: revisit in the medium term.
 
 ## Next Actions
