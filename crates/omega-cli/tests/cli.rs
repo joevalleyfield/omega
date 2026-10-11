@@ -31,7 +31,7 @@ fn lossy_exits_one_and_names_the_mismatches() {
         text.contains("MISMATCH  corpus/md/adversarial/mixed-style-crlf.md:1:13"),
         "{text}"
     );
-    assert!(text.contains("2 mismatched"), "{text}");
+    assert!(text.contains("4 mismatched"), "{text}");
 }
 
 #[test]

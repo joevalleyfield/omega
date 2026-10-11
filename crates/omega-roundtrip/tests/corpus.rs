@@ -35,7 +35,7 @@ fn exec_cat_is_exact_on_corpus() {
 }
 
 #[test]
-fn lossy_fails_exactly_the_adversarial_files_at_the_right_bytes() {
+fn lossy_fails_exactly_the_dirty_files_at_the_right_bytes() {
     let docs = discover(&root(), CORPUS).unwrap();
     let report = run(&Lossy, &root(), &docs).unwrap();
     let mismatches: Vec<_> = report
@@ -60,6 +60,20 @@ fn lossy_fails_exactly_the_adversarial_files_at_the_right_bytes() {
                 1,
                 13,
                 12
+            ),
+            // CRLF after the title.
+            (
+                "corpus/md/dogfood-dirty/omega-one-pager.crlf.md".to_owned(),
+                1,
+                57,
+                56
+            ),
+            // Single trailing space on the AKA line.
+            (
+                "corpus/md/dogfood-dirty/scaffold-task.setext.md".to_owned(),
+                3,
+                52,
+                102
             ),
             // Two trailing spaces after ``literal``.
             (

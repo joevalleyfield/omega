@@ -5,7 +5,7 @@ byte for byte, so **never reformat, re-encode, or "fix" anything in
 `corpus/`**. `.gitattributes` marks `corpus/**` as `-text` so no Git or jj
 setting can rewrite line endings.
 
-Total size: about 144 KB, 19 files.
+Total size: about 152 KB, 21 files.
 
 ## Dogfood (read in place, not copied)
 
@@ -80,6 +80,17 @@ things:
 |---|---|
 | `md/adversarial/mixed-style-crlf.md` | CRLF line endings, no final newline, setext + ATX headings (closing hashes), `*`/`-`/`+` bullets, `)` and `.` ordered lists starting at 7, two-space / backslash hard breaks, trailing tab, both emphasis delimiters, tab-indented code, tilde fence, inline / full / collapsed / auto links with both title quote styles |
 | `rst/adversarial/mixed-style.rst` | over+underline title, `~` subtitle, mixed bullets, `#.` and `(a)` enumerations, substitution, role, trailing spaces and tab, both literal-block forms, unknown directive with options and content (must be kept exactly as an opaque node), multi-line comment, no final newline |
+
+## `md/dogfood-dirty/`: dogfood with deliberate dirt
+
+Frozen copies of two dogfood files from this repo at commit `652fecbc708b`,
+dirtied in ways that change how they're written but not what they mean (so
+they also serve as a first style-variety pair against the clean originals):
+
+| File | Source | Dirt |
+|---|---|---|
+| `omega-one-pager.crlf.md` | `omega-one-pager.md` | CRLF line endings; blank lines contain a tab; no final newline |
+| `scaffold-task.setext.md` | `tasks/closed/261011-scaffold-project-disciplines.md` | setext H1/H2 instead of ATX; `*` bullets instead of `-` (whole lists, so structure is unchanged); a single trailing space on every third non-blank line (never two, which would be a hard break) |
 
 ## Not yet
 
