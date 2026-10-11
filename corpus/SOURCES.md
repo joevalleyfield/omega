@@ -5,7 +5,7 @@ byte for byte, so **never reformat, re-encode, or "fix" anything in
 `corpus/`**. `.gitattributes` marks `corpus/**` as `-text` so no Git or jj
 setting can rewrite line endings.
 
-Total size: about 152 KB, 21 files.
+Total size: about 230 KB on disk, 27 files (plus this one).
 
 ## Dogfood (read in place, not copied)
 
@@ -92,8 +92,22 @@ they also serve as a first style-variety pair against the clean originals):
 | `omega-one-pager.crlf.md` | `omega-one-pager.md` | CRLF line endings; blank lines contain a tab; no final newline |
 | `scaffold-task.setext.md` | `tasks/closed/261011-scaffold-project-disciplines.md` | setext H1/H2 instead of ATX; `*` bullets instead of `-` (whole lists, so structure is unchanged); a single trailing space on every third non-blank line (never two, which would be a hard break) |
 
-## Not yet
+## `md/style-variety/`: the same content in named styles
 
-- **Style variety** (the same content in two styles): needs a formatter, so it's
-  generated during `261011-evaluate-panache-markdown-front-end`.
+Three files from this repo at commit `652fecbc708b`, each formatted by Panache
+**3.15.0** (`panache format`, built from `third_party/panache` at tag
+`v3.15.0`) with a config containing only the flavor. Every output is
+idempotent (formatting it again changes nothing), so each is canonical under
+its style and a test case for style selectors and minimal-residual inference.
+Together with the originals, that's three spellings of the same content.
+
+| Directory | Config | Compare under |
+|---|---|---|
+| `panache-3.15.0-commonmark/` | `flavor = "commonmark"` | CommonMark |
+| `panache-3.15.0-pandoc/` | `flavor = "pandoc"` | Pandoc Markdown (it merges mixed bullet lists, which is correct for Pandoc but not CommonMark) |
+
+Files in each: `omega-one-pager.md`, `concept-graph.md`,
+`2026-05-09-config-precedence-principles.md` (from `md/toas/`).
+
+## Not yet
 - **CommonMark spec examples:** optional, only if the files above miss constructs.
