@@ -3,6 +3,7 @@ name = "omega-cli"
 description = "Thin command-line front end for Ω."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [[bin]]

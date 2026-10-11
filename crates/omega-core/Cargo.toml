@@ -3,6 +3,7 @@ name = "omega-core"
 description = "The Ω model: semantic union, concrete-syntax trivia, origin, and opaque nodes. No parser dependencies."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

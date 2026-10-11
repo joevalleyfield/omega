@@ -56,7 +56,7 @@ Build, test, clippy and fmt all pass on the empty workspace; `cargo llvm-cov` re
 - AGENTS.md's Verification section lists all of these commands.
 
 ## Open Fronts
-- License: none declared yet; the user chooses.
+- ~~License: none declared yet; the user chooses.~~ Resolved 2026-10-11: the user chose MIT. Added `LICENSE` (Copyright (c) 2026 Tim Myers) and `license = "MIT"` in the workspace manifest.
 - Python (if hybrid): workspace-level `pyproject.toml` with `uv` like the sibling repos, or only inside a bridge crate? Deferred to `261011-python-bridge-spike`.
 
 ## Next Actions
