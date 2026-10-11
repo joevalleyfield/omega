@@ -140,7 +140,14 @@ proposal harden into a fact by being restated without its label.
 
 ### Commands
 
-Rust workspace (`crates/*`), toolchain pinned in `rust-toolchain.toml`:
+Rust workspace (`crates/*`), toolchain pinned in `rust-toolchain.toml`.
+Run everything, stopping at the first failure:
+
+```bash
+scripts/check.sh
+```
+
+The individual steps (the script runs all but coverage and the workboard sync):
 
 ```bash
 cargo build
