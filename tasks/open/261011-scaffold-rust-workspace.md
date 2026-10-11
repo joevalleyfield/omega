@@ -33,14 +33,16 @@ Stand up a Cargo workspace with the toolchain and verification commands, so the 
   - `spikes/`: throwaway crates, workspace members with `publish = false`, deleted or promoted via a task
   - `corpus/`: round-trip test documents (see `261011-assemble-roundtrip-corpus`)
   - reason: keeps `omega-core` independent of any one parser choice, which matters while Panache and the rST parser are still being evaluated.
-- Candidate tooling: `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`, `proptest` for the laws, `insta` for snapshots, `cargo-llvm-cov` for coverage. Whether to adopt the sibling repos' 100% coverage gate is a decision for the user.
+- Candidate tooling: `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`, `proptest` for the laws, `insta` for snapshots, `cargo-llvm-cov` for coverage.
 - risk: over-scaffolding before the model exists. Mitigation: the crates start empty except for a smoke test.
 
+## Decisions
+- decided (user, 2026-10-11): **no coverage gate to start**, but coverage tooling (`cargo-llvm-cov`) is set up and its report command documented. Unlike the sibling repos, which enforce 100%.
+
 ## Evidence
-`cargo build`, `cargo test`, `cargo clippy -- -D warnings` and `cargo fmt --check` all pass on the empty workspace, and AGENTS.md lists them.
+`cargo build`, `cargo test`, `cargo clippy -- -D warnings` and `cargo fmt --check` all pass on the empty workspace; `cargo llvm-cov` produces a report; AGENTS.md lists all of them.
 
 ## Open Fronts
-- Coverage gate: 100% like the sibling repos, or a lower bar during exploration?
 - Python (if hybrid): workspace-level `pyproject.toml` with `uv` like the sibling repos, or only inside a bridge crate? Deferred to `261011-python-bridge-spike`.
 
 ## Next Actions
