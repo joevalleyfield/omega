@@ -74,6 +74,10 @@ weakens one is an architecture change and starts in the README.
 - **Cross-format round trip**: `F → Ω → G → Ω → F = id` for every supported
   pair. Constructs `G` can't express natively travel through `G`'s escape
   hatches; they are never dropped.
+- **Trivia is retained until the user releases it**: concrete-syntax trivia is
+  what makes `F → F` exact, so it's kept by default, indefinitely. Only an
+  explicit, recorded user release lets it go, and the laws above then hold
+  modulo the released trivia. Never normalize as a side effect.
 - **Loss is named, never silent**: any degradation (only ever in an explicitly
   lossy view, such as canonical formatting) reports a stable diagnostic code
   (`md/...`, `rst/...`).
