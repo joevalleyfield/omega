@@ -65,6 +65,11 @@ Write Ω out in a format other than the one a document came from: Markdown docum
 - Operator check: read the rST projection of a toas Markdown document and the Markdown projection of `basics.rst`, as someone who only knows the target format would.
 
 ## Decisions
+- Core additions landed (Opus):
+  - `Node.attrs` (a `BTreeMap<String, String>`), with the attribute contract documented on `omega_core::Kind`;
+  - kinds `Text` and `HardBreak`;
+  - `Tree::set_attr`, `Tree::raw(id, source)` (a carrier's `raw` attribute, else the source spans), and `Tree::semantic(source)`, the v0 semantic outline: spans dropped, opaque raw text included;
+  - `Embed::format()`, a `Project` trait, and `Session::view(projector)`, which is the source itself for the document's own format (L2) and a projection otherwise.
 
 ## Open Fronts
 - Cross-format writes (PutGet with edits); reference-style links; carriers for vocabulary nodes G can't spell; styles (stage 1).

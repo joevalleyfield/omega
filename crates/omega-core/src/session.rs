@@ -14,7 +14,25 @@ use crate::tree::{Kind, NodeId, Tree};
 /// A front end: turns source text into a semantic [`Tree`] whose spans
 /// index into that text. Implemented by `omega-md` and `omega-rst`.
 pub trait Embed {
+    /// The format's short name, as used in [`Kind::Opaque`] (`"md"`, `"rst"`).
+    fn format(&self) -> &'static str;
+
     fn embed(&self, source: &str) -> Tree;
+}
+
+/// A projector: writes a document in its format, in the format's default
+/// spelling (stage 0 has no styles yet).
+///
+/// `source` is the text `tree`'s spans index into, in whatever format the
+/// tree came from. An opaque node of the projector's own format is written as
+/// its raw text; an opaque node of another format, and anything else the
+/// format can't express, travels in the format's carriers, which its
+/// [`Embed`] decodes.
+pub trait Project {
+    /// The format's short name, as [`Embed::format`].
+    fn format(&self) -> &'static str;
+
+    fn project(&self, tree: &Tree, source: &str) -> String;
 }
 
 /// A node's name for the length of a session. IDs survive writes that
@@ -104,6 +122,16 @@ impl<E: Embed> Session<E> {
     /// applied, byte for byte.
     pub fn flush(&self) -> &str {
         &self.source
+    }
+
+    /// The document viewed in `projector`'s format: the source itself when
+    /// that's the document's own format (law L2), else a projection.
+    pub fn view(&self, projector: &impl Project) -> String {
+        if projector.format() == self.embedder.format() {
+            self.source.clone()
+        } else {
+            projector.project(&self.tree, &self.source)
+        }
     }
 
     /// Replace the source of the node `id` names with `source`, already
@@ -215,6 +243,10 @@ mod tests {
     struct Toy;
 
     impl Embed for Toy {
+        fn format(&self) -> &'static str {
+            "toy"
+        }
+
         fn embed(&self, source: &str) -> Tree {
             // Blocks as (span, is a title).
             let mut blocks = Vec::new();

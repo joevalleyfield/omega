@@ -25,6 +25,10 @@ use panache_parser::syntax::SyntaxKind as Md;
 use crate::{Panache, SyntaxNode, parse};
 
 impl Embed for Panache {
+    fn format(&self) -> &'static str {
+        "md"
+    }
+
     fn embed(&self, source: &str) -> Tree {
         let cst = parse(source, self.flavor);
         let mut tree = Tree::new(source.len());

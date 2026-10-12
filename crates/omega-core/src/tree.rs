@@ -1,17 +1,30 @@
 //! The semantic tree: nodes with kinds, children, and the source spans they
 //! came from.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
-/// What a node is: the stage 0 vocabulary.
+/// What a node is: the vocabulary.
 ///
 /// The constructs Markdown and rST both express natively, plus sections.
 /// Everything else is [`Kind::Opaque`], carried exactly and never interpreted
-/// (law L8). Attributes (list numbering, code languages, link targets) arrive
-/// with the projections that need them.
+/// (law L8). Payloads live in [`Node::attrs`]; the contract per kind:
+///
+/// | Kind | Attributes |
+/// |---|---|
+/// | `Text` | `value`: the decoded text (escapes resolved, soft line breaks as `\n`) |
+/// | `InlineCode` | `value` |
+/// | `CodeBlock` | `value` (the content), `language` if given |
+/// | `Link` | `target` (only links whose target is written inline; reference-style links are opaque in v0) |
+/// | `OrderedList` | `start` (decimal) |
+/// | `Opaque` | `raw`, only when the opaque arrived in a carrier; a native opaque's raw text is its source span |
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Kind {
     Document,
+    /// Decoded text between inline constructs.
+    Text,
+    /// A hard line break inside a paragraph.
+    HardBreak,
     /// A section: a [`Kind::Title`], then its content. `level` starts at 1.
     /// In rST the level comes from the order adornment styles first appear;
     /// in Markdown from the heading's level.
@@ -55,6 +68,9 @@ pub struct Node {
     /// (a grid-table cell is one range per line).
     pub spans: Vec<Range<usize>>,
     pub children: Vec<NodeId>,
+    /// Payloads, per the table on [`Kind`]. Sorted, so trees compare
+    /// deterministically.
+    pub attrs: BTreeMap<String, String>,
 }
 
 impl Node {
@@ -82,6 +98,7 @@ impl Tree {
                 kind: Kind::Document,
                 spans: vec![0..len],
                 children: Vec::new(),
+                attrs: BTreeMap::new(),
             }],
         }
     }
@@ -101,9 +118,51 @@ impl Tree {
             kind,
             spans,
             children: Vec::new(),
+            attrs: BTreeMap::new(),
         });
         self.nodes[parent.0 as usize].children.push(id);
         id
+    }
+
+    /// Set an attribute on `id` (see the table on [`Kind`]).
+    pub fn set_attr(&mut self, id: NodeId, key: &str, value: impl Into<String>) {
+        self.nodes[id.0 as usize]
+            .attrs
+            .insert(key.to_owned(), value.into());
+    }
+
+    /// The exact text an opaque node carries: its `raw` attribute if it
+    /// arrived in a carrier, else its source spans.
+    pub fn raw<'s>(&'s self, id: NodeId, source: &'s str) -> std::borrow::Cow<'s, str> {
+        let node = self.node(id);
+        match node.attrs.get("raw") {
+            Some(raw) => raw.as_str().into(),
+            None => node
+                .spans
+                .iter()
+                .map(|s| &source[s.clone()])
+                .collect::<String>()
+                .into(),
+        }
+    }
+
+    /// The tree's meaning: `(depth, kind, attributes)` in preorder, without
+    /// spans, and with every opaque node's raw text in its `raw` attribute.
+    /// Two documents mean the same thing in v0 when their semantic outlines
+    /// are equal (a first, strict answer to the README's Q7).
+    pub fn semantic(&self, source: &str) -> Vec<(usize, Kind, BTreeMap<String, String>)> {
+        let mut out = Vec::new();
+        let mut stack = vec![(self.root(), 0)];
+        while let Some((id, depth)) = stack.pop() {
+            let node = self.node(id);
+            let mut attrs = node.attrs.clone();
+            if matches!(node.kind, Kind::Opaque { .. }) {
+                attrs.insert("raw".to_owned(), self.raw(id, source).into_owned());
+            }
+            out.push((depth, node.kind.clone(), attrs));
+            stack.extend(node.children.iter().rev().map(|&c| (c, depth + 1)));
+        }
+        out
     }
 
     /// Every node, parents before children, children in order.
@@ -215,6 +274,43 @@ mod tests {
         tree.push(tree.root(), Kind::Paragraph, vec![0..5]);
         tree.push(tree.root(), Kind::Paragraph, vec![4..9]);
         assert!(tree.check(10).unwrap_err().contains("overlap"));
+    }
+
+    #[test]
+    fn semantic_outlines_ignore_spans_and_include_opaque_raw_text() {
+        let a_source = "x *y*";
+        let mut a = Tree::new(a_source.len());
+        let p = a.push(a.root(), Kind::Paragraph, vec![0..5]);
+        let t = a.push(p, Kind::Text, vec![0..2]);
+        a.set_attr(t, "value", "x ");
+        a.push(
+            p,
+            Kind::Opaque {
+                format: "md",
+                kind: "X".into(),
+            },
+            vec![2..5],
+        );
+
+        // The same meaning, spelled elsewhere: the opaque's text arrives in
+        // a carrier.
+        let b_source = "  x <carrier>";
+        let mut b = Tree::new(b_source.len());
+        let p = b.push(b.root(), Kind::Paragraph, vec![2..13]);
+        let t = b.push(p, Kind::Text, vec![2..4]);
+        b.set_attr(t, "value", "x ");
+        let o = b.push(
+            p,
+            Kind::Opaque {
+                format: "md",
+                kind: "X".into(),
+            },
+            vec![4..13],
+        );
+        b.set_attr(o, "raw", "*y*");
+
+        assert_eq!(a.semantic(a_source), b.semantic(b_source));
+        assert_ne!(a.outline(), b.outline());
     }
 
     #[test]

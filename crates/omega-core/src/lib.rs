@@ -15,5 +15,5 @@
 mod session;
 mod tree;
 
-pub use session::{Embed, Id, Session, WriteError};
+pub use session::{Embed, Id, Project, Session, WriteError};
 pub use tree::{Kind, Node, NodeId, Tree};

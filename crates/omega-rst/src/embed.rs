@@ -23,6 +23,10 @@ use omega_core::{Embed, Kind, NodeId, Tree};
 use crate::{Rst, SyntaxKind, SyntaxNode};
 
 impl Embed for Rst {
+    fn format(&self) -> &'static str {
+        "rst"
+    }
+
     fn embed(&self, source: &str) -> Tree {
         let cst = crate::parse(source);
         let mut tree = Tree::new(source.len());
