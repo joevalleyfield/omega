@@ -27,7 +27,7 @@ An unlabelled sentence is explanation, not a new commitment.
 1. [Status](#status)
 2. [Vocabulary](#vocabulary)
 3. [The model](#the-model)
-4. [Laws](#laws)
+4. [Laws](#laws) (including [views as references](#reading-l3-views-are-references) and [sessions](#sessions))
 5. [Trivia and styles](#trivia-and-styles)
 6. [Escape hatches and the mismatch matrix](#escape-hatches-and-the-mismatch-matrix)
 7. [Loss codes](#loss-codes)
@@ -128,7 +128,7 @@ document, `=` is byte equality on texts and structural equality on Ω.
 |---|---|---|---|---|
 | L1 | Lossless embedding | `embed_F` is injective. Nothing in a source is discarded: whitespace, markers, delimiters, escapes and line endings included. | adopted as an invariant (proposed in the founding session; in AGENTS.md) | follows from L2 |
 | L2 | Retraction | `project_F(embed_F(x)) = x` for every `x ∈ F`. | adopted as an invariant (as L1) | `omega roundtrip` over the corpus, plus property tests on arbitrary strings. Holds today at the CST level for both front ends. |
-| L3 | Cross-format round trip | `F → Ω → G → Ω → F = id` for every supported pair `F, G`. Constructs `G` can't express travel through `G`'s escape hatches and are never dropped. | decided (the law); **questioned (its reading, see below)** | all-pairs matrix over the corpus, byte-exact |
+| L3 | Cross-format round trip | `F → Ω → G → Ω → F = id` for every supported pair `F, G`, read as GetPut and PutGet (see below). Constructs `G` can't express travel through `G`'s escape hatches and are never dropped. | decided (the law, 2026-10-11; its stateful reading, 2026-10-12) | all-pairs matrix over the corpus, byte-exact |
 | L4 | Trivia retained until released | Ω never normalizes as a side effect. Trivia is dropped only when the user releases it, by running a stylizer (a lint-fix brings text into canonical form) or by an explicit release. | decided | an Ω operation that isn't a release preserves every trivia item it didn't edit |
 | L5 | Canonical fixed point | For every proven style `s` and every `x` canonical under `s`: `project_F^s(embed_F(x)) = x` with no per-node residual, and `s`'s formatter is idempotent. | inferred and adopted as an invariant: proposed for the house style, generalized to any named style; the decision that a style is nameable only once proven rests on it | per style, the style's proof corpus (see [Trivia and styles](#trivia-and-styles)) |
 | L6 | Pinned styles | A selector names an immutable, versioned style config. Changing a document's style means a new selector, never an edited config. | inferred, adopted as an invariant | a config's identity is its content; editing it yields a new selector |
@@ -137,33 +137,83 @@ document, `=` is byte equality on texts and structural equality on Ω.
 | L9 | Views don't own truth | Views and editors derive from Ω and write back only through named operations. No view keeps state Ω doesn't record. | adopted as an invariant | per view, write-back goes through the operation API |
 | L10 | Front-end agreement | A front end's structure agrees with its format's reference implementation on the corpus, except documented, deliberate deviations. | decided for rST (docutils is right by definition while self-consistent; where it is inconsistent or ambiguous, follow its spirit and record the deviation) | rST: `tools/rst_oracle.py`. Markdown: no oracle yet (open). |
 
-### Reading L3: what travels through `G`
+### Reading L3: views are references
 
-The law says a document survives a trip through another format. What has to
-travel *inside* the `G` text is not yet decided (questioned). There are two
-readings:
+**Decided (user, 2026-10-12): the stateful reading.** A view is an l-value,
+not a temporary: `rst(f)` is a proxy into the document, and writing through
+it updates the document it refers to.
 
-- **Stateless (self-contained).** `embed_F`, `project_G`, `embed_G` and
-  `project_F` are plain functions; only the `G` text is carried between them.
-  Then `F`'s trivia must travel inside `G`, in escape hatches, or `F → F` can't
-  be exact. The `G` file is fully portable, but it carries foreign formatting
-  cues, which grow with every edit made in `F`.
-- **Stateful (lens).** Ω persists between steps. `G` is a view of it, and
-  reading `G` back is an update, `put_G : Ω × G → Ω`, not a fresh embed. `F`'s
-  trivia stays in Ω and never enters `G`. Here L3 is the lens law
-  **GetPut**: `put_G(ω, project_G(ω)) = ω`, so an unedited view changes
-  nothing. It is paired with **PutGet**: `project_G(put_G(ω, g)) = g`, so an
-  edit made in `G` is what `G` then shows. A fresh read is `embed_G(g) =
-  put_G(∅, g)`. Escape hatches are still needed for *semantic* content `G`
-  can't express (AGENTS.md's invariant), but not for `F`'s formatting.
+- Reading a view is `get`. Writing through it is
+  `put_G : Ω × G → Ω`, an update, not a fresh embed. A fresh read is
+  `embed_G(g) = put_G(∅, g)`.
+- L3 is the lens law **GetPut**: `put_G(ω, project_G(ω)) = ω`. Self-assignment
+  through any view is a no-op (`rst(f) = rst(f)` changes nothing). It is paired
+  with **PutGet**: `project_G(put_G(ω, g)) = g`, so after `rst(f) = g`, reading
+  `rst(f)` gives `g`.
+- A view can't see everything the document holds: another format's
+  spelling, and constructs it can't express. A write through it changes only
+  what it can see and keeps the rest from the referent, the way writing a
+  bit-field keeps its neighbours. So `F`'s trivia never travels through `G`.
+  Escape hatches remain for *semantic* content `G` can't express (AGENTS.md's
+  invariant), not for `F`'s formatting.
+- Two views of one document alias each other: a write through `rst(f)` shows
+  through `md(f)`. That is only coherent with a single referent, so a
+  document has one file of record, not one per format.
 
-An idea of mine (proposed): adopt the **stateful** reading for v0, with
-a stateless export as a later, opt-in mode. Reason: it's what L9 ("views don't
-own truth") and L4 (trivia retained in Ω) already imply. It also keeps `G`
-files idiomatic for people who only know `G`, which AGENTS.md's
-operator-perspective check asks for. The cost: Ω state needs a home. Either
-the format file of record is re-embedded each time, or Ω is stored next to it.
-That is open question Q1.
+The stateless reading (the `G` text alone carries `F`'s trivia) is
+**rejected** as the meaning of L3. A fully self-contained export may still
+be offered later as an opt-in view.
+
+### Sessions
+
+*Decided (user, 2026-10-12), unless labelled otherwise.*
+
+- **The file of record is the referent.** Ω is rebuilt by embedding the
+  file. There is no sidecar store in v0.
+- **A session** is the interval during which Ω holds authority and the file
+  is a projection Ω flushes to. It starts by embedding the file and ends by
+  flushing and giving authority back to the file.
+- **Node IDs are session-scoped.** A session hands out IDs that name nodes for
+  structured writes (`rst(f).mutate(op, id, …)`), and they are invalid once it
+  ends. Identity is also what lets a node's trivia follow it when it moves,
+  which turns part of edit propagation (Q6) into bookkeeping.
+- **CRDT views (option A).** A collaborative CRDT document is a *view* of Ω,
+  and a room is a session: its element IDs are the session's IDs, its
+  operations come back as writes through the view, and when it empties Ω
+  flushes and the CRDT document is discarded.
+- **The door to B stays open.** Storing Ω itself as a persistent CRDT
+  document, with files as views and permanent IDs, is not planned ("maybe
+  never"). Nothing in v0 may rule it out. A room that never closes, with its
+  document stored, is the path to it.
+
+Proposed (the assistant's; not yet decided):
+- **Reference-counted lifetime.** A session lives while anything holds it (an
+  editor, a CRDT room, an agent mid-operation) and flushes and ends when the
+  last holder lets go, so there is no lifetime policy to choose. IDs are weak
+  handles: refused after the session ends.
+- **Re-anchoring.** An external edit to the file (say, in vim) during a session
+  doesn't end it. Ω re-embeds the file and matches old IDs to new nodes by
+  alignment (the same problem as whole-text writes). Confident matches keep
+  their IDs; unmatched IDs die individually, like iterator invalidation
+  scoped to the nodes that changed.
+- **Writes, in two kinds.** Structured operations by ID come first. Whole-text
+  writes (an edited view saved from an editor) come later, built on top by
+  diffing and aligning.
+- **Detached views carry a back-reference, not a payload.** A view saved as
+  its own file records its source and the version it came from. Bringing it
+  back is a three-way merge against that base, which version control can
+  re-project from history. The file stays idiomatic.
+- **What a CRDT view holds.** The Ω tree, not the format texts:
+  - a tree CRDT for blocks;
+  - a sequence CRDT with formatting marks for the text inside paragraphs
+    (Peritext-style);
+  - per-node maps with trivia as per-format attributes. Concurrent edits from
+    different formats write different keys (`md.bullet`, `rst.adornment`) and
+    don't conflict.
+- **Validity repair after merge.** CRDTs guarantee convergence, not validity.
+  A merge can produce a structure neither author made and the schema forbids,
+  so every replica runs the same deterministic repair pass after merging (as
+  ProseMirror's collaboration does).
 
 ## Trivia and styles
 
@@ -283,7 +333,7 @@ mismatches.
   directive and role opaque.
 - **Semantic layer:** the constructs in the matrix above, with opaque nodes
   for directives, roles and substitutions.
-- **Laws enforced:** L1, L2, L3 (stateful reading, if adopted), L4 and L8.
+- **Laws enforced:** L1, L2, L3 (as GetPut and PutGet), L4 and L8.
   L5 and L6 arrive with the first proven style.
 - **Views:** the two format projections. The canonical linted view, the
   block-structure editor and the spatial world come later and are out of v0.
@@ -309,9 +359,10 @@ Verification commands are in [AGENTS.md](AGENTS.md#verification).
 
 ## Open questions
 
-- **Q1. The reading of L3** (questioned, blocking v0's semantic layer):
-  stateless or stateful? If stateful, where does Ω state live: re-embedded from
-  a format file of record, or stored next to it?
+- **Q1. The reading of L3**: decided (2026-10-12): stateful, the file of
+  record as referent, session-scoped IDs, CRDT rooms as sessions (see
+  [Sessions](#sessions)). Remaining parts of it: session lifetime (proposed:
+  reference-counted) and re-anchoring after external edits (proposed).
 - **Q2. Selector syntax**, where configs live, and how they're pinned.
 - **Q3. Style proof**: which corpus proves a style, when it is re-proven, and
   whether Ω implements each proven style or wraps its external formatter.
@@ -321,7 +372,9 @@ Verification commands are in [AGENTS.md](AGENTS.md#verification).
   keep `G` trivia alongside `F` trivia, and how do conflicts resolve? Relates to
   the origin layer.
 - **Q6. Edit propagation**: after a semantic edit (reorder, split, move), which
-  old trivia still applies? This is the lens `put` problem, and part of Q1.
+  old trivia still applies? This is the lens `put` problem. Within a
+  session, node identity answers it for structured writes; whole-text writes
+  and re-anchoring still need alignment.
 - **Q7. Equivalence** of Ω terms, for diff, merge and format-independent
   linting.
 - **Q8. Ω growth**: every new node type needs an encoding in every format, so
@@ -331,3 +384,6 @@ Verification commands are in [AGENTS.md](AGENTS.md#verification).
   byte ranges, or per-cell sub-documents with offset maps.
 - **Q10. A Markdown structural oracle** comparable to the rST one, for
   example the CommonMark spec examples or commonmark.js.
+- **Q11. Durable anchors**: comments, links into paragraphs, or the spatial
+  world pointing at items need names that outlive a session. Options: an
+  anchor layer re-anchored on load, or option B.
