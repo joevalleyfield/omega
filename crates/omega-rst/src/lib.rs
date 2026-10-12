@@ -27,118 +27,120 @@ use omega_roundtrip::{Format, RoundTrip};
 use block::Row;
 use tree::Node;
 
-/// Node and token kinds. Every byte of the source belongs to exactly one
-/// token; no token is empty.
-///
-/// The discriminant order must match [`SyntaxKind::ALL`].
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[repr(u16)]
-pub enum SyntaxKind {
-    // Tokens.
-    /// Text with no more specific token: a line's content between its
-    /// leading and trailing whitespace, or the part of it between marks.
-    TEXT,
-    /// Spaces and tabs, exact bytes: a line's leading whitespace (one token
-    /// per line, whatever its width; see [`indent_width`]), its trailing
-    /// whitespace, or the whitespace between marks.
-    WHITESPACE,
-    /// One line ending: `\n`, `\r\n` or a lone `\r`. CRLF is never split.
-    NEWLINE,
-    /// The body of a section title's overline or underline, or of a
-    /// transition: one punctuation character repeated.
-    ADORNMENT,
-    /// `..`, starting explicit markup.
-    EXPLICIT_MARKER,
-    /// A directive's name, e.g. `note` in `.. note::`.
-    DIRECTIVE_NAME,
-    /// The `::` ending a directive's name.
-    DOUBLE_COLON,
-    /// A hyperlink target's name with its leading `_` and closing `:`
-    /// (`_name:`, `__:`, `` _`a b`: ``), or the `__` of the anonymous
-    /// shorthand.
-    TARGET_NAME,
-    /// `|name|` in a substitution definition.
-    SUBSTITUTION_NAME,
-    /// A footnote or citation label with its brackets: `[1]`, `[#]`,
-    /// `[#name]`, `[*]`, `[CIT2002]`.
-    LABEL,
-    /// The `::` that makes the next block a literal block, in any of its
-    /// three forms: `Text::`, `Text ::`, or `::` alone (expanded). An
-    /// expanded marker has no paragraph around it, as in docutils.
-    LITERAL_MARKER,
-    /// `--`, `---` or `—` starting a block quote's attribution.
-    ATTRIBUTION_MARKER,
-    /// The `:` between a definition-list term and a classifier.
-    CLASSIFIER_DELIMITER,
+macro_rules! syntax_kinds {
+    ($($(#[$meta:meta])* $kind:ident,)*) => {
+        /// Node and token kinds. Every byte of the source belongs to exactly
+        /// one token; no token is empty.
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[repr(u16)]
+        pub enum SyntaxKind {
+            $($(#[$meta])* $kind,)*
+        }
 
-    // Nodes.
-    /// A whitespace-only or empty line, outside any block or between the
-    /// blocks of a container.
-    BLANK_LINE,
-    PARAGRAPH,
-    /// A section title: optional overline, title line, underline. Flat: section
-    /// nesting is semantic.
-    SECTION_TITLE,
-    TRANSITION,
-    COMMENT,
-    /// Opaque until a directive is specifically supported.
-    DIRECTIVE,
-    TARGET,
-    SUBSTITUTION_DEFINITION,
-    FOOTNOTE,
-    CITATION,
-    BLOCK_QUOTE,
-    ATTRIBUTION,
-    LITERAL_BLOCK,
-    DEFINITION_LIST,
-    DEFINITION_LIST_ITEM,
-    TERM,
-    CLASSIFIER,
-    DEFINITION,
-    /// Lines docutils reports as an error and drops (e.g. a title whose
-    /// overline and underline don't match). Kept losslessly, never outlined.
-    ERROR,
-    DOCUMENT,
+        impl SyntaxKind {
+            /// Every kind, in discriminant order.
+            const ALL: &'static [Self] = &[$(Self::$kind,)*];
+        }
+    };
 }
 
-impl SyntaxKind {
-    const ALL: [Self; 33] = [
-        Self::TEXT,
-        Self::WHITESPACE,
-        Self::NEWLINE,
-        Self::ADORNMENT,
-        Self::EXPLICIT_MARKER,
-        Self::DIRECTIVE_NAME,
-        Self::DOUBLE_COLON,
-        Self::TARGET_NAME,
-        Self::SUBSTITUTION_NAME,
-        Self::LABEL,
-        Self::LITERAL_MARKER,
-        Self::ATTRIBUTION_MARKER,
-        Self::CLASSIFIER_DELIMITER,
-        Self::BLANK_LINE,
-        Self::PARAGRAPH,
-        Self::SECTION_TITLE,
-        Self::TRANSITION,
-        Self::COMMENT,
-        Self::DIRECTIVE,
-        Self::TARGET,
-        Self::SUBSTITUTION_DEFINITION,
-        Self::FOOTNOTE,
-        Self::CITATION,
-        Self::BLOCK_QUOTE,
-        Self::ATTRIBUTION,
-        Self::LITERAL_BLOCK,
-        Self::DEFINITION_LIST,
-        Self::DEFINITION_LIST_ITEM,
-        Self::TERM,
-        Self::CLASSIFIER,
-        Self::DEFINITION,
-        Self::ERROR,
-        Self::DOCUMENT,
-    ];
+syntax_kinds! {
+// Tokens.
+/// Text with no more specific token: a line's content between its
+/// leading and trailing whitespace, or the part of it between marks.
+TEXT,
+/// Spaces and tabs, exact bytes: a line's leading whitespace (one token
+/// per line, whatever its width; see [`indent_width`]), its trailing
+/// whitespace, or the whitespace between marks.
+WHITESPACE,
+/// One line ending: `\n`, `\r\n` or a lone `\r`. CRLF is never split.
+NEWLINE,
+/// The body of a section title's overline or underline, or of a
+/// transition: one punctuation character repeated.
+ADORNMENT,
+/// `..`, starting explicit markup.
+EXPLICIT_MARKER,
+/// A directive's name, e.g. `note` in `.. note::`.
+DIRECTIVE_NAME,
+/// The `::` ending a directive's name.
+DOUBLE_COLON,
+/// A hyperlink target's name with its leading `_` and closing `:`
+/// (`_name:`, `__:`, `` _`a b`: ``), or the `__` of the anonymous
+/// shorthand.
+TARGET_NAME,
+/// `|name|` in a substitution definition.
+SUBSTITUTION_NAME,
+/// A footnote or citation label with its brackets: `[1]`, `[#]`,
+/// `[#name]`, `[*]`, `[CIT2002]`.
+LABEL,
+/// The `::` that makes the next block a literal block, in any of its
+/// three forms: `Text::`, `Text ::`, or `::` alone (expanded). An
+/// expanded marker has no paragraph around it, as in docutils.
+LITERAL_MARKER,
+/// `--`, `---` or `—` starting a block quote's attribution.
+ATTRIBUTION_MARKER,
+/// The `:` between a definition-list term and a classifier.
+CLASSIFIER_DELIMITER,
+/// A bullet list item's bullet: `-`, `+`, `*`, `•`, `‣` or `⁃`.
+BULLET,
+/// An enumerated list item's enumerator with its punctuation: `1.`,
+/// `(a)`, `iv)`, `#.`.
+ENUMERATOR,
+/// The opening or closing `:` of a field name.
+FIELD_MARKER,
+/// The `,` between synonymous options (`-a, --all`).
+OPTION_SEPARATOR,
+/// The `=` between a long option and its argument (`--file=FILE`).
+OPTION_ARGUMENT_DELIMITER,
 
+// Nodes.
+/// A whitespace-only or empty line, outside any block or between the
+/// blocks of a container.
+BLANK_LINE,
+PARAGRAPH,
+/// A section title: optional overline, title line, underline. Flat: section
+/// nesting is semantic.
+SECTION_TITLE,
+TRANSITION,
+COMMENT,
+/// Opaque until a directive is specifically supported.
+DIRECTIVE,
+TARGET,
+SUBSTITUTION_DEFINITION,
+FOOTNOTE,
+CITATION,
+BLOCK_QUOTE,
+ATTRIBUTION,
+LITERAL_BLOCK,
+DEFINITION_LIST,
+DEFINITION_LIST_ITEM,
+TERM,
+CLASSIFIER,
+DEFINITION,
+BULLET_LIST,
+ENUMERATED_LIST,
+/// An item of a bullet or enumerated list: its marker token, then its
+/// body's blocks.
+LIST_ITEM,
+FIELD_LIST,
+FIELD,
+/// `:name:`, colons included.
+FIELD_NAME,
+FIELD_BODY,
+OPTION_LIST,
+OPTION_LIST_ITEM,
+OPTION_GROUP,
+OPTION,
+OPTION_STRING,
+OPTION_ARGUMENT,
+DESCRIPTION,
+/// Lines docutils reports as an error and drops (e.g. a title whose
+/// overline and underline don't match). Kept losslessly, never outlined.
+ERROR,
+DOCUMENT,}
+
+impl SyntaxKind {
     /// The docutils element name for a block-level node, if this kind is
     /// one. Drives [`outline`]; kinds without a name (tokens, blank lines,
     /// errors, the document itself) don't appear in outlines.
@@ -161,6 +163,20 @@ impl SyntaxKind {
             Self::TERM => Some("term"),
             Self::CLASSIFIER => Some("classifier"),
             Self::DEFINITION => Some("definition"),
+            Self::BULLET_LIST => Some("bullet_list"),
+            Self::ENUMERATED_LIST => Some("enumerated_list"),
+            Self::LIST_ITEM => Some("list_item"),
+            Self::FIELD_LIST => Some("field_list"),
+            Self::FIELD => Some("field"),
+            Self::FIELD_NAME => Some("field_name"),
+            Self::FIELD_BODY => Some("field_body"),
+            Self::OPTION_LIST => Some("option_list"),
+            Self::OPTION_LIST_ITEM => Some("option_list_item"),
+            Self::OPTION_GROUP => Some("option_group"),
+            Self::OPTION => Some("option"),
+            Self::OPTION_STRING => Some("option_string"),
+            Self::OPTION_ARGUMENT => Some("option_argument"),
+            Self::DESCRIPTION => Some("description"),
             Self::TEXT
             | Self::WHITESPACE
             | Self::NEWLINE
@@ -174,6 +190,11 @@ impl SyntaxKind {
             | Self::LITERAL_MARKER
             | Self::ATTRIBUTION_MARKER
             | Self::CLASSIFIER_DELIMITER
+            | Self::BULLET
+            | Self::ENUMERATOR
+            | Self::FIELD_MARKER
+            | Self::OPTION_SEPARATOR
+            | Self::OPTION_ARGUMENT_DELIMITER
             | Self::BLANK_LINE
             | Self::ERROR
             | Self::DOCUMENT => None,
@@ -470,7 +491,7 @@ mod tests {
 
     #[test]
     fn kinds_round_trip_through_rowan() {
-        for kind in SyntaxKind::ALL {
+        for &kind in SyntaxKind::ALL {
             let raw = <RstLanguage as rowan::Language>::kind_to_raw(kind);
             assert_eq!(<RstLanguage as rowan::Language>::kind_from_raw(raw), kind);
         }

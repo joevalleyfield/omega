@@ -9,7 +9,7 @@ Parent: `261011-omega-requirements`
 Depends on: `261011-choose-rst-concrete-syntax-parser`
 Blocks:
 Blocked by:
-Related: `261011-rst-cst-skeleton`; `261011-rst-docutils-oracle`; `261011-rst-nested-blocks`
+Related: `261011-rst-cst-skeleton`; `261011-rst-docutils-oracle`; `261011-rst-nested-blocks`; `261011-rst-lists`
 
 # omega-rst: Ω's own rST parser
 
@@ -71,6 +71,8 @@ Planned, opened once the skeleton and oracle exist (one seam each):
 
 - `261011-rst-nested-blocks` closed: Panache-shaped CST (no `LINE`, `BLANK_LINE` nodes, mid-line bodies), row-relative parsing, block quotes and attributions, literal blocks, definition lists (moved here from lists), footnote and citation bodies. Oracle **5/14 files, 119/1121 blocks**; every first divergence is now a list or table.
 
+- `261011-rst-lists` closed: bullet, enumerated, field and option lists; definition lists now stop at every Body pattern. Oracle **11/14 files, 846/1121 blocks**.
+
 ## Next Actions
-- Next follow-on: **lists**: bullet, enumerated, field, option (definition lists are done). 8 of the 9 diverging files first diverge at one (the ninth at a table). List item bodies reuse `Row::from` + `parse_rows`, as footnote bodies do; each new Body pattern also joins `block::is_plain_text` so definition lists stop at it.
-- Then the small blocks (line blocks, doctest blocks), tables (simple, then grid), inline markup.
+- Next follow-on: **small blocks**: line blocks (first divergence in `COPYING.rst` and `standard.rst`) and doctest blocks; their patterns already end definition lists.
+- Then tables (simple, then grid; `table_complex.rst`), then inline markup.
