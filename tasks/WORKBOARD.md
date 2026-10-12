@@ -36,11 +36,11 @@
 - **[`261011-scaffold-rust-workspace`]** Build, test, clippy and fmt all pass on the empty workspace; `cargo llvm-cov` reports 66.67% regions, and `omega` prints
 - **[`261011-scaffold-project-disciplines`]** Workboard sync ran cleanly: 4 open, 0 inbox, 1 closed, tree rooted at `261011-omega-requirements`.
 - **[`261011-rst-sections`]** Oracle: **28/1121 blocks** match before first divergence (from 0); every remaining first divergence is a construct owned
+- **[`261011-rst-explicit-markup`]** Oracle: **4/14 files match docutils** (`section_titles.rst`, `list_table.rst`, `header_footer.rst`, `index.rst`), **81/1
 - **[`261011-rst-docutils-oracle`]** `python3 tools/rst_oracle.py`: **0/14 files match docutils** (the skeleton has no block nodes yet): the baseline the blo
 - **[`261011-rst-cst-skeleton`]** `omega roundtrip rst`: 14/14 exact; property tests pass; `scripts/check.sh` passes.
 - **[`261011-roundtrip-harness`]** `omega roundtrip identity`: 39/39 exact; `--only corpus lossy`: 18/20, mismatching exactly the two adversarial files at 
 - **[`261011-python-bridge-spike`]** A spike that runs the rST corpus through the chosen bridge into the round-trip harness, with timing numbers.
 - **[`261011-omega-md-panache-front-end`]** `omega roundtrip panache` reports 34/34 Markdown documents exact (14 rST skipped); `scripts/check.sh` passes; `spikes/pa
 - **[`261011-gather-candidate-dependencies`]** `docs/dependencies.md` has every row's version, license and status; `scripts/fetch-third-party.sh` fetched all 4 sources
-- **[`261011-evaluate-panache-markdown-front-end`]** Byte-exact: `spike-panache` round-trips 33/33 Markdown files in each of the CommonMark, GFM and Pandoc flavors (14 rST f
 <!-- WORKBOARD:CLOSED:END -->

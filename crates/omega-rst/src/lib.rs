@@ -15,6 +15,7 @@
 //! test-first against the docutils oracle (`tools/rst_oracle.py`).
 
 mod block;
+mod explicit;
 
 use omega_roundtrip::{Format, RoundTrip};
 use rowan::GreenNodeBuilder;
@@ -41,6 +42,21 @@ pub enum SyntaxKind {
     /// The body of a section title's overline or underline, or of a
     /// transition: one punctuation character repeated.
     ADORNMENT,
+    /// `..`, starting explicit markup.
+    EXPLICIT_MARKER,
+    /// A directive's name, e.g. `note` in `.. note::`.
+    DIRECTIVE_NAME,
+    /// The `::` ending a directive's name.
+    DOUBLE_COLON,
+    /// A hyperlink target's name with its leading `_` and closing `:`
+    /// (`_name:`, `__:`, `` _`a b`: ``), or the `__` of the anonymous
+    /// shorthand.
+    TARGET_NAME,
+    /// `|name|` in a substitution definition.
+    SUBSTITUTION_NAME,
+    /// A footnote or citation label with its brackets: `[1]`, `[#]`,
+    /// `[#name]`, `[*]`, `[CIT2002]`.
+    LABEL,
 
     // Nodes.
     LINE,
@@ -49,6 +65,13 @@ pub enum SyntaxKind {
     /// nesting is semantic.
     SECTION_TITLE,
     TRANSITION,
+    COMMENT,
+    /// Opaque until a directive is specifically supported.
+    DIRECTIVE,
+    TARGET,
+    SUBSTITUTION_DEFINITION,
+    FOOTNOTE,
+    CITATION,
     /// Lines docutils reports as an error and drops (e.g. a title whose
     /// overline and underline don't match). Kept losslessly, never outlined.
     ERROR,
@@ -56,15 +79,27 @@ pub enum SyntaxKind {
 }
 
 impl SyntaxKind {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 22] = [
         Self::TEXT,
         Self::WHITESPACE,
         Self::NEWLINE,
         Self::ADORNMENT,
+        Self::EXPLICIT_MARKER,
+        Self::DIRECTIVE_NAME,
+        Self::DOUBLE_COLON,
+        Self::TARGET_NAME,
+        Self::SUBSTITUTION_NAME,
+        Self::LABEL,
         Self::LINE,
         Self::PARAGRAPH,
         Self::SECTION_TITLE,
         Self::TRANSITION,
+        Self::COMMENT,
+        Self::DIRECTIVE,
+        Self::TARGET,
+        Self::SUBSTITUTION_DEFINITION,
+        Self::FOOTNOTE,
+        Self::CITATION,
         Self::ERROR,
         Self::DOCUMENT,
     ];
@@ -77,10 +112,22 @@ impl SyntaxKind {
             Self::PARAGRAPH => Some("paragraph"),
             Self::SECTION_TITLE => Some("section_title"),
             Self::TRANSITION => Some("transition"),
+            Self::COMMENT => Some("comment"),
+            Self::DIRECTIVE => Some("directive"),
+            Self::TARGET => Some("target"),
+            Self::SUBSTITUTION_DEFINITION => Some("substitution_definition"),
+            Self::FOOTNOTE => Some("footnote"),
+            Self::CITATION => Some("citation"),
             Self::TEXT
             | Self::WHITESPACE
             | Self::NEWLINE
             | Self::ADORNMENT
+            | Self::EXPLICIT_MARKER
+            | Self::DIRECTIVE_NAME
+            | Self::DOUBLE_COLON
+            | Self::TARGET_NAME
+            | Self::SUBSTITUTION_NAME
+            | Self::LABEL
             | Self::LINE
             | Self::ERROR
             | Self::DOCUMENT => None,
@@ -127,6 +174,23 @@ pub fn parse(source: &str) -> SyntaxNode {
                 Some(SyntaxKind::ADORNMENT),
             ),
             Block::Error(r) => (SyntaxKind::ERROR, r, None),
+            Block::Explicit(construct) => {
+                builder.start_node(raw(construct.kind));
+                let first = &lines[construct.lines.start];
+                emit_tokens(
+                    &mut builder,
+                    first,
+                    construct
+                        .head
+                        .iter()
+                        .map(|(kind, r)| (*kind, &first.body[r.clone()])),
+                );
+                for line in &lines[construct.lines.start + 1..construct.lines.end] {
+                    emit_line(&mut builder, line, SyntaxKind::TEXT);
+                }
+                builder.finish_node();
+                continue;
+            }
         };
         builder.start_node(raw(node));
         for line in &lines[range] {
@@ -143,13 +207,25 @@ pub fn parse(source: &str) -> SyntaxNode {
 }
 
 fn emit_line(builder: &mut GreenNodeBuilder<'_>, line: &SrcLine<'_>, body_kind: SyntaxKind) {
+    emit_tokens(builder, line, [(body_kind, line.body)]);
+}
+
+/// A `LINE` node: leading whitespace, the given body tokens (which must
+/// cover the body exactly), trailing whitespace, line ending. Empty tokens
+/// are skipped.
+fn emit_tokens<'a>(
+    builder: &mut GreenNodeBuilder<'_>,
+    line: &SrcLine<'a>,
+    body: impl IntoIterator<Item = (SyntaxKind, &'a str)>,
+) {
     builder.start_node(raw(SyntaxKind::LINE));
-    for (kind, text) in [
-        (SyntaxKind::WHITESPACE, line.indent),
-        (body_kind, line.body),
-        (SyntaxKind::WHITESPACE, line.trailing),
-        (SyntaxKind::NEWLINE, line.ending),
-    ] {
+    let tokens = std::iter::once((SyntaxKind::WHITESPACE, line.indent))
+        .chain(body)
+        .chain([
+            (SyntaxKind::WHITESPACE, line.trailing),
+            (SyntaxKind::NEWLINE, line.ending),
+        ]);
+    for (kind, text) in tokens {
         if !text.is_empty() {
             builder.token(raw(kind), text);
         }
@@ -262,11 +338,31 @@ pub fn outline(tree: &SyntaxNode) -> Vec<OutlineEntry> {
             .filter(|a| a.kind().block_name().is_some())
             .count();
         let start = usize::from(node.text_range().start());
-        out.push(OutlineEntry {
-            depth,
-            kind,
-            line: line_number(&source, start),
-        });
+        let line = line_number(&source, start);
+        out.push(OutlineEntry { depth, kind, line });
+        // docutils' parser gives citations and manually numbered footnotes
+        // a `label` child; auto-numbered (`[#]`, `[#name]`) and auto-symbol
+        // (`[*]`) footnotes get theirs later, from a transform (semantics).
+        if matches!(node.kind(), SyntaxKind::FOOTNOTE | SyntaxKind::CITATION) {
+            let label = node
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == SyntaxKind::LABEL);
+            let manual = label.is_some_and(|t| {
+                node.kind() == SyntaxKind::CITATION
+                    || t.text()
+                        .trim_matches(['[', ']'])
+                        .bytes()
+                        .all(|b| b.is_ascii_digit())
+            });
+            if manual {
+                out.push(OutlineEntry {
+                    depth: depth + 1,
+                    kind: "label",
+                    line,
+                });
+            }
+        }
     }
     out
 }

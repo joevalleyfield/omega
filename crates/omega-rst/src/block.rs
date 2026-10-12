@@ -1,12 +1,14 @@
-//! Block structure: section titles, transitions and paragraphs at the top
-//! level, following docutils 0.23's parser (`Body.line`, `Text.underline`,
-//! `Text.text` and `Line.*` in `parsers/rst/states.py`). Everything not yet
+//! Block structure at the top level: section titles, transitions,
+//! paragraphs and explicit markup, following docutils 0.23's parser
+//! (`Body.line`, `Text.underline`, `Text.text`, `Line.*` and
+//! `Body.explicit_markup` in `parsers/rst/states.py`). Everything not yet
 //! recognized stays a plain `LINE`.
 
 use std::ops::Range;
 
 use unicode_width::UnicodeWidthStr;
 
+use crate::explicit::{Explicit, explicit};
 use crate::{SrcLine, indent_width};
 
 /// A block found by [`blocks`], as a range of line indices.
@@ -20,6 +22,9 @@ pub(crate) enum Block {
     Transition(usize),
     /// Lines docutils reports as an error and swallows (no element).
     Error(Range<usize>),
+    /// A comment, directive, target, substitution definition, footnote or
+    /// citation.
+    Explicit(Explicit),
 }
 
 /// docutils' minimum adornment length for transitions and for
@@ -38,6 +43,12 @@ pub(crate) fn blocks(lines: &[SrcLine<'_>]) -> Vec<Block> {
         i = if line.is_blank() || !line.indent.is_empty() {
             parser.out.push(Block::Line(i));
             i + 1
+        } else if let Some(construct) = explicit(lines, i) {
+            // docutils tries explicit markup before adornment lines, so
+            // `..` is never a short transition.
+            let end = construct.lines.end;
+            parser.out.push(Block::Explicit(construct));
+            end
         } else if let Some(len) = adornment_len(line) {
             parser.adornment(i, len)
         } else {

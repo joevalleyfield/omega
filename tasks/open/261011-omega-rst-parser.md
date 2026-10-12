@@ -67,6 +67,9 @@ Planned, opened once the skeleton and oracle exist (one seam each):
 
 - `261011-rst-sections` closed: section titles, transitions, paragraphs. Oracle **0/14 files, 28/1121 blocks** before first divergence.
 
+- `261011-rst-explicit-markup` closed: comments, directives, targets, substitution definitions, footnote and citation heads. Oracle **4/14 files, 81/1121 blocks**.
+
 ## Next Actions
-- Next follow-on: **explicit markup** (comments, directives, targets, substitution definitions, footnotes, citations). Six of the 14 files' first divergence is a comment, directive or target, so it unblocks the most.
-- Then lists: bullet, enumerated, definition, field, option (4 files diverge at a list).
+- Next follow-on: **nested blocks**: indentation-nested parsing, block quotes, literal blocks (`::` in all three forms), and footnote/citation bodies; its acceptance tests already exist as the 4 `#[ignore]`d tests in `tests/explicit.rs`. Lists depend on it too, since list item bodies are nested blocks.
+  - anticipated CST change: a nested body can start mid-line (`.. [1] Text` puts a paragraph after the label; `- item` puts one after the bullet), so `LINE` wrappers can't stay atomic inside blocks. Likely Panache's shape: tokens directly in block nodes, with a `BLANK_LINE` node for blank lines.
+- Then lists: bullet, enumerated, definition, field, option (6 files first diverge at a bullet or field list).
