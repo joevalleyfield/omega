@@ -8,6 +8,11 @@ publish.workspace = true
 
 [dependencies]
 omega-core.workspace = true
+omega-roundtrip.workspace = true
+rowan = "0.17"
+
+[dev-dependencies]
+proptest = "1.12"
 
 [lints]
 workspace = true

@@ -4,12 +4,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use omega_md::{Flavor, Panache};
+use omega_roundtrip::Format;
 use omega_roundtrip::adapters::{Exec, Identity, Lossy};
 use omega_roundtrip::{ALL, CORPUS, DOGFOOD, RoundTrip, discover, run};
+use omega_rst::Rst;
 
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
-       omega tree [--flavor FLAVOR] FILE.md
+       omega tree [--flavor FLAVOR] FILE.md|FILE.rst
        omega --version
 
 ADAPTER:
@@ -17,9 +19,10 @@ ADAPTER:
   lossy                 normalizes line endings and whitespace (must fail on adversarial files)
   panache[:FLAVOR]      Markdown front end (panache-parser); FLAVOR is
                         commonmark (default), gfm or pandoc
+  rst                   reStructuredText front end (omega-rst)
   exec -- PROGRAM ARGS  runs PROGRAM as a stdin -> stdout filter
 
-tree prints the lossless Markdown CST of FILE.md (default flavor commonmark).
+tree prints the lossless CST of a .md (default flavor commonmark) or .rst file.
 
 Exit status: 0 if every attempted document round-trips exactly, 1 if not,
 2 on usage or I/O errors.";
@@ -56,6 +59,7 @@ fn roundtrip(args: &[String]) -> ExitCode {
             Some("-v" | "--verbose") => verbose = true,
             Some("identity") => break Box::new(Identity),
             Some("lossy") => break Box::new(Lossy),
+            Some("rst") => break Box::new(Rst),
             Some(name) if name == "panache" || name.starts_with("panache:") => {
                 let flavor = match name.strip_prefix("panache:") {
                     None => Flavor::default(),
@@ -113,11 +117,18 @@ fn tree(args: &[String]) -> ExitCode {
             Some(flavor) => (flavor, path),
             None => return usage_error(Some(&format!("unknown flavor: {flavor}"))),
         },
-        _ => return usage_error(Some("tree takes [--flavor FLAVOR] FILE.md")),
+        _ => return usage_error(Some("tree takes [--flavor FLAVOR] FILE.md|FILE.rst")),
     };
+    let format = Format::from_path(std::path::Path::new(path));
+    if format.is_none() {
+        return usage_error(Some("tree needs a .md or .rst file"));
+    }
     match std::fs::read_to_string(path) {
         Ok(source) => {
-            println!("{:#?}", omega_md::parse(&source, flavor));
+            match format {
+                Some(Format::Rst) => println!("{:#?}", omega_rst::parse(&source)),
+                _ => println!("{:#?}", omega_md::parse(&source, flavor)),
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {

@@ -8,7 +8,7 @@ keywords: rst, tooling, active, correctness, roundtrip
 Parent: `261011-omega-rst-parser`
 Depends on: `261011-rst-cst-skeleton`
 Blocks:
-Blocked by: `261011-rst-cst-skeleton`
+Blocked by:
 Related:
 
 # docutils oracle for omega-rst

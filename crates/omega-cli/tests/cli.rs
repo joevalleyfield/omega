@@ -104,3 +104,24 @@ fn tree_dumps_lossless_cst() {
         "{text}"
     );
 }
+
+#[test]
+fn rst_adapter_is_exact_on_rst_and_skips_markdown() {
+    let out = omega(&["roundtrip", "--only", "corpus", "rst"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    assert!(
+        stdout(&out).starts_with("rst: 14/14 exact"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn tree_picks_the_parser_by_extension() {
+    let out = omega(&["tree", "corpus/rst/adversarial/mixed-style.rst"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = stdout(&out);
+    assert!(text.starts_with("DOCUMENT@0..623"), "{text}");
+    assert!(text.contains(r#"TEXT@0..17 "=================""#), "{text}");
+    assert_eq!(omega(&["tree", "Cargo.toml"]).status.code(), Some(2));
+}

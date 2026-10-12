@@ -164,8 +164,8 @@ runs an adapter over the corpus and dogfood files and reports byte-exact
 fidelity (exit 0 only if everything is exact). Built-in adapters: `identity`
 (must pass everything), `lossy` (must fail exactly the two adversarial files),
 `exec -- PROGRAM ARGS` for any stdin → stdout tool, and `panache[:FLAVOR]`,
-the Markdown front end in `omega-md`. `omega tree FILE.md` dumps its lossless
-CST. Parser candidates implement `omega_roundtrip::RoundTrip` in a spike.
+the Markdown front end in `omega-md`, and `rst`, Ω's own rST parser in
+`omega-rst`. `omega tree FILE.md|FILE.rst` dumps the lossless CST. Parser candidates implement `omega_roundtrip::RoundTrip` in a spike.
 
 Dependency candidates: `scripts/fetch-third-party.sh` fetches source-level
 candidates into git-ignored `third_party/` at the pins in
