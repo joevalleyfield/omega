@@ -19,8 +19,8 @@ use unicode_width::UnicodeWidthStr;
 use crate::SrcLine;
 use crate::SyntaxKind::{self, *};
 use crate::explicit::{Explicit, explicit};
-use crate::indent_width;
 use crate::tree::{Child, Node};
+use crate::{BLANKS, advance, indent_width};
 
 /// A line as the block parser sees it at one nesting level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +34,10 @@ pub(crate) struct Row<'a> {
     pub(crate) body: &'a str,
     /// Byte offset of `body`.
     pub(crate) body_at: usize,
+    /// Absolute column of `body`'s first character, with tabs expanded from
+    /// the line's own start: docutils expands every tab before parsing, so
+    /// a tab inside the row is as wide as its position says.
+    pub(crate) body_col: usize,
     /// Byte offset just past the line ending.
     pub(crate) end: usize,
 }
@@ -46,6 +50,7 @@ impl<'a> Row<'a> {
             indent: indent_width(line.indent),
             body: line.body,
             body_at: line.start + line.indent.len(),
+            body_col: indent_width(line.indent),
             end: line.end(),
         }
     }
@@ -67,6 +72,7 @@ impl<'a> Row<'a> {
             indent: 0,
             body: &self.body[from..],
             body_at: self.body_at + from,
+            body_col: advance(self.body_col, &self.body[..from]),
             end: self.end,
         }
     }
@@ -97,7 +103,7 @@ pub(crate) fn parse_rows(rows: &[Row<'_>], match_titles: bool) -> Vec<Child> {
             end
         } else if doctest_marker(row.body) {
             parser.doctest(i)
-        } else if line_block_marker(row.body).is_some() {
+        } else if line_block_marker(row).is_some() {
             parser.line_block(i)
         } else if table::grid_top(row.body) {
             parser.grid_table(i)
@@ -367,7 +373,7 @@ impl Parser<'_, '_> {
             let mut last = trim_blank_end(rest, 0..quote_end);
             if let Some((a_rows, marker)) = &attribution {
                 let first = &rest[a_rows.start];
-                let text = first.body[*marker..].trim_start_matches(' ');
+                let text = first.body[*marker..].trim_start_matches(BLANKS);
                 let mut segments = vec![(first.body_at + first.body.len() - text.len(), text)];
                 segments.extend(
                     rest[a_rows.start + 1..a_rows.end]
@@ -412,7 +418,7 @@ impl Parser<'_, '_> {
         let mut lines = Vec::new();
         let mut indent = 0;
         let mut j = i;
-        while let Some(own) = self.get(j).and_then(|r| line_block_marker(r.body)) {
+        while let Some(own) = self.get(j).and_then(|r| line_block_marker(r)) {
             let mut end = j + 1;
             while self.get(end).is_some_and(|r| !r.is_blank() && r.indent > 0) {
                 end += 1;
@@ -420,7 +426,7 @@ impl Parser<'_, '_> {
             // An empty line inherits the previous line's indent.
             indent = own.unwrap_or(indent);
             let row = self.rows[j];
-            let text = row.body[1..].trim_start_matches(' ');
+            let text = row.body[1..].trim_start_matches(BLANKS);
             let mut segments = Vec::new();
             if !text.is_empty() {
                 segments.push((row.body_at + row.body.len() - text.len(), text));
@@ -556,7 +562,7 @@ impl<'a> Parser<'_, 'a> {
         let row = self.rows[i];
         let mut rows = vec![row.from(from)];
         if known {
-            let column = row.indent + row.body[..from].chars().count();
+            let column = row.indent + advance(row.body_col, &row.body[..from]) - row.body_col;
             let mut end = i + 1;
             while self
                 .rows
@@ -638,9 +644,9 @@ fn is_plain_text(rows: &[Row<'_>], i: usize) -> bool {
     let row = &rows[i];
     !row.is_blank()
         && row.indent == 0
-        && !list::starts_list_pattern(row.body)
+        && !list::starts_list_pattern(row)
         && !doctest_marker(row.body)
-        && line_block_marker(row.body).is_none()
+        && line_block_marker(row).is_none()
         && !table::grid_top(row.body)
         && !table::simple_top(row.body)
         && explicit(rows, i).is_none()
@@ -656,12 +662,13 @@ fn doctest_marker(body: &str) -> bool {
 /// docutils' `line_block` pattern `\|( +|$)`: the line's indent (spaces
 /// after the bar, minus one), or `Some(None)` for an empty line, which
 /// inherits its indent.
-fn line_block_marker(body: &str) -> Option<Option<usize>> {
-    let rest = body.strip_prefix('|')?;
+fn line_block_marker(row: &Row<'_>) -> Option<Option<usize>> {
+    let rest = row.body.strip_prefix('|')?;
     if rest.is_empty() {
         return Some(None);
     }
-    let spaces = rest.len() - rest.trim_start_matches(' ').len();
+    let white = rest.len() - rest.trim_start_matches(BLANKS).len();
+    let spaces = advance(row.body_col + 1, &rest[..white]) - (row.body_col + 1);
     (spaces > 0).then(|| Some(spaces - 1))
 }
 
@@ -700,7 +707,7 @@ fn attribution_marker(body: &str) -> Option<usize> {
         }
         dashes
     };
-    let text = body[marker..].trim_start_matches(' ');
+    let text = body[marker..].trim_start_matches(BLANKS);
     (!text.is_empty()).then_some(marker)
 }
 

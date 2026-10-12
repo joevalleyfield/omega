@@ -27,7 +27,15 @@ Treat tabs after markers the way docutils does: it expands every tab to the next
 - risk: a tab that expands *across* a marker boundary (e.g. `|<TAB>` gives 7 spaces) changes line-block indents and list text columns; test each marker with a tab.
 
 ## Evidence
-- `tab_after_bar` un-ignored and passing; a tab case per marker, expected outlines from docutils; `scripts/check.sh` passes.
+- `tab_after_bar` un-ignored and passing; `tests/tabs.rs` has a case per marker (bullet, enumerator, field, option, `..`, `__`, footnote label, attribution), each expected outline produced by docutils first; `scripts/check.sh` passes.
+- Oracle unchanged: 17/17 files, 1150/1150 blocks; `omega roundtrip rst` 17/17 exact.
+- Operator check: `omega outline` and `--docutils` agree on every scratch case, including the edge cases (a tab only one column wide after `-a, --b` is not an option gap; a tab after `- ` pushes the text column to 8, so a 2-space continuation leaves the item).
+
+## Decisions
+- decided: `Row::body_col` carries the absolute column; `advance(col, text)` and `BLANKS` in `lib.rs` are the one place for the rule. Item text columns, line-block indents and the option-group gap use it; the other markers only need `[ \t]` to count as the separator.
+
+## Open Fronts
+- A tab inside an option's argument gap (`-f<TAB>FILE`) still isn't treated as a space.
 
 ## Next Actions
-- Generate tab cases per marker from docutils; implement `body_col` and the shared helper.
+- None; closed.

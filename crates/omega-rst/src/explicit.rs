@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use crate::BLANKS;
 use crate::SyntaxKind::{self, *};
 use crate::block::Row;
 
@@ -36,7 +37,11 @@ pub(crate) fn explicit(rows: &[Row<'_>], i: usize) -> Option<Explicit> {
     let body = row.body;
 
     // `__` anonymous-target shorthand: `__( +|$)`.
-    if body == "__" || body.starts_with("__ ") {
+    if body == "__"
+        || body
+            .strip_prefix("__")
+            .is_some_and(|r| r.starts_with(BLANKS))
+    {
         return Some(Explicit {
             kind: TARGET,
             rows: i..extent(rows, i, true),
@@ -46,16 +51,20 @@ pub(crate) fn explicit(rows: &[Row<'_>], i: usize) -> Option<Explicit> {
     }
 
     // `\.\.( +|$)`.
-    if !(body == ".." || body.starts_with(".. ")) {
+    if !(body == ".."
+        || body
+            .strip_prefix("..")
+            .is_some_and(|r| r.starts_with(BLANKS)))
+    {
         return None;
     }
-    let after = 2 + body[2..].len() - body[2..].trim_start_matches(' ').len();
+    let after = 2 + body[2..].len() - body[2..].trim_start_matches(BLANKS).len();
     let rest = &body[after..];
     let marker = (EXPLICIT_MARKER, 0..2);
 
     let labelled = |kind, len: usize| {
         let label_end = after + len;
-        let spaces = body[label_end..].len() - body[label_end..].trim_start_matches(' ').len();
+        let spaces = body[label_end..].len() - body[label_end..].trim_start_matches(BLANKS).len();
         Explicit {
             body_from: Some(label_end + spaces),
             ..construct(rows, i, kind, &[marker.clone(), (LABEL, after..label_end)])
@@ -69,7 +78,7 @@ pub(crate) fn explicit(rows: &[Row<'_>], i: usize) -> Option<Explicit> {
     }
     // `_` or `|` followed by a non-space character (`(?![ ]|$)`). A malformed
     // target or substitution falls through to a comment, as in docutils.
-    let opens = |c: char| rest.starts_with(c) && rest.len() > 1 && !rest[1..].starts_with(' ');
+    let opens = |c: char| rest.starts_with(c) && rest.len() > 1 && !rest[1..].starts_with(BLANKS);
     if opens('_') {
         if let Some(found) = target(rows, i, after) {
             return Some(found);
@@ -148,7 +157,7 @@ fn bracket_label(text: &str, valid: impl Fn(&str) -> bool) -> Option<usize> {
     let inner = text.strip_prefix('[')?;
     let close = inner.find(']')?;
     let after = &inner[close + 1..];
-    (valid(&inner[..close]) && (after.is_empty() || after.starts_with(' '))).then_some(close + 2)
+    (valid(&inner[..close]) && (after.is_empty() || after.starts_with(BLANKS))).then_some(close + 2)
 }
 
 /// Footnote labels: `[0-9]+`, `#`, `#simplename`, or `*`.
@@ -196,7 +205,7 @@ fn directive_head(text: &str, optional_space: bool) -> Option<(usize, usize)> {
         name
     };
     let after = text[colons..].strip_prefix("::")?;
-    (after.is_empty() || after.starts_with(' ')).then_some((name, colons))
+    (after.is_empty() || after.starts_with(BLANKS)).then_some((name, colons))
 }
 
 /// A hyperlink target `.. _name: ...` whose `_` is at byte `after` of line
@@ -239,7 +248,7 @@ fn target_name_end(text: &str) -> Option<usize> {
             at
         };
         let after = text[at..].strip_prefix(':')?;
-        (after.is_empty() || after.starts_with(' ')).then_some(at + 1)
+        (after.is_empty() || after.starts_with(BLANKS)).then_some(at + 1)
     };
     let name_ok = |name: &str| {
         name.chars()
@@ -250,7 +259,7 @@ fn target_name_end(text: &str) -> Option<usize> {
         return colon_end(1);
     }
     if let Some(quoted) = text.strip_prefix('`') {
-        if quoted.starts_with([' ', '`']) {
+        if quoted.starts_with([' ', '\t', '`']) {
             return None;
         }
         return quoted.match_indices('`').find_map(|(q, _)| {
@@ -260,7 +269,7 @@ fn target_name_end(text: &str) -> Option<usize> {
                 .flatten()
         });
     }
-    if text.starts_with(' ') {
+    if text.starts_with(BLANKS) {
         return None;
     }
     text.char_indices()
@@ -360,7 +369,7 @@ fn substitution(rows: &[Row<'_>], i: usize, after: usize) -> Option<Explicit> {
 /// not starting with a space and not ending with whitespace or `\`, then
 /// `|`, then whitespace or end. Returns the offset just past the closing `|`.
 fn substitution_name_end(text: &str) -> Option<usize> {
-    if text.starts_with(' ') {
+    if text.starts_with(BLANKS) {
         return None;
     }
     text.match_indices('|').find_map(|(at, _)| {
@@ -370,7 +379,7 @@ fn substitution_name_end(text: &str) -> Option<usize> {
             .chars()
             .last()
             .is_some_and(|c| !c.is_whitespace() && c != '\\');
-        (name_ok && (after.is_empty() || after.starts_with(' '))).then_some(at + 1)
+        (name_ok && (after.is_empty() || after.starts_with(BLANKS))).then_some(at + 1)
     })
 }
 

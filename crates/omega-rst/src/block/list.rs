@@ -12,15 +12,17 @@ use std::ops::Range;
 use super::{Parser, Row, parse_rows, span, trim_blank_end};
 use crate::SyntaxKind::{self, *};
 use crate::tree::{Child, Node};
+use crate::{BLANKS, advance};
 
 /// Whether `body` matches one of docutils' list patterns (bullet,
 /// enumerator, field marker, option marker), valid item or not. This is
 /// what ends a definition list.
-pub(super) fn starts_list_pattern(body: &str) -> bool {
+pub(super) fn starts_list_pattern(row: &Row<'_>) -> bool {
+    let body = row.body;
     bullet(body).is_some()
         || enumerator(body).is_some()
         || field_marker(body).is_some()
-        || option_marker(body).is_some()
+        || option_marker(body, row.body_col).is_some()
 }
 
 /// What a list accepts as its next item.
@@ -63,7 +65,7 @@ impl Parser<'_, '_> {
             )
         } else if field_marker(body).is_some() {
             (FIELD_LIST, State::Field)
-        } else if option_marker(body).is_some() {
+        } else if option_marker(body, self.rows[i].body_col).is_some() {
             (OPTION_LIST, State::Option)
         } else {
             return None;
@@ -135,7 +137,7 @@ impl Parser<'_, '_> {
                 Some(self.field(j, close, end))
             }
             State::Option => {
-                let (options, end) = option_marker(row.body)?;
+                let (options, end) = option_marker(row.body, row.body_col)?;
                 self.option_item(j, &options, end)
             }
         }
@@ -294,7 +296,7 @@ fn bullet(body: &str) -> Option<(char, usize)> {
 /// After a marker ending at `at`: `( +|$)`, returning where the text starts.
 fn spaces_or_end(body: &str, at: usize) -> Option<usize> {
     let rest = &body[at..];
-    let spaces = rest.len() - rest.trim_start_matches(' ').len();
+    let spaces = rest.len() - rest.trim_start_matches(BLANKS).len();
     (rest.is_empty() || spaces > 0).then_some(at + spaces)
 }
 
@@ -496,7 +498,7 @@ fn from_roman(text: &str) -> Option<u64> {
 /// offset and where the body starts.
 fn field_marker(body: &str) -> Option<(usize, usize)> {
     let name = body.strip_prefix(':')?;
-    if name.starts_with([':', ' ']) || name.is_empty() {
+    if name.starts_with([':', ' ', '\t']) || name.is_empty() {
         return None;
     }
     // The name runs greedily; it can only stop at a `:` it can't contain
@@ -510,11 +512,11 @@ fn field_marker(body: &str) -> Option<(usize, usize)> {
                 p += 1 + body[p + 1..].chars().next().map_or(1, char::len_utf8);
             }
             b'\\' => return None,
-            b':' if matches!(bytes.get(p + 1), None | Some(b' ' | b'`')) => break,
+            b':' if matches!(bytes.get(p + 1), None | Some(b' ' | b'\t' | b'`')) => break,
             _ => p += 1,
         }
     }
-    let closes = bytes.get(p) == Some(&b':') && bytes[p - 1] != b' ';
+    let closes = bytes.get(p) == Some(&b':') && !matches!(bytes[p - 1], b' ' | b'\t');
     if !closes {
         return None;
     }
@@ -537,28 +539,49 @@ struct OptionSpan {
 /// repetition, alternatives in order), so the description starts where
 /// docutils says it does. Returns the options and where the description
 /// starts.
-fn option_marker(body: &str) -> Option<(Vec<OptionSpan>, usize)> {
+///
+/// `col` is the absolute column of `body`, which decides how wide a tab
+/// after the options is.
+fn option_marker(body: &str, col: usize) -> Option<(Vec<OptionSpan>, usize)> {
     let mut failed = vec![false; body.len() + 1];
-    options_from(body.as_bytes(), 0, &mut failed)
+    options_from(body, col, 0, &mut failed)
 }
 
 /// Options from `pos` to the end of the marker. A position that failed once
 /// fails always (what follows doesn't depend on what came before), so
 /// `failed` keeps the search linear.
-fn options_from(b: &[u8], pos: usize, failed: &mut [bool]) -> Option<(Vec<OptionSpan>, usize)> {
+fn options_from(
+    body: &str,
+    col: usize,
+    pos: usize,
+    failed: &mut [bool],
+) -> Option<(Vec<OptionSpan>, usize)> {
+    let b = body.as_bytes();
+    let blank = |p: usize| matches!(b.get(p), Some(b' ' | b'\t'));
+    // The width of the blank run at `p`, tabs expanded.
+    let gap = |p: usize| {
+        let run = body[p..].len() - body[p..].trim_start_matches(BLANKS).len();
+        (
+            run,
+            advance(advance(col, &body[..p]), &body[p..p + run]) - advance(col, &body[..p]),
+        )
+    };
     if failed[pos] {
         return None;
     }
     for option in option_candidates(b, pos) {
         let end = option.range.end;
-        if b[end..].starts_with(b", ")
-            && let Some((mut rest, stop)) = options_from(b, end + 2, failed)
+        if b.get(end) == Some(&b',')
+            && blank(end + 1)
+            && gap(end + 1).1 == 1
+            && let Some((mut rest, stop)) = options_from(body, col, end + 2, failed)
         {
             rest.insert(0, option);
             return Some((rest, stop));
         }
-        let terminal = if b[end..].starts_with(b"  ") {
-            Some(end + b[end..].iter().take_while(|&&c| c == b' ').count())
+        let (run, width) = gap(end);
+        let terminal = if width >= 2 {
+            Some(end + run)
         } else {
             (end == b.len()).then_some(end)
         };
@@ -689,7 +712,7 @@ mod tests {
 
     #[test]
     fn option_markers() {
-        let ends = |s| option_marker(s).map(|(o, end)| (o.len(), end));
+        let ends = |s| option_marker(s, 0).map(|(o, end)| (o.len(), end));
         assert_eq!(ends("-a  one"), Some((1, 4)));
         assert_eq!(ends("-a"), Some((1, 2)));
         // `one` is the argument; with no description the line is text.
@@ -699,11 +722,11 @@ mod tests {
         assert_eq!(ends("-a, --all  x"), Some((2, 11)));
         assert_eq!(ends("--file=F  x"), Some((1, 10)));
         assert_eq!(ends("-f 1  x"), None);
-        let (options, _) = option_marker("--file=FILE  x").unwrap();
+        let (options, _) = option_marker("--file=FILE  x", 0).unwrap();
         assert_eq!(options[0].string, 0..6);
         assert_eq!(options[0].equals, Some(6));
         assert_eq!(options[0].argument, Some(7..11));
-        let (options, _) = option_marker("-fFILE  x").unwrap();
+        let (options, _) = option_marker("-fFILE  x", 0).unwrap();
         assert_eq!(
             (options[0].string.clone(), options[0].argument.clone()),
             (0..2, Some(2..6))

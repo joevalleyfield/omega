@@ -431,6 +431,18 @@ pub fn indent_width(whitespace: &str) -> usize {
     })
 }
 
+/// Whitespace that separates a marker from its text: spaces and tabs.
+pub(crate) const BLANKS: [char; 2] = [' ', '\t'];
+
+/// The column reached after `text`, starting at column `col`, with tabs
+/// expanded to the next multiple of 8.
+pub(crate) fn advance(col: usize, text: &str) -> usize {
+    text.chars().fold(col, |col, c| match c {
+        '\t' => (col / 8 + 1) * 8,
+        _ => col + 1,
+    })
+}
+
 /// One block in a document's block outline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutlineEntry {

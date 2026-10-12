@@ -126,11 +126,16 @@ outline_test!(
         "    paragraph"
     ]
 );
+outline_test!(tab_after_bar, "|\ta\n", ["line_block", "  line"]);
 outline_test!(
-    tab_after_bar,
-    ignore = "tabs inside lines: docutils expands them before parsing (follow-on)",
-    "|\ta\n",
-    ["line_block", "  line"]
+    tabs_after_bar_set_line_indent,
+    "|\ta\n|\t\tb\n",
+    ["line_block", "  line", "  line_block", "    line"]
+);
+outline_test!(
+    tab_after_bar_inherits_empty_line_indent,
+    "|\n|\t\tb\n",
+    ["line_block", "  line", "  line_block", "    line"]
 );
 outline_test!(
     indented_line_after_blank_is_block_quote,

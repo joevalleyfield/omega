@@ -75,6 +75,7 @@ pub fn structure(node: &SyntaxNode) -> Option<Table> {
                 indent: column.saturating_sub(base),
                 body,
                 body_at: from,
+                body_col: column,
                 end: line.end(),
             }
         })
