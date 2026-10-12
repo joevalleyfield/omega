@@ -3,7 +3,7 @@ FKA:
 AKA: rst front end; omega-rst; rowan rst parser; rst CST
 Legacy index:
 
-keywords: rst, implementation, active, fidelity, contract, trivia
+keywords: rst, implementation, historical, fidelity, contract, trivia
 
 Parent: `261011-omega-requirements`
 Depends on: `261011-choose-rst-concrete-syntax-parser`
@@ -81,6 +81,16 @@ Planned, opened once the skeleton and oracle exist (one seam each):
 
 - `261012-rst-inline-markup` closed: inline markup in every inline-parsed text element, with the oracle comparing inline structure. Oracle **17/17 files, 1150/1150 blocks, 4/4 tables, 325/325 inlines**.
 
+## Closure
+- Closed 2026-10-12 (user: "close the rst parser task"). Every point of Desired Reality holds:
+  - `omega roundtrip rst` 17/17 exact, with losslessness property tests;
+  - the oracle matches docutils on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements; one documented deviation (standalone URIs after an unregistered scheme);
+  - every stylistic choice is its own token.
+- Carried forward, not done here:
+  - table cell contents: parse over span lists (README Q9, decided); a future task;
+  - a tab inside an option's argument gap (`-f<TAB>FILE`); recorded in `261012-rst-tabs-inside-lines`;
+  - directives and roles stay opaque until specific ones are supported; a future task per directive family;
+  - section nesting is semantic, and moves to `261012-omega-core-stage-0`.
+
 ## Next Actions
-- The rST front end now covers block structure and inline syntax for the corpus. Remaining fronts: table cell contents (needs the non-contiguous-parse decision in `261011-omega-requirements`); directives stay opaque until specific ones are supported.
-- Natural next step at the Ω level: the requirements README contract (layers, round-trip laws, mismatch matrix), now that both front ends produce full CSTs.
+- None; closed.

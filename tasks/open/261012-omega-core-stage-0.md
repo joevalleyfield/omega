@@ -6,7 +6,7 @@ Legacy index:
 keywords: model, implementation, active, contract, roundtrip, trivia
 
 Parent: `261011-omega-requirements`
-Depends on: `261011-omega-md-panache-front-end`; `261011-omega-rst-parser`
+Depends on: `261011-omega-md-panache-front-end`; `261011-omega-rst-parser` (closed)
 Blocks:
 Blocked by:
 Related: `261012-rst-inline-markup`; `261012-rst-tables`
