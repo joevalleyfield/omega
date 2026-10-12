@@ -17,7 +17,8 @@ Requirements parent for Ω: define what Ω is, the laws it must satisfy, and how
 
 ## Current Reality
 - observed: the idea and its rationale are captured in `omega-one-pager.md` and `concept-graph.md` (founding session, 2026-10-11).
-- observed: no README contract, no schema, no tests, no toolchain.
+- observed (2026-10-12): `README.md` is the contract (first draft): status, vocabulary, the four layers with a staged construction, laws L1–L10 with status and test story, trivia and styles, escape hatches with a draft CommonMark × rST mismatch matrix, a loss-code scheme, v0 scope, architecture, and open questions Q1–Q10.
+- observed: both front ends produce lossless CSTs (Markdown 45/45 byte-exact in three flavors; rST 17/17 byte-exact and matching docutils on blocks, tables and inlines). `omega-core` is still empty.
 - observed: prior-art survey found no existing implementation of a lossless, multi-format, trivia-preserving representation (READMEs only; see the one-pager).
 
 ## Desired Reality
@@ -60,12 +61,11 @@ Everything in Desired Reality is still to be written. The decisions that gate it
   - inferred: v0 uses one selector per document plus per-node residuals, which matches the user's original framing.
 
 ## Open Fronts
-- Style selectors: syntax (e.g. `panache@0.32:wrap=80`?), and where the referenced configs live and how they're pinned. (Granularity beyond the document is deferred; see `261011-style-scope-policy`.)
-- Style proof: what corpus proves a style, when does it get re-proven (new formatter versions), and does Ω implement each proven style or wrap its external formatter?
-- Explicit release, for the no-stylizer case: granularity (document, region, trivia kind) and how it's recorded so normalized output is traceable to a decision. Does it reuse the loss-code vocabulary?
-- Content authored or edited in `G` when `G` has no canonical style yet: does it keep `G` trivia alongside `F` trivia, and how do conflicts resolve? Relates to the origin layer.
-- v0 construct list for the mismatch matrix.
+- **Q1, blocking v0's semantic layer: the reading of L3.** Stateless (the `G` text alone carries `F`'s trivia in escape hatches) or stateful (Ω persists; reading `G` back is a lens `put`, and L3 is GetPut plus PutGet)? If stateful, does Ω state live in a re-embedded format file of record, or next to it? The README records an idea of the assistant's: stateful for v0, with a stateless export later.
+- **Proposal awaiting the user: the staged construction** (README, "The model"). Stage 0 is Ω = semantic tree + source CST as trivia (laws hold trivially); stage 1 compresses the trivia to selector + residual.
+- **Proposal awaiting the user: the draft mismatch matrix and the escape-hatch rules.** Each carrier is proposed until proved by L3 tests; definition, field and option lists, tables, footnotes, substitutions and nested inline markup have open carriers.
+- Q2–Q10 as listed in the README (selector syntax; style proof; explicit release; `G`-authored content; edit propagation; equivalence; Ω growth; non-contiguous parses; a Markdown structural oracle).
 
 ## Next Actions
-- Draft the README skeleton: purpose, laws (including the trivia-release rule), layers, then the mismatch-matrix table header.
-- Open follow-ons for the Markdown and rST front ends once their investigations land.
+- User review of the README contract, starting with Q1 (the reading of L3).
+- Once Q1 is decided: open the first `omega-core` follow-on, stage 0 (semantic tree over both CSTs with origin links; L2 through Ω).

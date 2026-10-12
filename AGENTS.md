@@ -14,9 +14,11 @@ The important split is:
   later a spatial world) are views too, writing back only through narrow,
   well-defined operations
 
-Design context lives in [omega-one-pager.md](omega-one-pager.md) and
-[concept-graph.md](concept-graph.md). They record the founding session and are
-not a spec. The spec will be [README.md](README.md) once written.
+The spec is [README.md](README.md): the Ω model, the laws, trivia and
+styles, the mismatch matrix, loss codes and open questions. Design context
+lives in [omega-one-pager.md](omega-one-pager.md) and
+[concept-graph.md](concept-graph.md); they record the founding session and are
+not a spec.
 
 ## Jujutsu (jj) Workflow
 
