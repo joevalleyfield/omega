@@ -55,6 +55,7 @@ Everything in Desired Reality is still to be written. The decisions that gate it
   - consequence: narrows the stylizer-agreement question below from "how do we stay in sync?" to "how is a style proven and re-proven?"
 - **decided (user, 2026-10-11): Rust core**, possibly hybrid with Python depending on which parsers Ω builds on. Exploratory follow-ons: `261011-scaffold-rust-workspace`, `261011-gather-candidate-dependencies`, `261011-assemble-roundtrip-corpus`, `261011-roundtrip-harness`, `261011-python-bridge-spike`.
 - **inferred (Panache evaluation, 2026-10-11): a style is a partial function over stylistic choices.** Panache's CommonMark style deliberately leaves the bullet character free, so even perfectly canonical text keeps that choice as per-node trivia. A style selector must declare which choices it fixes; minimal-residual inference then measures only the residual in fixed choices plus the free ones.
+- **decided (user, 2026-10-11): front ends.** Markdown builds on `panache-parser` (`omega-md`; a fork is expected for a while). rST gets Ω's own `rowan`-based parser (`omega-rst`, requirements parent `261011-omega-rst-parser`), with docutils as the oracle. **The core stays Rust-only**: docutils runs as an external Python process, so no bridge is needed.
 - **deferred (user, 2026-10-11): selector scope beyond the document.** Scopes wider than a document (repo, workspace, person, org, ecosystem), narrower ones (region, node) and orthogonal ones (construct kind, origin, time, output target) are recorded in `261011-style-scope-policy`, which is parked. The user didn't want to get "wrapped around the axle" prioritizing it.
   - inferred: v0 uses one selector per document plus per-node residuals, which matches the user's original framing.
 
@@ -63,7 +64,6 @@ Everything in Desired Reality is still to be written. The decisions that gate it
 - Style proof: what corpus proves a style, when does it get re-proven (new formatter versions), and does Ω implement each proven style or wrap its external formatter?
 - Explicit release, for the no-stylizer case: granularity (document, region, trivia kind) and how it's recorded so normalized output is traceable to a decision. Does it reuse the loss-code vocabulary?
 - Content authored or edited in `G` when `G` has no canonical style yet: does it keep `G` trivia alongside `F` trivia, and how do conflicts resolve? Relates to the origin layer.
-- Python's role: whether the core goes hybrid depends on the rST parser choice; see `261011-python-bridge-spike`.
 - v0 construct list for the mismatch matrix.
 
 ## Next Actions

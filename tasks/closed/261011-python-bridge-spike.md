@@ -3,12 +3,12 @@ FKA:
 AKA: hybrid rust python; pyo3; maturin; rst-fast-parse bridge
 Legacy index:
 
-keywords: rst, spike, inception, compatibility, research
+keywords: rst, spike, historical, compatibility, research
 
 Parent: `261011-omega-requirements`
 Depends on: `261011-choose-rst-concrete-syntax-parser`
 Blocks:
-Blocked by: `261011-choose-rst-concrete-syntax-parser`
+Blocked by:
 Related: `261011-scaffold-rust-workspace`
 
 # Python bridge spike
@@ -31,5 +31,8 @@ Options to compare:
 ## Evidence
 A spike that runs the rST corpus through the chosen bridge into the round-trip harness, with timing numbers.
 
+## Decisions
+- **Closed as not needed (2026-10-11):** the user chose to write Ω's own rST parser in Rust, so no Python parser needs bridging. docutils is used as an external oracle (`tools/docutils_blocks.py`), run as a separate Python process with no bridge.
+
 ## Next Actions
-- None until the rST parser decision lands.
+- None; closed.

@@ -3,11 +3,11 @@ FKA:
 AKA: rst front end; rst-fast-parse; tree-sitter-rst
 Legacy index:
 
-keywords: rst, investigation, active, fidelity, prior-art
+keywords: rst, investigation, historical, fidelity, prior-art
 
 Parent: `261011-omega-requirements`
 Depends on: `261011-gather-candidate-dependencies`; `261011-roundtrip-harness`
-Blocks: `261011-python-bridge-spike`
+Blocks: `261011-python-bridge-spike`; `261011-omega-rst-parser`
 Blocked by:
 Related: `261011-evaluate-panache-markdown-front-end`
 
@@ -28,8 +28,8 @@ rST is the weakest part of the ecosystem for lossless parsing. Pick a base for �
 
 ## Evidence
 Fidelity is fine (14/14 rST files rebuild exactly from leaves plus gaps), but block structure disagrees with docutils on 11 of 16 element kinds.
-- Spike: `spikes/tree-sitter-rst` (`tree-sitter = "0.26"`, grammar as a git dependency at `a60f1070`). `cargo run -p spike-tree-sitter-rst` runs the harness plus coverage metrics; `-- --tree FILE` dumps a tree; `-- --counts FILE` counts node kinds.
-- Differential check against docutils 0.23: `python3 spikes/tree-sitter-rst/compare_docutils.py` counts block elements in both trees per file (docutils' title-promotion and docinfo transforms off; nodes inside docutils error reports excluded, since unknown Sphinx markup otherwise adds copies of the source).
+- Spike (deleted on closing; code in this task's commit `96e5df2f`): `spikes/tree-sitter-rst` (`tree-sitter = "0.26"`, grammar as a git dependency at `a60f1070`). `cargo run -p spike-tree-sitter-rst` runs the harness plus coverage metrics; `-- --tree FILE` dumps a tree; `-- --counts FILE` counts node kinds.
+- Differential check against docutils 0.23: `compare_docutils.py` (its docutils side now lives on as `tools/docutils_blocks.py`) counts block elements in both trees per file (docutils' title-promotion and docinfo transforms off; nodes inside docutils error reports excluded, since unknown Sphinx markup otherwise adds copies of the source).
 
 | kind | docutils | tree-sitter-rst |
 |---|---|---|
@@ -67,7 +67,11 @@ Fidelity is fine (14/14 rST files rebuild exactly from leaves plus gaps), but bl
 
 My recommendation: **option 2**, because the two front ends sharing one CST model matters more to Ω than reusing a grammar whose block layer needs the most work anyway, and docutils makes a strong oracle. The cost is real: an rST block parser is a substantial piece of work. This is the user's call; per AGENTS.md, moving from "fork" to "write" needs a recorded reason.
 
+## Decisions
+- **decided (user, 2026-10-11): option 2, write Ω's own rST parser** in Rust on `rowan`, with docutils as the oracle. Reason for moving from "fork" to "write" (AGENTS.md requires one): tree-sitter-rst's block layer, where most of the work is, would need rewriting anyway, and its range-based model differs from the token-per-byte CST that `omega-md` gets from Panache. The user added that, with Panache's opinionated maintainer normalizing to a form its own parser can't read, a Panache fork is likely to need maintaining for a while too, "better than completely rolling our own... probably."
+- tree-sitter-rst stays in `third_party/` as a **reference** for inline markup and directive splitting.
+- `spikes/tree-sitter-rst` deleted; the docutils counting moved to `tools/docutils_blocks.py`.
+- `261011-python-bridge-spike` closes as not needed.
+
 ## Next Actions
-- User decision: option 1, 2 or 3.
-- Then close this task, open the follow-on, and delete `spikes/tree-sitter-rst` (keeping `compare_docutils.py` if option 2 or 3 uses docutils as an oracle).
-- `261011-python-bridge-spike` can close as not needed: no Python parser is in the running (docutils can be used as an external oracle without a bridge).
+- None; closed. Follow-on: `261011-omega-rst-parser`.
