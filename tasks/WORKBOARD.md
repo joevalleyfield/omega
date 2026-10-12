@@ -10,7 +10,6 @@
 - **[`261011-omega-rst-parser`]** Every rST document round-trips byte-exact through `omega-rst` (`omega roundtrip rst`). The block structure of every corpus rST file matches docutils',...
 - **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω...
 - **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
-- **[`261012-rst-line-and-doctest-blocks`]** Both constructs match docutils' outline, including line-block nesting; the bar is its own token.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -21,8 +20,7 @@
 
 <!-- WORKBOARD:RELATIONSHIP_TREE:START -->
 - `261011-omega-requirements`: `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c... (related `261011-evaluate-panache-markdown-front-end`, `261011-choose-rst-concrete-syntax-parser`, `261011-spatial-world-view`, `261011-style-scope-policy`)
-  - `261011-omega-rst-parser`: Every rST document round-trips byte-exact through `omega-rst` (`omega roundtrip rst`). The block structure of every corpus rST file matches docutils',... (depends on `261011-choose-rst-concrete-syntax-parser`; related `261011-rst-cst-skeleton`, `261011-rst-docutils-oracle`, `261011-rst-nested-blocks`, `261011-rst-lists`)
-    - `261012-rst-line-and-doctest-blocks`: Both constructs match docutils' outline, including line-block nesting; the bar is its own token. (depends on `261011-rst-lists`)
+  - `261011-omega-rst-parser`: Every rST document round-trips byte-exact through `omega-rst` (`omega roundtrip rst`). The block structure of every corpus rST file matches docutils',... (depends on `261011-choose-rst-concrete-syntax-parser`; related `261011-rst-cst-skeleton`, `261011-rst-docutils-oracle`, `261011-rst-nested-blocks`, `261011-rst-lists`, `261012-rst-line-and-doctest-blocks`)
   - `261011-style-scope-policy`: Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
@@ -35,6 +33,7 @@
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261012-rst-line-and-doctest-blocks`]** - Tests pass; oracle before and after; `omega roundtrip rst` 14/14; `scripts/check.sh`; operator check of `omega tree` o
 - **[`261011-scaffold-rust-workspace`]** Build, test, clippy and fmt all pass on the empty workspace; `cargo llvm-cov` reports 66.67% regions, and `omega` prints
 - **[`261011-scaffold-project-disciplines`]** Workboard sync ran cleanly: 4 open, 0 inbox, 1 closed, tree rooted at `261011-omega-requirements`.
 - **[`261011-rst-sections`]** Oracle: **28/1121 blocks** match before first divergence (from 0); every remaining first divergence is a construct owned
@@ -44,5 +43,4 @@
 - **[`261011-rst-docutils-oracle`]** `python3 tools/rst_oracle.py`: **0/14 files match docutils** (the skeleton has no block nodes yet): the baseline the blo
 - **[`261011-rst-cst-skeleton`]** `omega roundtrip rst`: 14/14 exact; property tests pass; `scripts/check.sh` passes.
 - **[`261011-roundtrip-harness`]** `omega roundtrip identity`: 39/39 exact; `--only corpus lossy`: 18/20, mismatching exactly the two adversarial files at 
-- **[`261011-python-bridge-spike`]** A spike that runs the rST corpus through the chosen bridge into the round-trip harness, with timing numbers.
 <!-- WORKBOARD:CLOSED:END -->

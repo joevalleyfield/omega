@@ -9,7 +9,7 @@ Parent: `261011-omega-requirements`
 Depends on: `261011-choose-rst-concrete-syntax-parser`
 Blocks:
 Blocked by:
-Related: `261011-rst-cst-skeleton`; `261011-rst-docutils-oracle`; `261011-rst-nested-blocks`; `261011-rst-lists`
+Related: `261011-rst-cst-skeleton`; `261011-rst-docutils-oracle`; `261011-rst-nested-blocks`; `261011-rst-lists`; `261012-rst-line-and-doctest-blocks`
 
 # omega-rst: Ω's own rST parser
 
@@ -73,6 +73,9 @@ Planned, opened once the skeleton and oracle exist (one seam each):
 
 - `261011-rst-lists` closed: bullet, enumerated, field and option lists; definition lists now stop at every Body pattern. Oracle **11/14 files, 846/1121 blocks**.
 
+- `261012-rst-line-and-doctest-blocks` closed: line blocks (nested as docutils nests them) and doctest blocks. Oracle **13/14 files, 1120/1121 blocks**; only the grid table remains.
+
 ## Next Actions
-- Next follow-on: **small blocks**: line blocks (first divergence in `COPYING.rst` and `standard.rst`) and doctest blocks; their patterns already end definition lists.
-- Then tables (simple, then grid; `table_complex.rst`), then inline markup.
+- Next follow-on: **tables**, simple then grid (the last divergence, `table_complex.rst`). Their patterns already end definition lists.
+- `261012-rst-tabs-inside-lines` (open): tabs after markers.
+- Then inline markup.

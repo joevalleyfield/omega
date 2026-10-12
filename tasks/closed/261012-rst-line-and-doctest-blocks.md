@@ -3,13 +3,13 @@ FKA:
 AKA: rst line blocks; rst doctest blocks
 Legacy index:
 
-keywords: rst, implementation, active, correctness, trivia
+keywords: rst, implementation, historical, correctness, trivia
 
 Parent: `261011-omega-rst-parser`
 Depends on: `261011-rst-lists`
 Blocks:
 Blocked by:
-Related:
+Related: `261012-rst-tabs-inside-lines`
 
 # omega-rst: line blocks and doctest blocks
 
@@ -38,9 +38,18 @@ Recognize line blocks (`| ` lines, with continuation lines and nesting by the sp
 - Tests pass; oracle before and after; `omega roundtrip rst` 14/14; `scripts/check.sh`; operator check of `omega tree` on a nested line block.
 
 ## Decisions
-- an idea of mine (proposed to the user): tabs inside lines (after any marker) get their own follow-on, since the fix is cross-cutting (every row needs its absolute column). The `|<TAB>a` case is kept as an `#[ignore]`d acceptance test for it.
+- an idea of mine (proposed to the user): tabs inside lines (after any marker) get their own follow-on, `261012-rst-tabs-inside-lines`, since the fix is cross-cutting (every row needs its absolute column). The `|<TAB>a` case is kept as an `#[ignore]`d acceptance test for it.
+- Line-block nesting is in the CST: nested `LINE_BLOCK` nodes exactly as docutils groups them (`nest_lines`). The bar is `LINE_BLOCK_MARKER`; the spaces after it are ordinary `WHITESPACE` whose width carries the indent.
+- Doctest blocks are opaque generic tokens; the `>>>`/`...` prompts aren't marked (docutils doesn't parse them either).
+- Bug found and fixed: `|a` panicked (`then_some` evaluated `spaces - 1` eagerly). The losslessness proptests never generated `|`; a new property over a marker-heavy alphabet (`markup_heavy_strings_round_trip`) catches it with the fix reverted and passes 20,000 cases with it.
+
+## Evidence
+- Oracle: **13/14 files match docutils**, **1120/1121 blocks** before first divergence (from 11/14, 846). `standard.rst` (512 blocks) and `COPYING.rst` now match; the only remaining divergence is the grid table in `table_complex.rst`.
+- `cargo test`: 330 passed, 0 failed, 1 ignored (the tab case). `tests/small_blocks.rs`: 26 active outline rules from docutils plus 3 tree/token tests.
+- `omega roundtrip rst` 14/14 exact; `scripts/check.sh` passes.
+- Operator check: `omega tree` on `standard.rst` lines 280–300: the first line block nests as docutils does (two levels), continuation lines (deeper and shallower) fold into their `LINE`, an empty `|` line is its own `LINE`.
 
 ## Open Fronts
 
 ## Next Actions
-- Implement doctest blocks and line blocks; generate the tests from docutils.
+- None; closed.

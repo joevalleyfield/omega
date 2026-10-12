@@ -29,6 +29,16 @@ proptest! {
         prop_assert_eq!(token_text_concat(&source), source);
     }
 
+    /// Strings built from every character that starts or shapes a construct
+    /// (bullets, enumerators, field and option markers, bars, prompts,
+    /// explicit markup, adornments, quotes), so every block parser runs on
+    /// malformed and boundary input.
+    #[test]
+    fn markup_heavy_strings_round_trip(source in "[ \t\na1iI#|>*:.\\-+=_`()\\[\\]/,<]{0,60}") {
+        prop_assert_eq!(parse(&source).to_string(), source.clone());
+        prop_assert_eq!(token_text_concat(&source), source);
+    }
+
     #[test]
     fn no_empty_tokens(source in "[ \t\r\nab]{0,40}") {
         for token in parse(&source).descendants_with_tokens().filter_map(|e| e.into_token()) {

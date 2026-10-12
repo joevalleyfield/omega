@@ -976,12 +976,38 @@ outline_test!(
     ]
 );
 
-// Definition lists also stop at patterns for constructs not parsed yet
-// (doctest blocks, line blocks, tables). docutils' outline continues with
-// those constructs; here only the end of the definition list is checked.
+outline_test!(
+    definition_list_ends_at_doctest,
+    "t\n  d\n>>> x\n",
+    [
+        "definition_list",
+        "  definition_list_item",
+        "    term",
+        "    definition",
+        "      paragraph",
+        "doctest_block"
+    ]
+);
+outline_test!(
+    definition_list_ends_at_line_block,
+    "t\n  d\n| x\n",
+    [
+        "definition_list",
+        "  definition_list_item",
+        "    term",
+        "    definition",
+        "      paragraph",
+        "line_block",
+        "  line"
+    ]
+);
+
+// Definition lists also stop at table patterns, though tables aren't
+// parsed yet. docutils' outline continues with the table; here only the end
+// of the definition list is checked.
 
 #[test]
-fn definition_list_ends_at_every_body_pattern() {
+fn definition_list_ends_at_table_patterns() {
     let list = [
         "definition_list",
         "  definition_list_item",
@@ -989,7 +1015,7 @@ fn definition_list_ends_at_every_body_pattern() {
         "    definition",
         "      paragraph",
     ];
-    for next in [">>> x", "| x", "== ==", "+--+--+"] {
+    for next in ["== ==", "+--+--+"] {
         let got = blocks(&format!("t\n  d\n{next}\n"));
         assert_eq!(got[..5], list, "{next}");
         assert!(

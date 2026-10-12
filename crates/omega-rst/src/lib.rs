@@ -93,6 +93,8 @@ FIELD_MARKER,
 OPTION_SEPARATOR,
 /// The `=` between a long option and its argument (`--file=FILE`).
 OPTION_ARGUMENT_DELIMITER,
+/// The `|` starting a line of a line block.
+LINE_BLOCK_MARKER,
 
 // Nodes.
 /// A whitespace-only or empty line, outside any block or between the
@@ -135,6 +137,14 @@ OPTION,
 OPTION_STRING,
 OPTION_ARGUMENT,
 DESCRIPTION,
+/// A line block, or a nested run of its lines indented further (by the
+/// spaces after their bars), as docutils nests them.
+LINE_BLOCK,
+/// One line of a line block: its bar, its text, and any indented
+/// continuation lines (docutils' `line`).
+LINE,
+/// From a `>>>` line to the next blank line; content is opaque.
+DOCTEST_BLOCK,
 /// Lines docutils reports as an error and drops (e.g. a title whose
 /// overline and underline don't match). Kept losslessly, never outlined.
 ERROR,
@@ -177,6 +187,9 @@ impl SyntaxKind {
             Self::OPTION_STRING => Some("option_string"),
             Self::OPTION_ARGUMENT => Some("option_argument"),
             Self::DESCRIPTION => Some("description"),
+            Self::LINE_BLOCK => Some("line_block"),
+            Self::LINE => Some("line"),
+            Self::DOCTEST_BLOCK => Some("doctest_block"),
             Self::TEXT
             | Self::WHITESPACE
             | Self::NEWLINE
@@ -195,6 +208,7 @@ impl SyntaxKind {
             | Self::FIELD_MARKER
             | Self::OPTION_SEPARATOR
             | Self::OPTION_ARGUMENT_DELIMITER
+            | Self::LINE_BLOCK_MARKER
             | Self::BLANK_LINE
             | Self::ERROR
             | Self::DOCUMENT => None,

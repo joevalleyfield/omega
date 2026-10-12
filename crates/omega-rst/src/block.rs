@@ -1,8 +1,9 @@
 //! Block structure, following docutils 0.23's parser (`Body`, `Text`,
 //! `Line`, `Definition` and `QuotedLiteralBlock` in
 //! `parsers/rst/states.py`): section titles, transitions, paragraphs,
-//! explicit markup, block quotes, literal blocks and definition lists, and
-//! (in [`list`]) bullet, enumerated, field and option lists.
+//! explicit markup, block quotes, literal blocks, definition lists, line
+//! blocks and doctest blocks, and (in [`list`]) bullet, enumerated, field
+//! and option lists.
 //!
 //! The parser works on [`Row`]s, lines as seen from inside their enclosing
 //! block, so the same code parses the document, a block quote, a definition
@@ -93,6 +94,10 @@ pub(crate) fn parse_rows(rows: &[Row<'_>], match_titles: bool) -> Vec<Child> {
             // Bullets, enumerators, field and option markers come first in
             // docutils' Body patterns.
             end
+        } else if doctest_marker(row.body) {
+            parser.doctest(i)
+        } else if line_block_marker(row.body).is_some() {
+            parser.line_block(i)
         } else if let Some(construct) = explicit(rows, i) {
             // docutils tries explicit markup before adornment lines, so
             // `..` is never a short transition.
@@ -355,6 +360,49 @@ impl Parser<'_, '_> {
         end
     }
 
+    /// A doctest block (docutils `Body.doctest`): every row to the next
+    /// blank one, indented or not.
+    fn doctest(&mut self, i: usize) -> usize {
+        let mut end = i + 1;
+        while self.get(end).is_some_and(|r| !r.is_blank()) {
+            end += 1;
+        }
+        self.push(DOCTEST_BLOCK, i..end, Vec::new());
+        end
+    }
+
+    /// A line block (docutils `Body.line_block`, `LineBlock`): `|` lines,
+    /// each continued by the indented rows after it, until a blank row or
+    /// any other row. Lines are then nested by indent.
+    fn line_block(&mut self, i: usize) -> usize {
+        let mut lines = Vec::new();
+        let mut indent = 0;
+        let mut j = i;
+        while let Some(own) = self.get(j).and_then(|r| line_block_marker(r.body)) {
+            let mut end = j + 1;
+            while self.get(end).is_some_and(|r| !r.is_blank() && r.indent > 0) {
+                end += 1;
+            }
+            // An empty line inherits the previous line's indent.
+            indent = own.unwrap_or(indent);
+            let row = self.rows[j];
+            let line = Node {
+                kind: LINE,
+                range: span(&self.rows[j..end]),
+                children: vec![Child::Token(LINE_BLOCK_MARKER, row.at(0..1))],
+            };
+            lines.push((line, indent));
+            j = end;
+        }
+        let range = lines[0].0.range.start..lines[lines.len() - 1].0.range.end;
+        self.out.push(Child::Node(Node {
+            kind: LINE_BLOCK,
+            range,
+            children: nest_lines(lines),
+        }));
+        j
+    }
+
     /// A definition list starting with the term at row `i`, whose next row
     /// is indented (docutils `Text.indent`, `DefinitionList`,
     /// `Definition`).
@@ -472,6 +520,35 @@ impl<'a> Parser<'_, 'a> {
     }
 }
 
+/// docutils `nest_line_block_segment`: runs of lines indented more than
+/// the least indent become nested `LINE_BLOCK`s, recursively.
+fn nest_lines(lines: Vec<(Node, usize)>) -> Vec<Child> {
+    let least = lines.iter().map(|(_, indent)| *indent).min().unwrap_or(0);
+    let mut out = Vec::new();
+    let mut run: Vec<(Node, usize)> = Vec::new();
+    let flush = |run: &mut Vec<(Node, usize)>, out: &mut Vec<Child>| {
+        if run.is_empty() {
+            return;
+        }
+        let range = run[0].0.range.start..run[run.len() - 1].0.range.end;
+        out.push(Child::Node(Node {
+            kind: LINE_BLOCK,
+            range,
+            children: nest_lines(std::mem::take(run)),
+        }));
+    };
+    for (line, indent) in lines {
+        if indent > least {
+            run.push((line, indent));
+        } else {
+            flush(&mut run, &mut out);
+            out.push(Child::Node(line));
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
 /// docutils' `nonalphanum7bit`: printable 7-bit ASCII that isn't a letter,
 /// digit or space.
 fn is_nonalphanum_7bit(c: char) -> bool {
@@ -498,26 +575,41 @@ fn literal_marker(body: &str) -> Option<usize> {
 }
 
 /// Whether row `i` would reach docutils' `text` transition: no other Body
-/// pattern claims it. Patterns for constructs not parsed yet (doctest
-/// blocks, line blocks, tables) count too, so definition lists stop where
-/// docutils stops them.
+/// pattern claims it. Patterns for constructs not parsed yet (tables) count
+/// too, so definition lists stop where docutils stops them.
 fn is_plain_text(rows: &[Row<'_>], i: usize) -> bool {
     let row = &rows[i];
     !row.is_blank()
         && row.indent == 0
         && !list::starts_list_pattern(row.body)
-        && !starts_unparsed_pattern(row.body)
+        && !doctest_marker(row.body)
+        && line_block_marker(row.body).is_none()
+        && !table_top(row.body)
         && explicit(rows, i).is_none()
         && adornment_len(row).is_none()
 }
 
-/// docutils' `doctest`, `line_block`, `grid_table_top` and
-/// `simple_table_top` patterns.
-fn starts_unparsed_pattern(body: &str) -> bool {
-    let marker = |m: &str| {
-        body.strip_prefix(m)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-    };
+/// docutils' `doctest` pattern: `>>>( +|$)`.
+fn doctest_marker(body: &str) -> bool {
+    body.strip_prefix(">>>")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+/// docutils' `line_block` pattern `\|( +|$)`: the line's indent (spaces
+/// after the bar, minus one), or `Some(None)` for an empty line, which
+/// inherits its indent.
+fn line_block_marker(body: &str) -> Option<Option<usize>> {
+    let rest = body.strip_prefix('|')?;
+    if rest.is_empty() {
+        return Some(None);
+    }
+    let spaces = rest.len() - rest.trim_start_matches(' ').len();
+    (spaces > 0).then(|| Some(spaces - 1))
+}
+
+/// docutils' `grid_table_top` and `simple_table_top` patterns (tables are
+/// a later follow-on; for now these only end definition lists).
+fn table_top(body: &str) -> bool {
     let grid_top = body.len() >= 5
         && body.starts_with("+-")
         && body.ends_with("-+")
@@ -526,7 +618,7 @@ fn starts_unparsed_pattern(body: &str) -> bool {
             .all(|b| b == b'-' || b == b'+');
     let columns: Vec<&str> = body.split(' ').filter(|c| !c.is_empty()).collect();
     let simple_top = columns.len() >= 2 && columns.iter().all(|c| c.bytes().all(|b| b == b'='));
-    marker(">>>") || marker("|") || grid_top || simple_top
+    grid_top || simple_top
 }
 
 /// A block quote's attribution (docutils `split_attribution`): the first
