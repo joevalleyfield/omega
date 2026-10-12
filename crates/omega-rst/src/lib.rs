@@ -22,6 +22,11 @@ mod block;
 mod explicit;
 mod tree;
 
+/// Tables' cell structure, computed from a `TABLE` node.
+pub mod table {
+    pub use crate::block::table::{Cell, Table, structure};
+}
+
 use omega_roundtrip::{Format, RoundTrip};
 
 use block::Row;
@@ -95,6 +100,10 @@ OPTION_SEPARATOR,
 OPTION_ARGUMENT_DELIMITER,
 /// The `|` starting a line of a line block.
 LINE_BLOCK_MARKER,
+/// A run of table border characters: a grid table's `+`, `-`, `=` and
+/// `|` lines and edges, or a simple table's `=` borders and `-` span
+/// underlines.
+TABLE_BORDER,
 
 // Nodes.
 /// A whitespace-only or empty line, outside any block or between the
@@ -145,6 +154,10 @@ LINE_BLOCK,
 LINE,
 /// From a `>>>` line to the next blank line; content is opaque.
 DOCTEST_BLOCK,
+/// A grid or simple table, flat: border tokens and cell text. Cells span
+/// non-contiguous bytes, so they're computed by [`table::structure`]
+/// rather than being nodes.
+TABLE,
 /// Lines docutils reports as an error and drops (e.g. a title whose
 /// overline and underline don't match). Kept losslessly, never outlined.
 ERROR,
@@ -190,6 +203,7 @@ impl SyntaxKind {
             Self::LINE_BLOCK => Some("line_block"),
             Self::LINE => Some("line"),
             Self::DOCTEST_BLOCK => Some("doctest_block"),
+            Self::TABLE => Some("table"),
             Self::TEXT
             | Self::WHITESPACE
             | Self::NEWLINE
@@ -209,6 +223,7 @@ impl SyntaxKind {
             | Self::OPTION_SEPARATOR
             | Self::OPTION_ARGUMENT_DELIMITER
             | Self::LINE_BLOCK_MARKER
+            | Self::TABLE_BORDER
             | Self::BLANK_LINE
             | Self::ERROR
             | Self::DOCUMENT => None,
@@ -287,6 +302,11 @@ impl<'a> SrcLine<'a> {
         self.body.is_empty()
     }
 
+    /// Byte offset of the body (just past the leading whitespace).
+    pub(crate) fn body_at(&self) -> usize {
+        self.start + self.indent.len()
+    }
+
     /// Byte offset of the line ending (just past the trailing whitespace).
     pub(crate) fn content_end(&self) -> usize {
         self.start + self.indent.len() + self.body.len() + self.trailing.len()
@@ -299,7 +319,7 @@ impl<'a> SrcLine<'a> {
 }
 
 /// Every line of `source`, with its byte offset.
-fn src_lines(source: &str) -> Vec<SrcLine<'_>> {
+pub(crate) fn src_lines(source: &str) -> Vec<SrcLine<'_>> {
     let mut start = 0;
     lines(source)
         .map(|line| {

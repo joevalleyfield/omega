@@ -19,6 +19,10 @@ omega-rst CST holds (see ``tasks/open/261011-omega-rst-parser.md``):
 - Line numbers are hints only; docutils' are often imprecise, so they aren't
   compared.
 
+Tables are leaves in the outline. Their **cell structure** is compared
+separately: docutils' table parser output (as handed to ``build_table``)
+against ``omega tables``, table by table in document order.
+
 Run from the repository root, after ``scripts/fetch-third-party.sh docutils``
 and ``cargo build -p omega-cli``::
 
@@ -30,6 +34,7 @@ and ``cargo build -p omega-cli``::
 """
 
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -82,6 +87,48 @@ def opaque_lookup(directive_name, language_module, document):
 
 directives.directive = opaque_lookup
 
+recorded_tables = []
+"""Table data docutils' table parsers produced during the latest parse, for
+tables outside table cells."""
+
+nested_tables = 0
+"""Tables docutils built inside other tables' cells during the latest parse.
+omega-rst doesn't parse cell contents yet (a follow-on of
+``tasks/closed/261012-rst-tables.md``), so these are counted, not compared."""
+
+_building = 0
+
+_build_table = states.Body.build_table
+
+
+def recording_build_table(self, tabledata, tableline, *args, **kwargs):
+    """Record the table data, then build the table as usual.
+
+    :returns: the table node.
+    """
+    global _building, nested_tables
+    colspecs, head, body = tabledata
+
+    def cell(c):
+        return None if c is None else [c[0], c[1], c[2], list(c[3])]
+
+    if _building:
+        nested_tables += 1
+    else:
+        recorded_tables.append({
+            "columns": list(colspecs),
+            "head": [[cell(c) for c in row] for row in head],
+            "body": [[cell(c) for c in row] for row in body],
+        })
+    _building += 1
+    try:
+        return _build_table(self, tabledata, tableline, *args, **kwargs)
+    finally:
+        _building -= 1
+
+
+states.Body.build_table = recording_build_table
+
 
 def docutils_tree(text, path):
     """Parse with docutils' rST parser only: no transforms.
@@ -131,6 +178,34 @@ def docutils_outline(path):
 
     walk(docutils_tree(path.read_text(encoding="utf-8"), path), 0)
     return out
+
+
+def docutils_tables(path):
+    """Cell structure of every table in ``path`` according to docutils.
+
+    :param path: rST file.
+    :returns: one dict per table outside table cells, in document order,
+        and the number of tables inside cells.
+    :rtype: tuple
+    """
+    global nested_tables
+    recorded_tables.clear()
+    nested_tables = 0
+    docutils_tree(path.read_text(encoding="utf-8"), path)
+    return list(recorded_tables), nested_tables
+
+
+def omega_tables(path):
+    """Cell structure of every table in ``path`` according to omega-rst.
+
+    :param path: rST file.
+    :returns: one dict per table, in document order.
+    :rtype: list
+    """
+    result = subprocess.run(
+        [str(OMEGA), "tables", str(path)], capture_output=True, text=True, check=True
+    )
+    return [json.loads(line) for line in result.stdout.splitlines()]
 
 
 def omega_outline(path):
@@ -239,7 +314,21 @@ def main(argv):
 
     matched = 0
     prefix_blocks = total_blocks = 0
+    tables_matched = tables_total = tables_in_cells = 0
     for path in files:
+        (expected_tables, in_cells), actual_tables = docutils_tables(path), omega_tables(path)
+        tables_in_cells += in_cells
+        tables_total += len(expected_tables)
+        tables_matched += sum(e == a for e, a in zip(expected_tables, actual_tables))
+        if expected_tables != actual_tables:
+            rel = path.resolve().relative_to(ROOT) if path.resolve().is_relative_to(ROOT) else path
+            print(f"TABLES    {rel}: {len(expected_tables)} docutils, {len(actual_tables)} omega")
+            for i, (e, a) in enumerate(zip(expected_tables, actual_tables)):
+                if e != a:
+                    print(f"  table {i + 1} differs")
+                    if args.verbose:
+                        print(f"  docutils: {json.dumps(e)}")
+                        print(f"  omega:    {json.dumps(a)}")
         expected, actual = docutils_outline(path), omega_outline(path)
         name = path.resolve().relative_to(ROOT) if path.resolve().is_relative_to(ROOT) else path
         i = first_divergence(expected, actual)
@@ -260,9 +349,11 @@ def main(argv):
             print_outline(actual)
     print(
         f"rst-oracle: {matched}/{len(files)} files match docutils; "
-        f"{prefix_blocks}/{total_blocks} blocks match before each file's first divergence"
+        f"{prefix_blocks}/{total_blocks} blocks match before each file's first divergence; "
+        f"{tables_matched}/{tables_total} tables have docutils' cell structure"
+        + (f" ({tables_in_cells} more inside table cells, not compared yet)" if tables_in_cells else "")
     )
-    return 0 if matched == len(files) else 1
+    return 0 if matched == len(files) and tables_matched == tables_total else 1
 
 
 if __name__ == "__main__":

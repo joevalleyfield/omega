@@ -5,7 +5,7 @@ byte for byte, so **never reformat, re-encode, or "fix" anything in
 `corpus/`**. `.gitattributes` marks `corpus/**` as `-text` so no Git or jj
 setting can rewrite line endings.
 
-Total size: about 230 KB on disk, 27 files (plus this one).
+Total size: about 236 KB on disk, 30 files (plus this one).
 
 ## Dogfood (read in place, not copied)
 
@@ -50,6 +50,9 @@ of the test inputs are on that list.
 | `header_footer.rst` | 2 | included by `standard.rst` (`.. include::`) |
 | `option_lists.rst` | 18 | a known gap in `tree-sitter-rst` |
 | `table_complex.rst` | 21 | grid table with spans |
+| `table_colspan.rst` | 15 | grid table with column spans (added 2026-10-12 for table structure) |
+| `table_rowspan.rst` | 15 | grid table with row spans (added 2026-10-12) |
+| `tables_latex.rst` | 155 | grid and simple tables, mostly inside `.. table::` (opaque for now); one grid table nested in a cell (added 2026-10-12) |
 | `list_table.rst` | 36 | `list-table` directive |
 | `custom_roles.rst` | 49 | `.. role::` definitions and use |
 | `section_titles.rst` | 58 | over/underline title variants |

@@ -169,7 +169,9 @@ the Markdown front end in `omega-md`, and `rst`, Ω's own rST parser in
 
 rST oracle: `python3 tools/rst_oracle.py [-v] [FILE.rst ...]` compares
 `omega outline` with docutils' block structure and reports each file's first
-divergence (`--self-test` checks the oracle itself; `scripts/check.sh` runs it).
+divergence, and compares every table's cell structure (`omega tables`) with
+docutils' table parser (`--self-test` checks the oracle itself;
+`scripts/check.sh` runs it).
 
 Dependency candidates: `scripts/fetch-third-party.sh` fetches source-level
 candidates into git-ignored `third_party/` at the pins in

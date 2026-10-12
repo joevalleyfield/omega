@@ -74,7 +74,7 @@ fn panache_adapter_is_exact_on_markdown_and_skips_rst() {
         let out = omega(&["roundtrip", "--only", "corpus", adapter]);
         assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
         assert!(
-            stdout(&out).contains("0 mismatched, 0 failed, 14 skipped"),
+            stdout(&out).contains("0 mismatched, 0 failed, 17 skipped"),
             "{}",
             stdout(&out)
         );
@@ -110,7 +110,7 @@ fn rst_adapter_is_exact_on_rst_and_skips_markdown() {
     let out = omega(&["roundtrip", "--only", "corpus", "rst"]);
     assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
     assert!(
-        stdout(&out).starts_with("rst: 14/14 exact"),
+        stdout(&out).starts_with("rst: 17/17 exact"),
         "{}",
         stdout(&out)
     );
@@ -128,4 +128,25 @@ fn tree_picks_the_parser_by_extension() {
         "{text}"
     );
     assert_eq!(omega(&["tree", "Cargo.toml"]).status.code(), Some(2));
+}
+
+#[test]
+fn tables_prints_each_tables_cell_structure_as_json() {
+    let out = omega(&["tables", "corpus/rst/docutils/table_rowspan.rst"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = stdout(&out);
+    assert_eq!(text.lines().count(), 1, "{text}");
+    // docutils' own table data for this file, as `tools/rst_oracle.py`
+    // compares it.
+    assert!(
+        text.starts_with(
+            r#"{"columns": [24, 12, 18], "head": [[[0, 0, 1, ["Header row, column 1", "(header rows optional)"]]"#
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn tables_without_a_file_exits_two() {
+    assert_eq!(omega(&["tables"]).status.code(), Some(2));
 }

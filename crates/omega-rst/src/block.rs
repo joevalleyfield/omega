@@ -2,14 +2,15 @@
 //! `Line`, `Definition` and `QuotedLiteralBlock` in
 //! `parsers/rst/states.py`): section titles, transitions, paragraphs,
 //! explicit markup, block quotes, literal blocks, definition lists, line
-//! blocks and doctest blocks, and (in [`list`]) bullet, enumerated, field
-//! and option lists.
+//! blocks and doctest blocks, (in [`list`]) bullet, enumerated, field and
+//! option lists, and (in [`table`]) grid and simple tables.
 //!
 //! The parser works on [`Row`]s, lines as seen from inside their enclosing
 //! block, so the same code parses the document, a block quote, a definition
 //! or a footnote body (docutils' `nested_parse`).
 
 mod list;
+pub(crate) mod table;
 
 use std::ops::Range;
 
@@ -98,6 +99,10 @@ pub(crate) fn parse_rows(rows: &[Row<'_>], match_titles: bool) -> Vec<Child> {
             parser.doctest(i)
         } else if line_block_marker(row.body).is_some() {
             parser.line_block(i)
+        } else if table::grid_top(row.body) {
+            parser.grid_table(i)
+        } else if table::simple_top(row.body) {
+            parser.simple_table(i)
         } else if let Some(construct) = explicit(rows, i) {
             // docutils tries explicit markup before adornment lines, so
             // `..` is never a short transition.
@@ -575,8 +580,7 @@ fn literal_marker(body: &str) -> Option<usize> {
 }
 
 /// Whether row `i` would reach docutils' `text` transition: no other Body
-/// pattern claims it. Patterns for constructs not parsed yet (tables) count
-/// too, so definition lists stop where docutils stops them.
+/// pattern claims it, so definition lists stop where docutils stops them.
 fn is_plain_text(rows: &[Row<'_>], i: usize) -> bool {
     let row = &rows[i];
     !row.is_blank()
@@ -584,7 +588,8 @@ fn is_plain_text(rows: &[Row<'_>], i: usize) -> bool {
         && !list::starts_list_pattern(row.body)
         && !doctest_marker(row.body)
         && line_block_marker(row.body).is_none()
-        && !table_top(row.body)
+        && !table::grid_top(row.body)
+        && !table::simple_top(row.body)
         && explicit(rows, i).is_none()
         && adornment_len(row).is_none()
 }
@@ -605,20 +610,6 @@ fn line_block_marker(body: &str) -> Option<Option<usize>> {
     }
     let spaces = rest.len() - rest.trim_start_matches(' ').len();
     (spaces > 0).then(|| Some(spaces - 1))
-}
-
-/// docutils' `grid_table_top` and `simple_table_top` patterns (tables are
-/// a later follow-on; for now these only end definition lists).
-fn table_top(body: &str) -> bool {
-    let grid_top = body.len() >= 5
-        && body.starts_with("+-")
-        && body.ends_with("-+")
-        && body[1..body.len() - 1]
-            .bytes()
-            .all(|b| b == b'-' || b == b'+');
-    let columns: Vec<&str> = body.split(' ').filter(|c| !c.is_empty()).collect();
-    let simple_top = columns.len() >= 2 && columns.iter().all(|c| c.bytes().all(|b| b == b'='));
-    grid_top || simple_top
 }
 
 /// A block quote's attribution (docutils `split_attribution`): the first

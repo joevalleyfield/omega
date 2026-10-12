@@ -9,7 +9,7 @@ Parent: `261011-omega-requirements`
 Depends on: `261011-choose-rst-concrete-syntax-parser`
 Blocks:
 Blocked by:
-Related: `261011-rst-cst-skeleton`; `261011-rst-docutils-oracle`; `261011-rst-nested-blocks`; `261011-rst-lists`; `261012-rst-line-and-doctest-blocks`
+Related: `261011-rst-cst-skeleton`; `261011-rst-docutils-oracle`; `261011-rst-nested-blocks`; `261011-rst-lists`; `261012-rst-line-and-doctest-blocks`; `261012-rst-tables`
 
 # omega-rst: Ω's own rST parser
 
@@ -75,7 +75,9 @@ Planned, opened once the skeleton and oracle exist (one seam each):
 
 - `261012-rst-line-and-doctest-blocks` closed: line blocks (nested as docutils nests them) and doctest blocks. Oracle **13/14 files, 1120/1121 blocks**; only the grid table remains.
 
+- `261012-rst-tables` closed: grid and simple tables, flat in the CST with `TABLE_BORDER` tokens; cell structure computed by `omega_rst::table::structure` and checked against docutils by the oracle. Oracle **17/17 files, 1150/1150 blocks, 4/4 tables**: block structure is done for the corpus.
+
 ## Next Actions
-- Next follow-on: **tables**, simple then grid (the last divergence, `table_complex.rst`). Their patterns already end definition lists.
+- **Inline markup** (emphasis, strong, literals, roles, interpreted text, references, substitution references, footnote/citation references), as CST syntax only.
 - `261012-rst-tabs-inside-lines` (open): tabs after markers.
-- Then inline markup.
+- Table cell contents: needs a decision in `261011-omega-requirements` on how Ω holds a parse over non-contiguous bytes (an overlay keyed by byte ranges, or per-cell sub-documents with offset maps).

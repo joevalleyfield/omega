@@ -13,6 +13,7 @@ const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
        omega outline FILE.rst
+       omega tables FILE.rst
        omega --version
 
 ADAPTER:
@@ -26,6 +27,9 @@ ADAPTER:
 tree prints the lossless CST of a .md (default flavor commonmark) or .rst file.
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
+tables prints the cell structure of each table in an .rst file, one JSON
+object per line with columns, head and body, each cell [more_rows,
+more_cols, line, [text lines]] or null: docutils' table-data shape.
 
 Exit status: 0 if every attempted document round-trips exactly, 1 if not,
 2 on usage or I/O errors.";
@@ -36,6 +40,7 @@ fn main() -> ExitCode {
         Some("roundtrip") => roundtrip(&args[1..]),
         Some("tree") => tree(&args[1..]),
         Some("outline") => outline(&args[1..]),
+        Some("tables") => tables(&args[1..]),
         Some("--version") => {
             println!("omega {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -158,6 +163,72 @@ fn outline(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn tables(args: &[String]) -> ExitCode {
+    let [path] = args else {
+        return usage_error(Some("tables takes FILE.rst"));
+    };
+    match std::fs::read_to_string(path) {
+        Ok(source) => {
+            let tree = omega_rst::parse(&source);
+            for node in tree.descendants() {
+                if let Some(table) = omega_rst::table::structure(&node) {
+                    println!("{}", table_json(&table));
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("omega: {path}: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn table_json(table: &omega_rst::table::Table) -> String {
+    let cell = |cell: &Option<omega_rst::table::Cell>| match cell {
+        None => "null".to_owned(),
+        Some(c) => {
+            let text: Vec<String> = c.text.iter().map(|t| json_string(t)).collect();
+            format!(
+                "[{}, {}, {}, [{}]]",
+                c.more_rows,
+                c.more_cols,
+                c.line,
+                text.join(", ")
+            )
+        }
+    };
+    let rows = |rows: &[Vec<Option<omega_rst::table::Cell>>]| {
+        let rows: Vec<String> = rows
+            .iter()
+            .map(|r| format!("[{}]", r.iter().map(cell).collect::<Vec<_>>().join(", ")))
+            .collect();
+        format!("[{}]", rows.join(", "))
+    };
+    let columns: Vec<String> = table.columns.iter().map(usize::to_string).collect();
+    format!(
+        "{{\"columns\": [{}], \"head\": {}, \"body\": {}}}",
+        columns.join(", "),
+        rows(&table.head),
+        rows(&table.body)
+    )
+}
+
+/// A JSON string literal.
+fn json_string(text: &str) -> String {
+    let mut out = String::from('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn usage_error(message: Option<&str>) -> ExitCode {
