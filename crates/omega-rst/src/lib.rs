@@ -8,19 +8,24 @@
 //! levels, reference targets, substitutions, auto-numbering) belongs to Ω's
 //! semantic layer.
 //!
-//! Every line is a `LINE` node: leading `WHITESPACE`, a body token (`TEXT`,
-//! or `ADORNMENT` on title and transition lines), trailing `WHITESPACE`, and
-//! a `NEWLINE`, each present only if non-empty. Lines are grouped into block
-//! nodes (see [`block`]); block structure grows construct by construct,
-//! test-first against the docutils oracle (`tools/rst_oracle.py`).
+//! Tokens sit directly in block nodes, Panache-style: a line is leading
+//! `WHITESPACE`, its content (`TEXT`, or marks such as `ADORNMENT` or
+//! `LABEL`), trailing `WHITESPACE` and a `NEWLINE`, each present only if
+//! non-empty. Leading whitespace belongs to the innermost block that starts
+//! on its line; a block ends after its last line's `NEWLINE`; blank lines
+//! are `BLANK_LINE` nodes owned by the enclosing block. A nested body can
+//! start mid-line (`.. [1] Text` puts a `PARAGRAPH` after the label). Block
+//! structure (see [`block`]) grows construct by construct, test-first
+//! against the docutils oracle (`tools/rst_oracle.py`).
 
 mod block;
 mod explicit;
+mod tree;
 
 use omega_roundtrip::{Format, RoundTrip};
-use rowan::GreenNodeBuilder;
 
-use block::{Block, blocks};
+use block::Row;
+use tree::Node;
 
 /// Node and token kinds. Every byte of the source belongs to exactly one
 /// token; no token is empty.
@@ -31,11 +36,12 @@ use block::{Block, blocks};
 #[repr(u16)]
 pub enum SyntaxKind {
     // Tokens.
-    /// A line's body: its content between leading and trailing whitespace.
+    /// Text with no more specific token: a line's content between its
+    /// leading and trailing whitespace, or the part of it between marks.
     TEXT,
     /// Spaces and tabs, exact bytes: a line's leading whitespace (one token
-    /// per line, whatever its width; see [`indent_width`]) or its trailing
-    /// whitespace. A whitespace-only line has a single leading token.
+    /// per line, whatever its width; see [`indent_width`]), its trailing
+    /// whitespace, or the whitespace between marks.
     WHITESPACE,
     /// One line ending: `\n`, `\r\n` or a lone `\r`. CRLF is never split.
     NEWLINE,
@@ -57,9 +63,19 @@ pub enum SyntaxKind {
     /// A footnote or citation label with its brackets: `[1]`, `[#]`,
     /// `[#name]`, `[*]`, `[CIT2002]`.
     LABEL,
+    /// The `::` that makes the next block a literal block, in any of its
+    /// three forms: `Text::`, `Text ::`, or `::` alone (expanded). An
+    /// expanded marker has no paragraph around it, as in docutils.
+    LITERAL_MARKER,
+    /// `--`, `---` or `—` starting a block quote's attribution.
+    ATTRIBUTION_MARKER,
+    /// The `:` between a definition-list term and a classifier.
+    CLASSIFIER_DELIMITER,
 
     // Nodes.
-    LINE,
+    /// A whitespace-only or empty line, outside any block or between the
+    /// blocks of a container.
+    BLANK_LINE,
     PARAGRAPH,
     /// A section title: optional overline, title line, underline. Flat: section
     /// nesting is semantic.
@@ -72,6 +88,14 @@ pub enum SyntaxKind {
     SUBSTITUTION_DEFINITION,
     FOOTNOTE,
     CITATION,
+    BLOCK_QUOTE,
+    ATTRIBUTION,
+    LITERAL_BLOCK,
+    DEFINITION_LIST,
+    DEFINITION_LIST_ITEM,
+    TERM,
+    CLASSIFIER,
+    DEFINITION,
     /// Lines docutils reports as an error and drops (e.g. a title whose
     /// overline and underline don't match). Kept losslessly, never outlined.
     ERROR,
@@ -79,7 +103,7 @@ pub enum SyntaxKind {
 }
 
 impl SyntaxKind {
-    const ALL: [Self; 22] = [
+    const ALL: [Self; 33] = [
         Self::TEXT,
         Self::WHITESPACE,
         Self::NEWLINE,
@@ -90,7 +114,10 @@ impl SyntaxKind {
         Self::TARGET_NAME,
         Self::SUBSTITUTION_NAME,
         Self::LABEL,
-        Self::LINE,
+        Self::LITERAL_MARKER,
+        Self::ATTRIBUTION_MARKER,
+        Self::CLASSIFIER_DELIMITER,
+        Self::BLANK_LINE,
         Self::PARAGRAPH,
         Self::SECTION_TITLE,
         Self::TRANSITION,
@@ -100,13 +127,21 @@ impl SyntaxKind {
         Self::SUBSTITUTION_DEFINITION,
         Self::FOOTNOTE,
         Self::CITATION,
+        Self::BLOCK_QUOTE,
+        Self::ATTRIBUTION,
+        Self::LITERAL_BLOCK,
+        Self::DEFINITION_LIST,
+        Self::DEFINITION_LIST_ITEM,
+        Self::TERM,
+        Self::CLASSIFIER,
+        Self::DEFINITION,
         Self::ERROR,
         Self::DOCUMENT,
     ];
 
     /// The docutils element name for a block-level node, if this kind is
-    /// one. Drives [`outline`]; kinds without a name (lines, tokens, errors,
-    /// the document itself) don't appear in outlines.
+    /// one. Drives [`outline`]; kinds without a name (tokens, blank lines,
+    /// errors, the document itself) don't appear in outlines.
     pub fn block_name(self) -> Option<&'static str> {
         match self {
             Self::PARAGRAPH => Some("paragraph"),
@@ -118,6 +153,14 @@ impl SyntaxKind {
             Self::SUBSTITUTION_DEFINITION => Some("substitution_definition"),
             Self::FOOTNOTE => Some("footnote"),
             Self::CITATION => Some("citation"),
+            Self::BLOCK_QUOTE => Some("block_quote"),
+            Self::ATTRIBUTION => Some("attribution"),
+            Self::LITERAL_BLOCK => Some("literal_block"),
+            Self::DEFINITION_LIST => Some("definition_list"),
+            Self::DEFINITION_LIST_ITEM => Some("definition_list_item"),
+            Self::TERM => Some("term"),
+            Self::CLASSIFIER => Some("classifier"),
+            Self::DEFINITION => Some("definition"),
             Self::TEXT
             | Self::WHITESPACE
             | Self::NEWLINE
@@ -128,7 +171,10 @@ impl SyntaxKind {
             | Self::TARGET_NAME
             | Self::SUBSTITUTION_NAME
             | Self::LABEL
-            | Self::LINE
+            | Self::LITERAL_MARKER
+            | Self::ATTRIBUTION_MARKER
+            | Self::CLASSIFIER_DELIMITER
+            | Self::BLANK_LINE
             | Self::ERROR
             | Self::DOCUMENT => None,
         }
@@ -157,89 +203,25 @@ pub type SyntaxToken = rowan::SyntaxToken<RstLanguage>;
 /// Parse `source` into a lossless CST: `parse(s).to_string() == s` for every
 /// input.
 pub fn parse(source: &str) -> SyntaxNode {
-    let lines: Vec<SrcLine<'_>> = lines(source).map(SrcLine::new).collect();
-    let mut builder = GreenNodeBuilder::new();
-    builder.start_node(raw(SyntaxKind::DOCUMENT));
-    for block in blocks(&lines) {
-        let (node, range, body) = match block {
-            Block::Line(i) => {
-                emit_line(&mut builder, &lines[i], SyntaxKind::TEXT);
-                continue;
-            }
-            Block::Paragraph(r) => (SyntaxKind::PARAGRAPH, r, None),
-            Block::SectionTitle(r) => (SyntaxKind::SECTION_TITLE, r, Some(SyntaxKind::ADORNMENT)),
-            Block::Transition(i) => (
-                SyntaxKind::TRANSITION,
-                i..i + 1,
-                Some(SyntaxKind::ADORNMENT),
-            ),
-            Block::Error(r) => (SyntaxKind::ERROR, r, None),
-            Block::Explicit(construct) => {
-                builder.start_node(raw(construct.kind));
-                let first = &lines[construct.lines.start];
-                emit_tokens(
-                    &mut builder,
-                    first,
-                    construct
-                        .head
-                        .iter()
-                        .map(|(kind, r)| (*kind, &first.body[r.clone()])),
-                );
-                for line in &lines[construct.lines.start + 1..construct.lines.end] {
-                    emit_line(&mut builder, line, SyntaxKind::TEXT);
-                }
-                builder.finish_node();
-                continue;
-            }
-        };
-        builder.start_node(raw(node));
-        for line in &lines[range] {
-            let kind = match body {
-                Some(adornment) if block::adornment_len(line).is_some() => adornment,
-                _ => SyntaxKind::TEXT,
-            };
-            emit_line(&mut builder, line, kind);
-        }
-        builder.finish_node();
-    }
-    builder.finish_node();
-    SyntaxNode::new_root(builder.finish())
+    let lines = src_lines(source);
+    let rows: Vec<Row<'_>> = lines.iter().map(Row::new).collect();
+    let root = Node {
+        kind: SyntaxKind::DOCUMENT,
+        range: 0..source.len(),
+        children: block::parse_rows(&rows, true),
+    };
+    SyntaxNode::new_root(tree::build(source, &lines, &root))
 }
 
-fn emit_line(builder: &mut GreenNodeBuilder<'_>, line: &SrcLine<'_>, body_kind: SyntaxKind) {
-    emit_tokens(builder, line, [(body_kind, line.body)]);
-}
-
-/// A `LINE` node: leading whitespace, the given body tokens (which must
-/// cover the body exactly), trailing whitespace, line ending. Empty tokens
-/// are skipped.
-fn emit_tokens<'a>(
-    builder: &mut GreenNodeBuilder<'_>,
-    line: &SrcLine<'a>,
-    body: impl IntoIterator<Item = (SyntaxKind, &'a str)>,
-) {
-    builder.start_node(raw(SyntaxKind::LINE));
-    let tokens = std::iter::once((SyntaxKind::WHITESPACE, line.indent))
-        .chain(body)
-        .chain([
-            (SyntaxKind::WHITESPACE, line.trailing),
-            (SyntaxKind::NEWLINE, line.ending),
-        ]);
-    for (kind, text) in tokens {
-        if !text.is_empty() {
-            builder.token(raw(kind), text);
-        }
-    }
-    builder.finish_node();
-}
-
-fn raw(kind: SyntaxKind) -> rowan::SyntaxKind {
+pub(crate) fn raw(kind: SyntaxKind) -> rowan::SyntaxKind {
     <RstLanguage as rowan::Language>::kind_to_raw(kind)
 }
 
 /// A source line split into its parts. Concatenated, the parts are the line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SrcLine<'a> {
+    /// Byte offset of the line in the source.
+    pub(crate) start: usize,
     /// Leading spaces and tabs (the whole line, if it's whitespace-only).
     pub(crate) indent: &'a str,
     /// Everything between leading and trailing whitespace.
@@ -251,12 +233,13 @@ pub(crate) struct SrcLine<'a> {
 }
 
 impl<'a> SrcLine<'a> {
-    fn new(line: Line<'a>) -> Self {
+    fn new(start: usize, line: Line<'a>) -> Self {
         let ws = [' ', '\t'];
         let rest = line.content.trim_start_matches(ws);
         let indent = &line.content[..line.content.len() - rest.len()];
         let body = rest.trim_end_matches(ws);
         Self {
+            start,
             indent,
             body,
             trailing: &rest[body.len()..],
@@ -268,6 +251,28 @@ impl<'a> SrcLine<'a> {
     pub(crate) fn is_blank(&self) -> bool {
         self.body.is_empty()
     }
+
+    /// Byte offset of the line ending (just past the trailing whitespace).
+    pub(crate) fn content_end(&self) -> usize {
+        self.start + self.indent.len() + self.body.len() + self.trailing.len()
+    }
+
+    /// Byte offset just past the line ending.
+    pub(crate) fn end(&self) -> usize {
+        self.content_end() + self.ending.len()
+    }
+}
+
+/// Every line of `source`, with its byte offset.
+fn src_lines(source: &str) -> Vec<SrcLine<'_>> {
+    let mut start = 0;
+    lines(source)
+        .map(|line| {
+            let src = SrcLine::new(start, line);
+            start = src.end();
+            src
+        })
+        .collect()
 }
 
 /// One source line: its content and its line ending (empty for a final line
@@ -452,8 +457,15 @@ mod tests {
     fn outline_gives_kind_depth_and_start_line() {
         let entries = outline(&parse("Title\n=====\n\nText\nmore\n\n  indented\n"));
         let got: Vec<_> = entries.iter().map(|e| (e.depth, e.kind, e.line)).collect();
-        // The indented line isn't a recognized block yet, so it's not listed.
-        assert_eq!(got, [(0, "section_title", 1), (0, "paragraph", 4)]);
+        assert_eq!(
+            got,
+            [
+                (0, "section_title", 1),
+                (0, "paragraph", 4),
+                (0, "block_quote", 7),
+                (1, "paragraph", 7)
+            ]
+        );
     }
 
     #[test]

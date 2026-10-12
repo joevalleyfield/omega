@@ -9,7 +9,7 @@ Parent: `261011-omega-requirements`
 Depends on: `261011-choose-rst-concrete-syntax-parser`
 Blocks:
 Blocked by:
-Related: `261011-rst-cst-skeleton`; `261011-rst-docutils-oracle`
+Related: `261011-rst-cst-skeleton`; `261011-rst-docutils-oracle`; `261011-rst-nested-blocks`
 
 # omega-rst: Ω's own rST parser
 
@@ -52,7 +52,7 @@ Opened now:
 
 Planned, opened once the skeleton and oracle exist (one seam each):
 - sections, titles and transitions
-- lists: bullet, enumerated, definition, field, option (the constructs tree-sitter-rst got wrong)
+- lists: bullet, enumerated, definition, field, option (the constructs tree-sitter-rst got wrong); definition lists landed with nested blocks
 - literal blocks, block quotes, doctest blocks, line blocks
 - explicit markup: comments, directives, substitution definitions, targets, footnotes, citations
 - tables: simple, then grid
@@ -69,7 +69,8 @@ Planned, opened once the skeleton and oracle exist (one seam each):
 
 - `261011-rst-explicit-markup` closed: comments, directives, targets, substitution definitions, footnote and citation heads. Oracle **4/14 files, 81/1121 blocks**.
 
+- `261011-rst-nested-blocks` closed: Panache-shaped CST (no `LINE`, `BLANK_LINE` nodes, mid-line bodies), row-relative parsing, block quotes and attributions, literal blocks, definition lists (moved here from lists), footnote and citation bodies. Oracle **5/14 files, 119/1121 blocks**; every first divergence is now a list or table.
+
 ## Next Actions
-- Next follow-on: **nested blocks**: indentation-nested parsing, block quotes, literal blocks (`::` in all three forms), and footnote/citation bodies; its acceptance tests already exist as the 4 `#[ignore]`d tests in `tests/explicit.rs`. Lists depend on it too, since list item bodies are nested blocks.
-  - anticipated CST change: a nested body can start mid-line (`.. [1] Text` puts a paragraph after the label; `- item` puts one after the bullet), so `LINE` wrappers can't stay atomic inside blocks. Likely Panache's shape: tokens directly in block nodes, with a `BLANK_LINE` node for blank lines.
-- Then lists: bullet, enumerated, definition, field, option (6 files first diverge at a bullet or field list).
+- Next follow-on: **lists**: bullet, enumerated, field, option (definition lists are done). 8 of the 9 diverging files first diverge at one (the ninth at a table). List item bodies reuse `Row::from` + `parse_rows`, as footnote bodies do; each new Body pattern also joins `block::is_plain_text` so definition lists stop at it.
+- Then the small blocks (line blocks, doctest blocks), tables (simple, then grid), inline markup.

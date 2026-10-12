@@ -1,13 +1,13 @@
 //! Explicit markup: which construct a `..` (or `__`) line starts, how far it
-//! extends, and how its first line splits into tokens. Follows docutils 0.23
+//! extends, and which tokens its first line marks. Follows docutils 0.23
 //! (`Body.explicit_markup`, `Body.anonymous`, `explicit.constructs`,
 //! `comment`, `hyperlink_target`, `substitution_def`, and
 //! `StringList.get_indented` for extents).
 
 use std::ops::Range;
 
-use crate::SrcLine;
 use crate::SyntaxKind::{self, *};
+use crate::block::Row;
 
 /// A recognized explicit-markup construct.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,26 +16,32 @@ pub(crate) struct Explicit {
     /// `FOOTNOTE`, `CITATION`, or `ERROR` (a substitution definition
     /// without a directive, which docutils drops with an error).
     pub(crate) kind: SyntaxKind,
-    /// Lines covered, excluding trailing blank lines.
-    pub(crate) lines: Range<usize>,
-    /// Tokens covering the first line's body exactly, in order.
-    pub(crate) head: Vec<(SyntaxKind, Range<usize>)>,
+    /// Rows covered, excluding trailing blank rows.
+    pub(crate) rows: Range<usize>,
+    /// Marked tokens on the first row, as byte ranges of its body, in order.
+    /// Everything between them is generic text and whitespace.
+    pub(crate) marks: Vec<(SyntaxKind, Range<usize>)>,
+    /// For footnotes and citations: where the body starts in the first
+    /// row's body (after the label and its spaces). The body is parsed as
+    /// nested blocks.
+    pub(crate) body_from: Option<usize>,
 }
 
-/// If line `i` starts explicit markup at column 0, the construct.
-pub(crate) fn explicit(lines: &[SrcLine<'_>], i: usize) -> Option<Explicit> {
-    let line = &lines[i];
-    if !line.indent.is_empty() {
+/// If row `i` starts explicit markup at the block's column, the construct.
+pub(crate) fn explicit(rows: &[Row<'_>], i: usize) -> Option<Explicit> {
+    let row = &rows[i];
+    if row.indent > 0 {
         return None;
     }
-    let body = line.body;
+    let body = row.body;
 
     // `__` anonymous-target shorthand: `__( +|$)`.
     if body == "__" || body.starts_with("__ ") {
         return Some(Explicit {
             kind: TARGET,
-            lines: i..extent(lines, i, true),
-            head: tokens(body, &[(TARGET_NAME, 0..2)]),
+            rows: i..extent(rows, i, true),
+            marks: vec![(TARGET_NAME, 0..2)],
+            body_from: None,
         });
     }
 
@@ -47,36 +53,34 @@ pub(crate) fn explicit(lines: &[SrcLine<'_>], i: usize) -> Option<Explicit> {
     let rest = &body[after..];
     let marker = (EXPLICIT_MARKER, 0..2);
 
+    let labelled = |kind, len: usize| {
+        let label_end = after + len;
+        let spaces = body[label_end..].len() - body[label_end..].trim_start_matches(' ').len();
+        Explicit {
+            body_from: Some(label_end + spaces),
+            ..construct(rows, i, kind, &[marker.clone(), (LABEL, after..label_end)])
+        }
+    };
     if let Some(len) = bracket_label(rest, is_footnote_label) {
-        return Some(construct(
-            lines,
-            i,
-            FOOTNOTE,
-            &[marker, (LABEL, after..after + len)],
-        ));
+        return Some(labelled(FOOTNOTE, len));
     }
     if let Some(len) = bracket_label(rest, |s| simplename_len(s) == Some(s.len())) {
-        return Some(construct(
-            lines,
-            i,
-            CITATION,
-            &[marker, (LABEL, after..after + len)],
-        ));
+        return Some(labelled(CITATION, len));
     }
     // `_` or `|` followed by a non-space character (`(?![ ]|$)`). A malformed
     // target or substitution falls through to a comment, as in docutils.
     let opens = |c: char| rest.starts_with(c) && rest.len() > 1 && !rest[1..].starts_with(' ');
     if opens('_') {
-        if let Some(found) = target(lines, i, after) {
+        if let Some(found) = target(rows, i, after) {
             return Some(found);
         }
     } else if opens('|') {
-        if let Some(found) = substitution(lines, i, after) {
+        if let Some(found) = substitution(rows, i, after) {
             return Some(found);
         }
     } else if let Some((name, colons)) = directive_head(rest, true) {
         return Some(construct(
-            lines,
+            rows,
             i,
             DIRECTIVE,
             &[
@@ -89,76 +93,53 @@ pub(crate) fn explicit(lines: &[SrcLine<'_>], i: usize) -> Option<Explicit> {
 
     // Comment. "A tiny but practical wart": `..` alone followed by a blank
     // line is an empty comment that ends there.
-    let end = if rest.is_empty() && lines.get(i + 1).is_some_and(SrcLine::is_blank) {
+    let end = if rest.is_empty() && rows.get(i + 1).is_some_and(Row::is_blank) {
         i + 1
     } else {
-        extent(lines, i, false)
+        extent(rows, i, false)
     };
     Some(Explicit {
         kind: COMMENT,
-        lines: i..end,
-        head: tokens(body, &[marker]),
+        rows: i..end,
+        marks: vec![marker],
+        body_from: None,
     })
 }
 
 fn construct(
-    lines: &[SrcLine<'_>],
+    rows: &[Row<'_>],
     i: usize,
     kind: SyntaxKind,
-    head: &[(SyntaxKind, Range<usize>)],
+    marks: &[(SyntaxKind, Range<usize>)],
 ) -> Explicit {
     Explicit {
         kind,
-        lines: i..extent(lines, i, false),
-        head: tokens(lines[i].body, head),
+        rows: i..extent(rows, i, false),
+        marks: marks.to_vec(),
+        body_from: None,
     }
 }
 
-/// End (exclusive) of the block starting at line `i`: the line itself plus
-/// following lines that are indented or blank, up to the first unindented
-/// text line, or to the first blank line if `until_blank`. Trailing blank
-/// lines are left out (they belong to the parent).
-fn extent(lines: &[SrcLine<'_>], i: usize, until_blank: bool) -> usize {
+/// End (exclusive) of the block starting at row `i`: the row itself plus
+/// following rows that are indented or blank, up to the first unindented
+/// text row, or to the first blank row if `until_blank`. Trailing blank
+/// rows are left out (they belong to the parent).
+fn extent(rows: &[Row<'_>], i: usize, until_blank: bool) -> usize {
     let mut end = i + 1;
-    while let Some(line) = lines.get(end) {
-        if line.is_blank() {
+    while let Some(row) = rows.get(end) {
+        if row.is_blank() {
             if until_blank {
                 break;
             }
-        } else if line.indent.is_empty() {
+        } else if row.indent == 0 {
             break;
         }
         end += 1;
     }
-    while end > i + 1 && lines[end - 1].is_blank() {
+    while end > i + 1 && rows[end - 1].is_blank() {
         end -= 1;
     }
     end
-}
-
-/// Fill the gaps between `marks` (byte ranges into `body`, in order) so the
-/// result covers `body` exactly: spaces become `WHITESPACE`, anything else
-/// `TEXT`.
-fn tokens(body: &str, marks: &[(SyntaxKind, Range<usize>)]) -> Vec<(SyntaxKind, Range<usize>)> {
-    let mut out = Vec::new();
-    let mut pos = 0;
-    let gap = |out: &mut Vec<_>, from: usize, to: usize| {
-        let text = &body[from..to];
-        let spaces = text.len() - text.trim_start_matches(' ').len();
-        if spaces > 0 {
-            out.push((WHITESPACE, from..from + spaces));
-        }
-        if from + spaces < to {
-            out.push((TEXT, from + spaces..to));
-        }
-    };
-    for (kind, range) in marks {
-        gap(&mut out, pos, range.start);
-        out.push((*kind, range.clone()));
-        pos = range.end;
-    }
-    gap(&mut out, pos, body.len());
-    out
 }
 
 /// `\[label\]( +|$)` at the start of `text`, with `valid(label)`: the length
@@ -221,30 +202,28 @@ fn directive_head(text: &str, optional_space: bool) -> Option<(usize, usize)> {
 /// A hyperlink target `.. _name: ...` whose `_` is at byte `after` of line
 /// `i`'s body. `None` when docutils would report it malformed (it becomes a
 /// comment).
-fn target(lines: &[SrcLine<'_>], i: usize, after: usize) -> Option<Explicit> {
-    let end = extent(lines, i, true);
+fn target(rows: &[Row<'_>], i: usize, after: usize) -> Option<Explicit> {
+    let end = extent(rows, i, true);
     // docutils joins the block's raw lines (indentation kept, no separator)
     // and matches the target pattern against the text after the `_`.
-    let first = &lines[i].body[after + 1..];
+    let first = &rows[i].body[after + 1..];
     let mut joined = first.to_owned();
-    for line in &lines[i + 1..end] {
-        joined.push_str(line.indent);
-        joined.push_str(line.body);
+    for row in &rows[i + 1..end] {
+        joined.push_str(&" ".repeat(row.indent));
+        joined.push_str(row.body);
     }
     let head_end = target_name_end(&joined)?;
     let marker = (EXPLICIT_MARKER, 0..2);
-    let head = if head_end <= first.len() {
-        tokens(
-            lines[i].body,
-            &[marker, (TARGET_NAME, after..after + 1 + head_end)],
-        )
+    let marks = if head_end <= first.len() {
+        vec![marker, (TARGET_NAME, after..after + 1 + head_end)]
     } else {
-        tokens(lines[i].body, &[marker])
+        vec![marker]
     };
     Some(Explicit {
         kind: TARGET,
-        lines: i..end,
-        head,
+        rows: i..end,
+        marks,
+        body_from: None,
     })
 }
 
@@ -295,9 +274,9 @@ fn target_name_end(text: &str) -> Option<usize> {
 /// byte `after` of line `i`'s body. `None` when the name never closes (it
 /// becomes a comment); an `ERROR` construct when the content isn't a
 /// directive (docutils drops it with an error).
-fn substitution(lines: &[SrcLine<'_>], i: usize, after: usize) -> Option<Explicit> {
-    let end = extent(lines, i, false);
-    let body = lines[i].body;
+fn substitution(rows: &[Row<'_>], i: usize, after: usize) -> Option<Explicit> {
+    let end = extent(rows, i, false);
+    let body = rows[i].body;
     let first = &body[after + 1..];
     let marker = (EXPLICIT_MARKER, 0..2);
     match substitution_name_end(first) {
@@ -307,7 +286,7 @@ fn substitution(lines: &[SrcLine<'_>], i: usize, after: usize) -> Option<Explici
             let rest = body[rest_start..].trim_start_matches(' ');
             let rest_at = body.len() - rest.len();
             let (content, content_at) = if rest.is_empty() {
-                match lines[i + 1..end].iter().find(|l| !l.is_blank()) {
+                match rows[i + 1..end].iter().find(|l| !l.is_blank()) {
                     Some(line) => (line.body, None),
                     None => ("", None),
                 }
@@ -317,26 +296,26 @@ fn substitution(lines: &[SrcLine<'_>], i: usize, after: usize) -> Option<Explici
             match (directive_head(content, false), content_at) {
                 (Some((name_len, colons)), Some(at)) => Some(Explicit {
                     kind: SUBSTITUTION_DEFINITION,
-                    lines: i..end,
-                    head: tokens(
-                        body,
-                        &[
-                            marker,
-                            name,
-                            (DIRECTIVE_NAME, at..at + name_len),
-                            (DOUBLE_COLON, at + colons..at + colons + 2),
-                        ],
-                    ),
+                    rows: i..end,
+                    marks: vec![
+                        marker,
+                        name,
+                        (DIRECTIVE_NAME, at..at + name_len),
+                        (DOUBLE_COLON, at + colons..at + colons + 2),
+                    ],
+                    body_from: None,
                 }),
                 (Some(_), None) => Some(Explicit {
                     kind: SUBSTITUTION_DEFINITION,
-                    lines: i..end,
-                    head: tokens(body, &[marker, name]),
+                    rows: i..end,
+                    marks: vec![marker, name],
+                    body_from: None,
                 }),
                 (None, _) => Some(Explicit {
                     kind: ERROR,
-                    lines: i..end,
-                    head: tokens(body, &[marker]),
+                    rows: i..end,
+                    marks: vec![marker],
+                    body_from: None,
                 }),
             }
         }
@@ -347,14 +326,14 @@ fn substitution(lines: &[SrcLine<'_>], i: usize, after: usize) -> Option<Explici
             let mut joined = first.to_owned();
             for k in i + 1..end {
                 joined.push(' ');
-                joined.push_str(lines[k].body);
+                joined.push_str(rows[k].body);
                 let Some(name_end) = substitution_name_end(&joined) else {
                     continue;
                 };
                 // Content follows the name on line `k`, or else starts on
                 // the next non-blank line.
                 let content = match joined[name_end..].trim_start_matches(' ') {
-                    "" => lines[k + 1..end]
+                    "" => rows[k + 1..end]
                         .iter()
                         .find(|l| !l.is_blank())
                         .map_or("", |l| l.body),
@@ -367,8 +346,9 @@ fn substitution(lines: &[SrcLine<'_>], i: usize, after: usize) -> Option<Explici
                 };
                 return Some(Explicit {
                     kind,
-                    lines: i..end,
-                    head: tokens(body, &[marker]),
+                    rows: i..end,
+                    marks: vec![marker],
+                    body_from: None,
                 });
             }
             None

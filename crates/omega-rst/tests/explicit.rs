@@ -4,11 +4,6 @@
 //! `get_first_known_indented`). Every expected outline below is docutils'
 //! own, checked by running each input through `tools/rst_oracle.py`'s
 //! docutils side.
-//!
-//! Tests marked `#[ignore]` hold docutils' full answer for inputs that also
-//! need nested blocks (block quotes, footnote bodies); they become the
-//! acceptance tests for the nesting follow-on. Each has an active companion
-//! asserting the part explicit markup owns.
 
 use omega_rst::{SyntaxKind, outline, parse};
 
@@ -52,14 +47,6 @@ macro_rules! outline_test {
             assert_eq!(blocks($source), expected);
         }
     };
-    ($name:ident, ignore = $why:literal, $source:expr, [$($kind:expr),* $(,)?]) => {
-        #[test]
-        #[ignore = $why]
-        fn $name() {
-            let expected: Vec<String> = vec![$($kind.to_owned()),*];
-            assert_eq!(blocks($source), expected);
-        }
-    };
 }
 
 // Comments.
@@ -81,7 +68,6 @@ outline_test!(
 );
 outline_test!(
     empty_comment_wart_full,
-    ignore = "needs block quotes (nesting follow-on)",
     "..\n\n   quoted\n",
     ["comment", "block_quote", "  paragraph"]
 );
@@ -137,7 +123,6 @@ outline_test!(
 outline_test!(target_without_colon_is_a_comment, ".. _name\n", ["comment"]);
 outline_test!(
     target_stops_at_blank_line_full,
-    ignore = "needs block quotes (nesting follow-on)",
     ".. _a: x\n\n   indented\n",
     ["target", "block_quote", "  paragraph"]
 );
@@ -202,33 +187,29 @@ outline_test!(
     []
 );
 
-// Footnotes and citations: labels now, bodies with nesting.
+// Footnotes and citations. Bodies are nested blocks (see `nesting.rs`).
 outline_test!(
     footnote_numbered_full,
-    ignore = "needs nested bodies (nesting follow-on)",
     ".. [1] Text\n",
     ["footnote", "  label", "  paragraph"]
 );
 outline_test!(
-    footnote_numbered_has_label,
-    ".. [1] Text\n",
-    ["footnote", "  label"]
+    footnote_auto_has_no_label,
+    ".. [#] Text\n",
+    ["footnote", "  paragraph"]
 );
-outline_test!(footnote_auto_has_no_label, ".. [#] Text\n", ["footnote"]);
 outline_test!(
     footnote_auto_named_has_no_label,
     ".. [#note] Text\n",
-    ["footnote"]
+    ["footnote", "  paragraph"]
 );
-outline_test!(footnote_symbol_has_no_label, ".. [*] Text\n", ["footnote"]);
 outline_test!(
-    citation_has_label,
-    ".. [CIT2002] Text\n",
-    ["citation", "  label"]
+    footnote_symbol_has_no_label,
+    ".. [*] Text\n",
+    ["footnote", "  paragraph"]
 );
 outline_test!(
     citation_full,
-    ignore = "needs nested bodies (nesting follow-on)",
     ".. [CIT2002] Text\n",
     ["citation", "  label", "  paragraph"]
 );

@@ -3,7 +3,7 @@ FKA:
 AKA: rst block quotes; rst literal blocks; rst definition lists; footnote bodies; citation bodies; rst nesting
 Legacy index:
 
-keywords: rst, implementation, active, correctness, trivia
+keywords: rst, implementation, historical, correctness, trivia
 
 Parent: `261011-omega-rst-parser`
 Depends on: `261011-rst-explicit-markup`
@@ -16,7 +16,7 @@ Related: `261011-rst-sections`
 Parse indented regions as nested blocks (block quotes with attributions, literal blocks in all three `::` forms, definition lists, footnote and citation bodies) and restructure the CST so a nested body can start mid-line.
 
 ## Current Reality
-- observed: every line is an atomic `LINE` node; indented lines outside explicit markup are unrecognized `LINE`s. Oracle **4/14 files, 81/1121 blocks**.
+- observed (at opening): every line was an atomic `LINE` node; indented lines outside explicit markup are unrecognized `LINE`s. Oracle **4/14 files, 81/1121 blocks**.
 - observed: 4 `#[ignore]`d tests in `tests/explicit.rs` hold docutils' full outline for inputs that need nesting.
 
 ## Desired Reality
@@ -49,9 +49,23 @@ Parse indented regions as nested blocks (block quotes with attributions, literal
 - Operator check: read `omega tree` for a real corpus file with nesting.
 
 ## Decisions
+- **decided (user, 2026-10-11: "Let's continue on", answering the proposal): Panache's CST shape.** No `LINE` nodes; tokens sit in block nodes; `BLANK_LINE` nodes; leading whitespace goes to the innermost block starting on that line; trailing blank lines belong to the parent. The parser emits a tree of byte ranges with only *marked* tokens (`tree.rs`); one gap tokenizer produces every `WHITESPACE`/`TEXT`/`NEWLINE`/`BLANK_LINE`, so token rules live in one place.
+- **Rows:** the block parser works on `Row`s (relative indent in columns, body, byte offsets). Nested regions are `dedent`ed rows; a footnote or citation body's first row starts mid-line at indent 0 (`Row::from`). `match_titles` is false in every nested region, as in docutils.
+- **Scope change, an idea of mine (adopted): definition lists moved here from the lists follow-on.** "Text line, then an indented line" is `Text.indent` in the same state machine; without definition lists those lines would have become block quotes, a wrong structure where there had been none. Continuation rejects only the Body patterns implemented so far (explicit markup, `__`, adornment lines); bullets etc. join with the lists follow-on.
+- **Literal-block marker:** `LITERAL_MARKER` is the `::` in all three forms. The expanded form (`::` alone, single line) is a bare token in the parent with no `PARAGRAPH`, mirroring docutils, so `outline` needs no special case. An escaped marker (`\::`, odd backslashes) is text.
+- **Classifiers:** `TERM`, then `CLASSIFIER_DELIMITER` (`:`, spaces as `WHITESPACE`) and `CLASSIFIER` nodes, siblings inside `DEFINITION_LIST_ITEM`, as in docutils' tree. tentative: the "plain text only" rule is approximated by skipping backquoted and `*`-delimited spans until inline markup exists.
+- **Tests caught two of my own wrong inputs, not parser bugs:** consecutive `::` paragraphs make the next `::` line a quoted literal block, and `C` over `::` is a section title (underline as wide as the title). docutils agreed with the parser both times.
+- No docutils inconsistency met; no deliberate deviations recorded.
+
+## Evidence
+- Oracle: **5/14 files match docutils** (`field-lists.rst` joins the 4), **119/1121 blocks** before first divergence (from 81). Every remaining first divergence is a bullet, field or option list, or a table; `sphinx/LICENSE.rst` shows the expected interim one (a bullet followed by an indented line reads as a definition-list term until lists land).
+- `cargo test`: 185 passed, 0 failed, **0 ignored** (the 4 formerly ignored acceptance tests pass). `tests/nesting.rs`: 57 outline rules, every expected outline produced by docutils, all passing on first run, plus 6 tree-shape and token tests.
+- Coverage (`cargo llvm-cov -p omega-rst`): `tree.rs` 100%, `block.rs` 84.5% regions; the uncovered code lines are a defensive `return None` and derive/struct lines.
+- `omega roundtrip rst` 14/14 exact; losslessness properties pass; `scripts/check.sh` passes.
+- Operator check: `omega tree` on `sphinx/basics.rst` lines 86–98: `PARAGRAPH` ending in `LITERAL_MARKER "::"`, then one `LITERAL_BLOCK` holding the definition-list example verbatim (with `BLANK_LINE`s inside), not parsed as a list.
 
 ## Open Fronts
+- Classifier splitting is approximate until inline markup (tentative, above).
 
 ## Next Actions
-- Restructure the CST and emitter; port sections and explicit markup unchanged (all existing tests green).
-- Row-relative parsing; block quotes and attributions; literal blocks; definition lists; footnote and citation bodies.
+- None; closed.
