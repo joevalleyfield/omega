@@ -24,7 +24,8 @@ Compare `omega-rst`'s block structure with docutils', element by element, so eac
 - A comparison that reports the first divergence per file, and a summary (`N/M files match`), usable as task evidence and eventually as a test.
 
 ## Known Facts / Assumptions / Unknowns
-- questioned: how to compare where the trees legitimately differ, e.g. if sections stay flat in the CST (see the parent's section-hierarchy question), or for directives whose content docutils parses but `omega-rst` keeps opaque.
+- decided (parent): sections are flat in the CST, so the outline comparison **flattens docutils' sections** into a sequence of section titles; section levels get their own check against the semantic layer later.
+- questioned: directives whose content docutils parses but `omega-rst` keeps opaque; compare them as opaque on both sides.
 - observed: docutils runs from `third_party/docutils` with the system Python 3.9.6; no installation needed.
 
 ## Evidence

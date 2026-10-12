@@ -31,8 +31,16 @@ Requirements parent for `omega-rst`: a lossless `rowan` CST for reStructuredText
   - indentation is its own `WHITESPACE`/`INDENT` token, since rST meaning depends on it
   - stylistic choices as tokens: section `ADORNMENT` (character, overline or not, length), `BULLET` (`*`, `-`, `+`, `•`, …), `ENUMERATOR` (sequence style arabic / alpha / roman / auto `#`, and format `1.` / `1)` / `(1)`), the literal-block marker in its three forms (expanded `::` paragraph, partially minimized ` ::`, fully minimized `text::`), field and option markers, table borders, explicit-markup `..`
   - directive nodes split into name / arguments / options / content, with content kept raw (an opaque node) until a directive is specifically supported
-- questioned: **section hierarchy.** rST section levels come from the order adornment styles first appear. Build nesting in the CST (as docutils does), or keep sections flat in the CST and nest them in Ω's semantic layer (as tree-sitter-rst does)? The latter keeps the CST purely syntactic.
-- questioned: how much inline markup is v0 (roles, interpreted text, literals, emphasis, references, substitution references) versus left as `TEXT`.
+
+
+## Decisions
+- **decided (user, 2026-10-11; assistant's proposal): the CST holds what is locally decidable; anything needing document-wide memory belongs to Ω's semantic layer.** The user: "Love it." Consequences:
+  - **Indentation nesting is in the CST.** In rST, indentation *is* the block grammar (block quotes, list item bodies, directive content), and it's decidable from a line and its context.
+  - **Section nesting is semantic.** Levels depend on the order adornment styles first appear anywhere earlier in the document. The CST has flat `SECTION_TITLE` nodes with their adornment tokens; the semantic layer builds levels.
+  - **Inline markup syntax is in the CST; its meaning is semantic.** Recognition rules are local, so emphasis, roles, literals, references and substitution references become CST nodes, done after the block structure. What `:ref:` points to, what `|sub|` expands to, and how `#.` / `[#]` auto-numbering resolves are semantic.
+  - rationale: **matches `omega-md`**: Panache's CST has flat `HEADING` nodes (verified: all 9 headings of an H1 + H2 toas document are top-level siblings) while lists nest by indentation, so Ω's semantic layer builds sections once, the same way, for both formats. All trivia stays local, so style selectors read only the CST.
+- **decided: indentation is one token per line** holding that line's exact leading whitespace, whatever its width. Width is computed (tabs expanded to 8-column stops, per the rST spec), never stored; nesting is expressed by nodes, not by zero-width INDENT/DEDENT tokens, which would break "every byte in exactly one token". Tabs vs spaces stays recoverable trivia.
+  - known limitation: when blocks nest (a block quote in a list item), one line's whitespace serves several levels. Split the token only if the trivia layer ever needs to attribute spaces to levels.
 - risk: rST's indentation-sensitive block grammar is the hard part (block quotes, list item bodies, definition lists, line blocks). Approach: line-based block parsing first, inline afterwards; test-first against the docutils oracle.
 - risk: grid tables need 2D parsing. They're the most complex construct; do them late, with a token model that keeps every border character.
 
