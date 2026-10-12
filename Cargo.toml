@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["third_party"]
+exclude = ["third_party", ".workspaces"]
 # Spikes are throwaway: add each one here explicitly (e.g. "spikes/panache")
 # when it's created, and remove it when it's deleted or promoted.
 
