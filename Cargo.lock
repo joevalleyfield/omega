@@ -244,6 +244,7 @@ dependencies = [
  "omega-core",
  "omega-roundtrip",
  "panache-parser",
+ "proptest",
 ]
 
 [[package]]

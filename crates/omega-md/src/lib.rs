@@ -5,8 +5,16 @@
 //! line endings) as its own token. Decision record:
 //! `tasks/closed/261011-evaluate-panache-markdown-front-end.md`.
 //!
+//! [`Panache`] also implements `omega_core::Embed` (stage 0; see `embed.rs`).
+//!
 //! Known deviation (under the user's triage): a backslash hard break before
 //! CRLF parses as text. Bytes are preserved; the meaning is not.
+
+// Span lists (`vec![start..end]`) are lists of ranges by design (see
+// omega-core); a single range in one is the common case.
+#![allow(clippy::single_range_in_vec_init)]
+
+mod embed;
 
 use omega_roundtrip::{Format, RoundTrip};
 use panache_parser::ParserOptions;
