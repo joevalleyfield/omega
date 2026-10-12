@@ -12,6 +12,7 @@ use omega_rst::Rst;
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
+       omega sem FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
        omega inlines FILE.rst
@@ -26,6 +27,9 @@ ADAPTER:
   exec -- PROGRAM ARGS  runs PROGRAM as a stdin -> stdout filter
 
 tree prints the lossless CST of a .md (default flavor commonmark) or .rst file.
+sem prints the semantic tree (Ω stage 0) of an .rst file, one node per line as
+`depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
+`Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges.
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
 tables prints the cell structure of each table in an .rst file, one JSON
@@ -42,6 +46,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
         Some("tree") => tree(&args[1..]),
+        Some("sem") => sem(&args[1..]),
         Some("outline") => outline(&args[1..]),
         Some("tables") => tables(&args[1..]),
         Some("inlines") => inlines(&args[1..]),
@@ -141,6 +146,41 @@ fn tree(args: &[String]) -> ExitCode {
             match format {
                 Some(Format::Rst) => println!("{:#?}", omega_rst::parse(&source)),
                 _ => println!("{:#?}", omega_md::parse(&source, flavor)),
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("omega: {path}: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn sem(args: &[String]) -> ExitCode {
+    let [path] = args else {
+        return usage_error(Some("sem takes FILE.rst"));
+    };
+    if Format::from_path(std::path::Path::new(path)) != Some(Format::Rst) {
+        return usage_error(Some("sem handles only .rst files so far"));
+    }
+    match std::fs::read_to_string(path) {
+        Ok(source) => {
+            let tree = omega_core::Embed::embed(&Rst, &source);
+            if let Err(problem) = tree.check(source.len()) {
+                eprintln!("omega: {path}: malformed semantic tree: {problem}");
+                return ExitCode::from(1);
+            }
+            for (depth, kind, spans) in tree.outline() {
+                let kind = match kind {
+                    omega_core::Kind::Section { level } => format!("Section:{level}"),
+                    omega_core::Kind::Opaque { format, kind } => format!("Opaque:{format}:{kind}"),
+                    other => format!("{other:?}"),
+                };
+                let spans: Vec<String> = spans
+                    .iter()
+                    .map(|s| format!("{}..{}", s.start, s.end))
+                    .collect();
+                println!("{depth} {kind} {}", spans.join(","));
             }
             ExitCode::SUCCESS
         }

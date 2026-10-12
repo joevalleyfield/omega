@@ -1,0 +1,388 @@
+//! The rST front end's embedding into Ω's stage 0 semantic tree. Expected
+//! section structures below were produced by docutils first, through
+//! `tools/rst_oracle.py`'s `docutils_sections`.
+
+#![allow(clippy::single_range_in_vec_init)]
+
+use std::path::{Path, PathBuf};
+
+use omega_core::{Embed, Kind, Session};
+use omega_roundtrip::{ALL, Format, discover};
+use omega_rst::Rst;
+use proptest::prelude::*;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn corpus() -> Vec<(PathBuf, String)> {
+    discover(&root(), ALL)
+        .unwrap()
+        .into_iter()
+        .filter(|d| d.format == Format::Rst)
+        .map(|d| {
+            let text = std::fs::read_to_string(root().join(&d.path)).unwrap();
+            (d.path, text)
+        })
+        .collect()
+}
+
+/// `(depth, level, title)` for every section, like the oracle's.
+fn sections(source: &str) -> Vec<(usize, usize, String)> {
+    let tree = Rst.embed(source);
+    let mut out = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut stack = vec![(tree.root(), 0)];
+    while let Some((id, depth)) = stack.pop() {
+        let node = tree.node(id);
+        while open.last().is_some_and(|&d| d >= depth) {
+            open.pop();
+        }
+        match node.kind {
+            Kind::Section { level } => {
+                out.push((open.len(), level, String::new()));
+                open.push(depth);
+            }
+            Kind::Title => {
+                let range = node.extent();
+                let lines: Vec<&str> = source[range].lines().collect();
+                let mut lines = &lines[..lines.len() - 1];
+                if lines.len() > 1 {
+                    lines = &lines[1..];
+                }
+                out.last_mut().unwrap().2 = lines[0].trim().to_owned();
+            }
+            _ => {}
+        }
+        stack.extend(node.children.iter().rev().map(|&c| (c, depth + 1)));
+    }
+    out
+}
+
+fn expect(source: &str, expected: &[(usize, usize, &str)]) {
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|&(d, l, t)| (d, l, t.to_owned()))
+        .collect();
+    assert_eq!(sections(source), expected, "{source:?}");
+}
+
+// L2 through Ω, and the shape every front end must produce.
+
+#[test]
+fn every_rst_corpus_document_embeds_and_flushes_exactly() {
+    let docs = corpus();
+    assert!(docs.len() >= 14);
+    for (path, text) in docs {
+        let session = Session::open(Rst, text.clone());
+        assert_eq!(session.flush(), text, "{}", path.display());
+        assert_eq!(
+            session.tree().check(text.len()),
+            Ok(()),
+            "{}",
+            path.display()
+        );
+    }
+}
+
+proptest! {
+    #[test]
+    fn any_string_embeds_well_formed(source in any::<String>()) {
+        prop_assert_eq!(Rst.embed(&source).check(source.len()), Ok(()));
+    }
+
+    #[test]
+    fn markup_heavy_strings_embed_well_formed(
+        source in "[ \t\na1iI#|>*:.\\-+=_`()\\[\\]/,<~]{0,80}",
+    ) {
+        prop_assert_eq!(Rst.embed(&source).check(source.len()), Ok(()));
+    }
+
+    #[test]
+    fn title_heavy_strings_embed_well_formed(
+        source in "((A|B|=|-|~|\\+){1,4}\n){0,10}",
+    ) {
+        prop_assert_eq!(Rst.embed(&source).check(source.len()), Ok(()));
+    }
+}
+
+// The vocabulary.
+
+fn kinds(source: &str) -> Vec<(usize, String)> {
+    Rst.embed(source)
+        .outline()
+        .into_iter()
+        .map(|(depth, kind, _)| {
+            let kind = match kind {
+                Kind::Opaque { kind, .. } => format!("Opaque:{kind}"),
+                other => format!("{other:?}"),
+            };
+            (depth, kind)
+        })
+        .collect()
+}
+
+fn shape(source: &str, expected: &[(usize, &str)]) {
+    let expected: Vec<_> = expected.iter().map(|&(d, k)| (d, k.to_owned())).collect();
+    assert_eq!(kinds(source), expected, "{source:?}");
+}
+
+#[test]
+fn common_constructs_map_to_the_vocabulary() {
+    shape(
+        "p *e* **s** ``c`` `l`_\n\n- a\n\n1. b\n\n  q\n\nx::\n\n  lit\n\n----\n",
+        &[
+            (0, "Document"),
+            (1, "Paragraph"),
+            (2, "Emphasis"),
+            (2, "Strong"),
+            (2, "InlineCode"),
+            (2, "Link"),
+            (1, "BulletList"),
+            (2, "ListItem"),
+            (3, "Paragraph"),
+            (1, "OrderedList"),
+            (2, "ListItem"),
+            (3, "Paragraph"),
+            (1, "BlockQuote"),
+            (2, "Paragraph"),
+            (1, "Paragraph"),
+            (1, "CodeBlock"),
+            (1, "ThematicBreak"),
+        ],
+    );
+}
+
+#[test]
+fn everything_else_is_an_opaque_leaf() {
+    shape(
+        ".. note:: hi\n\n.. _t: x\n\n.. [1] f\n\n:a: b\n\nterm\n  def\n\n>>> 1\n\n| l\n\n.. comment\n\nsee [1]_ and |s| and :r:`x`\n",
+        &[
+            (0, "Document"),
+            (1, "Opaque:DIRECTIVE"),
+            (1, "Opaque:TARGET"),
+            (1, "Opaque:FOOTNOTE"),
+            (1, "Opaque:FIELD_LIST"),
+            (1, "Opaque:DEFINITION_LIST"),
+            (1, "Opaque:DOCTEST_BLOCK"),
+            (1, "Opaque:LINE_BLOCK"),
+            (1, "Opaque:COMMENT"),
+            (1, "Paragraph"),
+            (2, "Opaque:FOOTNOTE_REFERENCE"),
+            (2, "Opaque:SUBSTITUTION_REFERENCE"),
+            (2, "Opaque:INTERPRETED_TEXT"),
+        ],
+    );
+}
+
+// Section rules.
+
+#[test]
+fn levels_follow_the_order_styles_first_appear() {
+    expect(
+        "A\n=\n\nB\n-\n\nC\n=\n\nD\n-\n",
+        &[(0, 1, "A"), (1, 2, "B"), (0, 1, "C"), (1, 2, "D")],
+    );
+    // The first style seen is level 1 whatever its character.
+    expect(
+        "A\n-\n\nB\n=\n\nC\n-\n",
+        &[(0, 1, "A"), (1, 2, "B"), (0, 1, "C")],
+    );
+}
+
+#[test]
+fn an_overline_makes_a_different_style() {
+    expect(
+        "A\n=\n\n=\nB\n=\n\nC\n=\n",
+        &[(0, 1, "A"), (1, 2, "B"), (0, 1, "C")],
+    );
+}
+
+#[test]
+fn returning_to_a_higher_level_closes_the_deeper_sections() {
+    expect(
+        "A\n=\n\nB\n-\n\nC\n~\n\nD\n=\n\nE\n-\n",
+        &[
+            (0, 1, "A"),
+            (1, 2, "B"),
+            (2, 3, "C"),
+            (0, 1, "D"),
+            (1, 2, "E"),
+        ],
+    );
+}
+
+#[test]
+fn a_title_that_skips_a_level_is_rejected_and_stays_opaque() {
+    let source = "A\n=\n\nB\n-\n\nC\n~\n\nD\n=\n\nE\n~\n\nF\n-\n";
+    // `E` jumps from level 1 to level 3: docutils drops it.
+    expect(
+        source,
+        &[
+            (0, 1, "A"),
+            (1, 2, "B"),
+            (2, 3, "C"),
+            (0, 1, "D"),
+            (1, 2, "F"),
+        ],
+    );
+    let kinds = kinds(source);
+    assert!(kinds.contains(&(2, "Opaque:SECTION_TITLE".to_owned())));
+}
+
+#[test]
+fn a_rejected_title_does_not_establish_its_style() {
+    // `~` would be level 3 from level 1, so it is rejected; docutils does
+    // not record the style, and a later `~` is still new at level 2.
+    expect(
+        "A\n=\n\nB\n-\n\nC\n=\n\nD\n~\n\nE\n-\n",
+        &[(0, 1, "A"), (1, 2, "B"), (0, 1, "C"), (1, 2, "E")],
+    );
+}
+
+#[test]
+fn titles_inside_other_blocks_are_not_sections() {
+    expect(
+        "A\n=\n\n  B\n  -\n\n  text\n\nC\n-\n",
+        &[(0, 1, "A"), (1, 2, "C")],
+    );
+    expect("A\n=\n\n- B\n  -\n\nC\n-\n", &[(0, 1, "A"), (1, 2, "C")]);
+}
+
+#[test]
+fn a_mismatched_title_is_not_a_section() {
+    expect(
+        "A\n=\n\n=====\nB\n---\n\nC\n-\n",
+        &[(0, 1, "A"), (1, 2, "C")],
+    );
+}
+
+#[test]
+fn text_before_the_first_title_belongs_to_the_document() {
+    expect("intro\n\nA\n=\n\ntext\n", &[(0, 1, "A")]);
+    shape(
+        "intro\n\nA\n=\n\ntext\n",
+        &[
+            (0, "Document"),
+            (1, "Paragraph"),
+            (1, "Section { level: 1 }"),
+            (2, "Title"),
+            (2, "Paragraph"),
+        ],
+    );
+}
+
+#[test]
+fn a_section_runs_from_its_title_to_the_next_title_of_the_same_or_higher_level() {
+    let source = "A\n=\n\nB\n-\n\nb\n\nC\n-\n\nD\n=\n";
+    let tree = Rst.embed(source);
+    let spans: Vec<_> = tree
+        .outline()
+        .into_iter()
+        .filter(|(_, k, _)| matches!(k, Kind::Section { .. } | Kind::Title))
+        .map(|(d, k, s)| (d, k, s[0].clone()))
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            (1, Kind::Section { level: 1 }, 0..18),
+            (2, Kind::Title, 0..4),
+            (2, Kind::Section { level: 2 }, 5..13),
+            (3, Kind::Title, 5..9),
+            (2, Kind::Section { level: 2 }, 13..18),
+            (3, Kind::Title, 13..17),
+            (1, Kind::Section { level: 1 }, 18..22),
+            (2, Kind::Title, 18..22),
+        ]
+    );
+}
+
+#[test]
+fn a_title_holds_its_inline_nodes_and_adornments() {
+    let tree = Rst.embed("=======\nA *b*\n=======\n");
+    let outline = tree.outline();
+    let title = outline.iter().find(|(_, k, _)| *k == Kind::Title).unwrap();
+    assert_eq!(title.2, [0..22]);
+    assert!(
+        outline
+            .iter()
+            .any(|(d, k, _)| *d == 3 && *k == Kind::Emphasis)
+    );
+}
+
+// Writes on real rST.
+
+#[test]
+fn self_assignment_is_a_no_op_on_every_node_of_corpus_files() {
+    for name in [
+        "sphinx/field-lists.rst",
+        "docutils/section_titles.rst",
+        "sphinx/index.rst",
+    ] {
+        let source = std::fs::read_to_string(root().join("corpus/rst").join(name)).unwrap();
+        let mut session = Session::open(Rst, source.clone());
+        let before = session.tree().outline();
+        let ids: Vec<_> = session
+            .tree()
+            .preorder()
+            .into_iter()
+            .map(|n| session.id(n))
+            .collect();
+        for &id in &ids {
+            let text = session.text(id).unwrap().to_owned();
+            session.replace(id, &text).unwrap();
+            assert_eq!(session.flush(), source, "{name}");
+        }
+        assert_eq!(session.tree().outline(), before, "{name}");
+        assert!(ids.iter().all(|&id| session.node(id).is_some()), "{name}");
+    }
+}
+
+#[test]
+fn replacing_a_paragraph_keeps_the_ids_of_untouched_nodes() {
+    let source = "A\n=\n\nfirst\n\nsecond\n\nB\n-\n\nthird\n";
+    let mut session = Session::open(Rst, source.to_owned());
+    let ids: Vec<_> = session
+        .tree()
+        .preorder()
+        .into_iter()
+        .map(|n| (session.id(n), session.tree().node(n).kind.clone()))
+        .collect();
+    let first = ids
+        .iter()
+        .find(|(id, k)| *k == Kind::Paragraph && session.text(*id).unwrap() == "first\n")
+        .unwrap()
+        .0;
+    session
+        .replace(first, "a much longer first paragraph\n")
+        .unwrap();
+    assert_eq!(
+        session.flush(),
+        "A\n=\n\na much longer first paragraph\n\nsecond\n\nB\n-\n\nthird\n"
+    );
+    for (id, kind) in &ids {
+        assert!(session.node(*id).is_some(), "{kind:?} {id:?} lost");
+    }
+    assert_eq!(
+        session.tree().outline(),
+        Rst.embed(session.flush()).outline()
+    );
+}
+
+#[test]
+fn a_paragraph_edited_to_end_in_double_colon_turns_the_next_block_into_code() {
+    let source = "para\n\n    indented\n\nafter\n";
+    let mut session = Session::open(Rst, source.to_owned());
+    // Before: the indented text is a block quote (docutils: block_quote).
+    assert!(kinds(source).contains(&(1, "BlockQuote".to_owned())));
+    let para = session.id(session.tree().node(session.tree().root()).children[0]);
+    session.replace(para, "para::\n").unwrap();
+    assert_eq!(session.flush(), "para::\n\n    indented\n\nafter\n");
+    let kinds = kinds(session.flush());
+    assert!(kinds.contains(&(1, "CodeBlock".to_owned())), "{kinds:?}");
+    assert!(!kinds.contains(&(1, "BlockQuote".to_owned())), "{kinds:?}");
+    assert_eq!(
+        session.tree().outline(),
+        Rst.embed(session.flush()).outline()
+    );
+}

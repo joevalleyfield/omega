@@ -19,6 +19,7 @@
 //! against the docutils oracle (`tools/rst_oracle.py`).
 
 mod block;
+mod embed;
 mod explicit;
 mod inline;
 mod tree;

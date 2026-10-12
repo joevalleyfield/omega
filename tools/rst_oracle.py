@@ -412,6 +412,64 @@ def print_outline(outline):
         print(show(entry))
 
 
+def docutils_sections(path):
+    """Section nesting of ``path`` according to docutils (unflattened).
+
+    :param path: rST file.
+    :returns: ``(depth, level, title)`` per section in document order;
+        ``depth`` counts enclosing sections, ``level`` is ``depth + 1`` (the
+        level docutils assigned by nesting), ``title`` is the title line.
+    :rtype: list
+    """
+    out = []
+
+    def walk(node, depth):
+        for child in node.children:
+            if isinstance(child, nodes.section):
+                title = child[0]
+                out.append((depth, depth + 1, title.rawsource.strip()))
+                walk(child, depth + 1)
+
+    walk(docutils_tree(path.read_text(encoding="utf-8"), path), 0)
+    return out
+
+
+def omega_sections(path):
+    """Section nesting of ``path`` according to omega-rst (``omega sem``).
+
+    :param path: rST file.
+    :returns: ``(depth, level, title)`` tuples, as :func:`docutils_sections`.
+        A title's text is its span minus the overline and underline.
+    :rtype: list
+    """
+    source = path.read_bytes()
+    result = subprocess.run(
+        [str(OMEGA), "sem", str(path)], capture_output=True, text=True, check=True
+    )
+    out = []
+    open_levels = []  # (node depth, section depth) of the sections around
+    for line in result.stdout.splitlines():
+        depth, kind, spans = line.split()
+        depth = int(depth)
+        while open_levels and open_levels[-1] >= depth:
+            open_levels.pop()
+        if kind.startswith("Section:"):
+            level = int(kind.split(":")[1])
+            title_at = len(open_levels)
+            open_levels.append(depth)
+            out.append([title_at, level, None])
+        elif kind == "Title":
+            start, end = (int(x) for x in spans.split(",")[0].split(".."))
+            lines = source[start:end].decode("utf-8").splitlines()
+            # Drop the underline, and the overline if the first and last
+            # lines are both adornments.
+            lines = lines[:-1]
+            if len(lines) > 1:
+                lines = lines[1:]
+            out[-1][2] = lines[0].strip() if lines else ""
+    return [tuple(entry) for entry in out]
+
+
 def self_test(files):
     """Check the comparison itself, without omega-rst.
 
@@ -467,6 +525,7 @@ def main(argv):
     prefix_blocks = total_blocks = 0
     tables_matched = tables_total = tables_in_cells = 0
     inline_files = 0
+    sections_files = sections_matched = sections_total = 0
     inline_prefix = inline_total = 0
     for path in files:
         expected_inlines, actual_inlines = docutils_inlines(path), omega_inlines(path)
@@ -494,6 +553,22 @@ def main(argv):
                     if args.verbose:
                         print(f"  docutils: {json.dumps(e)}")
                         print(f"  omega:    {json.dumps(a)}")
+        expected_sections, actual_sections = docutils_sections(path), omega_sections(path)
+        sections_total += len(expected_sections)
+        if expected_sections == actual_sections:
+            sections_files += 1
+            sections_matched += len(expected_sections)
+        else:
+            k = next(
+                (i for i, (e, a) in enumerate(zip(expected_sections, actual_sections)) if e != a),
+                min(len(expected_sections), len(actual_sections)),
+            )
+            rel = path.resolve().relative_to(ROOT) if path.resolve().is_relative_to(ROOT) else path
+            sections_matched += k
+            at = lambda xs: xs[k] if k < len(xs) else None  # noqa: E731
+            print(f"SECTIONS  {rel} at section {k + 1} of {len(expected_sections)}")
+            print(f"  docutils: {at(expected_sections)}")
+            print(f"  omega:    {at(actual_sections)}")
         expected, actual = docutils_outline(path), omega_outline(path)
         name = path.resolve().relative_to(ROOT) if path.resolve().is_relative_to(ROOT) else path
         i = first_divergence(expected, actual)
@@ -518,9 +593,16 @@ def main(argv):
         f"{tables_matched}/{tables_total} tables have docutils' cell structure"
         + (f" ({tables_in_cells} more inside table cells, not compared yet)" if tables_in_cells else "")
         + f"; inline: {inline_files}/{len(files)} files, "
-        f"{inline_prefix}/{inline_total} inlines before each file's first divergence"
+        f"{inline_prefix}/{inline_total} inlines before each file's first divergence; "
+        f"sections: {sections_files}/{len(files)} files, "
+        f"{sections_matched}/{sections_total} sections before each file's first divergence"
     )
-    ok = matched == len(files) and tables_matched == tables_total and inline_files == len(files)
+    ok = (
+        matched == len(files)
+        and tables_matched == tables_total
+        and inline_files == len(files)
+        and sections_files == len(files)
+    )
     return 0 if ok else 1
 
 
