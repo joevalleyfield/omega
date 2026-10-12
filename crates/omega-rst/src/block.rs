@@ -656,7 +656,7 @@ fn is_plain_text(rows: &[Row<'_>], i: usize) -> bool {
 /// docutils' `doctest` pattern: `>>>( +|$)`.
 fn doctest_marker(body: &str) -> bool {
     body.strip_prefix(">>>")
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(BLANKS))
 }
 
 /// docutils' `line_block` pattern `\|( +|$)`: the line's indent (spaces

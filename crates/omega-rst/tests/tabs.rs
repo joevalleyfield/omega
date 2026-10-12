@@ -109,3 +109,20 @@ outline_test!(
     "q\n\n  text\n\n  --\tAuthor\n",
     ["paragraph", "block_quote", "  paragraph", "  attribution"]
 );
+outline_test!(tab_after_doctest_prompt, ">>>\ta\n", ["doctest_block"]);
+outline_test!(
+    tab_after_indented_doctest_prompt,
+    "   >>>\tx y z\n",
+    ["block_quote", "  doctest_block"]
+);
+outline_test!(
+    tab_after_doctest_prompt_in_definition,
+    "Term\n  >>>\tx\n",
+    [
+        "definition_list",
+        "  definition_list_item",
+        "    term",
+        "    definition",
+        "      doctest_block"
+    ]
+);

@@ -31,6 +31,8 @@ Treat tabs after markers the way docutils does: it expands every tab to the next
 - Oracle unchanged: 17/17 files, 1150/1150 blocks; `omega roundtrip rst` 17/17 exact.
 - Operator check: `omega outline` and `--docutils` agree on every scratch case, including the edge cases (a tab only one column wide after `-a, --b` is not an option gap; a tab after `- ` pushes the text column to 8, so a 2-space continuation leaves the item).
 
+- Follow-up fix: a differential run of 1,200 random tab-heavy documents against docutils (by the Godot learning session) found 43 disagreements, all from `>>>` followed by a tab; `doctest_marker` now accepts `BLANKS`, with three docutils-first cases in `tests/tabs.rs`. The original list of markers had omitted the doctest prompt.
+
 ## Decisions
 - decided: `Row::body_col` carries the absolute column; `advance(col, text)` and `BLANKS` in `lib.rs` are the one place for the rule. Item text columns, line-block indents and the option-group gap use it; the other markers only need `[ \t]` to count as the separator.
 

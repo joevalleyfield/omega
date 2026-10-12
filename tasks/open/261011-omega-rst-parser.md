@@ -82,5 +82,5 @@ Planned, opened once the skeleton and oracle exist (one seam each):
 - `261012-rst-inline-markup` closed: inline markup in every inline-parsed text element, with the oracle comparing inline structure. Oracle **17/17 files, 1150/1150 blocks, 4/4 tables, 325/325 inlines**.
 
 ## Next Actions
-- The rST front end now covers block structure and inline syntax for the corpus. Remaining fronts: `261012-rst-tabs-inside-lines` (open); table cell contents (needs the non-contiguous-parse decision in `261011-omega-requirements`); directives stay opaque until specific ones are supported.
+- The rST front end now covers block structure and inline syntax for the corpus. Remaining fronts: table cell contents (needs the non-contiguous-parse decision in `261011-omega-requirements`); directives stay opaque until specific ones are supported.
 - Natural next step at the Ω level: the requirements README contract (layers, round-trip laws, mismatch matrix), now that both front ends produce full CSTs.
