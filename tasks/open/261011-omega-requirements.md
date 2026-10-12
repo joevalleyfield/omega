@@ -9,7 +9,7 @@ Parent:
 Depends on:
 Blocks:
 Blocked by:
-Related: `261011-evaluate-panache-markdown-front-end`; `261011-choose-rst-concrete-syntax-parser`; `261011-spatial-world-view`; `261011-style-scope-policy`
+Related: `261012-omega-core-stage-0`; `261011-evaluate-panache-markdown-front-end`; `261011-choose-rst-concrete-syntax-parser`; `261011-spatial-world-view`; `261011-style-scope-policy`
 
 # Ω requirements
 
@@ -86,4 +86,4 @@ Everything in Desired Reality is still to be written. The decisions that gate it
 - Proposals still awaiting the user: detached views with back-references; what a CRDT view holds; validity repair after merge; Ω flavors staying valid base-flavor documents; the matrix's individual carriers.
 
 ## Next Actions
-- Open the first `omega-core` follow-on: stage 0 (a semantic tree over both CSTs with origin links and session-scoped IDs; L2 through Ω, and GetPut for a structured write).
+- `261012-omega-core-stage-0` (opened 2026-10-12): semantic tree over both CSTs with span-list origins and session-scoped IDs; L2 through Ω; GetPut for a structured write. Single format; cross-format projection is the next stage.
