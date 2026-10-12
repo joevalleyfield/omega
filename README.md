@@ -39,15 +39,17 @@ An unlabelled sentence is explanation, not a new commitment.
 
 *Observed, 2026-10-12.*
 
-Both front ends produce lossless concrete syntax trees; Ω itself (`omega-core`)
-doesn't exist yet. This README is what it will be built against.
+Both front ends produce lossless concrete syntax trees, and both embed into
+Ω's stage 0 semantic tree (`omega-core`), with sessions and structured
+writes.
 
 | Piece | State |
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.32.0) | Byte-exact on 45/45 corpus Markdown files in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. One known deviation (a backslash hard break before CRLF parses as text), under the user's triage. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; table cell contents and tabs inside lines are open follow-ons. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (62 files) and the project's own documents. |
-| Ω model, projections, styles, escape hatches, loss codes | Specified below; not implemented. |
+| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends; sessions with IDs and `replace`. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). |
+| Cross-format projection, styles, escape hatches, loss codes | Specified below; not implemented. |
 
 ## Vocabulary
 
@@ -522,11 +524,11 @@ mismatches.
 
 | Crate / tool | Role |
 |---|---|
-| `omega-core` | Ω: semantic layer, trivia, origin, projections (empty until this contract is accepted) |
+| `omega-core` | Ω: stage 0 semantic tree, sessions and IDs; front ends implement its `Embed` |
 | `omega-md` | Markdown front end over `panache-parser` (a fork is expected for a while) |
 | `omega-rst` | rST front end: own lossless `rowan` parser; `table::structure`; `outline` / `inline_outline` for the oracle |
 | `omega-roundtrip` | round-trip harness and corpus discovery |
-| `omega-cli` | `omega roundtrip`, `tree`, `outline`, `tables`, `inlines` |
+| `omega-cli` | `omega roundtrip`, `tree`, `sem`, `outline`, `tables`, `inlines` |
 | `tools/rst_oracle.py` | compares `omega-rst` with docutils (blocks, tables, inlines), applying documented deviations as patches |
 | `corpus/` | round-trip corpus; never reformatted (see `corpus/SOURCES.md`) |
 

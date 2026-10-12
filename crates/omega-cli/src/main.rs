@@ -12,7 +12,7 @@ use omega_rst::Rst;
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
-       omega sem FILE.rst
+       omega sem [--flavor FLAVOR] FILE.md|FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
        omega inlines FILE.rst
@@ -27,8 +27,8 @@ ADAPTER:
   exec -- PROGRAM ARGS  runs PROGRAM as a stdin -> stdout filter
 
 tree prints the lossless CST of a .md (default flavor commonmark) or .rst file.
-sem prints the semantic tree (Ω stage 0) of an .rst file, one node per line as
-`depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
+sem prints the semantic tree (Ω stage 0) of a .md or .rst file, one node per
+line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
 `Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges.
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
@@ -157,15 +157,24 @@ fn tree(args: &[String]) -> ExitCode {
 }
 
 fn sem(args: &[String]) -> ExitCode {
-    let [path] = args else {
-        return usage_error(Some("sem takes FILE.rst"));
+    let (flavor, path) = match args {
+        [path] => (Flavor::default(), path),
+        [flag, flavor, path] if flag == "--flavor" => match Flavor::from_name(flavor) {
+            Some(flavor) => (flavor, path),
+            None => return usage_error(Some(&format!("unknown flavor: {flavor}"))),
+        },
+        _ => return usage_error(Some("sem takes [--flavor FLAVOR] FILE.md|FILE.rst")),
     };
-    if Format::from_path(std::path::Path::new(path)) != Some(Format::Rst) {
-        return usage_error(Some("sem handles only .rst files so far"));
+    let format = Format::from_path(std::path::Path::new(path));
+    if format.is_none() {
+        return usage_error(Some("sem needs a .md or .rst file"));
     }
     match std::fs::read_to_string(path) {
         Ok(source) => {
-            let tree = omega_core::Embed::embed(&Rst, &source);
+            let tree = match format {
+                Some(Format::Rst) => omega_core::Embed::embed(&Rst, &source),
+                _ => omega_core::Embed::embed(&Panache::new(flavor), &source),
+            };
             if let Err(problem) = tree.check(source.len()) {
                 eprintln!("omega: {path}: malformed semantic tree: {problem}");
                 return ExitCode::from(1);

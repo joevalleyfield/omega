@@ -150,3 +150,38 @@ fn tables_prints_each_tables_cell_structure_as_json() {
 fn tables_without_a_file_exits_two() {
     assert_eq!(omega(&["tables"]).status.code(), Some(2));
 }
+
+#[test]
+fn sem_prints_the_semantic_tree_of_either_format() {
+    let rst = omega(&["sem", "corpus/rst/docutils/section_titles.rst"]);
+    assert_eq!(rst.status.code(), Some(0));
+    let text = stdout(&rst);
+    assert!(text.starts_with("0 Document 0.."), "{text}");
+    assert!(
+        text.lines().any(|l| l.starts_with("1 Section:1 ")),
+        "{text}"
+    );
+
+    let md = omega(&["sem", "--flavor", "gfm", "README.md"]);
+    assert_eq!(md.status.code(), Some(0));
+    let text = stdout(&md);
+    assert!(
+        text.lines().any(|l| l.starts_with("1 Section:1 ")),
+        "{text}"
+    );
+    assert!(
+        text.lines().any(|l| l.contains(" Opaque:md:PIPE_TABLE ")),
+        "{text}"
+    );
+}
+
+#[test]
+fn sem_rejects_other_files_and_flavors() {
+    assert_eq!(omega(&["sem", "Cargo.toml"]).status.code(), Some(2));
+    assert_eq!(
+        omega(&["sem", "--flavor", "markdown", "README.md"])
+            .status
+            .code(),
+        Some(2)
+    );
+}

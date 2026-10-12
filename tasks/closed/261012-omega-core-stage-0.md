@@ -3,7 +3,7 @@ FKA:
 AKA: omega-core stage 0; semantic tree; Ω model v0; sessions v0
 Legacy index:
 
-keywords: model, implementation, active, contract, roundtrip, trivia
+keywords: model, implementation, historical, contract, roundtrip, trivia
 
 Parent: `261011-omega-requirements`
 Depends on: `261011-omega-md-panache-front-end`; `261011-omega-rst-parser` (closed)
@@ -71,10 +71,24 @@ Build Ω's first stage as the README specifies it: a semantic tree whose nodes p
 - `Tree` is an arena (nodes in one `Vec`, children by index); `Node.spans` is a span list (Q9). `Tree::check(len)` enforces the shape every front end must produce (root covers the source; spans ordered and inside it; children inside a parent span; siblings ordered and disjoint). Its first run caught a bug in the core's own toy test front end.
 - `Session` holds the source (stage 0's trivia) and the tree. `replace(id, text)` splices and re-embeds the whole document, then re-anchors IDs by (kind, spans) **shifted around only the bytes that changed**: the common prefix and suffix of old and new text are trimmed from the edit first, so self-assignment is an exact no-op, IDs included, and a node keeps its ID even under a new parent.
 
-## Progress
-- 2026-10-12: `omega-core` foundation (tree, well-formedness check, `Embed`, `Session` with `replace` and re-anchoring), 10 unit tests with a toy front end. Next, in parallel: the rST embed (delegated to the "Most ready open task" Sonnet session, in its own jj workspace) and the Markdown embed.
+- **Markdown embed** (`omega-md/src/embed.rs`, the Opus session): `Panache` implements `Embed`. Each CST node is mapped (vocabulary), looked through (wrappers: heading content, link text), skipped (syntax: markers, link destinations, blank lines) or an opaque leaf. `PLAIN` (tight list items) is a Paragraph. **Section rule (ours; there is no Markdown oracle, Q10):** a top-level heading of level n opens a section running to the next top-level heading of level ≤ n, and sections nest by level whatever the gap (a level-3 heading under a level-1 one is a level-3 section inside it). Headings elsewhere (in a block quote or list item) are opaque.
+- **rST embed** (`omega-rst/src/embed.rs`, the Sonnet session "Most ready open task", in jj workspace `sonnet`): `Rst` implements `Embed` with the vocabulary as specified and everything else an opaque leaf (`format: "rst"`, the CST kind name). Section levels follow docutils' `check_subsection`: a style is (has overline, adornment character), assigned the next level when first seen; a skipped level is rejected (the title stays an opaque `SECTION_TITLE` leaf in the current container) and its style isn't recorded, as in docutils.
+- `Title` spans the whole title construct in both formats (markers, overline and underline included); a section starts at its title.
+- `omega sem [--flavor F] FILE.md|FILE.rst` prints the semantic tree (rST by the Sonnet session, the Markdown branch at merge); it exits 1 on a malformed tree.
+- The oracle compares section nesting with docutils' unflattened tree (depth, level, title text) and counts it toward its exit status.
+- **New upstream Panache deviation**, found by the Markdown property test and pinned as current behavior (the user triages upstream reports): in CommonMark and GFM, a setext underline inside a list item that starts with a lazy line reorders bytes, so `*\n]\n -\n` reads back as `*]\n -\n\n`. A debug build trips Panache's own `debug_assert!` ("this reorders bytes"). Pandoc is unaffected. The Markdown properties skip inputs Panache itself doesn't keep lossless, since they test Ω's layer.
+- Process: the halves were built in parallel in separate jj workspaces (`.workspaces/sonnet`, git-ignored, with `third_party` symlinked) and merged by rebase with no conflicts.
+
+## Evidence
+- **L2 through Ω**: every corpus and dogfood Markdown document in all three flavors (`omega-md/tests/omega.rs`) and every corpus rST document (`omega-rst/tests/embed.rs`) flushes unchanged, with a well-formed tree; property tests for both (arbitrary, markup-heavy and title-heavy strings).
+- **Sections**: the oracle reports **17/17 files, 100/100 sections** matching docutils; a differential run of 900 random title-heavy rST documents (random adornments, overlines, skipped levels, titles in block quotes) found **0 mismatches**. Markdown section rules have unit tests.
+- **Writes**: self-assignment of every node is an exact no-op (bytes, tree, IDs) on every Markdown document and three rST corpus files; replacing a paragraph keeps untouched IDs and re-embeds to the same structure; a write can change how a neighbour parses (rST: a paragraph ending in `::` makes the next block a CodeBlock; Markdown: a paragraph gaining a setext underline becomes a section).
+- `cargo test`: 586 passed, 0 failed, 0 ignored; `scripts/check.sh` passes; oracle blocks 1150/1150, tables 4/4, inlines 325/325, sections 100/100.
+- Operator check: `omega sem` on `corpus/md/toas/2026-05-09-config-precedence-principles.md` and `corpus/rst/sphinx/basics.rst`, read node by node beside its text: both formats yield the same vocabulary (sections, titles, paragraphs, nested lists, inline code); directives, targets and interpreted text are opaque.
 
 ## Open Fronts
+- Opaque containers hide their insides in stage 0 (footnote and field bodies, definitions, line blocks, fenced divs). Promoting them is per-construct work.
+- Self-assignment over every node re-embeds the whole document each time; rST runs it on three files to keep tests fast. Incremental re-embedding would remove that cost.
 - Next stages, not in scope here:
   - cross-format projection (a projector's default spelling; L3 tests);
   - reference-counted sessions and real re-anchoring after external edits;
@@ -83,6 +97,4 @@ Build Ω's first stage as the README specifies it: a semantic tree whose nodes p
   - CRDT views.
 
 ## Next Actions
-- Write the vocabulary and node API in `omega-core`, test-first.
-- rST embed, including sections against docutils; then Markdown embed.
-- `Session` and `replace`, with the write tests above.
+- None; closed.
