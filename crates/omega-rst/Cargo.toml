@@ -10,6 +10,7 @@ publish.workspace = true
 omega-core.workspace = true
 omega-roundtrip.workspace = true
 rowan = "0.17"
+unicode-width = "0.2"
 
 [dev-dependencies]
 proptest = "1.12"

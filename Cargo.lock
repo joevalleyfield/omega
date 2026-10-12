@@ -258,6 +258,7 @@ dependencies = [
  "omega-roundtrip",
  "proptest",
  "rowan",
+ "unicode-width",
 ]
 
 [[package]]

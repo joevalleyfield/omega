@@ -64,5 +64,8 @@ Planned, opened once the skeleton and oracle exist (one seam each):
 - `261011-rst-cst-skeleton` closed: lossless line CST, `omega roundtrip rst` 14/14 exact.
 - `261011-rst-docutils-oracle` closed: `tools/rst_oracle.py`, baseline **0/14** files matching docutils.
 
+- `261011-rst-sections` closed: section titles, transitions, paragraphs. Oracle **0/14 files, 28/1121 blocks** before first divergence.
+
 ## Next Actions
-- Open the first block follow-on: **sections, titles and transitions** (every corpus file starts with a title, comment, target or directive, so this unlocks the most first-divergences), then comments and other explicit markup, then lists.
+- Next follow-on: **explicit markup** (comments, directives, targets, substitution definitions, footnotes, citations). Six of the 14 files' first divergence is a comment, directive or target, so it unblocks the most.
+- Then lists: bullet, enumerated, definition, field, option (4 files diverge at a list).

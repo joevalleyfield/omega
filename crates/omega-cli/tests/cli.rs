@@ -122,6 +122,10 @@ fn tree_picks_the_parser_by_extension() {
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
     assert!(text.starts_with("DOCUMENT@0..623"), "{text}");
-    assert!(text.contains(r#"TEXT@0..17 "=================""#), "{text}");
+    assert!(text.contains("SECTION_TITLE@0..53"), "{text}");
+    assert!(
+        text.contains(r#"ADORNMENT@0..17 "=================""#),
+        "{text}"
+    );
     assert_eq!(omega(&["tree", "Cargo.toml"]).status.code(), Some(2));
 }

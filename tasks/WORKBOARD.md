@@ -8,7 +8,6 @@
 <!-- WORKBOARD:NOW:START -->
 - **[`261011-omega-requirements`]** `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c...
 - **[`261011-omega-rst-parser`]** Every rST document round-trips byte-exact through `omega-rst` (`omega roundtrip rst`). The block structure of every corpus rST file matches docutils',...
-- **[`261011-rst-sections`]** `SECTION_TITLE` (flat, per the parent's decision), `TRANSITION`, and `PARAGRAPH` nodes; adornment lines carry an `ADORNMENT` token; trailing whitespac...
 - **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω...
 - **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
 <!-- WORKBOARD:NOW:END -->
@@ -22,7 +21,6 @@
 <!-- WORKBOARD:RELATIONSHIP_TREE:START -->
 - `261011-omega-requirements`: `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c... (related `261011-evaluate-panache-markdown-front-end`, `261011-choose-rst-concrete-syntax-parser`, `261011-spatial-world-view`, `261011-style-scope-policy`)
   - `261011-omega-rst-parser`: Every rST document round-trips byte-exact through `omega-rst` (`omega roundtrip rst`). The block structure of every corpus rST file matches docutils',... (depends on `261011-choose-rst-concrete-syntax-parser`; related `261011-rst-cst-skeleton`, `261011-rst-docutils-oracle`)
-    - `261011-rst-sections`: `SECTION_TITLE` (flat, per the parent's decision), `TRANSITION`, and `PARAGRAPH` nodes; adornment lines carry an `ADORNMENT` token; trailing whitespac... (depends on `261011-rst-docutils-oracle`)
   - `261011-style-scope-policy`: Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
@@ -37,6 +35,7 @@
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261011-scaffold-rust-workspace`]** Build, test, clippy and fmt all pass on the empty workspace; `cargo llvm-cov` reports 66.67% regions, and `omega` prints
 - **[`261011-scaffold-project-disciplines`]** Workboard sync ran cleanly: 4 open, 0 inbox, 1 closed, tree rooted at `261011-omega-requirements`.
+- **[`261011-rst-sections`]** Oracle: **28/1121 blocks** match before first divergence (from 0); every remaining first divergence is a construct owned
 - **[`261011-rst-docutils-oracle`]** `python3 tools/rst_oracle.py`: **0/14 files match docutils** (the skeleton has no block nodes yet): the baseline the blo
 - **[`261011-rst-cst-skeleton`]** `omega roundtrip rst`: 14/14 exact; property tests pass; `scripts/check.sh` passes.
 - **[`261011-roundtrip-harness`]** `omega roundtrip identity`: 39/39 exact; `--only corpus lossy`: 18/20, mismatching exactly the two adversarial files at 
@@ -44,5 +43,4 @@
 - **[`261011-omega-md-panache-front-end`]** `omega roundtrip panache` reports 34/34 Markdown documents exact (14 rST skipped); `scripts/check.sh` passes; `spikes/pa
 - **[`261011-gather-candidate-dependencies`]** `docs/dependencies.md` has every row's version, license and status; `scripts/fetch-third-party.sh` fetched all 4 sources
 - **[`261011-evaluate-panache-markdown-front-end`]** Byte-exact: `spike-panache` round-trips 33/33 Markdown files in each of the CommonMark, GFM and Pandoc flavors (14 rST f
-- **[`261011-choose-rst-concrete-syntax-parser`]** Fidelity is fine (14/14 rST files rebuild exactly from leaves plus gaps), but block structure disagrees with docutils on
 <!-- WORKBOARD:CLOSED:END -->

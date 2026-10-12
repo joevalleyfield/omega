@@ -3,7 +3,7 @@ FKA:
 AKA: rst section titles; transitions; adornments; rst paragraphs
 Legacy index:
 
-keywords: rst, implementation, active, correctness, trivia
+keywords: rst, implementation, historical, correctness, trivia
 
 Parent: `261011-omega-rst-parser`
 Depends on: `261011-rst-docutils-oracle`
@@ -34,8 +34,19 @@ Rules, read from docutils 0.23 `parsers/rst/states.py` (`Body.line`, `Text.under
 - docutils expands tabs and strips trailing whitespace before parsing; titles are only recognized at top level (nesting comes later).
 - assumption: line splitting matches docutils for `\n`, `\r\n`, `\r`. Python's `splitlines()` also splits on `\v`, `\f`, `\x1c`–`\x1e`, `\x85`, ` `, ` `; the lexer doesn't. Not in the corpus; noted as a possible deviation.
 
+## Decisions
+- **Rule tests written first and checked against docutils itself** before any parser code: each test's input was run through the oracle's docutils side. 25 of 26 agreed; the 26th was my mistake (a title line followed by an *indented* adornment is a **definition list** in docutils, not a paragraph), so that test now asserts only "not a section title" and leaves the rest to the lists follow-on.
+- Lexer: every line is now `[WHITESPACE leading] [TEXT|ADORNMENT body] [WHITESPACE trailing] [NEWLINE]`; trailing whitespace is its own token everywhere (docutils strips it, so it's pure trivia).
+- New kinds: `ADORNMENT` (token), `PARAGRAPH`, `SECTION_TITLE`, `TRANSITION`, `ERROR` (lines docutils swallows with an error; kept, never outlined). Block pass in `crates/omega-rst/src/block.rs` mirrors docutils' state methods.
+- Title width uses `unicode-width` (display columns, East Asian wide = 2), matching docutils' `column_width`.
+- Oracle now also reports **blocks matched before each file's first divergence**, so progress shows before whole files match.
+- observed: docutils' line numbers can be far off: it reports the `list-table` directive at line 26 (where its content ends) though it starts at line 6. Confirms comparing depth and kind only.
+
 ## Evidence
-Unit tests for every rule above, written before the parser; losslessness properties still pass; the oracle's score and matched-block count go up.
+Oracle: **28/1121 blocks** match before first divergence (from 0); every remaining first divergence is a construct owned by a later follow-on (lists, directives, comments, targets, tables). `section_titles.rst` matches its first 17 blocks.
+- `cargo test`: 74 passed, 0 failed (25 new rule tests); `omega-rst` coverage 100% regions and lines.
+- `omega roundtrip rst`: 14/14 exact; losslessness properties pass.
+- `scripts/check.sh` passes.
 
 ## Next Actions
-- Write the rule tests, then the block pass.
+- None; closed.

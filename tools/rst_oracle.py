@@ -238,10 +238,13 @@ def main(argv):
         return 0
 
     matched = 0
+    prefix_blocks = total_blocks = 0
     for path in files:
         expected, actual = docutils_outline(path), omega_outline(path)
         name = path.resolve().relative_to(ROOT) if path.resolve().is_relative_to(ROOT) else path
         i = first_divergence(expected, actual)
+        total_blocks += len(expected)
+        prefix_blocks += len(expected) if i is None else i
         if i is None:
             matched += 1
             print(f"match     {name} ({len(expected)} blocks)")
@@ -255,7 +258,10 @@ def main(argv):
             print_outline(expected)
             print("  --- omega outline:")
             print_outline(actual)
-    print(f"rst-oracle: {matched}/{len(files)} files match docutils")
+    print(
+        f"rst-oracle: {matched}/{len(files)} files match docutils; "
+        f"{prefix_blocks}/{total_blocks} blocks match before each file's first divergence"
+    )
     return 0 if matched == len(files) else 1
 
 
