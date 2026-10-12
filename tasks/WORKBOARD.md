@@ -9,6 +9,7 @@
 - **[`261011-omega-requirements`]** `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c...
 - **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω...
 - **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
+- **[`261012-cross-format-projection`]** `project_G(ω)` writes any embedded document as Markdown (CommonMark) or rST, in G's default spelling, for every vocabulary construct. Constructs G can...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -20,6 +21,7 @@
 <!-- WORKBOARD:RELATIONSHIP_TREE:START -->
 - `261011-omega-requirements`: `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c... (related `261012-omega-core-stage-0`, `261011-evaluate-panache-markdown-front-end`, `261011-choose-rst-concrete-syntax-parser`, `261011-spatial-world-view`, `261011-style-scope-policy`)
   - `261011-style-scope-policy`: Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
+  - `261012-cross-format-projection`: `project_G(ω)` writes any embedded document as Markdown (CommonMark) or rST, in G's default spelling, for every vocabulary construct. Constructs G can... (depends on `261012-omega-core-stage-0`; related `261012-omega-core-stage-0`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
