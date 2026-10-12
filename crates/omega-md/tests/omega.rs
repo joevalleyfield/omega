@@ -107,10 +107,14 @@ fn a_write_changes_only_its_node() {
         "# Title\n\nA **new** first paragraph.\n\n- item\n\nLast paragraph.\n"
     );
     // Nodes outside the change keep their IDs and their text; containers
-    // keep their IDs with grown text; the emphasis inside the old text is gone.
+    // keep their IDs with grown text; only nodes inside the old paragraph
+    // (its text runs and emphasis) may be gone.
     for (id, old) in others {
         let Some(_) = session.node(id) else {
-            assert_eq!(old, "*paragraph*", "only the old emphasis may disappear");
+            assert!(
+                "First *paragraph*.\n".contains(&old),
+                "{old:?} disappeared but wasn't inside the replaced paragraph"
+            );
             continue;
         };
         let now = session.text(id).unwrap();
@@ -133,7 +137,13 @@ fn a_write_can_change_how_its_neighbour_parses() {
     // follows.
     let text = "Intro\n\nplain\n";
     let mut session = Session::open(Panache::default(), text.to_owned());
-    let paragraph = session.id(session.tree().preorder()[2]);
+    let paragraph = session
+        .tree()
+        .preorder()
+        .into_iter()
+        .map(|n| session.id(n))
+        .find(|&id| session.text(id).is_ok_and(|t| t == "plain\n"))
+        .unwrap();
     assert_eq!(session.text(paragraph).unwrap(), "plain\n");
     session.replace(paragraph, "plain\n=====\n").unwrap();
     assert_eq!(session.flush(), "Intro\n\nplain\n=====\n");
@@ -194,4 +204,41 @@ proptest! {
         let tree = Panache::default().embed(&source);
         prop_assert_eq!(tree.check(source.len()), Ok(()));
     }
+}
+
+/// Projecting a document with the CommonMark projector and reading it back
+/// gives the same meaning: decode and projector checked against each other
+/// on real documents.
+#[test]
+fn projection_reads_back_as_the_same_meaning() {
+    use omega_core::Project;
+    let mut failures = Vec::new();
+    let docs = documents();
+    for (path, text) in &docs {
+        let embedder = Panache::default();
+        let tree = embedder.embed(text);
+        let projected = omega_md::CommonMark.project(&tree, text);
+        let again = embedder.embed(&projected);
+        let (a, b) = (tree.semantic(text), again.semantic(&projected));
+        if a != b {
+            let at = a
+                .iter()
+                .zip(&b)
+                .position(|(x, y)| x != y)
+                .unwrap_or(a.len().min(b.len()));
+            failures.push(format!(
+                "{}: first difference at node {at}:\n  before {:?}\n  after  {:?}",
+                path.display(),
+                a.get(at),
+                b.get(at)
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} documents changed meaning:\n{}",
+        failures.len(),
+        docs.len(),
+        failures.join("\n")
+    );
 }

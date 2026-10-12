@@ -1,27 +1,33 @@
-//! Embedding Markdown into Ω's stage 0 semantic tree.
+//! Embedding Markdown into Ω's semantic tree.
 //!
 //! The Panache CST is walked once. Each CST node is one of four things:
 //! - a **vocabulary** construct (paragraph, list, emphasis, …): it becomes an
-//!   Ω node, and its children are walked;
+//!   Ω node with its attributes, and its content is walked;
 //! - a **wrapper** with no meaning of its own (a heading's content, a link's
-//!   text): its children are walked as if they belonged to its parent;
+//!   text): its content is walked as if it belonged to its parent;
 //! - **syntax** (markers, link destinations, blank lines): skipped; its bytes
 //!   stay covered by the parent's span;
 //! - anything else: an **opaque** leaf (`Kind::Opaque { format: "md", .. }`),
-//!   carried exactly and never looked inside (law L8).
+//!   carried exactly and never looked inside (law L8), unless it is a
+//!   CommonMark+Ω carrier, which decodes to the opaque it carries.
+//!
+//! Inline content becomes `Text` runs, `HardBreak`s and inline nodes, with
+//! values per the conventions on `omega_core::Kind` (see `decode.rs`).
 //!
 //! Sections: Markdown has headings, not sections. A top-level heading of
 //! level `n` opens a section that runs until the next top-level heading of
 //! level `n` or less (or the end), and sections nest by level, so a level-3
 //! heading under a level-1 heading is a level-3 section inside it, whatever
-//! its distance. Headings anywhere else (in a block quote or a list item)
-//! can't open sections and are opaque.
+//! its distance. A `<!-- omega:level N -->` annotation before a heading gives
+//! it a depth past six. Headings anywhere else (in a block quote or a list
+//! item) can't open sections and are opaque.
 
 use std::ops::Range;
 
 use omega_core::{Embed, Kind, NodeId, Tree};
 use panache_parser::syntax::SyntaxKind as Md;
 
+use crate::decode::{self, Piece};
 use crate::{Panache, SyntaxNode, parse};
 
 impl Embed for Panache {
@@ -62,7 +68,9 @@ fn role(node: &SyntaxNode) -> Role {
         Md::EMPHASIS => Role::Map(Kind::Emphasis),
         Md::STRONG => Role::Map(Kind::Strong),
         Md::INLINE_CODE => Role::Map(Kind::InlineCode),
-        Md::LINK | Md::AUTO_LINK => Role::Map(Kind::Link),
+        // Reference-style links need document-wide resolution: opaque in v0.
+        Md::LINK if decode::link_target(node).is_some() => Role::Map(Kind::Link),
+        Md::AUTO_LINK => Role::Map(Kind::Link),
         Md::HEADING_CONTENT | Md::LINK_TEXT => Role::Wrapper,
         Md::BLANK_LINE
         | Md::ATX_HEADING_MARKER
@@ -77,21 +85,17 @@ fn role(node: &SyntaxNode) -> Role {
 
 /// Whether a `LIST`'s first marker is a number (`1.`, `1)`).
 fn ordered(list: &SyntaxNode) -> bool {
+    first_marker(list).is_some_and(|m| m.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+fn first_marker(list: &SyntaxNode) -> Option<String> {
     list.descendants_with_tokens()
         .filter_map(|e| e.into_token())
         .find(|t| t.kind() == Md::LIST_MARKER)
-        .is_some_and(|t| t.text().starts_with(|c: char| c.is_ascii_digit()))
+        .map(|t| t.text().to_owned())
 }
 
-/// Constructs whose contents are literal: mapped, but not walked.
-fn literal(kind: &Kind) -> bool {
-    matches!(
-        kind,
-        Kind::CodeBlock | Kind::InlineCode | Kind::ThematicBreak
-    )
-}
-
-/// Map `node`'s children under `parent`.
+/// Map `node`'s block children under `parent`.
 fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
     for child in node.children() {
         place(&child, parent, tree);
@@ -100,13 +104,22 @@ fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
 
 /// Map one CST node under `parent`, by its [`Role`].
 fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
+    if let Some(carried) = link_carrier(node) {
+        let id = tree.push(
+            parent,
+            Kind::Opaque {
+                format: carried.format,
+                kind: carried.kind,
+            },
+            vec![span(node)],
+        );
+        tree.set_attr(id, "raw", carried.raw);
+        return;
+    }
     match role(node) {
         Role::Map(kind) => {
-            let walk_inside = !literal(&kind);
-            let id = tree.push(parent, kind, vec![span(node)]);
-            if walk_inside {
-                walk(node, id, tree);
-            }
+            let id = tree.push(parent, kind.clone(), vec![span(node)]);
+            fill(node, id, &kind, tree);
         }
         Role::Wrapper => walk(node, parent, tree),
         Role::Syntax => {}
@@ -114,12 +127,140 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
     }
 }
 
+/// A mapped node's attributes and content.
+fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree) {
+    match kind {
+        Kind::Paragraph => inline(node, id, tree, true),
+        Kind::Emphasis | Kind::Strong => inline(node, id, tree, false),
+        Kind::InlineCode => tree.set_attr(id, "value", decode::inline_code_value(node)),
+        Kind::CodeBlock => {
+            let (value, language) = decode::code_block_value(node);
+            tree.set_attr(id, "value", value);
+            if let Some(language) = language {
+                tree.set_attr(id, "language", language);
+            }
+        }
+        Kind::OrderedList => {
+            let digits: String = first_marker(node)
+                .unwrap_or_default()
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            let start = digits.parse::<u64>().map_or(digits, |n| n.to_string());
+            tree.set_attr(id, "start", start);
+            walk(node, id, tree);
+        }
+        Kind::Link if node.kind() == Md::AUTO_LINK => {
+            let text: String = node
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| t.kind() != Md::AUTO_LINK_MARKER)
+                .map(|t| t.text().to_owned())
+                .collect();
+            let target = if text.contains(':') {
+                text.clone()
+            } else {
+                format!("mailto:{text}")
+            };
+            tree.set_attr(id, "target", target);
+            let inner = span(node);
+            let t = tree.push(id, Kind::Text, vec![inner.start + 1..inner.end - 1]);
+            tree.set_attr(t, "value", text);
+        }
+        Kind::Link => {
+            if let Some((target, title)) = decode::link_target(node) {
+                tree.set_attr(id, "target", target);
+                if let Some(title) = title {
+                    tree.set_attr(id, "title", title);
+                }
+            }
+            if let Some(text) = node.children().find(|c| c.kind() == Md::LINK_TEXT) {
+                inline(&text, id, tree, false);
+            }
+        }
+        Kind::ThematicBreak => {}
+        _ => walk(node, id, tree),
+    }
+}
+
+/// An inline container's content as `Text` runs, hard breaks and inline
+/// nodes. `edges`: trim the content's start and end (a paragraph or title).
+fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool) {
+    let transparent = |kind: Md| matches!(kind, Md::HEADING_CONTENT | Md::LINK_TEXT);
+    let pieces = decode::pieces(container, &transparent);
+    let n = pieces.len();
+    for (i, piece) in pieces.into_iter().enumerate() {
+        match piece {
+            Piece::Text(value, span) => {
+                let (first, last) = (edges && i == 0, edges && i + 1 == n);
+                let mut value = decode::normalize(&value, first, last);
+                if first {
+                    value = value.trim_start_matches([' ', '\t', '\n']).to_owned();
+                }
+                if last {
+                    value = value.trim_end_matches([' ', '\t', '\n']).to_owned();
+                }
+                if !value.is_empty() {
+                    let t = tree.push(parent, Kind::Text, vec![span]);
+                    tree.set_attr(t, "value", value);
+                }
+            }
+            Piece::HardBreak(span) => {
+                tree.push(parent, Kind::HardBreak, vec![span]);
+            }
+            Piece::Node(node) => place(&node, parent, tree),
+        }
+    }
+}
+
+/// An inline carrier: a link to `omega:FORMAT:KIND` (or `omega64:`) whose
+/// text is plain text.
+fn link_carrier(node: &SyntaxNode) -> Option<decode::Carried> {
+    if node.kind() != Md::LINK {
+        return None;
+    }
+    let (target, _) = decode::link_target(node)?;
+    if !target.starts_with("omega:") && !target.starts_with("omega64:") {
+        return None;
+    }
+    let text = node.children().find(|c| c.kind() == Md::LINK_TEXT);
+    let value = match text.map(|t| decode::pieces(&t, &|_| false)) {
+        None => String::new(),
+        Some(pieces) => match pieces.as_slice() {
+            [] => String::new(),
+            [Piece::Text(value, _)] => value.clone(),
+            _ => return None,
+        },
+    };
+    decode::decode_link_carrier(&target, &value)
+}
+
 fn opaque(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
+    let raw = decode::raw_text(node);
+    if matches!(node.kind(), Md::HTML_BLOCK | Md::INLINE_HTML) {
+        let comment = raw.strip_suffix('\n').unwrap_or(&raw);
+        let comment = comment.strip_suffix('\r').unwrap_or(comment);
+        if let Some(carried) = decode::decode_carrier(comment) {
+            let id = tree.push(
+                parent,
+                Kind::Opaque {
+                    format: carried.format,
+                    kind: carried.kind,
+                },
+                vec![span(node)],
+            );
+            tree.set_attr(id, "raw", carried.raw);
+            return;
+        }
+    }
     let kind = Kind::Opaque {
         format: "md",
         kind: format!("{:?}", node.kind()),
     };
-    tree.push(parent, kind, vec![span(node)]);
+    let id = tree.push(parent, kind, vec![span(node)]);
+    if raw != node.to_string() {
+        tree.set_attr(id, "raw", raw);
+    }
 }
 
 /// A top-level heading's level: the number of `#`, or 1 for a `=` setext
@@ -143,10 +284,29 @@ fn heading_level(heading: &SyntaxNode) -> usize {
 /// The document's top level, with sections built from its headings.
 fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize) {
     let blocks: Vec<SyntaxNode> = document.children().collect();
+    // Each heading's level, honoring a depth annotation just before it.
+    let mut levels = vec![None; blocks.len()];
+    let mut annotation = None;
+    let mut annotations = vec![false; blocks.len()];
+    for (k, block) in blocks.iter().enumerate() {
+        if block.kind() == Md::HTML_BLOCK
+            && let Some(level) = decode::decode_level(&decode::raw_text(block))
+        {
+            annotation = Some(level);
+            annotations[k] = true;
+            continue;
+        }
+        if block.kind() == Md::HEADING {
+            levels[k] = Some(annotation.unwrap_or_else(|| heading_level(block)));
+        }
+        if block.kind() != Md::BLANK_LINE {
+            annotation = None;
+        }
+    }
     let headings: Vec<(usize, usize)> = blocks
         .iter()
-        .filter(|b| b.kind() == Md::HEADING)
-        .map(|h| (span(h).start, heading_level(h)))
+        .zip(&levels)
+        .filter_map(|(b, l)| l.map(|l| (span(b).start, l)))
         .collect();
     // Each section ends where the next heading of the same or a higher
     // level (a smaller number) starts.
@@ -158,17 +318,21 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize) {
     };
     // Open sections, innermost last: (node, end).
     let mut open: Vec<(NodeId, usize)> = Vec::new();
-    for block in &blocks {
+    for (k, block) in blocks.iter().enumerate() {
         let at = span(block).start;
         while open.last().is_some_and(|&(_, end)| end <= at) {
             open.pop();
         }
         let parent = open.last().map_or(tree.root(), |&(id, _)| id);
-        if block.kind() == Md::HEADING {
-            let level = heading_level(block);
+        if annotations[k] {
+            continue;
+        }
+        if let Some(level) = levels[k] {
             let section = tree.push(parent, Kind::Section { level }, vec![at..end_of(at, level)]);
             let title = tree.push(section, Kind::Title, vec![span(block)]);
-            walk(block, title, tree);
+            if let Some(content) = block.children().find(|c| c.kind() == Md::HEADING_CONTENT) {
+                inline(&content, title, tree, true);
+            }
             open.push((section, end_of(at, level)));
             continue;
         }
@@ -188,6 +352,7 @@ mod tests {
         tree.outline()
             .into_iter()
             .skip(1)
+            .filter(|(_, kind, _)| *kind != Kind::Text)
             .map(|(depth, kind, spans)| {
                 let name = match kind {
                     Kind::Section { level } => format!("Section{level}"),

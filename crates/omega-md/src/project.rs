@@ -1,0 +1,552 @@
+//! Projecting Ω into CommonMark, in a default spelling, with CommonMark+Ω
+//! carriers for what CommonMark can't express.
+//!
+//! Default spelling:
+//! - **Blocks:** ATX headings; blank lines between blocks; `-` bullets and `1.`
+//!   enumerators (alternating with `*` and `1)` when two lists of a kind are
+//!   adjacent, so they don't merge); `> ` block quotes; fenced code with
+//!   backticks; `---` breaks.
+//! - **Inlines:** `*emphasis*`, `**strong**`, `` `code` ``, `[text](target)`
+//!   or `<autolink>`, `\` hard breaks.
+//! - Lists are tight when every item is a single paragraph.
+//! - Text is escaped so it reads back as the same values.
+//!
+//! **CommonMark+Ω carriers** (all valid CommonMark):
+//! - **Block:** an HTML comment whose first line names the format and kind and
+//!   whose body is the raw text:
+//!
+//!   ```text
+//!   <!-- omega:rst DIRECTIVE
+//!   .. note:: raw text, exactly
+//!   -->
+//!   ```
+//!
+//!   If the raw text contains `-->` or doesn't end in a line break, the body
+//!   is base64 and the comment opens with `omega64:` instead.
+//! - **Inline:** a link to `omega:FORMAT:KIND` whose text is the raw text,
+//!   escaped as Markdown text, so a Markdown reader still sees it:
+//!   `[:ref:\`x\`](omega:rst:INTERPRETED_TEXT)`. If the raw text has a line
+//!   break, the target is `omega64:FORMAT:KIND` and the text is base64. (An
+//!   inline HTML comment would be invisible, but one at the start of a line
+//!   would open an HTML block.)
+//! - **Depth:** `<!-- omega:level N -->` before an `######` heading gives it
+//!   level N > 6.
+
+use omega_core::{Kind, NodeId, Project, Tree};
+
+use crate::base64;
+
+/// The CommonMark projector.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CommonMark;
+
+impl Project for CommonMark {
+    fn format(&self) -> &'static str {
+        "md"
+    }
+
+    fn project(&self, tree: &Tree, source: &str) -> String {
+        let writer = Writer { tree, source };
+        let lines = writer.blocks(&tree.node(tree.root()).children);
+        let mut out = lines.join("\n");
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out
+    }
+}
+
+struct Writer<'t> {
+    tree: &'t Tree,
+    source: &'t str,
+}
+
+impl Writer<'_> {
+    fn attr(&self, id: NodeId, key: &str) -> Option<&str> {
+        self.tree.node(id).attrs.get(key).map(String::as_str)
+    }
+
+    /// Block children as lines, one blank line between blocks.
+    fn blocks(&self, children: &[NodeId]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut previous: Option<&Kind> = None;
+        let mut alternate = false;
+        for &child in children {
+            let kind = &self.tree.node(child).kind;
+            if *kind == Kind::Title {
+                continue;
+            }
+            // Two adjacent lists of one kind would merge: alternate markers.
+            let same_list =
+                matches!(kind, Kind::BulletList | Kind::OrderedList) && previous == Some(kind);
+            alternate = same_list && !alternate;
+            if !out.is_empty() {
+                out.push(String::new());
+            }
+            out.extend(self.block(child, alternate));
+            previous = Some(kind);
+        }
+        out
+    }
+
+    fn block(&self, id: NodeId, alternate: bool) -> Vec<String> {
+        let node = self.tree.node(id);
+        match &node.kind {
+            Kind::Section { level } => self.section(id, *level),
+            Kind::Paragraph => self
+                .inlines(&node.children)
+                .lines()
+                .map(str::to_owned)
+                .collect(),
+            Kind::BlockQuote => self
+                .blocks(&node.children)
+                .into_iter()
+                .map(|l| {
+                    if l.is_empty() {
+                        ">".to_owned()
+                    } else {
+                        format!("> {l}")
+                    }
+                })
+                .collect(),
+            Kind::BulletList => self.list(id, |_| if alternate { "*" } else { "-" }.to_owned()),
+            Kind::OrderedList => {
+                let start: u64 = self
+                    .attr(id, "start")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(1);
+                let delimiter = if alternate { ")" } else { "." };
+                self.list(id, |i| format!("{}{delimiter}", start + i as u64))
+            }
+            Kind::ListItem => self.blocks(&node.children),
+            Kind::CodeBlock => self.code_block(id),
+            Kind::ThematicBreak => vec!["---".to_owned()],
+            Kind::Opaque { format, kind } => self.opaque_block(id, format, kind),
+            // Inline kinds shouldn't appear as blocks; keep their text.
+            _ => self.inline(id).lines().map(str::to_owned).collect(),
+        }
+    }
+
+    fn section(&self, id: NodeId, level: usize) -> Vec<String> {
+        let node = self.tree.node(id);
+        let title = node
+            .children
+            .iter()
+            .find(|&&c| self.tree.node(c).kind == Kind::Title)
+            .map(|&t| self.inlines(&self.tree.node(t).children))
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        if title.contains('\n') && level <= 2 {
+            // A multi-line title fits only a setext heading.
+            let width = title.lines().map(str::len).max().unwrap_or(1).max(3);
+            out.extend(title.lines().map(str::to_owned));
+            out.push(if level == 1 { "=" } else { "-" }.repeat(width));
+        } else {
+            let title = title.replace('\n', " ");
+            if level > 6 {
+                out.push(format!("<!-- omega:level {level} -->"));
+            }
+            let marks = "#".repeat(level.min(6));
+            out.push(if title.is_empty() {
+                marks
+            } else {
+                format!("{marks} {title}")
+            });
+        }
+        let body = self.blocks(&node.children);
+        if !body.is_empty() {
+            out.push(String::new());
+            out.extend(body);
+        }
+        out
+    }
+
+    fn list(&self, id: NodeId, marker: impl Fn(usize) -> String) -> Vec<String> {
+        let items = &self.tree.node(id).children;
+        let tight = items.iter().all(|&item| {
+            let children = &self.tree.node(item).children;
+            children.len() <= 1
+                && children
+                    .iter()
+                    .all(|&c| self.tree.node(c).kind == Kind::Paragraph)
+        });
+        let mut out = Vec::new();
+        for (i, &item) in items.iter().enumerate() {
+            if i > 0 && !tight {
+                out.push(String::new());
+            }
+            let marker = marker(i);
+            let indent = " ".repeat(marker.len() + 1);
+            let lines = self.blocks(&self.tree.node(item).children);
+            if lines.is_empty() {
+                out.push(marker);
+                continue;
+            }
+            for (k, line) in lines.into_iter().enumerate() {
+                out.push(if k == 0 {
+                    format!("{marker} {line}")
+                } else if line.is_empty() {
+                    line
+                } else {
+                    format!("{indent}{line}")
+                });
+            }
+        }
+        out
+    }
+
+    fn code_block(&self, id: NodeId) -> Vec<String> {
+        let value = self.attr(id, "value").unwrap_or("");
+        let longest = longest_run(value, '`');
+        let fence = "`".repeat(longest.max(2) + 1);
+        let mut out = vec![format!(
+            "{fence}{}",
+            self.attr(id, "language").unwrap_or("")
+        )];
+        out.extend(
+            value
+                .strip_suffix('\n')
+                .unwrap_or(value)
+                .split('\n')
+                .map(str::to_owned),
+        );
+        if value.is_empty() {
+            out.pop();
+        }
+        out.push(fence);
+        out
+    }
+
+    fn opaque_block(&self, id: NodeId, format: &str, kind: &str) -> Vec<String> {
+        let raw = self.tree.raw(id, self.source);
+        if format == "md" {
+            // A `\r` before the final `\n` stays on its line, so writing the
+            // line back restores a CRLF ending.
+            let raw = raw.strip_suffix('\n').unwrap_or(&raw);
+            return raw.split('\n').map(str::to_owned).collect();
+        }
+        block_carrier(format, kind, &raw)
+    }
+
+    /// Inline children as text (may contain line breaks).
+    fn inlines(&self, children: &[NodeId]) -> String {
+        let mut out = String::new();
+        for &child in children {
+            let at_line_start = out.is_empty() || out.ends_with('\n');
+            if self.tree.node(child).kind == Kind::Text {
+                let value = self.attr(child, "value").unwrap_or("");
+                out.push_str(&escape(value, at_line_start));
+            } else {
+                out.push_str(&self.inline(child));
+            }
+        }
+        out
+    }
+
+    fn inline(&self, id: NodeId) -> String {
+        let node = self.tree.node(id);
+        match &node.kind {
+            Kind::Text => escape(self.attr(id, "value").unwrap_or(""), false),
+            Kind::Emphasis => format!("*{}*", self.inlines(&node.children)),
+            Kind::Strong => format!("**{}**", self.inlines(&node.children)),
+            Kind::InlineCode => code_span(self.attr(id, "value").unwrap_or("")),
+            Kind::HardBreak => "\\\n".to_owned(),
+            Kind::Link => self.link(id),
+            Kind::Opaque { format, kind } => {
+                let raw = self.tree.raw(id, self.source);
+                if *format == "md" {
+                    raw.into_owned()
+                } else {
+                    inline_carrier(format, kind, &raw)
+                }
+            }
+            _ => self.inlines(&node.children),
+        }
+    }
+
+    fn link(&self, id: NodeId) -> String {
+        let node = self.tree.node(id);
+        let target = self.attr(id, "target").unwrap_or("");
+        let title = self.attr(id, "title");
+        let text = match node.children.as_slice() {
+            [only] if self.tree.node(*only).kind == Kind::Text => self.attr(*only, "value"),
+            _ => None,
+        };
+        // CommonMark autolinks are only for absolute URIs (with a scheme)
+        // and email addresses.
+        let autolink = title.is_none()
+            && !target
+                .contains(|c: char| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
+            && text.is_some_and(|t| {
+                (t == target && has_scheme(t))
+                    || (format!("mailto:{t}") == target && !t.contains(':'))
+            });
+        if autolink {
+            return format!("<{}>", text.unwrap_or(target));
+        }
+        let mut out = format!("[{}](", self.inlines(&node.children));
+        out.push_str(&destination(target));
+        if let Some(title) = title {
+            out.push_str(&format!(
+                " \"{}\"",
+                title.replace('\\', "\\\\").replace('"', "\\\"")
+            ));
+        }
+        out.push(')');
+        out
+    }
+}
+
+/// Whether `uri` starts with a scheme CommonMark accepts in an autolink:
+/// a letter, then 1–31 letters, digits, `+`, `.` or `-`, then `:`.
+fn has_scheme(uri: &str) -> bool {
+    uri.split_once(':').is_some_and(|(scheme, _)| {
+        (2..=32).contains(&scheme.len())
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    })
+}
+
+/// The longest run of `c` in `text`.
+fn longest_run(text: &str, c: char) -> usize {
+    text.split(|x| x != c).map(str::len).max().unwrap_or(0)
+}
+
+/// A code span that reads back as `value`.
+fn code_span(value: &str) -> String {
+    let fence = "`".repeat(longest_run(value, '`') + 1);
+    let pad = value.starts_with('`')
+        || value.ends_with('`')
+        || (value.starts_with(' ') && value.ends_with(' ') && value.trim() != "");
+    if pad {
+        format!("{fence} {value} {fence}")
+    } else {
+        format!("{fence}{value}{fence}")
+    }
+}
+
+/// A link destination: bare if it's simple, else in angle brackets.
+fn destination(target: &str) -> String {
+    let balanced = target.chars().try_fold(0i32, |depth, c| match c {
+        '(' => Some(depth + 1),
+        ')' if depth > 0 => Some(depth - 1),
+        ')' => None,
+        _ => Some(depth),
+    }) == Some(0);
+    let simple = !target.is_empty()
+        && balanced
+        && !target.contains(|c: char| c.is_whitespace() || c.is_control() || c == '<');
+    let escaped: String = target
+        .chars()
+        .flat_map(|c| {
+            let escape = matches!(c, '\\' | '<' | '>') || (simple && matches!(c, '(' | ')'));
+            escape.then_some('\\').into_iter().chain([c])
+        })
+        .collect();
+    if simple {
+        escaped
+    } else {
+        format!("<{escaped}>")
+    }
+}
+
+/// Escape text so CommonMark reads it back as the same value. Characters
+/// that open inline markup are always escaped; characters that would start
+/// a block are escaped at the start of a line.
+pub(crate) fn escape(value: &str, at_line_start: bool) -> String {
+    let mut out = String::with_capacity(value.len() + 8);
+    let chars: Vec<char> = value.chars().collect();
+    let mut line_start = at_line_start;
+    for (i, &c) in chars.iter().enumerate() {
+        let next = chars.get(i + 1).copied();
+        if line_start {
+            if matches!(c, '#' | '>' | '-' | '+' | '=' | '~' | '|') {
+                out.push('\\');
+            } else if c.is_ascii_digit() {
+                // `1.` or `1)` would start an ordered list: escape the
+                // delimiter after the digits.
+                let digits = chars[i..].iter().take_while(|d| d.is_ascii_digit()).count();
+                if matches!(chars.get(i + digits), Some('.' | ')')) {
+                    out.extend(&chars[i..i + digits]);
+                    out.push('\\');
+                    out.push(chars[i + digits]);
+                    // Skip what we just wrote.
+                    return format!(
+                        "{out}{}",
+                        escape(&chars[i + digits + 1..].iter().collect::<String>(), false)
+                    );
+                }
+            }
+        }
+        match c {
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' => out.push('\\'),
+            '&' if next.is_some_and(|n| n.is_ascii_alphanumeric() || n == '#') => out.push('\\'),
+            _ => {}
+        }
+        out.push(c);
+        line_start = c == '\n';
+    }
+    out
+}
+
+/// A block carrier (see the module docs).
+fn block_carrier(format: &str, kind: &str, raw: &str) -> Vec<String> {
+    if raw.contains("-->") || !raw.ends_with('\n') {
+        let mut out = vec![format!("<!-- omega64:{format} {kind}")];
+        let encoded = base64::encode(raw.as_bytes());
+        out.extend(
+            encoded
+                .as_bytes()
+                .chunks(76)
+                .map(|c| String::from_utf8_lossy(c).into_owned()),
+        );
+        out.push("-->".to_owned());
+        return out;
+    }
+    let mut out = vec![format!("<!-- omega:{format} {kind}")];
+    out.extend(
+        raw.strip_suffix('\n')
+            .unwrap_or(raw)
+            .split('\n')
+            .map(str::to_owned),
+    );
+    out.push("-->".to_owned());
+    out
+}
+
+/// An inline carrier (see the module docs).
+fn inline_carrier(format: &str, kind: &str, raw: &str) -> String {
+    if raw.contains(['\n', '\r']) {
+        let encoded = base64::encode(raw.as_bytes());
+        format!("[{encoded}](omega64:{format}:{kind})")
+    } else {
+        format!("[{}](omega:{format}:{kind})", escape(raw, false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Panache;
+    use omega_core::Embed;
+
+    /// Embed Markdown, project it, and check the projection reads back as
+    /// the same meaning.
+    fn trip(source: &str) -> String {
+        let embedder = Panache::default();
+        let tree = embedder.embed(source);
+        let projected = CommonMark.project(&tree, source);
+        let again = embedder.embed(&projected);
+        assert_eq!(
+            again.semantic(&projected),
+            tree.semantic(source),
+            "projection of {source:?} was {projected:?}"
+        );
+        projected
+    }
+
+    #[test]
+    fn default_spelling() {
+        assert_eq!(
+            trip("Title\n=====\n\nSome _text_ with __strong__ and ``code``.\n\n* a\n* b\n"),
+            "# Title\n\nSome *text* with **strong** and `code`.\n\n- a\n- b\n"
+        );
+    }
+
+    #[test]
+    fn escaping_reads_back() {
+        trip("a \\* b \\_ c \\` d \\[e\\] \\<f> &amp; &copy;\n");
+        trip("\\# not a heading\n\n1\\. not a list\n\n\\- not a bullet\n");
+        trip("a\\\nb  \nc\n");
+    }
+
+    #[test]
+    fn code() {
+        assert_eq!(trip("`` a`b ``\n"), "``a`b``\n");
+        assert_eq!(
+            trip("~~~ rust\nfn x() {}\n```\n~~~\n"),
+            "````rust\nfn x() {}\n```\n````\n"
+        );
+        trip("    indented\n      more\n");
+    }
+
+    #[test]
+    fn links() {
+        assert_eq!(trip("<http://a.b>\n"), "<http://a.b>\n");
+        assert_eq!(trip("<ab@cd.ef>\n"), "<ab@cd.ef>\n");
+        assert_eq!(trip("[a *b*](<x y> \"t\")\n"), "[a *b*](<x y> \"t\")\n");
+        trip("[a](x(y)z)\n");
+        // Text equal to a relative target isn't an autolink.
+        assert_eq!(trip("[a.md](a.md)\n"), "[a.md](a.md)\n");
+    }
+
+    #[test]
+    fn containers() {
+        trip("> a\n> b\n>\n> - c\n>\n>   d\n");
+        trip("3. a\n4. b\n\n- c\n\n  d\n- e\n");
+        // Two adjacent bullet lists stay two lists.
+        let projected = trip("- a\n\n* b\n");
+        assert_eq!(projected, "- a\n\n* b\n");
+    }
+
+    #[test]
+    fn carriers_round_trip() {
+        let mut tree = Tree::new(0);
+        let p = tree.push(tree.root(), Kind::Paragraph, vec![0..0]);
+        let t = tree.push(p, Kind::Text, vec![0..0]);
+        tree.set_attr(t, "value", "see ");
+        let raws = [":ref:`x`", "`a\n   b`_", "[*]_ \\ --> ]"];
+        for raw in raws {
+            let o = tree.push(
+                p,
+                Kind::Opaque {
+                    format: "rst",
+                    kind: "INTERPRETED_TEXT".into(),
+                },
+                vec![0..0],
+            );
+            tree.set_attr(o, "raw", raw);
+        }
+        for raw in [
+            ".. note:: x\n\n   y\n",
+            "-->\n",
+            "no newline",
+            "\t tabs  \n\n\n",
+        ] {
+            let o = tree.push(
+                tree.root(),
+                Kind::Opaque {
+                    format: "rst",
+                    kind: "DIRECTIVE".into(),
+                },
+                vec![0..0],
+            );
+            tree.set_attr(o, "raw", raw);
+        }
+        let projected = CommonMark.project(&tree, "");
+        let again = Panache::default().embed(&projected);
+        assert_eq!(again.check(projected.len()), Ok(()));
+        assert_eq!(again.semantic(&projected), tree.semantic(""), "{projected}");
+    }
+
+    #[test]
+    fn deep_sections_use_the_level_annotation() {
+        let mut tree = Tree::new(0);
+        let mut parent = tree.root();
+        for level in 1..=8 {
+            parent = tree.push(parent, Kind::Section { level }, vec![0..0]);
+            let title = tree.push(parent, Kind::Title, vec![0..0]);
+            let t = tree.push(title, Kind::Text, vec![0..0]);
+            tree.set_attr(t, "value", format!("L{level}"));
+        }
+        let projected = CommonMark.project(&tree, "");
+        assert!(
+            projected.contains("<!-- omega:level 7 -->\n###### L7"),
+            "{projected}"
+        );
+        let again = Panache::default().embed(&projected);
+        assert_eq!(again.semantic(&projected), tree.semantic(""), "{projected}");
+    }
+}

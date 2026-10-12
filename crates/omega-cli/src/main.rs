@@ -12,7 +12,7 @@ use omega_rst::Rst;
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
-       omega sem [--flavor FLAVOR] FILE.md|FILE.rst
+       omega sem [--flavor FLAVOR] [--values] FILE.md|FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
        omega inlines FILE.rst
@@ -29,7 +29,8 @@ ADAPTER:
 tree prints the lossless CST of a .md (default flavor commonmark) or .rst file.
 sem prints the semantic tree (Ω stage 0) of a .md or .rst file, one node per
 line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
-`Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges.
+`Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges; --values adds
+each node's attributes as key=JSON-string pairs.
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
 tables prints the cell structure of each table in an .rst file, one JSON
@@ -157,13 +158,29 @@ fn tree(args: &[String]) -> ExitCode {
 }
 
 fn sem(args: &[String]) -> ExitCode {
-    let (flavor, path) = match args {
-        [path] => (Flavor::default(), path),
-        [flag, flavor, path] if flag == "--flavor" => match Flavor::from_name(flavor) {
-            Some(flavor) => (flavor, path),
-            None => return usage_error(Some(&format!("unknown flavor: {flavor}"))),
-        },
-        _ => return usage_error(Some("sem takes [--flavor FLAVOR] FILE.md|FILE.rst")),
+    let mut flavor = Flavor::default();
+    let mut values = false;
+    let mut rest = args;
+    let path = loop {
+        match rest {
+            [flag, name, tail @ ..] if flag == "--flavor" => match Flavor::from_name(name) {
+                Some(f) => {
+                    flavor = f;
+                    rest = tail;
+                }
+                None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+            },
+            [flag, tail @ ..] if flag == "--values" => {
+                values = true;
+                rest = tail;
+            }
+            [path] => break path,
+            _ => {
+                return usage_error(Some(
+                    "sem takes [--flavor FLAVOR] [--values] FILE.md|FILE.rst",
+                ));
+            }
+        }
     };
     let format = Format::from_path(std::path::Path::new(path));
     if format.is_none() {
@@ -179,7 +196,12 @@ fn sem(args: &[String]) -> ExitCode {
                 eprintln!("omega: {path}: malformed semantic tree: {problem}");
                 return ExitCode::from(1);
             }
-            for (depth, kind, spans) in tree.outline() {
+            let attrs: Vec<_> = tree
+                .preorder()
+                .into_iter()
+                .map(|n| tree.node(n).attrs.clone())
+                .collect();
+            for ((depth, kind, spans), attrs) in tree.outline().into_iter().zip(attrs) {
                 let kind = match kind {
                     omega_core::Kind::Section { level } => format!("Section:{level}"),
                     omega_core::Kind::Opaque { format, kind } => format!("Opaque:{format}:{kind}"),
@@ -189,7 +211,13 @@ fn sem(args: &[String]) -> ExitCode {
                     .iter()
                     .map(|s| format!("{}..{}", s.start, s.end))
                     .collect();
-                println!("{depth} {kind} {}", spans.join(","));
+                let mut line = format!("{depth} {kind} {}", spans.join(","));
+                if values {
+                    for (key, value) in attrs {
+                        line.push_str(&format!(" {key}={}", json_string(&value)));
+                    }
+                }
+                println!("{line}");
             }
             ExitCode::SUCCESS
         }

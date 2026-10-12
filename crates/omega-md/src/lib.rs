@@ -14,12 +14,16 @@
 // omega-core); a single range in one is the common case.
 #![allow(clippy::single_range_in_vec_init)]
 
+mod base64;
+mod decode;
 mod embed;
+mod project;
 
 use omega_roundtrip::{Format, RoundTrip};
 use panache_parser::ParserOptions;
 
 pub use panache_parser::SyntaxNode;
+pub use project::CommonMark;
 
 /// Markdown dialect to parse as. Meaning differs between them, e.g. mixed
 /// bullet characters form one list in Pandoc Markdown but separate lists in

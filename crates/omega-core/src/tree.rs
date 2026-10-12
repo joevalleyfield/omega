@@ -17,7 +17,23 @@ use std::ops::Range;
 /// | `CodeBlock` | `value` (the content), `language` if given |
 /// | `Link` | `target` (only links whose target is written inline; reference-style links are opaque in v0) |
 /// | `OrderedList` | `start` (decimal) |
-/// | `Opaque` | `raw`, only when the opaque arrived in a carrier; a native opaque's raw text is its source span |
+/// | `Opaque` | `raw`, when the opaque's exact text differs from its source spans: it arrived in a carrier, or its spans include container prefixes (a Markdown block quote's `> `) that aren't its own |
+///
+/// Shared decoding conventions, so the same meaning decodes to the same
+/// values from every format:
+/// 1. `Text` nodes are maximal runs between other inline nodes (`Emphasis`,
+///    `Strong`, `InlineCode`, `Link`, `HardBreak`, `Opaque`); escapes don't split
+///    a run, and empty `Text` nodes aren't emitted.
+/// 2. In `Text.value`, soft line breaks are `\n` (CRLF and CR normalized); each
+///    line loses its leading indentation and trailing whitespace; the value is
+///    trimmed at the start and end of its paragraph or title; interior spaces
+///    stay as written.
+/// 3. A `Link`'s children are its visible text. A standalone URI or email has
+///    one `Text` child, the address as written; `target` gets `mailto:` for an
+///    email. Links may carry an optional `title` (Markdown only).
+/// 4. `CodeBlock.value` ends every line, the last included, in `\n`.
+///    `InlineCode.value` is the code as the format defines it.
+/// 5. A `Title` holds only the title's inline content.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Kind {
     Document,
