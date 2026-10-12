@@ -7,8 +7,13 @@
 //!
 //! [`Panache`] also implements `omega_core::Embed` (stage 0; see `embed.rs`).
 //!
-//! Known deviation (under the user's triage): a backslash hard break before
-//! CRLF parses as text. Bytes are preserved; the meaning is not.
+//! Known upstream deviations (under the user's triage; each pinned by a test):
+//! - a backslash hard break before CRLF parses as text (bytes preserved,
+//!   meaning not);
+//! - in CommonMark and GFM, a setext underline in a list item that starts
+//!   with a lazy line reorders bytes (`*\n]\n -\n`);
+//! - in CommonMark and GFM, an email autolink with a one-character local part
+//!   (`<a@b.co>`) panics.
 
 // Span lists (`vec![start..end]`) are lists of ranges by design (see
 // omega-core); a single range in one is the common case.

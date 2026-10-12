@@ -181,6 +181,21 @@ fn known_deviation_setext_in_list_item_reorders_bytes() {
     assert!(panache_lossless(source, Flavor::Pandoc));
 }
 
+/// Known upstream deviation (current behavior, pinned; the user triages
+/// upstream reports): in CommonMark and GFM, an email autolink whose local
+/// part is one character (`<a@b.co>`, valid CommonMark) panics inside
+/// `panache-parser` (`inlines/links.rs`, a slice index), in release builds
+/// too. `<ab@cd.ef>` is fine, and Pandoc is unaffected.
+#[test]
+fn known_deviation_one_character_email_autolink_panics() {
+    for source in ["<a@b.co>\n", "x <a@b> y\n"] {
+        assert!(!panache_lossless(source, Flavor::CommonMark), "{source:?}");
+        assert!(!panache_lossless(source, Flavor::Gfm), "{source:?}");
+        assert!(panache_lossless(source, Flavor::Pandoc), "{source:?}");
+    }
+    assert!(panache_lossless("<ab@cd.ef>\n", Flavor::CommonMark));
+}
+
 proptest! {
     /// Any text embeds into a well-formed tree and flushes unchanged, in
     /// every flavor.
