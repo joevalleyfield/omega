@@ -74,11 +74,15 @@ Everything in Desired Reality is still to be written. The decisions that gate it
   - Q9: a node's origin is a list of byte ranges; non-contiguous units parse over span lists as an overlay. (The user's analogy: notebooks as Markdown with cell markers diff far better than JSON; Jupytext is prior art.)
   - Q10: **there is no Markdown**: each flavor is its own format with its own reference where one exists, and Ω owns the compatibility tests.
   - Q11 (sharpened by the user): **Ω owns an Ω flavor of every flavor of every format**, where foreign and Ω-native extensions are made to feel native. Carriers hold three kinds of thing: trivia, foreign semantics, Ω-native annotations (anchors). Anchors carried in the file give durable names without a repository.
+- **decided (user, 2026-10-12): flavor, readers and style are independent choices, checked jointly** (the user: "I meant to say independent"). Changing one can invalidate another, which then falls back to inference.
+  - proposed, user "not completely against": the floor for Ω-flavor output is reader-relative: every declared reader's reference parser recovers Ω's meaning, or only named degradations. Strictness is a choice of reader set. Prompted by the user's `exec runtime=` fence (valid CommonMark that "smart" editors damage): breakage by other tools is handled by carrier placement and damage detection, not promised against.
+  - proposed (assistant): inference over candidate sets, decided lazily, with least commitment.
+  - **decided (user): a cheap re-derive affordance is the requirement; then the recording policy "doesn't matter at all".** Default chosen by the assistant: record only acted-on choices that can't be re-derived.
 - **deferred (user, 2026-10-11): selector scope beyond the document.** Scopes wider than a document (repo, workspace, person, org, ecosystem), narrower ones (region, node) and orthogonal ones (construct kind, origin, time, output target) are recorded in `261011-style-scope-policy`, which is parked. The user didn't want to get "wrapped around the axle" prioritizing it.
   - inferred: v0 uses one selector per document plus per-node residuals, which matches the user's original framing.
 
 ## Open Fronts
-- Still open (README "Open questions"): Q4 (deferred), Q6 (rewrite threshold, alignment quality), Q7 (semantic equality rules), Q12 (Ω-flavor design: carriers per flavor, telling carriers from ordinary content), Markdown per-flavor oracles, durable-anchor carrier syntax.
+- Still open (README "Open questions"): Q4 (deferred), Q6 (rewrite threshold, alignment quality), Q7 (semantic equality rules), Q12 (Ω-flavor design: carriers per flavor, telling carriers from ordinary content; floor is reader-relative, proposed), Markdown per-flavor oracles, durable-anchor carrier syntax.
 - Proposals still awaiting the user: detached views with back-references; what a CRDT view holds; validity repair after merge; Ω flavors staying valid base-flavor documents; the matrix's individual carriers.
 
 ## Next Actions

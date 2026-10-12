@@ -28,7 +28,7 @@ An unlabelled sentence is explanation, not a new commitment.
 2. [Vocabulary](#vocabulary)
 3. [The model](#the-model)
 4. [Laws](#laws) (including [views as references](#reading-l3-views-are-references) and [sessions](#sessions))
-5. [Trivia and styles](#trivia-and-styles)
+5. [Trivia and styles](#trivia-and-styles) and [document choices](#document-choices-flavor-readers-style)
 6. [Escape hatches and the mismatch matrix](#escape-hatches-and-the-mismatch-matrix)
 7. [Loss codes](#loss-codes)
 8. [Scope of v0](#scope-of-v0)
@@ -310,6 +310,96 @@ nodes are equal only byte for byte.
   into backslash breaks, which its parser then reads as text before CRLF
   (upstream #306 closed: no opt-out).
 
+## Document choices: flavor, readers, style
+
+*Discussed with the user, 2026-10-12. Labels per item.*
+
+**Three independent choices, checked jointly** (decided). Every document
+carries three choices:
+- **flavor**: the grammar Ω writes, the document's canonical format at the
+  time (CommonMark, GFM, MyST, docutils rST, Sphinx rST, …). There is no single
+  Markdown, so this is a choice, and more than one answer can stay valid for a
+  user, along with the ability to transform between them. `F` and `G` can be as
+  close as CommonMark and GFM: changing flavor is the same `F → Ω → G` machinery
+  at a shorter distance.
+- **readers**: the flavors or tools that must not be broken by the file, say
+  GitHub's renderer for a MyST file in a GitHub repository.
+- **style**: how things are spelled, including carrier choices.
+
+Each can change without touching the others. They constrain each other's
+valid values:
+- a style exists only for one flavor;
+- carriers must work for every reader, within the flavor's grammar.
+
+So changing one can invalidate another without determining it. The
+invalidated choice falls back to inference:
+- a new flavor drops the old style selector to `auto` (unless one is named);
+- new readers make Ω re-choose any carrier they can't handle.
+
+**The floor is relative to the readers** (proposed; the user is "not
+completely against" it).
+- Ω's output must let **every declared reader's reference parser recover Ω's
+  meaning, or only degradations Ω names with loss codes**.
+- "Valid" can't mean "parses": every string is a valid Markdown document, and
+  the same text can mean different things in two flavors (`:Author: Tim` is a
+  field list in MyST, a paragraph in CommonMark; `~~x~~` is strikethrough in
+  GFM, tildes in CommonMark). So the check is semantic equality, per reader,
+  using the per-flavor oracles (cmark, cmark-gfm, Pandoc, docutils, Sphinx).
+- Strictness is then just a choice of reader set:
+  - strictest: every flavor of the family, plus surviving popular formatters;
+  - default: the flavor alone;
+  - laxest: Ω alone, which is a serialization of Ω and option B's door.
+- Breakage by *other people's tools* (a "smart" editor dropping the
+  attributes in `` ```bash exec runtime="/bin/bash -cl" ``, a fence that is
+  valid CommonMark, since the info string's tail is free-form) can't be
+  promised against. Instead it is handled:
+  - prefer carriers in places the spec leaves free-form (info strings,
+    comments);
+  - detect damage against the session's last flush and report it with a named
+    code instead of silently losing the carrier.
+- proposed: a style config can declare user conventions like that `exec`
+  fence, so Ω treats them as structured attributes and keeps them out of any
+  normalizing, as it does its own carriers.
+
+**Inference** (proposed, the assistant's):
+- **Choices are candidate sets.** A document using only constructs every
+  candidate flavor reads the same way has flavor {CommonMark, GFM, Pandoc,
+  MyST}, and nothing narrows it or stores it. Ambiguity "doesn't matter" when
+  every candidate parses the text to semantically equal Ω and no pending write
+  depends on the choice.
+- **What a wrong guess costs, by choice:**
+  - style: nothing, ever (always `auto`);
+  - carrier: a construct spelled badly for some reader (evidence: the
+    carriers already in the document);
+  - flavor: misreading or miswriting (evidence, strongest first: a modeline,
+    project config, tooling such as `conf.py` with `myst_parser`, the file
+    extension, then the content itself);
+  - readers: downstream breakage, with almost no evidence in the document
+    (default: the flavor alone).
+- **Decide lazily**, at the first action whose result depends on the choice:
+  writing a construct the candidates spell differently, or reading text the
+  candidates mean differently.
+- **Least commitment** when evidence doesn't decide: the carrier valid for the
+  most flavors, the flavor the most readers handle, with a deterministic
+  tie-break so sessions agree.
+- tentative: "the content itself" as flavor evidence is a likelihood judgement
+  (a block of pipes and dashes is a table) and could misfire on unusual
+  documents.
+
+**Recording** (decided):
+- **A cheap re-derive affordance is the requirement.** A command re-runs
+  inference on a document, shows what it would choose and why, and on request
+  clears or updates recorded choices. The user: as long as re-deriving is cheap
+  to request, the recording policy "doesn't matter at all".
+- **Default policy** (the assistant's choice, given that): record a choice
+  only once it was acted on and couldn't be re-derived from the text and its
+  context. A pipe table written into a candidate-GFM document re-derives (it
+  is strong evidence for GFM); `:Author: Tim` written as a MyST field list
+  doesn't (it's a plausible CommonMark paragraph), so it gets recorded.
+- Records go at the narrowest scope that works (a modeline or front matter in
+  the file, else a project config line). Modelines default to `auto`, and an
+  explicit value is the strongest evidence.
+
 ## Escape hatches and the mismatch matrix
 
 When `G` can't express a construct natively, `project_G` encodes it with `G`'s
@@ -466,7 +556,10 @@ Still open:
 - **Q7. Semantic equality rules** (see [Equality](#equality)).
 - **Q12. Ω-flavor design**: per flavor, which carriers exist, and how a
   carrier and an Ω-native annotation are told apart from ordinary content
-  (comments that are just comments).
+  (comments that are just comments): probably a distinctive prefix, with
+  damaged carriers kept as written (opaque over wrong) and reported. The floor
+  they must meet is reader-relative (see
+  [Document choices](#document-choices-flavor-readers-style)).
 - Markdown per-flavor oracles (from Q10): which flavors first, and what owning
   their compatibility tests means in practice.
 - Durable anchors (from Q11): their carrier syntax per flavor, and how they
