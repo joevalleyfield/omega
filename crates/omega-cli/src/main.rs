@@ -12,6 +12,7 @@ use omega_rst::Rst;
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
+       omega outline FILE.rst
        omega --version
 
 ADAPTER:
@@ -23,6 +24,8 @@ ADAPTER:
   exec -- PROGRAM ARGS  runs PROGRAM as a stdin -> stdout filter
 
 tree prints the lossless CST of a .md (default flavor commonmark) or .rst file.
+outline prints an .rst file's block outline as `depth kind line` lines, for
+tools/rst_oracle.py to compare with docutils.
 
 Exit status: 0 if every attempted document round-trips exactly, 1 if not,
 2 on usage or I/O errors.";
@@ -32,6 +35,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
         Some("tree") => tree(&args[1..]),
+        Some("outline") => outline(&args[1..]),
         Some("--version") => {
             println!("omega {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -128,6 +132,24 @@ fn tree(args: &[String]) -> ExitCode {
             match format {
                 Some(Format::Rst) => println!("{:#?}", omega_rst::parse(&source)),
                 _ => println!("{:#?}", omega_md::parse(&source, flavor)),
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("omega: {path}: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn outline(args: &[String]) -> ExitCode {
+    let [path] = args else {
+        return usage_error(Some("outline takes FILE.rst"));
+    };
+    match std::fs::read_to_string(path) {
+        Ok(source) => {
+            for entry in omega_rst::outline(&omega_rst::parse(&source)) {
+                println!("{} {} {}", entry.depth, entry.kind, entry.line);
             }
             ExitCode::SUCCESS
         }

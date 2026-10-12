@@ -167,6 +167,10 @@ fidelity (exit 0 only if everything is exact). Built-in adapters: `identity`
 the Markdown front end in `omega-md`, and `rst`, Ω's own rST parser in
 `omega-rst`. `omega tree FILE.md|FILE.rst` dumps the lossless CST. Parser candidates implement `omega_roundtrip::RoundTrip` in a spike.
 
+rST oracle: `python3 tools/rst_oracle.py [-v] [FILE.rst ...]` compares
+`omega outline` with docutils' block structure and reports each file's first
+divergence (`--self-test` checks the oracle itself; `scripts/check.sh` runs it).
+
 Dependency candidates: `scripts/fetch-third-party.sh` fetches source-level
 candidates into git-ignored `third_party/` at the pins in
 [docs/dependencies.md](docs/dependencies.md). It's for reading and spikes,

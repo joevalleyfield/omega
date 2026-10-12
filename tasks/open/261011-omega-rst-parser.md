@@ -60,5 +60,9 @@ Planned, opened once the skeleton and oracle exist (one seam each):
 ## Evidence
 `omega roundtrip rst` exact on all rST documents, and the oracle reports every corpus file matching docutils, or deviating only as documented here.
 
+## Progress
+- `261011-rst-cst-skeleton` closed: lossless line CST, `omega roundtrip rst` 14/14 exact.
+- `261011-rst-docutils-oracle` closed: `tools/rst_oracle.py`, baseline **0/14** files matching docutils.
+
 ## Next Actions
-- Start `261011-rst-cst-skeleton`.
+- Open the first block follow-on: **sections, titles and transitions** (every corpus file starts with a title, comment, target or directive, so this unlocks the most first-divergences), then comments and other explicit markup, then lists.

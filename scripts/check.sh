@@ -10,4 +10,5 @@ step cargo test --quiet
 step cargo clippy --quiet --all-targets -- -D warnings
 step cargo fmt --check
 step cargo run --quiet -p omega-cli -- roundtrip identity
+step python3 tools/rst_oracle.py --self-test
 echo "==> all checks passed"

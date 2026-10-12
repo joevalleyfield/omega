@@ -45,6 +45,15 @@ impl SyntaxKind {
         Self::LINE,
         Self::DOCUMENT,
     ];
+
+    /// The docutils element name for a block-level node, if this kind is
+    /// one. Drives [`outline`]; kinds without a name (lines, tokens, the
+    /// document itself) don't appear in outlines.
+    pub fn block_name(self) -> Option<&'static str> {
+        match self {
+            Self::TEXT | Self::WHITESPACE | Self::NEWLINE | Self::LINE | Self::DOCUMENT => None,
+        }
+    }
 }
 
 /// `rowan` language tag for rST trees.
@@ -135,6 +144,53 @@ pub fn indent_width(whitespace: &str) -> usize {
     })
 }
 
+/// One block in a document's block outline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutlineEntry {
+    /// Number of enclosing blocks.
+    pub depth: usize,
+    /// docutils element name, e.g. `bullet_list` or `section_title`.
+    pub kind: &'static str,
+    /// 1-based line where the block starts.
+    pub line: usize,
+}
+
+/// The block outline of a parsed document, in document order: the same
+/// shape `tools/rst_oracle.py` extracts from docutils, so the two can be
+/// compared block by block.
+pub fn outline(tree: &SyntaxNode) -> Vec<OutlineEntry> {
+    let source = tree.to_string();
+    let mut out = Vec::new();
+    for node in tree.descendants() {
+        let Some(kind) = node.kind().block_name() else {
+            continue;
+        };
+        let depth = node
+            .ancestors()
+            .skip(1)
+            .filter(|a| a.kind().block_name().is_some())
+            .count();
+        let start = usize::from(node.text_range().start());
+        out.push(OutlineEntry {
+            depth,
+            kind,
+            line: line_number(&source, start),
+        });
+    }
+    out
+}
+
+/// 1-based line number of byte `offset`, counting `\n`, `\r\n` and a lone
+/// `\r` as one line ending each (the same rule as the lexer).
+pub fn line_number(source: &str, offset: usize) -> usize {
+    let (before, after) = source.split_at(offset);
+    let endings = lines(before).filter(|l| !l.ending.is_empty()).count();
+    // `before` ending in the `\r` of a CRLF counts it as a line ending too
+    // early: the line only ends once its `\n` is included.
+    let split_crlf = before.ends_with('\r') && after.starts_with('\n');
+    endings - usize::from(split_crlf) + 1
+}
+
 /// The rST front end as a round-trip harness adapter.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Rst;
@@ -192,6 +248,22 @@ mod tests {
             .map(|t| t.kind())
             .collect();
         assert_eq!(tokens, [SyntaxKind::WHITESPACE, SyntaxKind::NEWLINE]);
+    }
+
+    #[test]
+    fn line_numbers_count_every_ending_style() {
+        let s = "a\nb\r\nc\rd";
+        assert_eq!(line_number(s, 0), 1);
+        assert_eq!(line_number(s, 2), 2);
+        assert_eq!(line_number(s, 5), 3);
+        assert_eq!(line_number(s, 7), 4);
+        // Between \r and \n of a CRLF: still the same line.
+        assert_eq!(line_number(s, 4), 2);
+    }
+
+    #[test]
+    fn skeleton_outline_is_empty() {
+        assert!(outline(&parse("Title\n=====\n\n- item\n")).is_empty());
     }
 
     #[test]
