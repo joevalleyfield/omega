@@ -67,6 +67,12 @@ Build Ω's first stage as the README specifies it: a semantic tree whose nodes p
 - Operator check: read `omega sem` on a real document from each format.
 
 ## Decisions
+- Vocabulary (`omega_core::Kind`): Document, Section { level }, Title, Paragraph, BlockQuote, BulletList, OrderedList, ListItem, CodeBlock, ThematicBreak, Emphasis, Strong, InlineCode, Link, Opaque { format, kind }. **Attribute-free except section level**: numbering, languages and link targets arrive with the projections that need them.
+- `Tree` is an arena (nodes in one `Vec`, children by index); `Node.spans` is a span list (Q9). `Tree::check(len)` enforces the shape every front end must produce (root covers the source; spans ordered and inside it; children inside a parent span; siblings ordered and disjoint). Its first run caught a bug in the core's own toy test front end.
+- `Session` holds the source (stage 0's trivia) and the tree. `replace(id, text)` splices and re-embeds the whole document, then re-anchors IDs by (kind, spans) **shifted around only the bytes that changed**: the common prefix and suffix of old and new text are trimmed from the edit first, so self-assignment is an exact no-op, IDs included, and a node keeps its ID even under a new parent.
+
+## Progress
+- 2026-10-12: `omega-core` foundation (tree, well-formedness check, `Embed`, `Session` with `replace` and re-anchoring), 10 unit tests with a toy front end. Next, in parallel: the rST embed (delegated to the "Most ready open task" Sonnet session, in its own jj workspace) and the Markdown embed.
 
 ## Open Fronts
 - Next stages, not in scope here:
