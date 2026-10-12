@@ -8,6 +8,7 @@
 <!-- WORKBOARD:NOW:START -->
 - **[`261011-omega-requirements`]** `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c...
 - **[`261011-omega-rst-parser`]** Every rST document round-trips byte-exact through `omega-rst` (`omega roundtrip rst`). The block structure of every corpus rST file matches docutils',...
+- **[`261011-rst-sections`]** `SECTION_TITLE` (flat, per the parent's decision), `TRANSITION`, and `PARAGRAPH` nodes; adornment lines carry an `ADORNMENT` token; trailing whitespac...
 - **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω...
 - **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
 <!-- WORKBOARD:NOW:END -->
@@ -21,6 +22,7 @@
 <!-- WORKBOARD:RELATIONSHIP_TREE:START -->
 - `261011-omega-requirements`: `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c... (related `261011-evaluate-panache-markdown-front-end`, `261011-choose-rst-concrete-syntax-parser`, `261011-spatial-world-view`, `261011-style-scope-policy`)
   - `261011-omega-rst-parser`: Every rST document round-trips byte-exact through `omega-rst` (`omega roundtrip rst`). The block structure of every corpus rST file matches docutils',... (depends on `261011-choose-rst-concrete-syntax-parser`; related `261011-rst-cst-skeleton`, `261011-rst-docutils-oracle`)
+    - `261011-rst-sections`: `SECTION_TITLE` (flat, per the parent's decision), `TRANSITION`, and `PARAGRAPH` nodes; adornment lines carry an `ADORNMENT` token; trailing whitespac... (depends on `261011-rst-docutils-oracle`)
   - `261011-style-scope-policy`: Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
