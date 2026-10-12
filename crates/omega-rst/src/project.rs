@@ -1,0 +1,992 @@
+//! Projecting an Ω tree as rST, in the default spelling (stage 0 has no
+//! styles).
+//!
+//! The spelling:
+//!
+//! - **Sections** get underline-only adornments by *nesting depth*, in this
+//!   order: `=` `-` `~` `^` `"` `'` `` ` `` `:` `.` `_` `*` `+` `#`; deeper
+//!   than 13 levels use the same characters with an overline. Depth, not
+//!   the tree's `level`, because docutils numbers levels by first
+//!   appearance: depth always gives a valid, gap-free sequence.
+//! - **Paragraphs** are plain text with `*emphasis*`, `**strong**` and
+//!   ` ``code`` `; soft line breaks stay line breaks.
+//! - **Code blocks** are literal blocks: `::` ends the preceding paragraph
+//!   (`text::`, or `text ::` when the text doesn't end in a colon) or stands
+//!   alone; the content is indented 4 spaces.
+//! - **Lists** use `- ` and `1.` (honoring `start` and `enumtype`); items
+//!   are separated by blank lines only if some item has several blocks.
+//! - **Block quotes** are indented 4 spaces.
+//! - **Transitions** are `----`, between the blocks of a document or section;
+//!   inside a list item or quote, which can't hold one, a paragraph `\----`.
+//! - **Links** are anonymous embedded URIs, `` `text <url>`__ ``, or the bare
+//!   address when the text is the address and it's safe to write bare.
+//! - **Text** is escaped so that docutils reads it back as the same text:
+//!   markup characters are backslash-escaped only where they could start or
+//!   end markup, a line that could start a block construct gets a leading
+//!   backslash, and markup next to a letter is separated with `\ `.
+//! - **Separators:** where two blocks would merge (a block quote after a
+//!   list, two block quotes, two lists of one kind) an empty comment `..`
+//!   goes between them, as rST writers do; Ω reads it as nothing.
+//! - **Opaque nodes** of rST are written as their raw text, other formats'
+//!   as carriers (see [`crate::carrier`]).
+//!
+//! Known mismatches (valid rST, different meaning when read back): nested
+//! inline markup is flattened to the outer construct's plain text; hard
+//! breaks become soft ones; code block languages are dropped; a code block
+//! whose every line is indented loses the common indentation; trailing
+//! whitespace on lines can't be written; section depth is relative to the
+//! tree's nesting, so a skipped or not-starting-at-1 level comes back as
+//! consecutive levels.
+
+use omega_core::{Kind, NodeId, Project, Tree};
+use unicode_width::UnicodeWidthStr;
+
+use crate::block::list::{describe_enumerator, enumerator_text};
+use crate::carrier;
+
+/// The rST projector.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RstProjector;
+
+impl Project for RstProjector {
+    fn format(&self) -> &'static str {
+        "rst"
+    }
+
+    fn project(&self, tree: &Tree, source: &str) -> String {
+        let mut projector = Projector {
+            tree,
+            source,
+            uses_role: false,
+        };
+        let children = tree.node(tree.root()).children.clone();
+        let mut lines = projector.blocks(
+            &children,
+            Ctx {
+                titles: true,
+                depth: 0,
+            },
+        );
+        if projector.uses_role {
+            let mut head = vec![carrier::role_declaration("md"), String::new()];
+            head.append(&mut lines);
+            lines = head;
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        lines.join("\n") + "\n"
+    }
+}
+
+/// Underline characters by depth.
+const ADORNMENTS: [char; 13] = [
+    '=', '-', '~', '^', '"', '\'', '`', ':', '.', '_', '*', '+', '#',
+];
+
+/// What may precede an inline start-string, besides whitespace.
+const START_OK: &str = "'\"([{<-/:";
+/// What may precede a bare URI or address, besides whitespace.
+const BARE_START_OK: &str = "\"([<";
+/// What may follow an inline end-string, besides whitespace.
+const CLOSE_OK: &str = "-.,:;!?\\/'\")]}>";
+
+#[derive(Clone, Copy)]
+struct Ctx {
+    /// Whether sections can appear here (only in the document and sections).
+    titles: bool,
+    /// Section nesting depth, for adornments.
+    depth: usize,
+}
+
+/// How a paragraph can introduce a literal block that follows it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tail {
+    /// Its text ends in one colon: append `:`.
+    Colon,
+    /// Append ` ::`.
+    Space,
+    /// Neither works; `::` stands alone.
+    Alone,
+}
+
+/// The previous block, for deciding separators.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prev {
+    Paragraph(Tail),
+    Quote,
+    Bullet,
+    Ordered,
+    Break,
+    Other,
+}
+
+/// An inline piece before assembly.
+enum Piece {
+    Text(String),
+    /// Markup, already spelled. A URI or address written without delimiters
+    /// carries the delimited spelling to use where the bare one wouldn't be
+    /// recognized (docutils wants whitespace or an opening bracket before it).
+    Markup(String, Option<String>),
+}
+
+struct Projector<'a> {
+    tree: &'a Tree,
+    source: &'a str,
+    uses_role: bool,
+}
+
+fn is_inline(kind: &Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Text
+            | Kind::HardBreak
+            | Kind::Emphasis
+            | Kind::Strong
+            | Kind::InlineCode
+            | Kind::Link
+    )
+}
+
+fn indent(lines: Vec<String>, by: usize) -> Vec<String> {
+    let pad = " ".repeat(by);
+    lines
+        .into_iter()
+        .map(|l| if l.is_empty() { l } else { format!("{pad}{l}") })
+        .collect()
+}
+
+impl Projector<'_> {
+    fn attr(&self, id: NodeId, key: &str) -> Option<&str> {
+        self.tree.node(id).attrs.get(key).map(String::as_str)
+    }
+
+    /// A sequence of blocks, separated by blank lines.
+    fn blocks(&mut self, ids: &[NodeId], ctx: Ctx) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut prev: Option<Prev> = None;
+        let mut i = 0;
+        while i < ids.len() {
+            let id = ids[i];
+            let kind = self.tree.node(id).kind.clone();
+            if kind == Kind::CodeBlock {
+                i += 1;
+                let value = self.attr(id, "value").unwrap_or("").to_owned();
+                if value.trim().is_empty() {
+                    // A literal block can't be empty.
+                    continue;
+                }
+                let code = code_lines(&value);
+                let marker = match prev {
+                    Some(Prev::Paragraph(Tail::Colon)) => Some(":"),
+                    Some(Prev::Paragraph(Tail::Space)) => Some(" ::"),
+                    _ => None,
+                };
+                if let (Some(marker), Some(last)) = (marker, out.last_mut()) {
+                    last.push_str(marker);
+                } else {
+                    if !out.is_empty() {
+                        out.push(String::new());
+                    }
+                    out.push("::".to_owned());
+                }
+                out.push(String::new());
+                out.extend(code);
+                prev = Some(Prev::Other);
+                continue;
+            }
+            // Stray inline nodes among blocks form a paragraph.
+            let (lines, class) = if is_inline(&kind) {
+                let start = i;
+                while i + 1 < ids.len() && is_inline(&self.tree.node(ids[i + 1]).kind) {
+                    i += 1;
+                }
+                self.paragraph(&ids[start..=i])
+            } else {
+                self.block(id, ctx)
+            };
+            i += 1;
+            if lines.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push(String::new());
+                let merges = match (prev, class) {
+                    (Some(Prev::Paragraph(_) | Prev::Break), Prev::Quote) => false,
+                    (Some(_), Prev::Quote) => true,
+                    (Some(Prev::Bullet), Prev::Bullet) | (Some(Prev::Ordered), Prev::Ordered) => {
+                        true
+                    }
+                    _ => false,
+                };
+                if merges {
+                    out.push("..".to_owned());
+                    out.push(String::new());
+                }
+            }
+            out.extend(lines);
+            prev = Some(class);
+        }
+        out
+    }
+
+    fn block(&mut self, id: NodeId, ctx: Ctx) -> (Vec<String>, Prev) {
+        let node = self.tree.node(id);
+        let children = node.children.clone();
+        match &node.kind {
+            Kind::Paragraph => self.paragraph(&children),
+            Kind::Section { .. } => self.section(id, ctx),
+            Kind::BlockQuote => {
+                let mut lines = self.blocks(
+                    &children,
+                    Ctx {
+                        titles: false,
+                        depth: 0,
+                    },
+                );
+                if lines.is_empty() {
+                    return (lines, Prev::Quote);
+                }
+                // Without a separator, a quote's first block quote would
+                // merge into it.
+                if children
+                    .first()
+                    .is_some_and(|&c| self.tree.node(c).kind == Kind::BlockQuote)
+                {
+                    lines.splice(0..0, ["..".to_owned(), String::new()]);
+                }
+                (indent(lines, 4), Prev::Quote)
+            }
+            Kind::BulletList => (self.list(id, false), Prev::Bullet),
+            Kind::OrderedList => (self.list(id, true), Prev::Ordered),
+            // A transition is only valid between a document's or a section's
+            // blocks; elsewhere it's written as a paragraph of dashes.
+            Kind::ThematicBreak if ctx.titles => (vec!["----".to_owned()], Prev::Break),
+            Kind::ThematicBreak => (vec!["\\----".to_owned()], Prev::Paragraph(Tail::Alone)),
+            Kind::Opaque { format, kind } => {
+                let raw = self.tree.raw(id, self.source).into_owned();
+                let lines = if *format == "rst" {
+                    if raw.is_empty() {
+                        Vec::new()
+                    } else {
+                        raw.split('\n').map(str::to_owned).collect()
+                    }
+                } else {
+                    carrier::encode_block(format, kind, &raw)
+                };
+                (lines, Prev::Other)
+            }
+            // A list item or other container met outside its parent, or a
+            // document: render its blocks.
+            _ => (
+                self.blocks(
+                    &children,
+                    Ctx {
+                        titles: false,
+                        depth: 0,
+                    },
+                ),
+                Prev::Other,
+            ),
+        }
+    }
+
+    fn section(&mut self, id: NodeId, ctx: Ctx) -> (Vec<String>, Prev) {
+        let children = self.tree.node(id).children.clone();
+        let title = children
+            .iter()
+            .copied()
+            .find(|&c| self.tree.node(c).kind == Kind::Title);
+        let body: Vec<NodeId> = children
+            .iter()
+            .copied()
+            .filter(|&c| self.tree.node(c).kind != Kind::Title)
+            .collect();
+        let title_children = title.map_or_else(Vec::new, |t| self.tree.node(t).children.clone());
+        if !ctx.titles {
+            // rST has sections only in the document and in sections.
+            let (mut lines, class) = self.paragraph(&title_children);
+            let rest = self.blocks(
+                &body,
+                Ctx {
+                    titles: false,
+                    depth: 0,
+                },
+            );
+            if !rest.is_empty() {
+                lines.push(String::new());
+                lines.extend(rest);
+            }
+            return (lines, class);
+        }
+        let text = self.title_line(&title_children);
+        let width = text.width().max(4);
+        let depth = ctx.depth.min(25);
+        let adornment = ADORNMENTS[depth % ADORNMENTS.len()];
+        let rule: String = std::iter::repeat_n(adornment, width).collect();
+        let mut lines = Vec::new();
+        if depth >= ADORNMENTS.len() {
+            lines.push(rule.clone());
+        }
+        lines.push(text);
+        lines.push(rule);
+        let rest = self.blocks(
+            &body,
+            Ctx {
+                titles: true,
+                depth: ctx.depth + 1,
+            },
+        );
+        if !rest.is_empty() {
+            lines.push(String::new());
+            lines.extend(rest);
+        }
+        (lines, Prev::Other)
+    }
+
+    fn list(&mut self, id: NodeId, ordered: bool) -> Vec<String> {
+        let items = self.tree.node(id).children.clone();
+        let start: u64 = self
+            .attr(id, "start")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1);
+        let mut enumtype = self.attr(id, "enumtype").map(str::to_owned);
+        if ordered && !self.numbering_reads_back(start, enumtype.as_deref(), items.len()) {
+            // rST would read it as another kind of list; arabic always works.
+            enumtype = None;
+        }
+        let mut rendered: Vec<(String, Vec<String>)> = Vec::new();
+        for (n, &item) in items.iter().enumerate() {
+            let marker = if ordered {
+                let ordinal = start + n as u64;
+                let text = enumerator_text(enumtype.as_deref(), ordinal)
+                    .or_else(|| enumerator_text(None, ordinal))
+                    .unwrap_or_else(|| ordinal.to_string());
+                format!("{text}.")
+            } else {
+                "-".to_owned()
+            };
+            let children = self.tree.node(item).children.clone();
+            let mut lines = self.blocks(
+                &children,
+                Ctx {
+                    titles: false,
+                    depth: 0,
+                },
+            );
+            // The first line sits on the marker's line, where leading
+            // indentation would be lost: a block quote starts after an
+            // empty comment instead.
+            if children
+                .first()
+                .is_some_and(|&c| self.tree.node(c).kind == Kind::BlockQuote)
+            {
+                lines.splice(0..0, ["..".to_owned(), String::new()]);
+            }
+            rendered.push((marker, lines));
+        }
+        let loose = rendered
+            .iter()
+            .any(|(_, lines)| lines.iter().any(String::is_empty));
+        let mut out = Vec::new();
+        for (n, (marker, lines)) in rendered.into_iter().enumerate() {
+            if n > 0 && loose {
+                out.push(String::new());
+            }
+            let width = marker.chars().count() + 1;
+            let mut lines = lines.into_iter();
+            match lines.next() {
+                Some(first) => out.push(format!("{marker} {first}")),
+                None => out.push(marker),
+            }
+            out.extend(indent(lines.collect(), width));
+        }
+        out
+    }
+
+    /// Whether a list of `count` items numbered from `start` in the kind
+    /// `enumtype` names reads back as that kind: past `z` and past 4999
+    /// there are no letters or numerals, and a first `c` or `x` is read as
+    /// a letter, not a Roman numeral.
+    fn numbering_reads_back(&self, start: u64, enumtype: Option<&str>, count: usize) -> bool {
+        let Some(kind) = enumtype else {
+            return true;
+        };
+        let last = start + count.saturating_sub(1) as u64;
+        let (Some(first), Some(_)) = (
+            enumerator_text(enumtype, start),
+            enumerator_text(enumtype, last),
+        ) else {
+            return false;
+        };
+        describe_enumerator(&format!("{first}.")) == Some((Some(kind_name(kind)), start))
+    }
+
+    // Inline content.
+
+    /// A paragraph's lines, and how it can introduce a literal block.
+    fn paragraph(&mut self, children: &[NodeId]) -> (Vec<String>, Prev) {
+        let pieces = self.pieces(children);
+        let tail = tail_of(&pieces);
+        let text = assemble(&pieces);
+        let text = text.trim_matches([' ', '\n']);
+        if text.is_empty() {
+            return (vec!["\\ ".to_owned()], Prev::Paragraph(Tail::Alone));
+        }
+        let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+        // `::` at the end would make the next block literal.
+        let last = lines.last_mut().expect("at least one line");
+        if last.ends_with("::") {
+            last.pop();
+            last.push_str("\\:");
+        }
+        // `::` after an escaped colon isn't a literal marker.
+        let tail = if tail == Tail::Colon {
+            let line = lines.last().expect("at least one line");
+            let body = line.strip_suffix(':').unwrap_or(line);
+            if (body.len() - body.trim_end_matches('\\').len()) % 2 == 1 {
+                Tail::Alone
+            } else {
+                tail
+            }
+        } else {
+            tail
+        };
+        (lines, Prev::Paragraph(tail))
+    }
+
+    /// A section title: one line.
+    fn title_line(&mut self, children: &[NodeId]) -> String {
+        let mut pieces = self.pieces(children);
+        for piece in &mut pieces {
+            if let Piece::Text(text) = piece {
+                *text = text.replace('\n', " ");
+            }
+        }
+        let text = assemble(&pieces);
+        let text = text.trim();
+        if text.is_empty() {
+            return "\\ ".to_owned();
+        }
+        text.to_owned()
+    }
+
+    fn pieces(&mut self, ids: &[NodeId]) -> Vec<Piece> {
+        let mut out: Vec<Piece> = Vec::new();
+        for &id in ids {
+            match self.tree.node(id).kind.clone() {
+                Kind::Text => {
+                    let value = self.attr(id, "value").unwrap_or("").to_owned();
+                    push_text(&mut out, &value);
+                }
+                Kind::HardBreak => push_text(&mut out, "\n"),
+                Kind::Emphasis => self.wrapped(&mut out, id, "*"),
+                Kind::Strong => self.wrapped(&mut out, id, "**"),
+                Kind::InlineCode => {
+                    let value = self.attr(id, "value").unwrap_or("").to_owned();
+                    if spellable_literal(&value) {
+                        out.push(Piece::Markup(format!("``{value}``"), None));
+                    } else {
+                        push_text(&mut out, &value);
+                    }
+                }
+                Kind::Link => self.link(&mut out, id),
+                Kind::Opaque { format, kind } => {
+                    let raw = self.tree.raw(id, self.source).into_owned();
+                    if format == "rst" {
+                        out.push(Piece::Markup(raw, None));
+                    } else {
+                        self.uses_role = true;
+                        out.push(Piece::Markup(
+                            carrier::encode_inline(format, &kind, &raw),
+                            None,
+                        ));
+                    }
+                }
+                // Blocks among inline content have no place; skip them.
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The plain text of an inline node and everything inside it.
+    fn plain(&self, id: NodeId) -> String {
+        let node = self.tree.node(id);
+        match &node.kind {
+            Kind::Text | Kind::InlineCode => self.attr(id, "value").unwrap_or("").to_owned(),
+            Kind::HardBreak => "\n".to_owned(),
+            Kind::Opaque { .. } => self.tree.raw(id, self.source).into_owned(),
+            _ => node.children.iter().map(|&c| self.plain(c)).collect(),
+        }
+    }
+
+    /// `*em*` or `**strong**`. rST can't nest markup, so what's inside is
+    /// flattened to text; whitespace at the edges moves outside.
+    fn wrapped(&self, out: &mut Vec<Piece>, id: NodeId, mark: &str) {
+        let plain = normalize_lines(&self.plain(id));
+        let core = plain.trim_matches([' ', '\n']);
+        if core.is_empty() {
+            push_text(out, &plain);
+            return;
+        }
+        let lead = &plain[..plain.len() - plain.trim_start_matches([' ', '\n']).len()];
+        let trail = &plain[plain.trim_end_matches([' ', '\n']).len()..];
+        push_text(out, lead);
+        let escaped: String = core
+            .chars()
+            .flat_map(|c| match c {
+                '\\' | '*' => vec!['\\', c],
+                _ => vec![c],
+            })
+            .collect();
+        out.push(Piece::Markup(format!("{mark}{escaped}{mark}"), None));
+        push_text(out, trail);
+    }
+
+    fn link(&self, out: &mut Vec<Piece>, id: NodeId) {
+        let target = self.attr(id, "target").unwrap_or("").trim().to_owned();
+        let text = normalize_lines(&self.plain(id));
+        let text = text.trim_matches([' ', '\n']).to_owned();
+        if target.is_empty() || target.contains(['\n', '\r']) {
+            push_text(out, &text);
+            return;
+        }
+        let bare = if text == target {
+            Some(target.as_str())
+        } else {
+            target.strip_prefix("mailto:").filter(|a| *a == text)
+        };
+        let mut link = String::from("`");
+        for c in text.chars() {
+            if matches!(c, '\\' | '`' | '<') {
+                link.push('\\');
+            }
+            link.push(c);
+        }
+        if !text.is_empty() {
+            link.push(' ');
+        }
+        link.push('<');
+        for c in target.chars() {
+            match c {
+                '\\' | '>' => {
+                    link.push('\\');
+                    link.push(c);
+                }
+                c if c.is_whitespace() => link.push_str("\\ "),
+                c => link.push(c),
+            }
+        }
+        if link.ends_with('_') && !link.ends_with("\\_") {
+            link.pop();
+            link.push_str("\\_");
+        }
+        link.push_str(">`__");
+        match bare {
+            Some(address) if safe_uri(address) || safe_email(address) => {
+                out.push(Piece::Markup(address.to_owned(), Some(link)));
+            }
+            _ => out.push(Piece::Markup(link, None)),
+        }
+    }
+}
+
+/// Lines of a literal block, indented.
+fn code_lines(value: &str) -> Vec<String> {
+    let value = value.strip_suffix('\n').unwrap_or(value);
+    value
+        .split('\n')
+        .map(|l| {
+            if l.trim().is_empty() {
+                String::new()
+            } else {
+                format!("    {l}")
+            }
+        })
+        .collect()
+}
+
+fn push_text(out: &mut Vec<Piece>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(Piece::Text(last)) = out.last_mut() {
+        last.push_str(text);
+    } else {
+        out.push(Piece::Text(text.to_owned()));
+    }
+}
+
+/// `text` with each line's indentation and trailing whitespace dropped, and
+/// empty lines removed: what an rST paragraph can hold.
+fn normalize_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let last = lines.len() - 1;
+    let mut out = String::new();
+    for (n, line) in lines.iter().enumerate() {
+        let mut line = *line;
+        if n > 0 {
+            line = line.trim_start_matches([' ', '\t']);
+        }
+        if n < last {
+            line = line.trim_end_matches([' ', '\t']);
+        }
+        if n > 0 && n < last && line.is_empty() {
+            continue;
+        }
+        if n > 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+fn tail_of(pieces: &[Piece]) -> Tail {
+    match pieces.last() {
+        Some(Piece::Markup(..)) => Tail::Space,
+        Some(Piece::Text(text)) => {
+            let text = text.trim_end_matches(' ');
+            if text.ends_with("::") || text.is_empty() || text.ends_with('\n') {
+                Tail::Alone
+            } else if text.ends_with(':') {
+                // `a::` reads as `a:`, but ` ::` reads as nothing.
+                if text.trim_end_matches(':').ends_with(char::is_whitespace) {
+                    Tail::Alone
+                } else {
+                    Tail::Colon
+                }
+            } else {
+                Tail::Space
+            }
+        }
+        None => Tail::Alone,
+    }
+}
+
+/// Whether ``` ``value`` ``` reads back as `value`. docutils ends a literal
+/// at the first `` `` `` that follows non-blank text and is followed by
+/// whitespace, punctuation or the end; the closing one has to be it.
+fn spellable_literal(value: &str) -> bool {
+    if value.is_empty()
+        || value.ends_with('\\')
+        || value.contains("\\`")
+        || value.contains('\t')
+        || value.chars().any(crate::text::is_line_special)
+        || !value.split('\n').all(|line| {
+            !line.is_empty()
+                && !line.starts_with(char::is_whitespace)
+                && !line.ends_with(char::is_whitespace)
+        })
+    {
+        return false;
+    }
+    let text = format!("{value}``");
+    let bytes = text.as_bytes();
+    // The search starts right after the opening ``: even an empty literal
+    // ends there (and docutils then rejects the opening one).
+    let first = (0..text.len() - 1).find(|&i| {
+        bytes[i..].starts_with(b"``")
+            && (i == 0 || !bytes[i - 1].is_ascii_whitespace())
+            && text[i + 2..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || CLOSE_OK.contains(c))
+    });
+    first == Some(value.len())
+}
+
+/// A URI docutils recognizes bare, and ends unambiguously.
+fn safe_uri(text: &str) -> bool {
+    let Some((scheme, rest)) = text.split_once("://") else {
+        return false;
+    };
+    matches!(scheme, "http" | "https" | "ftp")
+        && !rest.is_empty()
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._~/%?#&=+@:-".contains(c))
+        && text.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '/')
+}
+
+fn safe_email(text: &str) -> bool {
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
+    let word = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c))
+    };
+    word(local)
+        && word(domain)
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && text.ends_with(|c: char| c.is_ascii_alphanumeric())
+}
+
+/// Join pieces into text, escaping `Text` and separating markup from
+/// adjoining text where rST requires whitespace or punctuation.
+fn assemble(pieces: &[Piece]) -> String {
+    let mut out = String::new();
+    let mut after_markup = false;
+    let mut after_bare = false;
+    for (i, piece) in pieces.iter().enumerate() {
+        match piece {
+            Piece::Text(text) => {
+                let text = normalize_text(text, out.is_empty() || out.ends_with('\n'));
+                if text.is_empty() {
+                    continue;
+                }
+                let chars: Vec<char> = text.chars().collect();
+                let prev = if out.is_empty() || out.ends_with('\n') {
+                    None
+                } else {
+                    out.chars().last()
+                };
+                let next_after = match pieces.get(i + 1) {
+                    Some(Piece::Markup(..)) => Some('\u{1}'),
+                    _ => None,
+                };
+                let escaped = escape_text(&chars, prev, next_after);
+                let next_is_markup = matches!(pieces.get(i + 1), Some(Piece::Markup(..)));
+                let escaped = guard_line_starts(
+                    &escaped,
+                    out.is_empty() || out.ends_with('\n'),
+                    out.is_empty(),
+                );
+                if after_markup
+                    && !escaped.chars().next().is_none_or(|c| {
+                        c.is_whitespace()
+                            || if after_bare {
+                                bare_may_end_before(&escaped, next_is_markup)
+                            } else {
+                                CLOSE_OK.contains(c)
+                            }
+                    })
+                {
+                    out.push_str("\\ ");
+                }
+                out.push_str(&escaped);
+                after_markup = false;
+            }
+            Piece::Markup(markup, delimited) => {
+                // A bare address needs whitespace or an opening bracket
+                // before it; elsewhere it's written with delimiters.
+                let bare = delimited.is_some()
+                    && out
+                        .chars()
+                        .last()
+                        .is_none_or(|c| c.is_whitespace() || BARE_START_OK.contains(c));
+                let markup = match delimited {
+                    Some(delimited) if !bare => delimited,
+                    _ => markup,
+                };
+                let first = markup.chars().next();
+                if after_markup
+                    && first.is_some_and(|c| {
+                        !(c.is_whitespace() || (!after_bare && CLOSE_OK.contains(c)))
+                    })
+                {
+                    out.push_str("\\ ");
+                }
+                if let Some(c) = out.chars().last()
+                    && (!(c.is_whitespace() || START_OK.contains(c)) || quoted(c, markup))
+                {
+                    out.push_str("\\ ");
+                }
+                out.push_str(markup);
+                after_markup = true;
+                after_bare = bare;
+            }
+        }
+    }
+    out
+}
+
+/// Whether markup that follows the opening character `before` starts with
+/// its closing counterpart: docutils doesn't read `'*'` or `(**)` as markup.
+fn quoted(before: char, markup: &str) -> bool {
+    let closing = match before {
+        '\'' => '\'',
+        '"' => '"',
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        '<' => '>',
+        _ => return false,
+    };
+    markup.trim_start_matches(['*', '`']).starts_with(closing)
+}
+
+/// Whether a bare URI or address can be followed directly by `text`, which
+/// is not blank-led: docutils ends a bare address at its last letter, digit
+/// or `/`, so sentence punctuation after it is left alone, provided the
+/// punctuation is itself followed by whitespace or the end.
+fn bare_may_end_before(text: &str, next_is_markup: bool) -> bool {
+    let mut chars = text.chars();
+    let (first, second) = (chars.next(), chars.next());
+    first.is_some_and(|c| ".,;!?)".contains(c))
+        && match second {
+            Some(c) => c.is_whitespace(),
+            None => !next_is_markup,
+        }
+}
+
+/// A text run as rST can hold it: see [`normalize_lines`]; the run's first
+/// line is at a line start if `at_line_start`.
+fn normalize_text(text: &str, at_line_start: bool) -> String {
+    let mut text = normalize_lines(text);
+    if at_line_start {
+        text = text.trim_start_matches([' ', '\t']).to_owned();
+    }
+    text
+}
+
+/// Prefix a backslash to each line of `text` that begins at a line start of
+/// the output and would otherwise start a construct. `at_line_start` is
+/// whether the text begins a line of the output; `first` whether it begins
+/// the paragraph, whose first line has the full set of hazards.
+fn guard_line_starts(text: &str, at_line_start: bool, first: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (n, line) in text.split('\n').enumerate() {
+        if n > 0 {
+            out.push('\n');
+        }
+        // Only a text that begins a line of the output can start a construct:
+        // the first segment only when nothing precedes it on its line.
+        let begins_line = n > 0 || at_line_start;
+        if begins_line {
+            let hazard = if n == 0 && first {
+                first_line_hazard(line)
+            } else {
+                continuation_hazard(line)
+            };
+            if hazard {
+                // A line of backslashes is a hazard whose first backslash a
+                // prefix would pair up with; an escaped space does it.
+                out.push_str(if line.starts_with('\\') { "\\ " } else { "\\" });
+            }
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+fn is_blank_edge(c: Option<char>) -> bool {
+    c.is_none_or(char::is_whitespace)
+}
+
+/// Backslash-escape what could start or end markup, or be taken for a link.
+fn escape_text(chars: &[char], prev: Option<char>, next_after: Option<char>) -> String {
+    let mut out = String::with_capacity(chars.len());
+    for (k, &c) in chars.iter().enumerate() {
+        let before = if k == 0 { prev } else { Some(chars[k - 1]) };
+        let after = chars.get(k + 1).copied().or(next_after);
+        let escape = match c {
+            '\\' => true,
+            // At the end of the text a start-string still starts (nothing
+            // follows to forbid it), so only a following blank keeps these
+            // literal.
+            '*' | '`' | '|' => !(is_blank_edge(before) && after.is_some_and(char::is_whitespace)),
+            '_' => {
+                before.is_some_and(|b| !b.is_whitespace())
+                    && !after.is_some_and(char::is_alphanumeric)
+            }
+            ':' => {
+                before.is_some_and(char::is_alphanumeric)
+                    && after.is_some_and(|a| !a.is_whitespace())
+            }
+            '@' => {
+                before.is_some_and(|b| !b.is_whitespace())
+                    && after.is_some_and(|a| !a.is_whitespace())
+            }
+            _ => false,
+        };
+        if escape {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn is_adornment_char(c: char) -> bool {
+    c.is_ascii_punctuation()
+}
+
+/// A line of one repeated punctuation character.
+fn all_same_punctuation(line: &str) -> bool {
+    let mut chars = line.chars();
+    match chars.next() {
+        Some(first) => is_adornment_char(first) && chars.all(|c| c == first),
+        None => false,
+    }
+}
+
+fn continuation_hazard(line: &str) -> bool {
+    // A line of one punctuation character under a line of text is a title
+    // underline, however short.
+    line.starts_with(char::is_whitespace) || all_same_punctuation(line)
+}
+
+/// Whether `line`, as the first line of a block, would start something
+/// other than a paragraph.
+fn first_line_hazard(line: &str) -> bool {
+    let mut chars = line.chars();
+    let Some(c0) = chars.next() else {
+        return false;
+    };
+    let c1 = chars.next();
+    let c2 = chars.next();
+    let blank = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    (matches!(c0, '-' | '+' | '*' | '\u{2022}' | '\u{2023}' | '\u{2043}') && blank(c1))
+        || enumerator_like(line)
+        || c0 == ':'
+        || (matches!(c0, '-' | '+' | '/') && c1.is_some_and(|c| c.is_alphanumeric() || c == '-'))
+        || line.starts_with("..")
+        || (line.starts_with("__") && blank(c2))
+        || line.starts_with(">>>")
+        || (c0 == '|' && blank(c1))
+        || matches!(c0, '+' | '=')
+        || (all_same_punctuation(line) && line.chars().count() >= 2)
+        || line.starts_with(char::is_whitespace)
+}
+
+/// docutils' enumerator pattern: `(1)`, `1)`, `a.`, `iv.`, `#.`, followed by
+/// a space or the end.
+fn enumerator_like(line: &str) -> bool {
+    let (parens, body) = match line.strip_prefix('(') {
+        Some(rest) => (true, rest),
+        None => (false, line),
+    };
+    let Some(end) = body.find([')', '.']) else {
+        return false;
+    };
+    if parens && !body[end..].starts_with(')') {
+        return false;
+    }
+    let token = &body[..end];
+    let after = &body[end + 1..];
+    let numeral = |chars: &str| {
+        !chars.is_empty()
+            && (chars.chars().all(|c| "ivxlcdm".contains(c))
+                || chars.chars().all(|c| "IVXLCDM".contains(c)))
+    };
+    let valid = token == "#"
+        || (!token.is_empty() && token.chars().all(|c| c.is_ascii_digit()))
+        || (token.chars().count() == 1 && token.chars().all(|c| c.is_ascii_alphabetic()))
+        || numeral(token);
+    valid && after.chars().next().is_none_or(char::is_whitespace)
+}
+
+/// The `enumtype` value as the static name `describe_enumerator` returns.
+fn kind_name(kind: &str) -> &'static str {
+    match kind {
+        "loweralpha" => "loweralpha",
+        "upperalpha" => "upperalpha",
+        "lowerroman" => "lowerroman",
+        _ => "upperroman",
+    }
+}

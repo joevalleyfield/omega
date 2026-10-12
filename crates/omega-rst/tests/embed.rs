@@ -130,23 +130,34 @@ fn shape(source: &str, expected: &[(usize, &str)]) {
 #[test]
 fn common_constructs_map_to_the_vocabulary() {
     shape(
-        "p *e* **s** ``c`` `l`_\n\n- a\n\n1. b\n\n  q\n\nx::\n\n  lit\n\n----\n",
+        "p *e* **s** ``c`` `l <u>`_\n\n- a\n\n1. b\n\n  q\n\nx::\n\n  lit\n\n----\n",
         &[
             (0, "Document"),
             (1, "Paragraph"),
+            (2, "Text"),
             (2, "Emphasis"),
+            (3, "Text"),
+            (2, "Text"),
             (2, "Strong"),
+            (3, "Text"),
+            (2, "Text"),
             (2, "InlineCode"),
+            (2, "Text"),
             (2, "Link"),
+            (3, "Text"),
             (1, "BulletList"),
             (2, "ListItem"),
             (3, "Paragraph"),
+            (4, "Text"),
             (1, "OrderedList"),
             (2, "ListItem"),
             (3, "Paragraph"),
+            (4, "Text"),
             (1, "BlockQuote"),
             (2, "Paragraph"),
+            (3, "Text"),
             (1, "Paragraph"),
+            (2, "Text"),
             (1, "CodeBlock"),
             (1, "ThematicBreak"),
         ],
@@ -156,7 +167,7 @@ fn common_constructs_map_to_the_vocabulary() {
 #[test]
 fn everything_else_is_an_opaque_leaf() {
     shape(
-        ".. note:: hi\n\n.. _t: x\n\n.. [1] f\n\n:a: b\n\nterm\n  def\n\n>>> 1\n\n| l\n\n.. comment\n\nsee [1]_ and |s| and :r:`x`\n",
+        ".. note:: hi\n\n.. _t: x\n\n.. [1] f\n\n:a: b\n\nterm\n  def\n\n>>> 1\n\n| l\n\n.. comment\n\nsee [1]_ and |s| and :r:`x` and y_\n",
         &[
             (0, "Document"),
             (1, "Opaque:DIRECTIVE"),
@@ -168,9 +179,14 @@ fn everything_else_is_an_opaque_leaf() {
             (1, "Opaque:LINE_BLOCK"),
             (1, "Opaque:COMMENT"),
             (1, "Paragraph"),
+            (2, "Text"),
             (2, "Opaque:FOOTNOTE_REFERENCE"),
+            (2, "Text"),
             (2, "Opaque:SUBSTITUTION_REFERENCE"),
+            (2, "Text"),
             (2, "Opaque:INTERPRETED_TEXT"),
+            (2, "Text"),
+            (2, "Opaque:REFERENCE"),
         ],
     );
 }
@@ -265,9 +281,12 @@ fn text_before_the_first_title_belongs_to_the_document() {
         &[
             (0, "Document"),
             (1, "Paragraph"),
+            (2, "Text"),
             (1, "Section { level: 1 }"),
             (2, "Title"),
+            (3, "Text"),
             (2, "Paragraph"),
+            (3, "Text"),
         ],
     );
 }

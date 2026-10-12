@@ -1,7 +1,7 @@
-//! Embedding into Ω's stage 0 semantic tree (README, "The model"): the
-//! CST's constructs that Ω's common vocabulary names become semantic nodes;
-//! everything else is an opaque leaf covering its CST node, carried exactly
-//! (law L8).
+//! Embedding into Ω's semantic tree (README, "The model"): the CST's
+//! constructs that Ω's common vocabulary names become semantic nodes, with
+//! their payloads decoded the way docutils defines them; everything else is
+//! an opaque leaf covering its CST node, carried exactly (law L8).
 //!
 //! Sections are the one construct this layer computes rather than reads.
 //! The CST keeps section titles flat, because a title's level depends on the
@@ -12,6 +12,32 @@
 //! level. A title that skips a level (docutils' "Inconsistent title style")
 //! is rejected there and stays an opaque node here, without establishing its
 //! style.
+//!
+//! Decoding (cross-format conventions, shared with the Markdown side):
+//!
+//! - `Text` nodes are the maximal runs of text between non-text inline
+//!   nodes. Escapes are resolved as docutils does (`\*` is `*`, `\ ` and a
+//!   backslash before a line ending vanish), soft line breaks are `\n`, each
+//!   line's indentation and trailing whitespace are dropped, tabs are
+//!   expanded, and the value is trimmed at the start and end of its
+//!   paragraph or title.
+//! - `InlineCode.value` is the literal's text as written (docutils keeps
+//!   backslashes there). `CodeBlock.value` is the literal block dedented,
+//!   every line ending in `\n`.
+//! - `Link` only exists for links whose target is written inline: an
+//!   embedded URI (`` `text <uri>`_ ``), or a standalone URI or email
+//!   address. Other references need document-wide resolution and are opaque.
+//! - `OrderedList.start` is the first enumerator's number; `enumtype` is
+//!   `loweralpha`, `upperalpha`, `lowerroman` or `upperroman` (absent for
+//!   arabic).
+//! - Empty comments (`..` alone, docutils' idiom for ending a block) and
+//!   the declaration of the Ω carrier role aren't content and don't appear.
+//!   Carriers (comments and roles naming another format) decode to that
+//!   format's opaque nodes, with a `raw` attribute.
+//! - Every opaque rST node gets a `raw` attribute holding its text
+//!   independent of position: dedented, with `\n` line endings and no final
+//!   line ending. The same construct then has the same meaning wherever it
+//!   sits.
 
 // Span lists (`vec![start..end]`) are lists of ranges by design.
 #![allow(clippy::single_range_in_vec_init)]
@@ -19,8 +45,14 @@
 use std::ops::Range;
 
 use omega_core::{Embed, Kind, NodeId, Tree};
+use rowan::NodeOrToken;
 
-use crate::{Rst, SyntaxKind, SyntaxNode};
+use crate::block::list::describe_enumerator;
+use crate::carrier;
+use crate::text::{column_at, dedented, expand, is_blank_char, unescape};
+use crate::{Rst, SyntaxKind, SyntaxNode, SyntaxToken};
+
+type Element = NodeOrToken<SyntaxNode, SyntaxToken>;
 
 impl Embed for Rst {
     fn format(&self) -> &'static str {
@@ -29,20 +61,43 @@ impl Embed for Rst {
 
     fn embed(&self, source: &str) -> Tree {
         let cst = crate::parse(source);
-        let mut tree = Tree::new(source.len());
-        let root = tree.root();
+        let mut embedder = Embedder {
+            source,
+            tree: Tree::new(source.len()),
+        };
+        embedder.document(&cst);
+        embedder.tree
+    }
+}
+
+/// A piece of an inline run: decoded text with the source it came from, or
+/// an inline construct.
+enum Seg {
+    Text(String, Range<usize>),
+    Node(SyntaxNode),
+}
+
+struct Embedder<'a> {
+    source: &'a str,
+    tree: Tree,
+}
+
+impl Embedder<'_> {
+    fn document(&mut self, cst: &SyntaxNode) {
+        let root = self.tree.root();
         let blocks: Vec<SyntaxNode> = cst.children().collect();
         let levels = title_levels(&blocks);
+        let len = self.source.len();
         // Where each accepted title's section ends: at the next accepted
         // title of the same or a higher level, or at the end of the source.
         let ends: Vec<usize> = (0..blocks.len())
             .map(|i| {
                 let Some(level) = levels[i] else {
-                    return source.len();
+                    return len;
                 };
                 (i + 1..blocks.len())
                     .find(|&j| levels[j].is_some_and(|l| l <= level))
-                    .map_or(source.len(), |j| range(&blocks[j]).start)
+                    .map_or(len, |j| range(&blocks[j]).start)
             })
             .collect();
 
@@ -56,16 +111,381 @@ impl Embed for Rst {
                 let parent = open.last().map_or(root, |&(id, _)| id);
                 let title = range(block);
                 let section =
-                    tree.push(parent, Kind::Section { level }, vec![title.start..ends[i]]);
-                let node = tree.push(section, Kind::Title, vec![title]);
-                convert_children(&mut tree, node, block);
+                    self.tree
+                        .push(parent, Kind::Section { level }, vec![title.start..ends[i]]);
+                let node = self.tree.push(section, Kind::Title, vec![title]);
+                let elems = title_elements(block);
+                self.inline(node, &elems, true);
                 open.push((section, level));
             } else {
                 let parent = open.last().map_or(root, |&(id, _)| id);
-                convert(&mut tree, parent, block);
+                self.block(parent, block);
             }
         }
-        tree
+    }
+
+    fn range_text(&self, range: Range<usize>) -> &str {
+        &self.source[range]
+    }
+
+    /// A node's text, positioned: see [`dedented`].
+    fn raw_block(&self, node: &SyntaxNode) -> String {
+        let r = range(node);
+        dedented(self.source, r.start, r.end, None)
+    }
+
+    fn opaque(&mut self, parent: NodeId, node: &SyntaxNode, inline: bool) -> NodeId {
+        let r = range(node);
+        let raw = if inline {
+            dedented(self.source, r.start, r.end, Some(usize::MAX))
+        } else {
+            self.raw_block(node)
+        };
+        let id = self.tree.push(
+            parent,
+            Kind::Opaque {
+                format: "rst",
+                kind: format!("{:?}", node.kind()),
+            },
+            vec![r],
+        );
+        self.tree.set_attr(id, "raw", raw);
+        id
+    }
+
+    /// Add the semantic counterpart of the block `node` under `parent`;
+    /// blank lines have none.
+    fn block(&mut self, parent: NodeId, node: &SyntaxNode) {
+        use SyntaxKind::*;
+        let r = range(node);
+        match node.kind() {
+            BLANK_LINE => {}
+            PARAGRAPH => {
+                let id = self.tree.push(parent, Kind::Paragraph, vec![r]);
+                let elems: Vec<Element> = node.children_with_tokens().collect();
+                self.inline(id, &elems, true);
+            }
+            BLOCK_QUOTE | BULLET_LIST | LIST_ITEM => {
+                let kind = match node.kind() {
+                    BLOCK_QUOTE => Kind::BlockQuote,
+                    BULLET_LIST => Kind::BulletList,
+                    _ => Kind::ListItem,
+                };
+                let id = self.tree.push(parent, kind, vec![r]);
+                for child in node.children() {
+                    self.block(id, &child);
+                }
+            }
+            ENUMERATED_LIST => {
+                let id = self.tree.push(parent, Kind::OrderedList, vec![r]);
+                let marker = node
+                    .children()
+                    .find(|c| c.kind() == LIST_ITEM)
+                    .and_then(|item| {
+                        item.children_with_tokens()
+                            .filter_map(NodeOrToken::into_token)
+                            .find(|t| t.kind() == ENUMERATOR)
+                    });
+                if let Some((enumtype, start)) = marker.and_then(|m| describe_enumerator(m.text()))
+                {
+                    self.tree.set_attr(id, "start", start.to_string());
+                    if let Some(enumtype) = enumtype {
+                        self.tree.set_attr(id, "enumtype", enumtype);
+                    }
+                }
+                for child in node.children() {
+                    self.block(id, &child);
+                }
+            }
+            LITERAL_BLOCK => {
+                let id = self.tree.push(parent, Kind::CodeBlock, vec![r.clone()]);
+                let value = literal_value(self.range_text(r));
+                self.tree.set_attr(id, "value", value);
+            }
+            TRANSITION => {
+                self.tree.push(parent, Kind::ThematicBreak, vec![r]);
+            }
+            COMMENT => {
+                let text = self.raw_block(node);
+                if text.trim() == ".." {
+                    return;
+                }
+                if let Some(carried) = carrier::decode_block(&text) {
+                    let id = self.tree.push(
+                        parent,
+                        Kind::Opaque {
+                            format: carried.format,
+                            kind: carried.kind,
+                        },
+                        vec![r],
+                    );
+                    self.tree.set_attr(id, "raw", carried.raw);
+                } else {
+                    self.opaque(parent, node, false);
+                }
+            }
+            DIRECTIVE => {
+                if carrier::is_role_declaration(&self.raw_block(node)) {
+                    return;
+                }
+                self.opaque(parent, node, false);
+            }
+            _ => {
+                self.opaque(parent, node, false);
+            }
+        }
+    }
+
+    /// Turn the elements of an inline container into `Text` and inline
+    /// nodes under `parent`. `edges` trims the value at the start and end of
+    /// a paragraph or title.
+    fn inline(&mut self, parent: NodeId, elems: &[Element], edges: bool) {
+        for seg in self.segments(elems, true, edges) {
+            match seg {
+                Seg::Text(value, span) => {
+                    let id = self.tree.push(parent, Kind::Text, vec![span]);
+                    self.tree.set_attr(id, "value", value);
+                }
+                Seg::Node(node) => self.inline_node(parent, &node),
+            }
+        }
+    }
+
+    /// Cut `elems` into text runs and inline nodes. The text is assembled
+    /// as docutils sees it (tabs expanded, each line's indentation and
+    /// trailing whitespace gone), then unescaped if `decode`.
+    fn segments(&self, elems: &[Element], decode: bool, edges: bool) -> Vec<Seg> {
+        use SyntaxKind::*;
+        let mut out = Vec::new();
+        let mut run = String::new();
+        let mut span: Option<Range<usize>> = None;
+        let mut line_start = true;
+        let mut at_start = true;
+        let flush = |out: &mut Vec<Seg>,
+                     run: &mut String,
+                     span: &mut Option<Range<usize>>,
+                     at_start: &mut bool,
+                     last: bool| {
+            let text = std::mem::take(run);
+            let covered = span.take();
+            let mut value = if decode { unescape(&text) } else { text };
+            if edges {
+                if *at_start {
+                    value = value.trim_start_matches([' ', '\n']).to_owned();
+                }
+                if last {
+                    value = value.trim_end_matches([' ', '\n']).to_owned();
+                }
+            }
+            if let (false, Some(covered)) = (value.is_empty(), covered) {
+                out.push(Seg::Text(value, covered));
+                *at_start = false;
+            }
+        };
+        let extend = |span: &mut Option<Range<usize>>, r: Range<usize>| {
+            *span = Some(match span.take() {
+                Some(s) => s.start.min(r.start)..s.end.max(r.end),
+                None => r,
+            });
+        };
+        for (i, element) in elems.iter().enumerate() {
+            match element {
+                NodeOrToken::Token(token) => {
+                    let r = token_range(token);
+                    match token.kind() {
+                        INLINE_MARKER => {}
+                        WHITESPACE => {
+                            let next = elems.get(i + 1);
+                            let trailing = match next {
+                                None => true,
+                                Some(NodeOrToken::Token(t)) => t.kind() == NEWLINE,
+                                Some(NodeOrToken::Node(n)) => n.kind() == EMBEDDED_TARGET,
+                            };
+                            if line_start || trailing {
+                                continue;
+                            }
+                            let col = column_at(self.source, r.start);
+                            run.push_str(&expand(token.text(), col));
+                            extend(&mut span, r);
+                        }
+                        NEWLINE => {
+                            run.push('\n');
+                            line_start = true;
+                            extend(&mut span, r);
+                        }
+                        LITERAL_MARKER => {
+                            // docutils: `foo ::` drops the marker and the
+                            // space before it; `foo::` keeps one colon.
+                            if run.ends_with([' ', '\n']) {
+                                let kept = run.trim_end_matches([' ', '\n']).len();
+                                run.truncate(kept);
+                            } else {
+                                run.push(':');
+                            }
+                            extend(&mut span, r);
+                        }
+                        _ => {
+                            let col = column_at(self.source, r.start);
+                            run.push_str(&expand(token.text(), col));
+                            line_start = false;
+                            extend(&mut span, r);
+                        }
+                    }
+                }
+                NodeOrToken::Node(node) => {
+                    flush(&mut out, &mut run, &mut span, &mut at_start, false);
+                    out.push(Seg::Node(node.clone()));
+                    at_start = false;
+                    line_start = false;
+                }
+            }
+        }
+        flush(&mut out, &mut run, &mut span, &mut at_start, true);
+        out
+    }
+
+    fn inline_node(&mut self, parent: NodeId, node: &SyntaxNode) {
+        use SyntaxKind::*;
+        let r = range(node);
+        match node.kind() {
+            EMPHASIS | STRONG => {
+                let kind = if node.kind() == EMPHASIS {
+                    Kind::Emphasis
+                } else {
+                    Kind::Strong
+                };
+                let id = self.tree.push(parent, kind, vec![r]);
+                let elems: Vec<Element> = node.children_with_tokens().collect();
+                self.inline(id, &elems, false);
+            }
+            INLINE_LITERAL => {
+                let elems: Vec<Element> = node.children_with_tokens().collect();
+                let value: String = self
+                    .segments(&elems, false, false)
+                    .into_iter()
+                    .filter_map(|s| match s {
+                        Seg::Text(value, _) => Some(value),
+                        Seg::Node(_) => None,
+                    })
+                    .collect();
+                let id = self.tree.push(parent, Kind::InlineCode, vec![r]);
+                self.tree.set_attr(id, "value", value);
+            }
+            REFERENCE => self.reference(parent, node),
+            INTERPRETED_TEXT => self.interpreted(parent, node),
+            _ => {
+                self.opaque(parent, node, true);
+            }
+        }
+    }
+
+    /// A reference is a `Link` only when its target is written inline;
+    /// anything that needs the document to resolve it is opaque.
+    fn reference(&mut self, parent: NodeId, node: &SyntaxNode) {
+        use SyntaxKind::*;
+        let r = range(node);
+        let elems: Vec<Element> = node.children_with_tokens().collect();
+        let embedded = node.children().find(|c| c.kind() == EMBEDDED_TARGET);
+        if let Some(embedded) = embedded {
+            let e = range(&embedded);
+            let alias = &self.source[e.start + 1..e.end - 1];
+            let named = alias.ends_with('_') && !alias.ends_with("\\_") && !has_scheme(alias);
+            if named {
+                self.opaque(parent, node, true);
+                return;
+            }
+            let target = embedded_target(alias);
+            let id = self.tree.push(parent, Kind::Link, vec![r]);
+            let before: Vec<Element> = elems
+                .iter()
+                .take_while(|el| !matches!(el, NodeOrToken::Node(n) if n.kind() == EMBEDDED_TARGET))
+                .cloned()
+                .collect();
+            let mut segs = self.segments(&before, true, false);
+            // The whitespace between the text and `<` belongs to neither.
+            if let Some(Seg::Text(value, _)) = segs.last_mut() {
+                let kept = value.trim_end_matches([' ', '\n']).len();
+                value.truncate(kept);
+                if value.is_empty() {
+                    segs.pop();
+                }
+            }
+            if segs.is_empty() {
+                // `<uri>` alone: the address is also the visible text.
+                let text = self.tree.push(id, Kind::Text, vec![e.clone()]);
+                self.tree.set_attr(text, "value", target.clone());
+            } else {
+                for seg in segs {
+                    match seg {
+                        Seg::Text(value, span) => {
+                            let text = self.tree.push(id, Kind::Text, vec![span]);
+                            self.tree.set_attr(text, "value", value);
+                        }
+                        Seg::Node(inner) => self.inline_node(id, &inner),
+                    }
+                }
+            }
+            self.tree.set_attr(id, "target", target);
+            return;
+        }
+        let standalone = node
+            .children_with_tokens()
+            .all(|el| matches!(el, NodeOrToken::Token(ref t) if t.kind() == TEXT));
+        if standalone {
+            let written = self.range_text(r.clone()).to_owned();
+            let target = if has_scheme(&written) {
+                unescape(&written)
+            } else {
+                format!("mailto:{}", unescape(&written))
+            };
+            let id = self.tree.push(parent, Kind::Link, vec![r.clone()]);
+            let text = self.tree.push(id, Kind::Text, vec![r]);
+            self.tree.set_attr(text, "value", written);
+            self.tree.set_attr(id, "target", target);
+            return;
+        }
+        self.opaque(parent, node, true);
+    }
+
+    /// Interpreted text is opaque (which element a role makes is semantic),
+    /// unless it's an inline carrier.
+    fn interpreted(&mut self, parent: NodeId, node: &SyntaxNode) {
+        use SyntaxKind::*;
+        let tokens: Vec<SyntaxToken> = node
+            .children_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .collect();
+        let role = tokens
+            .iter()
+            .find(|t| t.kind() == ROLE)
+            .map(|t| t.text().trim_matches(':').to_owned());
+        let ticks: Vec<&SyntaxToken> = tokens
+            .iter()
+            .filter(|t| t.kind() == INLINE_MARKER)
+            .collect();
+        let carried = match (role, ticks.as_slice()) {
+            (Some(role), [open, .., close]) if tokens.first().is_some_and(|t| t.kind() == ROLE) => {
+                let content = &self.source[token_range(open).end..token_range(close).start];
+                carrier::decode_inline(&role, content)
+            }
+            _ => None,
+        };
+        match carried {
+            Some(carried) => {
+                let id = self.tree.push(
+                    parent,
+                    Kind::Opaque {
+                        format: carried.format,
+                        kind: carried.kind,
+                    },
+                    vec![range(node)],
+                );
+                self.tree.set_attr(id, "raw", carried.raw);
+            }
+            None => {
+                self.opaque(parent, node, true);
+            }
+        }
     }
 }
 
@@ -94,58 +514,143 @@ fn title_levels(blocks: &[SyntaxNode]) -> Vec<Option<usize>> {
         .collect()
 }
 
+/// The lines of a section title node, each as its elements without the line
+/// ending. A title is an optional overline, the text line and an underline.
+/// (Its tokens can't say which is which: a title of just punctuation lexes
+/// as an adornment.)
+fn title_lines(block: &SyntaxNode) -> Vec<Vec<Element>> {
+    let mut lines: Vec<Vec<Element>> = vec![Vec::new()];
+    for element in block.children_with_tokens() {
+        if matches!(&element, NodeOrToken::Token(t) if t.kind() == SyntaxKind::NEWLINE) {
+            lines.push(Vec::new());
+        } else if let Some(line) = lines.last_mut() {
+            line.push(element);
+        }
+    }
+    // The last line ended with a line ending, or the source ended there.
+    if lines.last().is_some_and(Vec::is_empty) {
+        lines.pop();
+    }
+    lines
+}
+
 /// A section title's style, or `None` if `block` isn't one.
 fn title_style(block: &SyntaxNode) -> Option<(bool, char)> {
     if block.kind() != SyntaxKind::SECTION_TITLE {
         return None;
     }
-    let mut adornments = block
-        .children_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-        .filter(|t| t.kind() == SyntaxKind::ADORNMENT);
-    let first = adornments.next()?;
-    let overline = first.text_range().start() == block.text_range().start();
-    let ch = first.text().chars().next()?;
-    Some((overline, ch))
+    let lines = title_lines(block);
+    let underline = lines.last()?;
+    let ch = match underline.first()? {
+        NodeOrToken::Token(t) => t.text().chars().next()?,
+        NodeOrToken::Node(_) => return None,
+    };
+    Some((lines.len() >= 3, ch))
+}
+
+/// The elements of a section title's text line.
+fn title_elements(block: &SyntaxNode) -> Vec<Element> {
+    let mut lines = title_lines(block);
+    let at = usize::from(lines.len() >= 3);
+    if at < lines.len() {
+        lines.swap_remove(at)
+    } else {
+        Vec::new()
+    }
 }
 
 fn range(node: &SyntaxNode) -> Range<usize> {
     usize::from(node.text_range().start())..usize::from(node.text_range().end())
 }
 
-/// Add the semantic counterpart of `node` under `parent`; blank lines
-/// have none.
-fn convert(tree: &mut Tree, parent: NodeId, node: &SyntaxNode) {
-    use SyntaxKind::*;
-    let (kind, recurse) = match node.kind() {
-        BLANK_LINE => return,
-        PARAGRAPH => (Kind::Paragraph, true),
-        BLOCK_QUOTE => (Kind::BlockQuote, true),
-        BULLET_LIST => (Kind::BulletList, true),
-        ENUMERATED_LIST => (Kind::OrderedList, true),
-        LIST_ITEM => (Kind::ListItem, true),
-        LITERAL_BLOCK => (Kind::CodeBlock, false),
-        TRANSITION => (Kind::ThematicBreak, false),
-        EMPHASIS => (Kind::Emphasis, true),
-        STRONG => (Kind::Strong, true),
-        INLINE_LITERAL => (Kind::InlineCode, false),
-        REFERENCE => (Kind::Link, true),
-        other => (
-            Kind::Opaque {
-                format: "rst",
-                kind: format!("{other:?}"),
-            },
-            false,
-        ),
+fn token_range(token: &SyntaxToken) -> Range<usize> {
+    usize::from(token.text_range().start())..usize::from(token.text_range().end())
+}
+
+/// Whether `text` starts with a URI scheme (`name:`).
+fn has_scheme(text: &str) -> bool {
+    let Some((scheme, _)) = text.split_once(':') else {
+        return false;
     };
-    let id = tree.push(parent, kind, vec![range(node)]);
-    if recurse {
-        convert_children(tree, id, node);
+    scheme
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// The target of an embedded URI as docutils computes it (`phrase_ref`):
+/// unescaped whitespace is removed, escaped whitespace becomes one space,
+/// then escapes are resolved, and a bare email address gets `mailto:`.
+fn embedded_target(alias: &str) -> String {
+    let mut parts = vec![String::new()];
+    let mut chars = alias.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            parts.last_mut().expect("one part").push(c);
+            continue;
+        }
+        match chars.next() {
+            Some(' ' | '\n') => parts.push(String::new()),
+            Some(other) => {
+                let part = parts.last_mut().expect("one part");
+                part.push('\\');
+                part.push(other);
+            }
+            None => {}
+        }
+    }
+    let joined: Vec<String> = parts
+        .iter()
+        .map(|p| p.chars().filter(|c| !c.is_whitespace()).collect())
+        .collect();
+    let target = unescape(&joined.join(" "));
+    if is_email(&target) {
+        format!("mailto:{target}")
+    } else {
+        target
     }
 }
 
-fn convert_children(tree: &mut Tree, parent: NodeId, node: &SyntaxNode) {
-    for child in node.children() {
-        convert(tree, parent, &child);
+/// docutils' bare-email test, approximately: `local@domain.tld` with no
+/// scheme or path.
+fn is_email(text: &str) -> bool {
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
+    let plain = |s: &str| !s.is_empty() && !s.contains([':', '@', '/', ' ']);
+    plain(local) && plain(domain) && domain.contains('.')
+}
+
+/// A literal block's content: lines expanded and right-stripped like
+/// docutils' input lines, leading and trailing blank lines dropped, the
+/// common indentation removed, each line ending in `\n`.
+fn literal_value(text: &str) -> String {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = normalized
+        .split('\n')
+        .map(|l| expand(l, 0).trim_end_matches(is_blank_char).to_owned())
+        .collect();
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
     }
+    let first = lines
+        .iter()
+        .position(|l| !l.is_empty())
+        .unwrap_or(lines.len());
+    let lines = &lines[first..];
+    let common = lines
+        .iter()
+        .filter(|l| !l.is_empty())
+        .map(|l| l.len() - l.trim_start_matches(' ').len())
+        .min()
+        .unwrap_or(0);
+    let mut out = String::new();
+    for line in lines {
+        out.push_str(line.get(common..).unwrap_or(""));
+        out.push('\n');
+    }
+    out
 }

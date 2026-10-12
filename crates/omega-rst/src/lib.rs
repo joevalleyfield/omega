@@ -19,15 +19,20 @@
 //! against the docutils oracle (`tools/rst_oracle.py`).
 
 mod block;
+mod carrier;
 mod embed;
 mod explicit;
 mod inline;
+mod project;
+mod text;
 mod tree;
 
 /// Tables' cell structure, computed from a `TABLE` node.
 pub mod table {
     pub use crate::block::table::{Cell, Table, structure};
 }
+
+pub use project::RstProjector;
 
 use omega_roundtrip::{Format, RoundTrip};
 

@@ -442,6 +442,36 @@ fn enumerator(body: &str) -> Option<Enumerator<'_>> {
     })
 }
 
+/// The kind and ordinal of a list's first enumerator, given the marker as
+/// written (`iv.`, `(a)`, `#.`): docutils' `enumtype` name (`None` for
+/// arabic, which Ω leaves implicit) and the number it stands for.
+pub(crate) fn describe_enumerator(marker: &str) -> Option<(Option<&'static str>, u64)> {
+    let found = enumerator(marker)?;
+    let sequence = found.sequence(None);
+    let ordinal = found.ordinal(sequence)?;
+    let name = match sequence {
+        Sequence::Arabic | Sequence::Auto => None,
+        Sequence::LowerAlpha => Some("loweralpha"),
+        Sequence::UpperAlpha => Some("upperalpha"),
+        Sequence::LowerRoman => Some("lowerroman"),
+        Sequence::UpperRoman => Some("upperroman"),
+    };
+    Some((name, ordinal))
+}
+
+/// The enumerator text (without punctuation) for `ordinal` in the list kind
+/// `enumtype` names, or `None` when it has no spelling there (past `z`).
+pub(crate) fn enumerator_text(enumtype: Option<&str>, ordinal: u64) -> Option<String> {
+    let sequence = match enumtype {
+        Some("loweralpha") => Sequence::LowerAlpha,
+        Some("upperalpha") => Sequence::UpperAlpha,
+        Some("lowerroman") => Sequence::LowerRoman,
+        Some("upperroman") => Sequence::UpperRoman,
+        _ => Sequence::Arabic,
+    };
+    sequence.render(ordinal)
+}
+
 const ROMAN: [(u64, &str); 13] = [
     (1000, "M"),
     (900, "CM"),

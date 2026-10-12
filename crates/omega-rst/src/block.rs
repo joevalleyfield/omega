@@ -9,7 +9,7 @@
 //! block, so the same code parses the document, a block quote, a definition
 //! or a footnote body (docutils' `nested_parse`).
 
-mod list;
+pub(crate) mod list;
 pub(crate) mod table;
 
 use std::ops::Range;
