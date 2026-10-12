@@ -61,16 +61,25 @@ Everything in Desired Reality is still to be written. The decisions that gate it
   - **decided (user: "I like the session-scoped IDs"):** node IDs are scoped to a session, the interval during which Ω holds authority and the file of record is a projection. The file of record is the referent; no sidecar in v0.
   - **decided (user: "A. B maybe never but I do like leaving the door open to it"):** a CRDT is a *view* of Ω and a room is a session (A). Storing Ω as a persistent CRDT with files as views (B) isn't planned, but nothing may rule it out.
   - proposed (assistant), recorded in README "Sessions": reference-counted session lifetime; re-anchoring IDs after external edits instead of ending the session; structured writes by ID first, whole-text writes later; detached views carrying a source-and-version back-reference and merging three-way; CRDT'ing the Ω tree (tree CRDT for blocks, Peritext-style marks for text, per-format trivia attributes); deterministic validity repair after merge.
+- **decided (user, 2026-10-12; "silence is acceptance… and comments aren't dissent"): the second round on the open questions.** The README records each in place:
+  - **staged construction: yes** (stage 0: semantic tree + source CSTs as trivia; stage 1: selector + residual).
+  - Q1: reference-counted session lifetime; re-anchoring on external edits (by flushed-hash detection, then alignment, strongest evidence first); flushing at checkpoints.
+  - Q2: a content-addressed style store (TOML configs, readable selectors resolving to hashes, project → user → built-in search, like `.editorconfig`); a document's selector defaults to `auto` (inferred per load), and only a chosen canon is written down. The user: "I always wished emacs and vim modelines could just say 'auto'." The store has a repository's shape, which keeps option B's door open.
+  - Q3: proofs are records; a new formatter release is a new style, not a re-proof.
+  - Q4: deferred ("whatever").
+  - Q5: `G` is the view, `F` the document; new content gets `F`'s chosen style, or else the projector's default as residual. "The price they pay for not choosing a canon."
+  - Q6: whole-text writes are decomposed into operations, treated as a rewrite only past a threshold, and keep styles unless explicitly abandoned.
+  - Q7: three equalities (byte, structural, semantic), session IDs never count; semantic rules stay open.
+  - Q8: carriers emerge as grammars are added, and **carrier choice is a style choice**, re-chosen for whoever a document must interoperate with. The matrix lists options and is never final; intra-format carrier change is a microcosm of format conversion.
+  - Q9: a node's origin is a list of byte ranges; non-contiguous units parse over span lists as an overlay. (The user's analogy: notebooks as Markdown with cell markers diff far better than JSON; Jupytext is prior art.)
+  - Q10: **there is no Markdown**: each flavor is its own format with its own reference where one exists, and Ω owns the compatibility tests.
+  - Q11 (sharpened by the user): **Ω owns an Ω flavor of every flavor of every format**, where foreign and Ω-native extensions are made to feel native. Carriers hold three kinds of thing: trivia, foreign semantics, Ω-native annotations (anchors). Anchors carried in the file give durable names without a repository.
 - **deferred (user, 2026-10-11): selector scope beyond the document.** Scopes wider than a document (repo, workspace, person, org, ecosystem), narrower ones (region, node) and orthogonal ones (construct kind, origin, time, output target) are recorded in `261011-style-scope-policy`, which is parked. The user didn't want to get "wrapped around the axle" prioritizing it.
   - inferred: v0 uses one selector per document plus per-node residuals, which matches the user's original framing.
 
 ## Open Fronts
-- Q1 is decided (see Decisions). Its open remainder: session lifetime (proposed: reference-counted; the user is "more unsure about the lifetime of the sessions") and re-anchoring after external edits.
-- Q11 (new): durable anchors that outlive a session (comments, links into paragraphs, the spatial world), via a re-anchored anchor layer or option B.
-- **Proposal awaiting the user: the staged construction** (README, "The model"). Stage 0 is Ω = semantic tree + source CST as trivia (laws hold trivially); stage 1 compresses the trivia to selector + residual.
-- **Proposal awaiting the user: the draft mismatch matrix and the escape-hatch rules.** Each carrier is proposed until proved by L3 tests; definition, field and option lists, tables, footnotes, substitutions and nested inline markup have open carriers.
-- Q2–Q10 as listed in the README (selector syntax; style proof; explicit release; `G`-authored content; edit propagation; equivalence; Ω growth; non-contiguous parses; a Markdown structural oracle).
+- Still open (README "Open questions"): Q4 (deferred), Q6 (rewrite threshold, alignment quality), Q7 (semantic equality rules), Q12 (Ω-flavor design: carriers per flavor, telling carriers from ordinary content), Markdown per-flavor oracles, durable-anchor carrier syntax.
+- Proposals still awaiting the user: detached views with back-references; what a CRDT view holds; validity repair after merge; Ω flavors staying valid base-flavor documents; the matrix's individual carriers.
 
 ## Next Actions
-- User review of the rest of the README contract: the staged construction and the mismatch matrix's carriers.
 - Open the first `omega-core` follow-on: stage 0 (a semantic tree over both CSTs with origin links and session-scoped IDs; L2 through Ω, and GetPut for a structured write).

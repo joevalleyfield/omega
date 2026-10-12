@@ -93,18 +93,22 @@ was refined since, and is decided):
    a **style selector plus a residual** (decided; see
    [Trivia and styles](#trivia-and-styles)). Text that is canonical under its
    selected style has no per-node trivia.
-3. **Origin**. Which format and source span each node came from. It is used
-   to reuse a node's native spelling when it is written back to its own
+3. **Origin**. Which format and source spans each node came from. It is
+   used to reuse a node's native spelling when it is written back to its own
    format, and to report positions. It is also the anchor for edit
-   propagation.
+   propagation. A node's origin is a **list of byte ranges**, not one range
+   (decided, Q9): a grid-table cell is one range per line, a pipe-table cell
+   one range. Units that span non-contiguous bytes (cells, and similar) are
+   parsed over their span list as an overlay; the format CSTs stay as they
+   are underneath.
 4. **Opaque nodes**. Computational constructs (side-effecting directives,
    substitutions, macros) are carried as their exact source in their format,
    plus whatever the semantic layer can safely say about them (for example,
    "a directive named `note`"). They are never guessed at (the invariant
    *opaque over wrong*).
 
-**A staged construction**, an idea of mine (proposed, the assistant's): build
-Ω in two stages, so the laws hold from the first commit.
+**A staged construction** (decided, user 2026-10-12; the assistant's
+proposal): build Ω in two stages, so the laws hold from the first commit.
 
 - **Stage 0: Ω = semantic tree + the source CST as trivia.** Every semantic
   node points at the CST nodes it came from (origin), and the CST itself is
@@ -116,8 +120,8 @@ was refined since, and is decided):
   compression of stage 0's trivia, and stage 0's laws must keep passing.
 
 Reason: the two front ends already give lossless CSTs. Stage 0 turns them into
-Ω's trivia layer with no new representation to get wrong, and leaves the
-selector design (still open below) out of the critical path.
+Ω's trivia layer with no new representation to get wrong, and keeps the style
+machinery out of the critical path.
 
 ## Laws
 
@@ -135,7 +139,7 @@ document, `=` is byte equality on texts and structural equality on Ω.
 | L7 | Loss is named | Any degradation happens only in an explicitly lossy view, and each kind reports a stable [loss code](#loss-codes). | proposed, adopted as an invariant | lossy views are tested to emit the expected codes and nothing silent |
 | L8 | Opaque over wrong | A construct Ω can't interpret is an opaque node that round-trips exactly; its semantics are never guessed. | adopted as an invariant | opaque constructs pass L2 and L3 unchanged |
 | L9 | Views don't own truth | Views and editors derive from Ω and write back only through named operations. No view keeps state Ω doesn't record. | adopted as an invariant | per view, write-back goes through the operation API |
-| L10 | Front-end agreement | A front end's structure agrees with its format's reference implementation on the corpus, except documented, deliberate deviations. | decided for rST (docutils is right by definition while self-consistent; where it is inconsistent or ambiguous, follow its spirit and record the deviation) | rST: `tools/rst_oracle.py`. Markdown: no oracle yet (open). |
+| L10 | Front-end agreement | A front end's structure agrees with its format's reference implementation on the corpus, except documented, deliberate deviations. | decided for rST (docutils is right by definition while self-consistent; where it is inconsistent or ambiguous, follow its spirit and record the deviation). For Markdown, **there is no Markdown** (decided): each flavor is its own format, checked against its own reference where one exists (cmark for CommonMark, cmark-gfm for GFM, Pandoc for Pandoc Markdown). CommonMark is useful but not authoritative for the others; Ω owns the cross-flavor compatibility tests. | rST: `tools/rst_oracle.py`. Markdown: per-flavor oracles, not built yet. |
 
 ### Reading L3: views are references
 
@@ -186,19 +190,29 @@ be offered later as an opt-in view.
   never"). Nothing in v0 may rule it out. A room that never closes, with its
   document stored, is the path to it.
 
+- **Reference-counted lifetime** (accepted, 2026-10-12). A session lives
+  while anything holds it (an editor buffer, a CRDT room, an agent operation
+  in flight, a single CLI command) and flushes and ends when the last holder
+  lets go, so there is no lifetime policy to choose. IDs are weak handles,
+  refused after the session ends. A session also flushes at natural
+  checkpoints (an operation finishing, a room going quiet), so a crash loses
+  only what came after the last flush; the file is the record, so nothing else
+  depends on the session surviving.
+- **Re-anchoring** (accepted). The session remembers the hash of what it last
+  flushed. A file that differs from it was written by someone else (say, in
+  vim), and that doesn't end the session: Ω re-embeds the file and matches old
+  IDs to new nodes, strongest evidence first (unchanged byte spans from a text
+  diff; the same node kind with similar content; position). IDs that clear a
+  confidence threshold survive; the rest are invalidated individually and
+  their holders told, like iterator invalidation scoped to the nodes that
+  changed. Anchors persisted in the file (Q11) re-anchor exactly.
+- **Writes, in two kinds** (accepted). Structured operations by ID come
+  first. A whole-text write (an edited view saved from an editor) is diffed and
+  decomposed into fine-grained operations, and treated as a rewrite only past
+  a threshold (the metric is open). Even a rewrite keeps the original's styles
+  unless they are explicitly abandoned.
+
 Proposed (the assistant's; not yet decided):
-- **Reference-counted lifetime.** A session lives while anything holds it (an
-  editor, a CRDT room, an agent mid-operation) and flushes and ends when the
-  last holder lets go, so there is no lifetime policy to choose. IDs are weak
-  handles: refused after the session ends.
-- **Re-anchoring.** An external edit to the file (say, in vim) during a session
-  doesn't end it. Ω re-embeds the file and matches old IDs to new nodes by
-  alignment (the same problem as whole-text writes). Confident matches keep
-  their IDs; unmatched IDs die individually, like iterator invalidation
-  scoped to the nodes that changed.
-- **Writes, in two kinds.** Structured operations by ID come first. Whole-text
-  writes (an edited view saved from an editor) come later, built on top by
-  diffing and aligning.
 - **Detached views carry a back-reference, not a payload.** A view saved as
   its own file records its source and the version it came from. Bringing it
   back is a three-way merge against that base, which version control can
@@ -214,6 +228,23 @@ Proposed (the assistant's; not yet decided):
   A merge can produce a structure neither author made and the schema forbids,
   so every replica runs the same deterministic repair pass after merging (as
   ProseMirror's collaboration does).
+
+### Equality
+
+*Decided (2026-10-12).* Three equalities are in play. **Session IDs never
+count** at any level.
+
+| Equality | Compares | Equal, for example |
+|---|---|---|
+| Byte | texts | identical files |
+| Structural | Ω including trivia, ignoring IDs | one document embedded in two sessions (different IDs) |
+| Semantic | Ω ignoring trivia | `*a*` and `_a_`; a section in Markdown and the same section in rST |
+
+Format-neutral linting, the CRDT repair pass, and "did this cross-format edit
+change meaning?" need *semantic* equality. Its rules are the open part (Q7):
+for example, re-wrapping a paragraph doesn't change meaning, but changing an
+rST section's adornment can (it can change the section's level), and opaque
+nodes are equal only byte for byte.
 
 ## Trivia and styles
 
@@ -237,13 +268,43 @@ Proposed (the assistant's; not yet decided):
   leaves the bullet character free, so even canonical text keeps it.
 - **Release.** Running a stylizer *is* a release: it is a user-chosen tool
   in the user's workflow, and version control records its edit like any other.
-  An explicit release remains for when no stylizer runs (its form is open,
-  Q4). Content that arrives from `G` and is projected into `F` takes `F`'s
-  selected style, so it never needs `F` trivia (inferred).
+  An explicit release remains for when no stylizer runs (its form is deferred,
+  Q4).
+- **Content written through a view** (decided, Q5). `G` is the view and `F`
+  the document: `G(Ω(F))` edited to `G'` writes back to `F`. New content keeps
+  its `G` spelling for the `G` view. In `F` it takes `F`'s chosen style; if no
+  canon has been chosen, `F` needs a spelling anyway, so Ω uses the
+  projector's default and records it as residual. Nothing is dropped while
+  styles are unchosen: that residual is the price of not choosing a canon, and
+  it collapses once one is chosen.
 - **Scope** (deferred, decided). One selector per document plus per-node
   residuals in v0. Wider scopes (repository, organization) and narrower ones
   (region, node) are parked in `tasks/open/261011-style-scope-policy.md`.
-- **Selector syntax** (questioned, Q2), e.g. `panache@0.32.0:commonmark,wrap=80`.
+- **The style store** (decided, Q2):
+  - A **style config** is a small content-addressed TOML file: the format and
+    flavor; the formatter it's proven against (tool and version) or Ω-native
+    rules; the choices it fixes; and its carrier choices (see
+    [escape hatches](#escape-hatches-and-the-mismatch-matrix)). Its identity is
+    the hash of its normalized content, so pinning (L6) comes for free:
+    editing a config makes a new style.
+  - A **selector** is a readable name that resolves to a hash, as git refs
+    resolve to objects (`panache-commonmark@0.32.0` → `sha256:…`). The hash is
+    what gets stored.
+  - The store is a directory of configs, searched project, then user, then
+    built-in, like `.editorconfig`. It is not a document repository, but it has
+    the shape of one (content-addressed objects plus refs), which keeps option
+    B's door open.
+  - **A document's selector is usually not stored.** The default is `auto`
+    (the modeline that says "auto"): minimal-residual inference on each load.
+    A new style appearing later may shrink the residual Ω computes, never the
+    file's bytes. Only a deliberately chosen canon is written down, in a
+    project config mapping file patterns to selectors, or in the file itself
+    as a carrier.
+- **Proof records** (decided, Q3). A proof is a record: style hash,
+  proof-corpus hash, formatter version, result. A new formatter release is a
+  new style with its own proof, not a re-proof; old selectors stay pinned and
+  proven, so documents using them never break. Growing a proof corpus is the
+  only re-proof trigger, and optional.
 - **Observed constraint.** Panache's formatter can't yet be the canonical
   projector for CRLF documents with hard breaks. It rewrites two-space breaks
   into backslash breaks, which its parser then reads as text before CRLF
@@ -253,6 +314,31 @@ Proposed (the assistant's; not yet decided):
 
 When `G` can't express a construct natively, `project_G` encodes it with `G`'s
 own escape hatches and `embed_G` decodes it.
+
+**Ω flavors** (decided, 2026-10-12). Ω owns an Ω flavor of every flavor of
+every format it works with (CommonMark+Ω, GFM+Ω, rST+Ω, …). An Ω flavor is
+where foreign constructs and Ω-native annotations get carriers that feel
+native to the extended format. Three kinds of thing ride in carriers, with
+different lifetimes and release rules:
+- **trivia**: spellings (usually not carried at all: views keep the
+  referent's);
+- **foreign semantics**: content the format can't express;
+- **Ω-native annotations**: anchors and durable names that belong to no
+  format (Q11). Persisted in the file, they give durable names without a
+  repository.
+
+proposed: an Ω-flavor document stays a valid document of its base flavor, so
+base-flavor tools still read it (HTML comments, MyST syntax and rST comments
+all qualify).
+
+**Carriers are a style choice** (decided). The same construct can be carried
+several ways (an rST field list in Markdown as an HTML-comment marker, or in
+MyST syntax), and which one a document uses depends on who it needs to
+interoperate with. So carrier choices live in style configs, and a document can
+re-choose them as its audience changes. Changing carriers within one format is
+a small-scale version of converting between formats. Ω-native jupyter-like
+cell markers are the same idea (prior art: Jupytext stores notebooks as
+Markdown or MyST with cell markers).
 
 **Encoding rules** (proposed):
 - An encoding must be something a reader who knows only `G` would recognize
@@ -274,8 +360,10 @@ own escape hatches and `embed_G` decodes it.
   only reaches matching writers).
 
 **Draft mismatch matrix, CommonMark × rST (docutils core).** This is draft v0
-(proposed). Every carrier is a proposal until a follow-on proves it with L3
-tests over real documents. "Native" means both formats express the semantic
+(proposed) and will never be final: carriers emerge as grammars with new
+native capabilities are added (Q8). Each cell of the carrier column is one
+*option*; styles choose among them. Every carrier is a proposal until a
+follow-on proves it with L3 tests over real documents. "Native" means both formats express the semantic
 content directly. Differences that are only spelling are trivia, not
 mismatches.
 
@@ -359,31 +447,27 @@ Verification commands are in [AGENTS.md](AGENTS.md#verification).
 
 ## Open questions
 
-- **Q1. The reading of L3**: decided (2026-10-12): stateful, the file of
-  record as referent, session-scoped IDs, CRDT rooms as sessions (see
-  [Sessions](#sessions)). Remaining parts of it: session lifetime (proposed:
-  reference-counted) and re-anchoring after external edits (proposed).
-- **Q2. Selector syntax**, where configs live, and how they're pinned.
-- **Q3. Style proof**: which corpus proves a style, when it is re-proven, and
-  whether Ω implements each proven style or wraps its external formatter.
-- **Q4. Explicit release** (for when no stylizer runs): granularity and how
-  it's recorded. Does it reuse loss codes?
-- **Q5. Content authored in `G` when `G` has no canonical style yet**: does it
-  keep `G` trivia alongside `F` trivia, and how do conflicts resolve? Relates to
-  the origin layer.
-- **Q6. Edit propagation**: after a semantic edit (reorder, split, move), which
-  old trivia still applies? This is the lens `put` problem. Within a
-  session, node identity answers it for structured writes; whole-text writes
-  and re-anchoring still need alignment.
-- **Q7. Equivalence** of Ω terms, for diff, merge and format-independent
-  linting.
-- **Q8. Ω growth**: every new node type needs an encoding in every format, so
-  escape-hatch conventions should be designed before many formats exist.
-- **Q9. Parses over non-contiguous bytes**: table cell contents (and similar)
-  need a parse that isn't one byte range. Two candidates: an overlay keyed by
-  byte ranges, or per-cell sub-documents with offset maps.
-- **Q10. A Markdown structural oracle** comparable to the rST one, for
-  example the CommonMark spec examples or commonmark.js.
-- **Q11. Durable anchors**: comments, links into paragraphs, or the spatial
-  world pointing at items need names that outlive a session. Options: an
-  anchor layer re-anchored on load, or option B.
+Settled on 2026-10-12, recorded above:
+- **Q1** (the reading of L3, sessions, re-anchoring);
+- **Q2** (style store, `auto`);
+- **Q3** (proof records);
+- **Q5** (writes through a view);
+- **Q8** (carriers emerge per grammar and are a style choice);
+- **Q9** (span lists);
+- **Q10** (no single Markdown; per-flavor references);
+- **Q11** (anchors as Ω-native annotations carried in Ω flavors).
+
+Still open:
+
+- **Q4. Explicit release** (deferred: "whatever"). Granularity and how it's
+  recorded, for when no stylizer runs.
+- **Q6. Edit propagation**: session IDs answer structured writes. Open: the
+  rewrite-threshold metric for whole-text writes, and alignment quality.
+- **Q7. Semantic equality rules** (see [Equality](#equality)).
+- **Q12. Ω-flavor design**: per flavor, which carriers exist, and how a
+  carrier and an Ω-native annotation are told apart from ordinary content
+  (comments that are just comments).
+- Markdown per-flavor oracles (from Q10): which flavors first, and what owning
+  their compatibility tests means in practice.
+- Durable anchors (from Q11): their carrier syntax per flavor, and how they
+  interact with re-anchoring.
