@@ -177,13 +177,17 @@ impl Parser<'_, '_> {
     }
 
     /// A node whose adornment rows' bodies are `ADORNMENT` tokens.
+    /// A section title's text rows get their inline markup.
     fn adorned(&mut self, kind: SyntaxKind, rows: Range<usize>) {
-        let children = self.rows[rows.clone()]
+        let (adornments, text): (Vec<&Row<'_>>, Vec<&Row<'_>>) = self.rows[rows.clone()]
             .iter()
-            .filter(|r| adornment_len(r).is_some())
+            .partition(|r| adornment_len(r).is_some());
+        let children = adornments
+            .iter()
             .map(|r| Child::Token(ADORNMENT, r.at(0..r.body.len())))
             .collect();
-        self.push(kind, rows, children);
+        let segments: Vec<(usize, &str)> = text.iter().map(|r| (r.body_at, r.body)).collect();
+        self.push(kind, rows, with_inline(children, &segments));
     }
 
     /// An adornment line at the block's column (docutils `Body.line` then
@@ -290,7 +294,22 @@ impl Parser<'_, '_> {
                     .iter()
                     .map(|m| Child::Token(LITERAL_MARKER, m.clone()))
                     .collect();
-                self.push(PARAGRAPH, rows, children);
+                // docutils' paragraph text stops before a `::` marker (and
+                // the space or line before it); in the fully minimized
+                // `Text::` form it keeps one colon, which here is inside the
+                // `LITERAL_MARKER` token, so inline parsing stops before it.
+                let mut segments: Vec<(usize, &str)> = self.rows[rows.clone()]
+                    .iter()
+                    .map(|r| (r.body_at, r.body))
+                    .collect();
+                if let Some(m) = &marker {
+                    let (at, body) = segments.pop().unwrap_or((0, ""));
+                    let text = body[..m.start - at].trim_end();
+                    if !text.is_empty() {
+                        segments.push((at, text));
+                    }
+                }
+                self.push(PARAGRAPH, rows, with_inline(children, &segments));
             }
         }
         marker.is_some()
@@ -348,10 +367,20 @@ impl Parser<'_, '_> {
             let mut last = trim_blank_end(rest, 0..quote_end);
             if let Some((a_rows, marker)) = &attribution {
                 let first = &rest[a_rows.start];
+                let text = first.body[*marker..].trim_start_matches(' ');
+                let mut segments = vec![(first.body_at + first.body.len() - text.len(), text)];
+                segments.extend(
+                    rest[a_rows.start + 1..a_rows.end]
+                        .iter()
+                        .map(|r| (r.body_at, r.body)),
+                );
                 children.push(Child::Node(Node {
                     kind: ATTRIBUTION,
                     range: span(&rest[a_rows.clone()]),
-                    children: vec![Child::Token(ATTRIBUTION_MARKER, first.at(0..*marker))],
+                    children: with_inline(
+                        vec![Child::Token(ATTRIBUTION_MARKER, first.at(0..*marker))],
+                        &segments,
+                    ),
                 }));
                 last = a_rows.end;
             }
@@ -391,10 +420,19 @@ impl Parser<'_, '_> {
             // An empty line inherits the previous line's indent.
             indent = own.unwrap_or(indent);
             let row = self.rows[j];
+            let text = row.body[1..].trim_start_matches(' ');
+            let mut segments = Vec::new();
+            if !text.is_empty() {
+                segments.push((row.body_at + row.body.len() - text.len(), text));
+            }
+            segments.extend(self.rows[j + 1..end].iter().map(|r| (r.body_at, r.body)));
             let line = Node {
                 kind: LINE,
                 range: span(&self.rows[j..end]),
-                children: vec![Child::Token(LINE_BLOCK_MARKER, row.at(0..1))],
+                children: with_inline(
+                    vec![Child::Token(LINE_BLOCK_MARKER, row.at(0..1))],
+                    &segments,
+                ),
             };
             lines.push((line, indent));
             j = end;
@@ -446,15 +484,30 @@ impl Parser<'_, '_> {
     /// `CLASSIFIER_DELIMITER` and `CLASSIFIER` per classifier.
     fn term(&self, i: usize) -> Vec<Child> {
         let row = self.rows[i];
-        let delimiters = classifier_delimiters(row.body);
+        // docutils inline-parses the whole line, then splits classifiers
+        // off in the plain text between inline constructs.
+        let found = crate::inline::parse(&[(row.body_at, row.body)]);
+        let protected: Vec<Range<usize>> = found
+            .iter()
+            .map(|c| c.range().start - row.body_at..c.range().end - row.body_at)
+            .collect();
+        let mut inline = found.into_iter().peekable();
         let mut out = Vec::new();
         let mut start = row.start;
         let mut kind = TERM;
-        for (spaces, colon, after) in delimiters {
+        let mut take = |end: usize| {
+            let mut children = Vec::new();
+            while let Some(c) = inline.next_if(|c| c.range().end <= end) {
+                children.push(c);
+            }
+            children
+        };
+        for (spaces, colon, after) in classifier_delimiters(row.body, &protected) {
+            let end = row.body_at + spaces;
             out.push(Child::Node(Node {
                 kind,
-                range: start..row.body_at + spaces,
-                children: Vec::new(),
+                range: start..end,
+                children: take(end),
             }));
             out.push(Child::Token(CLASSIFIER_DELIMITER, row.at(colon..colon + 1)));
             start = row.body_at + after;
@@ -463,7 +516,7 @@ impl Parser<'_, '_> {
         out.push(Child::Node(Node {
             kind,
             range: start..row.end,
-            children: Vec::new(),
+            children: take(row.end),
         }));
         out
     }
@@ -667,18 +720,16 @@ fn attribution_end(rows: &[Row<'_>], start: usize) -> Option<usize> {
 }
 
 /// Classifier delimiters ` +: +` in a definition-list term, as `(spaces
-/// start, colon, end)` byte offsets.
-///
-/// tentative: docutils splits only plain text, not inline markup; until
-/// omega-rst parses inline markup, backquoted and `*`-delimited spans are
-/// skipped as an approximation.
-fn classifier_delimiters(term: &str) -> Vec<(usize, usize, usize)> {
+/// start, colon, end)` byte offsets. docutils splits only plain text, so
+/// nothing inside `protected` (the term's inline constructs, as body
+/// offsets) can be part of a delimiter.
+fn classifier_delimiters(term: &str, protected: &[Range<usize>]) -> Vec<(usize, usize, usize)> {
     let bytes = term.as_bytes();
-    let protected = inline_spans(term);
+    let free = |p: usize| !protected.iter().any(|r| r.contains(&p));
     let mut out = Vec::new();
     let mut p = 0;
     while p < bytes.len() {
-        if bytes[p] != b' ' || protected[p] {
+        if bytes[p] != b' ' || !free(p) {
             p += 1;
             continue;
         }
@@ -686,7 +737,7 @@ fn classifier_delimiters(term: &str) -> Vec<(usize, usize, usize)> {
         while bytes.get(p) == Some(&b' ') {
             p += 1;
         }
-        if bytes.get(p) == Some(&b':') && !protected[p] && bytes.get(p + 1) == Some(&b' ') {
+        if bytes.get(p) == Some(&b':') && free(p) && bytes.get(p + 1) == Some(&b' ') {
             let colon = p;
             p += 1;
             while bytes.get(p) == Some(&b' ') {
@@ -700,35 +751,12 @@ fn classifier_delimiters(term: &str) -> Vec<(usize, usize, usize)> {
     out
 }
 
-/// Bytes of `text` inside an apparent inline-markup span: a run of
-/// backquotes or asterisks at a word start, up to the next run of the same
-/// length.
-fn inline_spans(text: &str) -> Vec<bool> {
-    let bytes = text.as_bytes();
-    let mut protected = vec![false; bytes.len()];
-    let mut p = 0;
-    while p < bytes.len() {
-        let c = bytes[p];
-        let opens = (c == b'`' || c == b'*') && (p == 0 || bytes[p - 1] == b' ');
-        if !opens {
-            p += 1;
-            continue;
-        }
-        let run = bytes[p..].iter().take_while(|&&b| b == c).count();
-        let inner = p + run;
-        let close = (inner..bytes.len()).find(|&q| {
-            bytes[q..].iter().take_while(|&&b| b == c).count() == run
-                && (q == 0 || bytes[q - 1] != c)
-        });
-        match close {
-            Some(q) if q > inner && bytes[inner] != b' ' => {
-                protected[p..q + run].iter_mut().for_each(|b| *b = true);
-                p = q + run;
-            }
-            _ => p = inner,
-        }
-    }
-    protected
+/// `children` plus the inline markup of the text in `segments`, in byte
+/// order.
+fn with_inline(mut children: Vec<Child>, segments: &[(usize, &str)]) -> Vec<Child> {
+    children.extend(crate::inline::parse(segments));
+    children.sort_by_key(|c| c.range().start);
+    children
 }
 
 #[cfg(test)]
@@ -758,16 +786,14 @@ mod tests {
 
     #[test]
     fn classifiers() {
-        assert_eq!(classifier_delimiters("term"), []);
-        assert_eq!(classifier_delimiters("a : b"), [(1, 2, 4)]);
-        assert_eq!(
-            classifier_delimiters("a  :  b : c"),
-            [(1, 3, 6), (7, 8, 10)]
-        );
-        assert_eq!(classifier_delimiters("a : : b"), [(1, 2, 4)]);
-        assert_eq!(classifier_delimiters("a :b"), []);
-        assert_eq!(classifier_delimiters("``a : b``"), []);
-        assert_eq!(classifier_delimiters("*a : b*"), []);
-        assert_eq!(classifier_delimiters("`a : b` : c"), [(7, 8, 10)]);
+        let d = classifier_delimiters;
+        assert_eq!(d("term", &[]), []);
+        assert_eq!(d("a : b", &[]), [(1, 2, 4)]);
+        assert_eq!(d("a  :  b : c", &[]), [(1, 3, 6), (7, 8, 10)]);
+        assert_eq!(d("a : : b", &[]), [(1, 2, 4)]);
+        assert_eq!(d("a :b", &[]), []);
+        let emphasis = std::slice::from_ref(&(0..7));
+        assert_eq!(d("*a : b*", emphasis), []);
+        assert_eq!(d("`a : b` : c", emphasis), [(7, 8, 10)]);
     }
 }

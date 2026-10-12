@@ -189,10 +189,13 @@ impl Parser<'_, '_> {
         let name = Node {
             kind: FIELD_NAME,
             range: row.start..row.body_at + close + 1,
-            children: vec![
-                Child::Token(FIELD_MARKER, row.at(0..1)),
-                Child::Token(FIELD_MARKER, row.at(close..close + 1)),
-            ],
+            children: super::with_inline(
+                vec![
+                    Child::Token(FIELD_MARKER, row.at(0..1)),
+                    Child::Token(FIELD_MARKER, row.at(close..close + 1)),
+                ],
+                &[(row.body_at + 1, &row.body[1..close])],
+            ),
         };
         let (rows, end) = self.item_rows(j, from, false);
         let body = body_node(FIELD_BODY, &rows);

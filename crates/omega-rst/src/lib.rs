@@ -20,6 +20,7 @@
 
 mod block;
 mod explicit;
+mod inline;
 mod tree;
 
 /// Tables' cell structure, computed from a `TABLE` node.
@@ -104,6 +105,12 @@ LINE_BLOCK_MARKER,
 /// `|` lines and edges, or a simple table's `=` borders and `-` span
 /// underlines.
 TABLE_BORDER,
+/// An inline start- or end-string: `*`, `**`, ` `` `, `` ` ``, `` _` ``,
+/// `|`, `_`, `__`, `[`, `]_`, or an embedded target's `<` and `>`.
+INLINE_MARKER,
+/// An interpreted-text role with its colons, `:name:`, before or after the
+/// backquotes.
+ROLE,
 
 // Nodes.
 /// A whitespace-only or empty line, outside any block or between the
@@ -158,6 +165,26 @@ DOCTEST_BLOCK,
 /// non-contiguous bytes, so they're computed by [`table::structure`]
 /// rather than being nodes.
 TABLE,
+EMPHASIS,
+STRONG,
+/// ` ``text`` ` (docutils' `literal`).
+INLINE_LITERAL,
+/// `` `text` ``, with an optional `ROLE` before or after. Which node a
+/// role makes is semantic.
+INTERPRETED_TEXT,
+/// A hyperlink reference: `` `text`_ ``, `name_`, `name__`, `|sub|_`, or a
+/// standalone URI or email address.
+REFERENCE,
+/// The `<uri>` or `<alias_>` at the end of a phrase reference.
+EMBEDDED_TARGET,
+/// `` _`name` ``.
+INLINE_TARGET,
+SUBSTITUTION_REFERENCE,
+FOOTNOTE_REFERENCE,
+CITATION_REFERENCE,
+/// A start-string docutils found no end-string for (or a role clash),
+/// kept as its own node, as docutils' `problematic`.
+PROBLEMATIC,
 /// Lines docutils reports as an error and drops (e.g. a title whose
 /// overline and underline don't match). Kept losslessly, never outlined.
 ERROR,
@@ -224,9 +251,42 @@ impl SyntaxKind {
             | Self::OPTION_ARGUMENT_DELIMITER
             | Self::LINE_BLOCK_MARKER
             | Self::TABLE_BORDER
+            | Self::INLINE_MARKER
+            | Self::ROLE
+            | Self::EMPHASIS
+            | Self::STRONG
+            | Self::INLINE_LITERAL
+            | Self::INTERPRETED_TEXT
+            | Self::REFERENCE
+            | Self::EMBEDDED_TARGET
+            | Self::INLINE_TARGET
+            | Self::SUBSTITUTION_REFERENCE
+            | Self::FOOTNOTE_REFERENCE
+            | Self::CITATION_REFERENCE
+            | Self::PROBLEMATIC
             | Self::BLANK_LINE
             | Self::ERROR
             | Self::DOCUMENT => None,
+        }
+    }
+
+    /// The docutils element name for an inline node, if this kind is one.
+    /// `INTERPRETED_TEXT` is `interpreted`: which element a role makes is
+    /// semantic, so the oracle makes every role opaque. `EMBEDDED_TARGET`
+    /// has no name of its own (see [`inline_outline`]).
+    pub fn inline_name(self) -> Option<&'static str> {
+        match self {
+            Self::EMPHASIS => Some("emphasis"),
+            Self::STRONG => Some("strong"),
+            Self::INLINE_LITERAL => Some("literal"),
+            Self::INTERPRETED_TEXT => Some("interpreted"),
+            Self::REFERENCE => Some("reference"),
+            Self::INLINE_TARGET => Some("target"),
+            Self::SUBSTITUTION_REFERENCE => Some("substitution_reference"),
+            Self::FOOTNOTE_REFERENCE => Some("footnote_reference"),
+            Self::CITATION_REFERENCE => Some("citation_reference"),
+            Self::PROBLEMATIC => Some("problematic"),
+            _ => None,
         }
     }
 }
@@ -403,28 +463,114 @@ pub fn outline(tree: &SyntaxNode) -> Vec<OutlineEntry> {
         // docutils' parser gives citations and manually numbered footnotes
         // a `label` child; auto-numbered (`[#]`, `[#name]`) and auto-symbol
         // (`[*]`) footnotes get theirs later, from a transform (semantics).
-        if matches!(node.kind(), SyntaxKind::FOOTNOTE | SyntaxKind::CITATION) {
-            let label = node
-                .descendants_with_tokens()
-                .filter_map(|e| e.into_token())
-                .find(|t| t.kind() == SyntaxKind::LABEL);
-            let manual = label.is_some_and(|t| {
-                node.kind() == SyntaxKind::CITATION
-                    || t.text()
-                        .trim_matches(['[', ']'])
-                        .bytes()
-                        .all(|b| b.is_ascii_digit())
+        if has_label_entry(&node) {
+            out.push(OutlineEntry {
+                depth: depth + 1,
+                kind: "label",
+                line,
             });
-            if manual {
-                out.push(OutlineEntry {
-                    depth: depth + 1,
-                    kind: "label",
-                    line,
-                });
-            }
         }
     }
     out
+}
+
+/// One inline construct in a document's inline outline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineEntry {
+    /// Index into [`outline`] of the text element it belongs to.
+    pub block: usize,
+    /// Number of enclosing inline constructs.
+    pub depth: usize,
+    /// docutils element name, e.g. `emphasis` or `reference`.
+    pub kind: &'static str,
+    /// The construct's source text, as docutils' `rawsource` holds it.
+    pub raw: String,
+}
+
+/// The inline outline of a parsed document: every inline construct, keyed
+/// by the [`outline`] entry of its text element, in docutils' shape (the
+/// shape `tools/rst_oracle.py` extracts from docutils):
+///
+/// - a phrase reference with an embedded target that isn't anonymous is
+///   followed by a `target` entry for the embedded part, at the same depth;
+/// - a substitution reference used as a reference (`|x|_`) carries the
+///   reference's source text, as docutils' does.
+pub fn inline_outline(tree: &SyntaxNode) -> Vec<InlineEntry> {
+    let mut out = Vec::new();
+    let mut index = 0;
+    for node in tree.descendants() {
+        if node.kind().block_name().is_none() {
+            continue;
+        }
+        let block = index;
+        index += 1 + usize::from(has_label_entry(&node));
+        for inline in node.descendants().skip(1) {
+            let owner = inline
+                .ancestors()
+                .skip(1)
+                .find(|a| a.kind().block_name().is_some());
+            if owner.as_ref() != Some(&node) {
+                continue;
+            }
+            let depth = inline
+                .ancestors()
+                .skip(1)
+                .take_while(|a| a != &node)
+                .filter(|a| a.kind().inline_name().is_some())
+                .count();
+            if inline.kind() == SyntaxKind::EMBEDDED_TARGET {
+                let anonymous = inline
+                    .parent()
+                    .is_some_and(|r| r.to_string().ends_with("__"));
+                if !anonymous {
+                    out.push(InlineEntry {
+                        block,
+                        depth: depth - 1,
+                        kind: "target",
+                        raw: inline.to_string(),
+                    });
+                }
+                continue;
+            }
+            let Some(kind) = inline.kind().inline_name() else {
+                continue;
+            };
+            let raw = match inline.parent() {
+                Some(parent)
+                    if inline.kind() == SyntaxKind::SUBSTITUTION_REFERENCE
+                        && parent.kind() == SyntaxKind::REFERENCE =>
+                {
+                    parent.to_string()
+                }
+                _ => inline.to_string(),
+            };
+            out.push(InlineEntry {
+                block,
+                depth,
+                kind,
+                raw,
+            });
+        }
+    }
+    out
+}
+
+/// Whether [`outline`] gives `node` a `label` child entry.
+fn has_label_entry(node: &SyntaxNode) -> bool {
+    if !matches!(node.kind(), SyntaxKind::FOOTNOTE | SyntaxKind::CITATION) {
+        return false;
+    }
+    let label = node
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| t.kind() == SyntaxKind::LABEL);
+    label.is_some_and(|t| {
+        node.kind() == SyntaxKind::CITATION
+            || t.text()
+                .trim_matches(['[', ']'])
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+    })
 }
 
 /// 1-based line number of byte `offset`, counting `\n`, `\r\n` and a lone

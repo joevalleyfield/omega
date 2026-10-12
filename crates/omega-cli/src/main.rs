@@ -14,6 +14,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
+       omega inlines FILE.rst
        omega --version
 
 ADAPTER:
@@ -30,6 +31,8 @@ tools/rst_oracle.py to compare with docutils.
 tables prints the cell structure of each table in an .rst file, one JSON
 object per line with columns, head and body, each cell [more_rows,
 more_cols, line, [text lines]] or null: docutils' table-data shape.
+inlines prints an .rst file's inline outline as `block depth kind raw`
+lines (block is the outline index of the text element, raw a JSON string).
 
 Exit status: 0 if every attempted document round-trips exactly, 1 if not,
 2 on usage or I/O errors.";
@@ -41,6 +44,7 @@ fn main() -> ExitCode {
         Some("tree") => tree(&args[1..]),
         Some("outline") => outline(&args[1..]),
         Some("tables") => tables(&args[1..]),
+        Some("inlines") => inlines(&args[1..]),
         Some("--version") => {
             println!("omega {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -176,6 +180,30 @@ fn tables(args: &[String]) -> ExitCode {
                 if let Some(table) = omega_rst::table::structure(&node) {
                     println!("{}", table_json(&table));
                 }
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("omega: {path}: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn inlines(args: &[String]) -> ExitCode {
+    let [path] = args else {
+        return usage_error(Some("inlines takes FILE.rst"));
+    };
+    match std::fs::read_to_string(path) {
+        Ok(source) => {
+            for entry in omega_rst::inline_outline(&omega_rst::parse(&source)) {
+                println!(
+                    "{} {} {} {}",
+                    entry.block,
+                    entry.depth,
+                    entry.kind,
+                    json_string(&entry.raw)
+                );
             }
             ExitCode::SUCCESS
         }

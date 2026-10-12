@@ -169,9 +169,13 @@ the Markdown front end in `omega-md`, and `rst`, Ω's own rST parser in
 
 rST oracle: `python3 tools/rst_oracle.py [-v] [FILE.rst ...]` compares
 `omega outline` with docutils' block structure and reports each file's first
-divergence, and compares every table's cell structure (`omega tables`) with
-docutils' table parser (`--self-test` checks the oracle itself;
-`scripts/check.sh` runs it).
+divergence, compares every table's cell structure (`omega tables`) with
+docutils' table parser, and compares inline markup per text element
+(`omega inlines`) (`--self-test` checks the oracle itself; `scripts/check.sh`
+runs it). Roles and directives are opaque on both sides; deliberate
+deviations from docutils are patches in the oracle, each naming its task.
+`tools/gen_inline_tables.py` regenerates omega-rst's inline character
+tables from the oracle's Python and docutils.
 
 Dependency candidates: `scripts/fetch-third-party.sh` fetches source-level
 candidates into git-ignored `third_party/` at the pins in

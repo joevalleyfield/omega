@@ -9,7 +9,7 @@ Parent: `261011-omega-requirements`
 Depends on: `261011-choose-rst-concrete-syntax-parser`
 Blocks:
 Blocked by:
-Related: `261011-rst-cst-skeleton`; `261011-rst-docutils-oracle`; `261011-rst-nested-blocks`; `261011-rst-lists`; `261012-rst-line-and-doctest-blocks`; `261012-rst-tables`
+Related: `261011-rst-cst-skeleton`; `261011-rst-docutils-oracle`; `261011-rst-nested-blocks`; `261011-rst-lists`; `261012-rst-line-and-doctest-blocks`; `261012-rst-tables`; `261012-rst-inline-markup`
 
 # omega-rst: Ω's own rST parser
 
@@ -42,6 +42,8 @@ Requirements parent for `omega-rst`: a lossless `rowan` CST for reStructuredText
 - **decided (user, 2026-10-11): how far docutils is authoritative.** docutils is right by definition *as long as it's self-consistent*. Where it's inconsistent (its own spec, documentation and parser disagree, or similar inputs get dissimilar treatment) or ambiguous, **follow its spirit** rather than copying the quirk, and record the case here as a deliberate deviation so the oracle's report for it is expected. (docutils' inaccurate line numbers are already handled this way: the oracle doesn't compare them.)
 - **decided: indentation is one token per line** holding that line's exact leading whitespace, whatever its width. Width is computed (tabs expanded to 8-column stops, per the rST spec), never stored; nesting is expressed by nodes, not by zero-width INDENT/DEDENT tokens, which would break "every byte in exactly one token". Tabs vs spaces stays recoverable trivia.
   - known limitation: when blocks nest (a block quote in a list item), one line's whitespace serves several levels. Split the token only if the trivia layer ever needs to attribute spaces to levels.
+- **Deliberate deviations from docutils** (each applied to the oracle's docutils side as a documented patch):
+  - **Standalone URIs after an unregistered scheme** (`261012-rst-inline-markup`, 2026-10-12): docutils stops looking for standalone URIs in the rest of a text run once a URI-shaped match has an unregistered scheme, so whether `http://a.com` becomes a link depends on unrelated earlier text. omega-rst treats only that match as text and keeps searching.
 - risk: rST's indentation-sensitive block grammar is the hard part (block quotes, list item bodies, definition lists, line blocks). Approach: line-based block parsing first, inline afterwards; test-first against the docutils oracle.
 - risk: grid tables need 2D parsing. They're the most complex construct; do them late, with a token model that keeps every border character.
 
@@ -77,7 +79,8 @@ Planned, opened once the skeleton and oracle exist (one seam each):
 
 - `261012-rst-tables` closed: grid and simple tables, flat in the CST with `TABLE_BORDER` tokens; cell structure computed by `omega_rst::table::structure` and checked against docutils by the oracle. Oracle **17/17 files, 1150/1150 blocks, 4/4 tables**: block structure is done for the corpus.
 
+- `261012-rst-inline-markup` closed: inline markup in every inline-parsed text element, with the oracle comparing inline structure. Oracle **17/17 files, 1150/1150 blocks, 4/4 tables, 325/325 inlines**.
+
 ## Next Actions
-- **Inline markup** (emphasis, strong, literals, roles, interpreted text, references, substitution references, footnote/citation references), as CST syntax only.
-- `261012-rst-tabs-inside-lines` (open): tabs after markers.
-- Table cell contents: needs a decision in `261011-omega-requirements` on how Ω holds a parse over non-contiguous bytes (an overlay keyed by byte ranges, or per-cell sub-documents with offset maps).
+- The rST front end now covers block structure and inline syntax for the corpus. Remaining fronts: `261012-rst-tabs-inside-lines` (open); table cell contents (needs the non-contiguous-parse decision in `261011-omega-requirements`); directives stay opaque until specific ones are supported.
+- Natural next step at the Ω level: the requirements README contract (layers, round-trip laws, mismatch matrix), now that both front ends produce full CSTs.

@@ -39,6 +39,15 @@ proptest! {
         prop_assert_eq!(token_text_concat(&source), source);
     }
 
+    /// Strings built from inline-markup characters (start- and end-strings,
+    /// roles, references, URIs, escapes) and a few letters, so the inline
+    /// parser's matchers run on near-misses as well as hits.
+    #[test]
+    fn inline_heavy_strings_round_trip(source in "[ \na-c*`_|\\[\\]<>:/@.#\\\\-]{0,60}") {
+        prop_assert_eq!(parse(&source).to_string(), source.clone());
+        prop_assert_eq!(token_text_concat(&source), source);
+    }
+
     #[test]
     fn no_empty_tokens(source in "[ \t\r\nab]{0,40}") {
         for token in parse(&source).descendants_with_tokens().filter_map(|e| e.into_token()) {

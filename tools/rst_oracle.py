@@ -23,6 +23,16 @@ Tables are leaves in the outline. Their **cell structure** is compared
 separately: docutils' table parser output (as handed to ``build_table``)
 against ``omega tables``, table by table in document order.
 
+**Inline markup** is compared per text element (``omega inlines``): each
+inline element's kind, nesting depth and source text (whitespace runs
+collapsed). Like directives, **every role is opaque**: interpreted text
+becomes one ``interpreted`` node whatever its role, since which element a
+role makes is semantic.
+
+Deliberate deviations from docutils (recorded in the omega-rst task files)
+are applied to the docutils side as small patches, so the comparison stays
+exact; each patch names its task.
+
 Run from the repository root, after ``scripts/fetch-third-party.sh docutils``
 and ``cargo build -p omega-cli``::
 
@@ -45,7 +55,7 @@ sys.path.insert(0, str(ROOT / "third_party" / "docutils"))
 
 from docutils import frontend, nodes, utils  # noqa: E402
 from docutils.parsers import rst  # noqa: E402
-from docutils.parsers.rst import Directive, directives, states  # noqa: E402
+from docutils.parsers.rst import Directive, directives, roles, states  # noqa: E402
 
 
 class directive(nodes.Element):  # noqa: N801 (docutils names nodes in lowercase)
@@ -86,6 +96,60 @@ def opaque_lookup(directive_name, language_module, document):
 
 
 directives.directive = opaque_lookup
+
+
+class interpreted(nodes.Inline, nodes.TextElement):  # noqa: N801
+    """Opaque stand-in for interpreted text with any role."""
+
+
+def opaque_role(name, rawtext, text, lineno, inliner, options=None, content=None):
+    """Make interpreted text one opaque node, whatever its role.
+
+    :returns: the node and no messages.
+    :rtype: tuple
+    """
+    return [interpreted(rawtext, text)], []
+
+
+def opaque_role_lookup(role_name, language_module, lineno, reporter):
+    """Role lookup that makes every role opaque.
+
+    :returns: the role function and no messages.
+    :rtype: tuple
+    """
+    return opaque_role, []
+
+
+roles.role = opaque_role_lookup
+
+
+def implicit_inline_keep_searching(self, text, lineno):
+    """``Inliner.implicit_inline``, with omega-rst's deviation applied.
+
+    Deviation (``tasks/closed/261012-rst-inline-markup.md``): after a
+    standalone-URI match with an unregistered scheme, docutils treats the
+    *whole rest of the text* as plain text; here only that match is plain
+    text and the search continues after it.
+
+    :returns: Text and inline nodes.
+    :rtype: list
+    """
+    if not text:
+        return []
+    for pattern, method in self.implicit_dispatch:
+        match = pattern.search(text)
+        if match:
+            try:
+                return (self.implicit_inline(text[:match.start()], lineno)
+                        + method(match, lineno)
+                        + self.implicit_inline(text[match.end():], lineno))
+            except states.MarkupMismatch:
+                return ([nodes.Text(text[:match.end()])]
+                        + self.implicit_inline(text[match.end():], lineno))
+    return [nodes.Text(text)]
+
+
+states.Inliner.implicit_inline = implicit_inline_keep_searching
 
 recorded_tables = []
 """Table data docutils' table parsers produced during the latest parse, for
@@ -208,6 +272,78 @@ def omega_tables(path):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
+def inline_entries(element, block, depth=0):
+    """Inline elements inside a text element, in document order.
+
+    :param element: a text element (a leaf of the block outline).
+    :param block: its index in the block outline.
+    :returns: ``(block, depth, kind, raw)`` tuples.
+    :rtype: list
+    """
+    out = []
+    for child in element.children:
+        if not isinstance(child, nodes.Element) or isinstance(child, nodes.system_message):
+            continue
+        out.append((block, depth, child.tagname, normalize_raw(child.rawsource)))
+        out.extend(inline_entries(child, block, depth + 1))
+    return out
+
+
+def normalize_raw(raw):
+    """Collapse whitespace runs, so line joins and tab expansion compare equal.
+
+    :rtype: str
+    """
+    return " ".join(raw.split())
+
+
+def docutils_inlines(path):
+    """Inline outline of ``path`` according to docutils.
+
+    :param path: rST file.
+    :returns: ``(block, depth, kind, raw)`` tuples, block being the index of
+        the text element in :func:`docutils_outline`.
+    :rtype: list
+    """
+    out = []
+    index = 0
+
+    def walk(node):
+        nonlocal index
+        for child in node.children:
+            if not isinstance(child, nodes.Element) or isinstance(child, nodes.system_message):
+                continue
+            if isinstance(child, nodes.section):
+                walk(child)
+                continue
+            block = index
+            index += 1
+            if isinstance(child, nodes.TextElement):
+                out.extend(inline_entries(child, block))
+            elif not isinstance(child, (nodes.table, directive)):
+                walk(child)
+
+    walk(docutils_tree(path.read_text(encoding="utf-8"), path))
+    return out
+
+
+def omega_inlines(path):
+    """Inline outline of ``path`` according to omega-rst (``omega inlines``).
+
+    :param path: rST file.
+    :returns: ``(block, depth, kind, raw)`` tuples.
+    :rtype: list
+    """
+    result = subprocess.run(
+        [str(OMEGA), "inlines", str(path)], capture_output=True, text=True, check=True
+    )
+    out = []
+    for line in result.stdout.splitlines():
+        block, depth, kind, raw = line.split(" ", 3)
+        out.append((int(block), int(depth), kind, normalize_raw(json.loads(raw))))
+    return out
+
+
 def omega_outline(path):
     """Block outline of ``path`` according to omega-rst (``omega outline``).
 
@@ -234,6 +370,21 @@ def first_divergence(expected, actual):
     """
     for i, (e, a) in enumerate(zip(expected, actual)):
         if e[:2] != a[:2]:
+            return i
+    if len(expected) != len(actual):
+        return min(len(expected), len(actual))
+    return None
+
+
+def first_inline_divergence(expected, actual):
+    """Index of the first differing inline entry, or ``None``.
+
+    :param expected: docutils inline outline.
+    :param actual: omega-rst inline outline.
+    :rtype: int or None
+    """
+    for i, (e, a) in enumerate(zip(expected, actual)):
+        if e != a:
             return i
     if len(expected) != len(actual):
         return min(len(expected), len(actual))
@@ -315,7 +466,21 @@ def main(argv):
     matched = 0
     prefix_blocks = total_blocks = 0
     tables_matched = tables_total = tables_in_cells = 0
+    inline_files = 0
+    inline_prefix = inline_total = 0
     for path in files:
+        expected_inlines, actual_inlines = docutils_inlines(path), omega_inlines(path)
+        k = first_inline_divergence(expected_inlines, actual_inlines)
+        inline_total += len(expected_inlines)
+        inline_prefix += len(expected_inlines) if k is None else k
+        if k is None:
+            inline_files += 1
+        else:
+            rel = path.resolve().relative_to(ROOT) if path.resolve().is_relative_to(ROOT) else path
+            at = lambda xs: xs[k] if k < len(xs) else None  # noqa: E731
+            print(f"INLINES   {rel} at inline {k + 1} of {len(expected_inlines)}")
+            print(f"  docutils: {at(expected_inlines)}")
+            print(f"  omega:    {at(actual_inlines)}")
         (expected_tables, in_cells), actual_tables = docutils_tables(path), omega_tables(path)
         tables_in_cells += in_cells
         tables_total += len(expected_tables)
@@ -352,8 +517,11 @@ def main(argv):
         f"{prefix_blocks}/{total_blocks} blocks match before each file's first divergence; "
         f"{tables_matched}/{tables_total} tables have docutils' cell structure"
         + (f" ({tables_in_cells} more inside table cells, not compared yet)" if tables_in_cells else "")
+        + f"; inline: {inline_files}/{len(files)} files, "
+        f"{inline_prefix}/{inline_total} inlines before each file's first divergence"
     )
-    return 0 if matched == len(files) and tables_matched == tables_total else 1
+    ok = matched == len(files) and tables_matched == tables_total and inline_files == len(files)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

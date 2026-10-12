@@ -26,7 +26,7 @@ pub(crate) enum Child {
 }
 
 impl Child {
-    fn range(&self) -> &Range<usize> {
+    pub(crate) fn range(&self) -> &Range<usize> {
         match self {
             Self::Node(node) => &node.range,
             Self::Token(_, range) => range,
