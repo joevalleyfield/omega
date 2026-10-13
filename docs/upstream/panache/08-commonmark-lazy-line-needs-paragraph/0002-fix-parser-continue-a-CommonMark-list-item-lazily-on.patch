@@ -1,0 +1,294 @@
+From 2d6db6264d25b25e3fe9e1eaecbfd182983c668f Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 13 Oct 2026 08:47:45 -0400
+Subject: [PATCH 2/2] fix(parser): continue a CommonMark list item lazily only
+ from a paragraph
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Under the CommonMark dialect, a line indented less than a list item's
+content column was buffered into the item whatever the item held. But a
+lazy continuation line can only continue a paragraph (§5.2), so after
+an item's heading, fenced code, thematic break or HTML block, or in an
+item that is only its marker so far, the line ends the item:
+
+- `- a\n\n  # h\nlazy` kept `lazy` in the item (CommonMark: a top-level
+  paragraph after the list);
+- `*\n]\n -` buffered `]` into the empty item, and the setext parser
+  then claimed it as a heading while the item's buffer was open, which
+  reordered bytes (a `debug_assert!` panic in debug builds; release
+  builds produced text that differs from the input).
+
+Such a line now closes the items it doesn't reach before block dispatch,
+so it's read at the level it belongs to (`*\n]\n -` is an empty item and
+a setext heading). List marker lines are left to the list parser.
+`ListItemBuffer::has_open_paragraph` tells a buffered paragraph from a
+buffered single-line ATX heading or thematic break.
+---
+ crates/panache-parser/src/parser/core.rs      |   2 +
+ .../src/parser/core/list_items.rs             |  34 ++++++
+ .../src/parser/utils/list_item_buffer.rs      |  23 ++++
+ .../input.md                                  |  24 ++++
+ .../parser-options.toml                       |   1 +
+ .../tests/golden_parser_cases.rs              |   1 +
+ ..._lazy_line_needs_paragraph_commonmark.snap | 107 ++++++++++++++++++
+ 7 files changed, 192 insertions(+)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/list_item_lazy_line_needs_paragraph_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/list_item_lazy_line_needs_paragraph_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_lazy_line_needs_paragraph_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 85be43cf..544d3867 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -1765,6 +1765,8 @@ impl<'a> Parser<'a> {
+ 
+         self.close_dedented_definition_lists(content);
+ 
++        self.close_list_items_without_lazy_paragraph(content);
++
+         let content_indent = self.content_container_indent_to_strip();
+         let (stripped_content, indent_to_emit) = strip_content_indent(content, content_indent);
+ 
+diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
+index 0b4cea24..195732d3 100644
+--- a/crates/panache-parser/src/parser/core/list_items.rs
++++ b/crates/panache-parser/src/parser/core/list_items.rs
+@@ -54,6 +54,40 @@ impl<'a> Parser<'a> {
+             && buffer.is_open_grid_table(*content_col)
+     }
+ 
++    /// Under CommonMark, close the list items a non-blank line doesn't
++    /// continue: a line indented less than the innermost item's content
++    /// column continues that item only as paragraph continuation text (a
++    /// lazy line, §5.2), so with no paragraph open in the item (it is only
++    /// its marker so far, or its last block was a heading, fenced code, an
++    /// HTML block, ...) the line closes it.
++    ///
++    /// Runs before block dispatch, so the line is then read at the level it
++    /// belongs to: `*\n]\n -` is an empty item and a setext heading.
++    /// List marker lines are left to the list parser, which decides between
++    /// sibling, nested and new lists itself.
++    pub(super) fn close_list_items_without_lazy_paragraph(&mut self, content: &str) {
++        if self.config.dialect != crate::options::Dialect::CommonMark || is_blank_line(content) {
++            return;
++        }
++        let Some(Container::ListItem {
++            content_col,
++            buffer,
++            ..
++        }) = self.containers.last()
++        else {
++            return;
++        };
++        let (indent_cols, _) = leading_indent(content);
++        if indent_cols >= *content_col
++            || buffer.has_open_paragraph(*content_col)
++            || lists::try_parse_list_marker(content, self.config, lists::OpenListHint::None)
++                .is_some()
++        {
++            return;
++        }
++        self.close_lists_above_indent(indent_cols);
++    }
++
+     pub(super) fn emit_list_item_buffer_if_needed(&mut self) {
+         if let Some(Container::ListItem { buffer, .. }) = self.containers.stack.last_mut()
+             && !buffer.is_empty()
+diff --git a/crates/panache-parser/src/parser/utils/list_item_buffer.rs b/crates/panache-parser/src/parser/utils/list_item_buffer.rs
+index a1920558..c7bfd3a8 100644
+--- a/crates/panache-parser/src/parser/utils/list_item_buffer.rs
++++ b/crates/panache-parser/src/parser/utils/list_item_buffer.rs
+@@ -320,6 +320,29 @@ impl ListItemBuffer {
+     ///
+     /// Used to decide between Plain (tight) and PARAGRAPH (loose).
+     /// Returns true if there's a blank line followed by more content.
++    /// Whether the buffered text ends in an open paragraph, which a lazy
++    /// continuation line could extend. False when the buffer holds no
++    /// non-blank text (an item that so far is only its marker), or only a
++    /// single line that emits as an ATX heading or thematic break.
++    /// `content_col` is the item's content column: continuation lines carry
++    /// up to that much item indentation, which isn't part of the block.
++    pub(crate) fn has_open_paragraph(&self, content_col: usize) -> bool {
++        let text = self.get_text_for_parsing();
++        let mut lines = text.lines().filter(|line| !line.trim().is_empty());
++        let Some(first) = lines.next() else {
++            return false;
++        };
++        let item_indent = first
++            .bytes()
++            .take(content_col)
++            .take_while(|&b| b == b' ')
++            .count();
++        let first = &first[item_indent..];
++        lines.next().is_some()
++            || (try_parse_atx_heading(first).is_none()
++                && try_parse_horizontal_rule(first).is_none())
++    }
++
+     pub(crate) fn has_blank_lines_between_content(&self) -> bool {
+         log::trace!(
+             "has_blank_lines_between_content: segments={} result=false",
+diff --git a/crates/panache-parser/tests/fixtures/cases/list_item_lazy_line_needs_paragraph_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/list_item_lazy_line_needs_paragraph_commonmark/input.md
+new file mode 100644
+index 00000000..1b796aa1
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/list_item_lazy_line_needs_paragraph_commonmark/input.md
+@@ -0,0 +1,24 @@
++*
++]
++ -
++
++- a
++
++  # heading
++after heading
++
++- b
++
++  ```
++  code
++  ```
++after fence
++
++- c
++  - d
++
++    # nested heading
++  continues c
++
++- e
++lazy paragraph continuation
+diff --git a/crates/panache-parser/tests/fixtures/cases/list_item_lazy_line_needs_paragraph_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/list_item_lazy_line_needs_paragraph_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/list_item_lazy_line_needs_paragraph_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 37be39d0..b377c883 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -1001,6 +1001,7 @@ golden_test_cases!(
+     list_item_grid_table_continuation_blank_pandoc,
+     list_item_grid_table_marker_line_pandoc,
+     list_item_html_div_multiline_open_commonmark,
++    list_item_lazy_line_needs_paragraph_commonmark,
+     list_item_html_div_multiline_open_pandoc,
+     list_item_html_div_multiline_para_commonmark,
+     list_item_html_div_multiline_para_pandoc,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_lazy_line_needs_paragraph_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_lazy_line_needs_paragraph_commonmark.snap
+new file mode 100644
+index 00000000..be8af921
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_lazy_line_needs_paragraph_commonmark.snap
+@@ -0,0 +1,107 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..156
++  LIST@0..2
++    LIST_ITEM@0..2
++      LIST_MARKER@0..1 "*"
++      PLAIN@1..2
++        NEWLINE@1..2 "\n"
++  HEADING@2..7
++    HEADING_CONTENT@2..3
++      TEXT@2..3 "]"
++    NEWLINE@3..4 "\n"
++    WHITESPACE@4..5 " "
++    SETEXT_HEADING_UNDERLINE@5..6
++      SETEXT_HEADING_UNDERLINE@5..6 "-"
++    NEWLINE@6..7 "\n"
++  BLANK_LINE@7..8
++    BLANK_LINE@7..8 "\n"
++  LIST@8..25
++    LIST_ITEM@8..25
++      LIST_MARKER@8..9 "-"
++      WHITESPACE@9..10 " "
++      PLAIN@10..12
++        TEXT@10..11 "a"
++        NEWLINE@11..12 "\n"
++      BLANK_LINE@12..13
++        BLANK_LINE@12..13 "\n"
++      HEADING@13..25
++        WHITESPACE@13..15 "  "
++        ATX_HEADING_MARKER@15..16
++          ATX_HEADING_MARKER@15..16 "#"
++        WHITESPACE@16..17 " "
++        HEADING_CONTENT@17..24
++          TEXT@17..24 "heading"
++        NEWLINE@24..25 "\n"
++  PARAGRAPH@25..39
++    TEXT@25..38 "after heading"
++    NEWLINE@38..39 "\n"
++  BLANK_LINE@39..40
++    BLANK_LINE@39..40 "\n"
++  LIST@40..64
++    LIST_ITEM@40..64
++      LIST_MARKER@40..41 "-"
++      WHITESPACE@41..42 " "
++      PLAIN@42..44
++        TEXT@42..43 "b"
++        NEWLINE@43..44 "\n"
++      BLANK_LINE@44..45
++        BLANK_LINE@44..45 "\n"
++      CODE_BLOCK@45..64
++        LINE_PREFIX@45..47 "  "
++        CODE_FENCE_OPEN@47..51
++          CODE_FENCE_MARKER@47..50 "```"
++          NEWLINE@50..51 "\n"
++        CODE_CONTENT@51..58
++          LINE_PREFIX@51..53 "  "
++          TEXT@53..57 "code"
++          NEWLINE@57..58 "\n"
++        LINE_PREFIX@58..60 "  "
++        CODE_FENCE_CLOSE@60..64
++          CODE_FENCE_MARKER@60..63 "```"
++          NEWLINE@63..64 "\n"
++  PARAGRAPH@64..76
++    TEXT@64..75 "after fence"
++    NEWLINE@75..76 "\n"
++  BLANK_LINE@76..77
++    BLANK_LINE@76..77 "\n"
++  LIST@77..156
++    LIST_ITEM@77..123
++      LIST_MARKER@77..78 "-"
++      WHITESPACE@78..79 " "
++      PLAIN@79..81
++        TEXT@79..80 "c"
++        NEWLINE@80..81 "\n"
++      LIST@81..109
++        LIST_ITEM@81..109
++          WHITESPACE@81..83 "  "
++          LIST_MARKER@83..84 "-"
++          WHITESPACE@84..85 " "
++          PLAIN@85..87
++            TEXT@85..86 "d"
++            NEWLINE@86..87 "\n"
++          BLANK_LINE@87..88
++            BLANK_LINE@87..88 "\n"
++          HEADING@88..109
++            WHITESPACE@88..92 "    "
++            ATX_HEADING_MARKER@92..93
++              ATX_HEADING_MARKER@92..93 "#"
++            WHITESPACE@93..94 " "
++            HEADING_CONTENT@94..108
++              TEXT@94..108 "nested heading"
++            NEWLINE@108..109 "\n"
++      PLAIN@109..123
++        TEXT@109..122 "  continues c"
++        NEWLINE@122..123 "\n"
++    BLANK_LINE@123..124
++      BLANK_LINE@123..124 "\n"
++    LIST_ITEM@124..156
++      LIST_MARKER@124..125 "-"
++      WHITESPACE@125..126 " "
++      PLAIN@126..156
++        TEXT@126..127 "e"
++        NEWLINE@127..128 "\n"
++        TEXT@128..155 "lazy paragraph contin ..."
++        NEWLINE@155..156 "\n"

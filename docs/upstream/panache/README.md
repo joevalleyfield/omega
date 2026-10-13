@@ -1,0 +1,73 @@
+# Panache fixes, as upstream PR drafts
+
+Fixes for parser bugs in [Panache](https://github.com/jolars/panache) that Ω
+hit while building `omega-md` on `panache-parser`. Each fix is shaped as an
+upstream pull request: one behavior, test first, the full validation command
+passing. Task: `tasks/open/261013-panache-local-fixes.md`.
+
+**Status: drafts.** Nothing here has been posted, pushed or filed upstream.
+The user decides what goes upstream, and when.
+
+## The drafts
+
+All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
+
+| # | Branch in the fork | Fixes | Depends on |
+|---|---|---|---|
+| 01 | `fix/email-autolink-single-char-label` | panic on `<a@b.co>` (a one-character domain label) | |
+| 02 | `fix/backslash-hard-break-before-crlf` | backslash hard break before CRLF read as text; formatter not idempotent on CRLF | |
+| 03 | `fix/html-block-ends-with-list-item` | an HTML block in a list item runs past the item | |
+| 04 | `fix/html-block-on-list-marker-line` | HTML on a list marker's line is always inline | 03 |
+| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected | |
+| 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block | |
+| 07 | `fix/commonmark-deep-ordered-list-nesting` | a deep ordered marker at the content column becomes a sibling | |
+| 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering | |
+
+Each folder has:
+- `pr.md`, the PR body: summary, demo, tests, notes, and the PR template's
+  checklist;
+- `demo.md` (and for 08, `demo-setext.md`), the demo's input;
+- `*.patch`, the branch's commits (`git format-patch`; 04's are relative to
+  03).
+
+Notes in a draft refer to other drafts by number. Replace those with PR
+numbers when posting.
+
+### Interactions
+
+All eight stack cleanly on the fork's `omega` branch, which `omega-md` builds
+on. Stacking needed two snapshot updates, both reviewed:
+- 04 with 05: `list_item_html_div_tab_indent_commonmark`. Both fixes agree
+  on the result: the whole item is one HTML block.
+- 06 with 08: `empty_list_marker_blank_then_block_commonmark`. The fenced
+  code's content becomes `code` instead of ` code`.
+
+## Reproducing a demo
+
+```bash
+python3 tools/panache_demo.py --before UPSTREAM_PANACHE --after PATCHED_PANACHE docs/upstream/panache/04-html-block-on-list-marker-line/demo.md
+```
+
+Here `UPSTREAM_PANACHE` is a `panache` binary built from upstream `main`, and
+`PATCHED_PANACHE` one built from the branch. The tool prints the demo section
+of `pr.md`: CST nodes before and after (`--tokens` keeps tokens), and
+markdown-it-py's CommonMark reading as the reference.
+
+To apply a patch to a checkout of upstream `main`:
+
+```bash
+git am --keep-cr docs/upstream/panache/01-email-autolink-single-char-label/*.patch
+```
+
+`--keep-cr` matters for 02, whose CRLF fixtures otherwise lose their CRs. With
+it, each series reproduces its branch's tree exactly (checked 2026-10-13).
+
+## Found, not fixed yet
+
+These are pre-existing on upstream `main`. The reference reading is
+markdown-it-py's.
+
+- A column-0 blockquote holding a list, after a list and a blank line,
+  becomes a child of the preceding `LIST` (`- x\n\n> - q`).
+- Inside a list item, an ordered list that doesn't start at 1 interrupts a
+  paragraph (`1. a\n   9. b`). CommonMark §5.3 says it can't.

@@ -1,0 +1,719 @@
+From e35a00712ffffc2485ebb272e89c5fce3c94e607 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 13 Oct 2026 08:25:24 -0400
+Subject: [PATCH] fix(parser): open CommonMark HTML blocks on a list marker's
+ line
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Under the CommonMark dialect, HTML on a list item's marker line was
+always read as inline HTML in a `PLAIN`: `- <!-- c -->`, `- <div>`,
+`- <?pi?>` and the rest. A multi-line block was cut at its first line,
+so `- <div>\n  body\n  </div>` became an inline `<div>`, paragraph text,
+and a separate HTML block for `</div>`.
+
+CommonMark parses an item's content as a fresh block sequence (§5.2), so
+all seven HTML block start conditions apply at the content column, type 7
+included. The list parser consumes the marker line before block dispatch
+sees it, so, like fenced code and line blocks, the HTML block now gets a
+marker-line hook (`maybe_open_html_block_in_new_list_item`). Pandoc's
+marker-line HTML keeps going through the buffer's emit-time lift.
+
+Tests:
+- new golden case `html_block_on_list_marker_line_commonmark` covers each
+  start condition, a nested item, an ordered item with a following
+  paragraph, and a quoted list;
+- the CommonMark harness's HTML renderer now renders HTML blocks inside
+  list items (it skipped them, and stripped no item indentation). Example
+  175 (`- <div>\n- foo`) passed only because the `<div>` was inline;
+- 14 existing CommonMark golden snapshots change from the inline reading
+  to an HTML block, each matching the CommonMark reference reading.
+---
+ crates/panache-parser/src/parser/core.rs      |  2 +
+ .../src/parser/core/list_items.rs             | 73 +++++++++++++++
+ .../tests/commonmark/html_renderer.rs         | 11 +++
+ .../input.md                                  | 16 ++++
+ .../parser-options.toml                       |  1 +
+ .../tests/golden_parser_cases.rs              |  1 +
+ ...t_trailing_split_list_item_commonmark.snap |  9 +-
+ ...l_block_div_attr_name_list_commonmark.snap | 18 ++--
+ ...v_attr_name_quoted_gt_list_commonmark.snap | 18 ++--
+ ...ttr_name_self_closing_list_commonmark.snap |  7 +-
+ ...iv_attr_name_unclosed_list_commonmark.snap | 17 ++--
+ ..._html_block_div_slash_list_commonmark.snap | 16 ++--
+ ..._block_on_list_marker_line_commonmark.snap | 90 +++++++++++++++++++
+ ...em_html_div_multiline_open_commonmark.snap | 20 ++---
+ ...em_html_div_multiline_para_commonmark.snap | 16 ++--
+ ...st_item_html_div_same_line_commonmark.snap | 11 +--
+ ...tml_div_same_line_trailing_commonmark.snap | 12 +--
+ ...t_item_html_div_tab_indent_commonmark.snap | 20 ++---
+ ...ist_item_html_div_unclosed_commonmark.snap | 14 +--
+ ...st_item_html_pre_multiline_commonmark.snap | 21 +++--
+ ...t_item_html_pre_tab_indent_commonmark.snap | 21 +++--
+ ...tem_html_section_multiline_commonmark.snap | 16 ++--
+ 22 files changed, 297 insertions(+), 133 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/html_block_on_list_marker_line_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/html_block_on_list_marker_line_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_on_list_marker_line_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 85be43cf..561fcd5c 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -1445,6 +1445,8 @@ impl<'a> Parser<'a> {
+                         self.maybe_open_fenced_code_in_new_list_item()
+                     {
+                         extras
++                    } else if let Some(extras) = self.maybe_open_html_block_in_new_list_item() {
++                        extras
+                     } else if let Some(extras) = self.maybe_open_caption_table_in_new_list_item() {
+                         extras
+                     } else if let Some(extras) =
+diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
+index 0b4cea24..22d179b3 100644
+--- a/crates/panache-parser/src/parser/core/list_items.rs
++++ b/crates/panache-parser/src/parser/core/list_items.rs
+@@ -166,6 +166,67 @@ impl<'a> Parser<'a> {
+         Some(new_pos.saturating_sub(self.pos).saturating_sub(1))
+     }
+ 
++    /// When a new list item's marker line opens an HTML block
++    /// (`- <!-- c -->`, `- <div>`), emit the HTML block as the item's
++    /// content instead of buffering the line as paragraph text.
++    ///
++    /// CommonMark parses a list item's content as a fresh block sequence
++    /// (§5.2), so all seven HTML block start conditions apply at the item's
++    /// content column, type 7 included (nothing is being interrupted). The
++    /// dispatcher's `HtmlBlockParser` never sees the marker line, because the
++    /// list parser consumes it and buffers the post-marker text, so without
++    /// this the line read as inline HTML in a `PLAIN`, and a multi-line block
++    /// was cut at its first line. Mirrors
++    /// [`Self::maybe_open_fenced_code_in_new_list_item`]; the block runs to its
++    /// own end condition across the item's continuation lines.
++    ///
++    /// CommonMark dialect only: Pandoc's marker-line HTML goes through the
++    /// buffer's emit-time lift (`try_emit_html_block_lift`).
++    ///
++    /// Returns the number of source lines consumed beyond the marker line.
++    pub(super) fn maybe_open_html_block_in_new_list_item(&mut self) -> Option<usize> {
++        if self.config.dialect != crate::options::Dialect::CommonMark
++            || !self.config.extensions.raw_html
++        {
++            return None;
++        }
++        let Some(Container::ListItem {
++            content_col,
++            buffer,
++            ..
++        }) = self.containers.stack.last()
++        else {
++            return None;
++        };
++        let content_col = *content_col;
++        let text = buffer.sole_text_segment()?;
++        let (first_line, _) = strip_newline(text.split_inclusive('\n').next().unwrap_or(text));
++        let block_type = html_blocks::try_parse_html_block_start(first_line, true)?;
++        if let Some(Container::ListItem { buffer, .. }) = self.containers.stack.last_mut() {
++            buffer.clear();
++        }
++        let bq_depth = self.current_blockquote_depth();
++        let prefix = ContainerPrefix::from_scalars(
++            bq_depth,
++            content_col,
++            bq_depth > 0,
++            0,
++            true,
++            self.config.dialect,
++        );
++        let new_pos = html_blocks::parse_html_block_with_wrapper(
++            &mut self.builder,
++            &self.lines,
++            self.pos,
++            block_type,
++            &prefix,
++            SyntaxKind::HTML_BLOCK,
++            html_blocks::SoftbreakFusion::None,
++            self.config,
++        );
++        Some(new_pos.saturating_sub(self.pos).saturating_sub(1))
++    }
++
+     /// When a new list item's marker line opens a line block (`- | a`), emit
+     /// the line block as the item's content instead of buffering the line as
+     /// text.
+@@ -1066,6 +1127,9 @@ impl<'a> Parser<'a> {
+                     if let Some(extras) = self.maybe_open_fenced_code_in_new_list_item() {
+                         return extras;
+                     }
++                    if let Some(extras) = self.maybe_open_html_block_in_new_list_item() {
++                        return extras;
++                    }
+                     if let Some(extras) = self.maybe_open_caption_table_in_new_list_item() {
+                         return extras;
+                     }
+@@ -1098,6 +1162,9 @@ impl<'a> Parser<'a> {
+             if let Some(extras) = self.maybe_open_fenced_code_in_new_list_item() {
+                 return extras;
+             }
++            if let Some(extras) = self.maybe_open_html_block_in_new_list_item() {
++                return extras;
++            }
+             if let Some(extras) = self.maybe_open_caption_table_in_new_list_item() {
+                 return extras;
+             }
+@@ -1149,6 +1216,9 @@ impl<'a> Parser<'a> {
+             if let Some(extras) = self.maybe_open_fenced_code_in_new_list_item() {
+                 return extras;
+             }
++            if let Some(extras) = self.maybe_open_html_block_in_new_list_item() {
++                return extras;
++            }
+             if let Some(extras) = self.maybe_open_caption_table_in_new_list_item() {
+                 return extras;
+             }
+@@ -1210,6 +1280,9 @@ impl<'a> Parser<'a> {
+         if let Some(extras) = self.maybe_open_fenced_code_in_new_list_item() {
+             return extras;
+         }
++        if let Some(extras) = self.maybe_open_html_block_in_new_list_item() {
++            return extras;
++        }
+         if let Some(extras) = self.maybe_open_caption_table_in_new_list_item() {
+             return extras;
+         }
+diff --git a/crates/panache-parser/tests/commonmark/html_renderer.rs b/crates/panache-parser/tests/commonmark/html_renderer.rs
+index 8184ff78..8f978c8a 100644
+--- a/crates/panache-parser/tests/commonmark/html_renderer.rs
++++ b/crates/panache-parser/tests/commonmark/html_renderer.rs
+@@ -449,6 +449,9 @@ fn render_list_item(
+             SyntaxKind::HORIZONTAL_RULE => {
+                 out.push_str("<hr />\n");
+             }
++            SyntaxKind::HTML_BLOCK => {
++                render_html_block(&child, out);
++            }
+             SyntaxKind::BLANK_LINE => {}
+             _ => {}
+         }
+@@ -741,6 +744,14 @@ fn render_html_block(node: &SyntaxNode, out: &mut String) {
+     } else {
+         text
+     };
++    // Inside a list item, the block's lines carry the item's indentation,
++    // which is container structure, not HTML.
++    let li_indent = enclosing_list_item_content_column(node);
++    let stripped = if li_indent > 0 {
++        strip_leading_spaces_per_line(&stripped, li_indent)
++    } else {
++        stripped
++    };
+     let trimmed = stripped.trim_end_matches('\n');
+     out.push_str(trimmed);
+     out.push('\n');
+diff --git a/crates/panache-parser/tests/fixtures/cases/html_block_on_list_marker_line_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/html_block_on_list_marker_line_commonmark/input.md
+new file mode 100644
+index 00000000..62022c8d
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/html_block_on_list_marker_line_commonmark/input.md
+@@ -0,0 +1,16 @@
++> - <!-- quoted
++>   -->
++
++- <!-- comment -->
++- <div>
++  block
++  </div>
++- <?pi?>
++- <custom-tag>
++  type 7
++
++1. <!-- c
++   -->
++   after
++
++- - <!-- nested -->
+diff --git a/crates/panache-parser/tests/fixtures/cases/html_block_on_list_marker_line_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/html_block_on_list_marker_line_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/html_block_on_list_marker_line_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 368d8a05..9658a0d0 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -703,6 +703,7 @@ golden_test_cases!(
+     html_block_dialog_inline_pandoc,
+     html_block_in_quoted_list_item_pandoc,
+     html_block_ends_with_list_item_commonmark,
++    html_block_on_list_marker_line_commonmark,
+     html_block_indented_style_commonmark,
+     html_block_indented_style_pandoc,
+     html_block_div_butted_close_commonmark,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_comment_trailing_split_list_item_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_comment_trailing_split_list_item_commonmark.snap
+index fdbfebb6..27d7e7d4 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_comment_trailing_split_list_item_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_comment_trailing_split_list_item_commonmark.snap
+@@ -7,8 +7,7 @@ DOCUMENT@0..23
+     LIST_ITEM@0..23
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..23
+-        INLINE_HTML@2..13
+-          INLINE_HTML_CONTENT@2..13 "<!-- hi -->"
+-        TEXT@13..22 " trailing"
+-        NEWLINE@22..23 "\n"
++      HTML_BLOCK@2..23
++        HTML_BLOCK_TAG@2..23
++          TEXT@2..22 "<!-- hi --> trailing"
++          NEWLINE@22..23 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_list_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_list_commonmark.snap
+index 992fa4a9..959a7062 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_list_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_list_commonmark.snap
+@@ -7,16 +7,12 @@ DOCUMENT@0..35
+     LIST_ITEM@0..35
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..26
+-        TEXT@2..15 "<div a&amp;b>"
+-        NEWLINE@15..16 "\n"
+-        LINE_PREFIX@16..18 "  "
+-        STRONG@18..25
+-          STRONG_MARKER@18..20 "**"
+-          TEXT@20..23 "raw"
+-          STRONG_MARKER@23..25 "**"
+-        NEWLINE@25..26 "\n"
+-      HTML_BLOCK@26..35
+-        HTML_BLOCK_TAG@26..35
++      HTML_BLOCK@2..35
++        HTML_BLOCK_TAG@2..16
++          TEXT@2..15 "<div a&amp;b>"
++          NEWLINE@15..16 "\n"
++        HTML_BLOCK_CONTENT@16..35
++          TEXT@16..25 "  **raw**"
++          NEWLINE@25..26 "\n"
+           TEXT@26..34 "  </div>"
+           NEWLINE@34..35 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_quoted_gt_list_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_quoted_gt_list_commonmark.snap
+index 69180aa3..dcd8aa39 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_quoted_gt_list_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_quoted_gt_list_commonmark.snap
+@@ -7,14 +7,10 @@ DOCUMENT@0..66
+     LIST_ITEM@0..66
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..66
+-        INLINE_HTML@2..41
+-          INLINE_HTML_CONTENT@2..41 "<div _bad=\"x\" id=\"hid ..."
+-        STRONG@41..53
+-          STRONG_MARKER@41..43 "**"
+-          TEXT@43..51 "Outside."
+-          STRONG_MARKER@51..53 "**"
+-        NEWLINE@53..54 "\n"
+-        LINE_PREFIX@54..56 "  "
+-        TEXT@56..65 "next line"
+-        NEWLINE@65..66 "\n"
++      HTML_BLOCK@2..66
++        HTML_BLOCK_TAG@2..54
++          TEXT@2..53 "<div _bad=\"x\" id=\"hid ..."
++          NEWLINE@53..54 "\n"
++        HTML_BLOCK_CONTENT@54..66
++          TEXT@54..65 "  next line"
++          NEWLINE@65..66 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_self_closing_list_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_self_closing_list_commonmark.snap
+index 056f4d05..0d9ba69e 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_self_closing_list_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_self_closing_list_commonmark.snap
+@@ -7,9 +7,10 @@ DOCUMENT@0..49
+     LIST_ITEM@0..49
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..33
+-        TEXT@2..32 "<div a&amp;b=\"x\" id=\" ..."
+-        NEWLINE@32..33 "\n"
++      HTML_BLOCK@2..33
++        HTML_BLOCK_TAG@2..33
++          TEXT@2..32 "<div a&amp;b=\"x\" id=\" ..."
++          NEWLINE@32..33 "\n"
+       BLANK_LINE@33..34
+         BLANK_LINE@33..34 "\n"
+       PLAIN@34..49
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_unclosed_list_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_unclosed_list_commonmark.snap
+index c280dfb4..9a4f99dc 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_unclosed_list_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_attr_name_unclosed_list_commonmark.snap
+@@ -7,13 +7,10 @@ DOCUMENT@0..38
+     LIST_ITEM@0..38
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..38
+-        INLINE_HTML@2..28
+-          INLINE_HTML_CONTENT@2..28 "<div bad.name=x id=hi ..."
+-        NEWLINE@28..29 "\n"
+-        LINE_PREFIX@29..31 "  "
+-        STRONG@31..37
+-          STRONG_MARKER@31..33 "**"
+-          TEXT@33..35 "hi"
+-          STRONG_MARKER@35..37 "**"
+-        NEWLINE@37..38 "\n"
++      HTML_BLOCK@2..38
++        HTML_BLOCK_TAG@2..29
++          TEXT@2..28 "<div bad.name=x id=hi ..."
++          NEWLINE@28..29 "\n"
++        HTML_BLOCK_CONTENT@29..38
++          TEXT@29..37 "  **hi**"
++          NEWLINE@37..38 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_slash_list_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_slash_list_commonmark.snap
+index 84e17f70..29a515a7 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_slash_list_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_div_slash_list_commonmark.snap
+@@ -7,14 +7,12 @@ DOCUMENT@0..38
+     LIST_ITEM@0..38
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..29
+-        INLINE_HTML@2..19
+-          INLINE_HTML_CONTENT@2..19 "<div id=\"outer\"/>"
+-        NEWLINE@19..20 "\n"
+-        LINE_PREFIX@20..22 "  "
+-        TEXT@22..28 "inside"
+-        NEWLINE@28..29 "\n"
+-      HTML_BLOCK@29..38
+-        HTML_BLOCK_TAG@29..38
++      HTML_BLOCK@2..38
++        HTML_BLOCK_TAG@2..20
++          TEXT@2..19 "<div id=\"outer\"/>"
++          NEWLINE@19..20 "\n"
++        HTML_BLOCK_CONTENT@20..38
++          TEXT@20..28 "  inside"
++          NEWLINE@28..29 "\n"
+           TEXT@29..37 "  </div>"
+           NEWLINE@37..38 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_on_list_marker_line_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_on_list_marker_line_commonmark.snap
+new file mode 100644
+index 00000000..10cad69f
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_on_list_marker_line_commonmark.snap
+@@ -0,0 +1,90 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..150
++  BLOCK_QUOTE@0..24
++    BLOCK_QUOTE_MARKER@0..1 ">"
++    WHITESPACE@1..2 " "
++    LIST@2..24
++      LIST_ITEM@2..24
++        LIST_MARKER@2..3 "-"
++        WHITESPACE@3..4 " "
++        HTML_BLOCK@4..24
++          HTML_BLOCK_TAG@4..16
++            TEXT@4..15 "<!-- quoted"
++            NEWLINE@15..16 "\n"
++          HTML_BLOCK_TAG@16..24
++            LINE_PREFIX@16..17 ">"
++            LINE_PREFIX@17..18 " "
++            TEXT@18..23 "  -->"
++            NEWLINE@23..24 "\n"
++  BLANK_LINE@24..25
++    BLANK_LINE@24..25 "\n"
++  LIST@25..102
++    LIST_ITEM@25..44
++      LIST_MARKER@25..26 "-"
++      WHITESPACE@26..27 " "
++      HTML_BLOCK@27..44
++        HTML_BLOCK_TAG@27..44
++          TEXT@27..43 "<!-- comment -->"
++          NEWLINE@43..44 "\n"
++    LIST_ITEM@44..69
++      LIST_MARKER@44..45 "-"
++      WHITESPACE@45..46 " "
++      HTML_BLOCK@46..69
++        HTML_BLOCK_TAG@46..52
++          TEXT@46..51 "<div>"
++          NEWLINE@51..52 "\n"
++        HTML_BLOCK_CONTENT@52..69
++          TEXT@52..59 "  block"
++          NEWLINE@59..60 "\n"
++          TEXT@60..68 "  </div>"
++          NEWLINE@68..69 "\n"
++    LIST_ITEM@69..78
++      LIST_MARKER@69..70 "-"
++      WHITESPACE@70..71 " "
++      HTML_BLOCK@71..78
++        HTML_BLOCK_TAG@71..78
++          TEXT@71..77 "<?pi?>"
++          NEWLINE@77..78 "\n"
++    LIST_ITEM@78..102
++      LIST_MARKER@78..79 "-"
++      WHITESPACE@79..80 " "
++      HTML_BLOCK@80..102
++        HTML_BLOCK_TAG@80..93
++          TEXT@80..92 "<custom-tag>"
++          NEWLINE@92..93 "\n"
++        HTML_BLOCK_CONTENT@93..102
++          TEXT@93..101 "  type 7"
++          NEWLINE@101..102 "\n"
++  BLANK_LINE@102..103
++    BLANK_LINE@102..103 "\n"
++  LIST@103..129
++    LIST_ITEM@103..129
++      LIST_MARKER@103..105 "1."
++      WHITESPACE@105..106 " "
++      HTML_BLOCK@106..120
++        HTML_BLOCK_TAG@106..113
++          TEXT@106..112 "<!-- c"
++          NEWLINE@112..113 "\n"
++        HTML_BLOCK_TAG@113..120
++          TEXT@113..119 "   -->"
++          NEWLINE@119..120 "\n"
++      PLAIN@120..129
++        TEXT@120..128 "   after"
++        NEWLINE@128..129 "\n"
++  BLANK_LINE@129..130
++    BLANK_LINE@129..130 "\n"
++  LIST@130..150
++    LIST_ITEM@130..150
++      LIST_MARKER@130..131 "-"
++      WHITESPACE@131..132 " "
++      LIST@132..150
++        LIST_ITEM@132..150
++          LIST_MARKER@132..133 "-"
++          WHITESPACE@133..134 " "
++          HTML_BLOCK@134..150
++            HTML_BLOCK_TAG@134..150
++              TEXT@134..149 "<!-- nested -->"
++              NEWLINE@149..150 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_multiline_open_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_multiline_open_commonmark.snap
+index fecd4f66..38869b1d 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_multiline_open_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_multiline_open_commonmark.snap
+@@ -7,16 +7,14 @@ DOCUMENT@0..33
+     LIST_ITEM@0..33
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..24
+-        INLINE_HTML@2..16
+-          INLINE_HTML_CONTENT@2..7 "<div\n"
+-          LINE_PREFIX@7..9 "  "
+-          INLINE_HTML_CONTENT@9..16 "id=\"x\">"
+-        NEWLINE@16..17 "\n"
+-        LINE_PREFIX@17..19 "  "
+-        TEXT@19..23 "body"
+-        NEWLINE@23..24 "\n"
+-      HTML_BLOCK@24..33
+-        HTML_BLOCK_TAG@24..33
++      HTML_BLOCK@2..33
++        HTML_BLOCK_TAG@2..7
++          TEXT@2..6 "<div"
++          NEWLINE@6..7 "\n"
++        HTML_BLOCK_CONTENT@7..33
++          TEXT@7..16 "  id=\"x\">"
++          NEWLINE@16..17 "\n"
++          TEXT@17..23 "  body"
++          NEWLINE@23..24 "\n"
+           TEXT@24..32 "  </div>"
+           NEWLINE@32..33 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_multiline_para_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_multiline_para_commonmark.snap
+index 3b759f45..8c6eb4f5 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_multiline_para_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_multiline_para_commonmark.snap
+@@ -7,14 +7,12 @@ DOCUMENT@0..24
+     LIST_ITEM@0..24
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..15
+-        INLINE_HTML@2..7
+-          INLINE_HTML_CONTENT@2..7 "<div>"
+-        NEWLINE@7..8 "\n"
+-        LINE_PREFIX@8..10 "  "
+-        TEXT@10..14 "body"
+-        NEWLINE@14..15 "\n"
+-      HTML_BLOCK@15..24
+-        HTML_BLOCK_TAG@15..24
++      HTML_BLOCK@2..24
++        HTML_BLOCK_TAG@2..8
++          TEXT@2..7 "<div>"
++          NEWLINE@7..8 "\n"
++        HTML_BLOCK_CONTENT@8..24
++          TEXT@8..14 "  body"
++          NEWLINE@14..15 "\n"
+           TEXT@15..23 "  </div>"
+           NEWLINE@23..24 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_same_line_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_same_line_commonmark.snap
+index 2c4c8d53..f64e3405 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_same_line_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_same_line_commonmark.snap
+@@ -7,10 +7,7 @@ DOCUMENT@0..25
+     LIST_ITEM@0..25
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..25
+-        INLINE_HTML@2..14
+-          INLINE_HTML_CONTENT@2..14 "<div id=\"x\">"
+-        TEXT@14..18 "body"
+-        INLINE_HTML@18..24
+-          INLINE_HTML_CONTENT@18..24 "</div>"
+-        NEWLINE@24..25 "\n"
++      HTML_BLOCK@2..25
++        HTML_BLOCK_TAG@2..25
++          TEXT@2..24 "<div id=\"x\">body</div>"
++          NEWLINE@24..25 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_same_line_trailing_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_same_line_trailing_commonmark.snap
+index d25921ae..0843cf26 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_same_line_trailing_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_same_line_trailing_commonmark.snap
+@@ -7,11 +7,7 @@ DOCUMENT@0..20
+     LIST_ITEM@0..20
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..20
+-        INLINE_HTML@2..7
+-          INLINE_HTML_CONTENT@2..7 "<div>"
+-        TEXT@7..10 "foo"
+-        INLINE_HTML@10..16
+-          INLINE_HTML_CONTENT@10..16 "</div>"
+-        TEXT@16..19 "bar"
+-        NEWLINE@19..20 "\n"
++      HTML_BLOCK@2..20
++        HTML_BLOCK_TAG@2..20
++          TEXT@2..19 "<div>foo</div>bar"
++          NEWLINE@19..20 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_tab_indent_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_tab_indent_commonmark.snap
+index ec965d68..78134512 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_tab_indent_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_tab_indent_commonmark.snap
+@@ -7,14 +7,12 @@ DOCUMENT@0..23
+     LIST_ITEM@0..23
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 "\t"
+-      PLAIN@2..23
+-        INLINE_HTML@2..7
+-          INLINE_HTML_CONTENT@2..7 "<div>"
+-        NEWLINE@7..8 "\n"
+-        LINE_PREFIX@8..9 "\t"
+-        TEXT@9..14 "hello"
+-        NEWLINE@14..15 "\n"
+-        LINE_PREFIX@15..16 "\t"
+-        INLINE_HTML@16..22
+-          INLINE_HTML_CONTENT@16..22 "</div>"
+-        NEWLINE@22..23 "\n"
++      HTML_BLOCK@2..23
++        HTML_BLOCK_TAG@2..8
++          TEXT@2..7 "<div>"
++          NEWLINE@7..8 "\n"
++        HTML_BLOCK_CONTENT@8..23
++          TEXT@8..14 "\thello"
++          NEWLINE@14..15 "\n"
++          TEXT@15..22 "\t</div>"
++          NEWLINE@22..23 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_unclosed_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_unclosed_commonmark.snap
+index 5472c1d2..34eec2c6 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_unclosed_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_unclosed_commonmark.snap
+@@ -7,10 +7,10 @@ DOCUMENT@0..19
+     LIST_ITEM@0..19
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..19
+-        INLINE_HTML@2..14
+-          INLINE_HTML_CONTENT@2..14 "<div id=\"d\">"
+-        NEWLINE@14..15 "\n"
+-        LINE_PREFIX@15..17 "  "
+-        TEXT@17..18 "x"
+-        NEWLINE@18..19 "\n"
++      HTML_BLOCK@2..19
++        HTML_BLOCK_TAG@2..15
++          TEXT@2..14 "<div id=\"d\">"
++          NEWLINE@14..15 "\n"
++        HTML_BLOCK_CONTENT@15..19
++          TEXT@15..18 "  x"
++          NEWLINE@18..19 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_pre_multiline_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_pre_multiline_commonmark.snap
+index 9607ac44..687cbee0 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_pre_multiline_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_pre_multiline_commonmark.snap
+@@ -7,14 +7,13 @@ DOCUMENT@0..24
+     LIST_ITEM@0..24
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..24
+-        INLINE_HTML@2..7
+-          INLINE_HTML_CONTENT@2..7 "<pre>"
+-        NEWLINE@7..8 "\n"
+-        LINE_PREFIX@8..10 "  "
+-        TEXT@10..14 "body"
+-        NEWLINE@14..15 "\n"
+-        LINE_PREFIX@15..17 "  "
+-        INLINE_HTML@17..23
+-          INLINE_HTML_CONTENT@17..23 "</pre>"
+-        NEWLINE@23..24 "\n"
++      HTML_BLOCK@2..24
++        HTML_BLOCK_TAG@2..8
++          TEXT@2..7 "<pre>"
++          NEWLINE@7..8 "\n"
++        HTML_BLOCK_CONTENT@8..15
++          TEXT@8..14 "  body"
++          NEWLINE@14..15 "\n"
++        HTML_BLOCK_TAG@15..24
++          TEXT@15..23 "  </pre>"
++          NEWLINE@23..24 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_pre_tab_indent_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_pre_tab_indent_commonmark.snap
+index 9b27910b..797ee417 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_pre_tab_indent_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_pre_tab_indent_commonmark.snap
+@@ -7,14 +7,13 @@ DOCUMENT@0..22
+     LIST_ITEM@0..22
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 "\t"
+-      PLAIN@2..22
+-        INLINE_HTML@2..7
+-          INLINE_HTML_CONTENT@2..7 "<pre>"
+-        NEWLINE@7..8 "\n"
+-        LINE_PREFIX@8..9 "\t"
+-        TEXT@9..13 "body"
+-        NEWLINE@13..14 "\n"
+-        LINE_PREFIX@14..15 "\t"
+-        INLINE_HTML@15..21
+-          INLINE_HTML_CONTENT@15..21 "</pre>"
+-        NEWLINE@21..22 "\n"
++      HTML_BLOCK@2..22
++        HTML_BLOCK_TAG@2..8
++          TEXT@2..7 "<pre>"
++          NEWLINE@7..8 "\n"
++        HTML_BLOCK_CONTENT@8..14
++          TEXT@8..13 "\tbody"
++          NEWLINE@13..14 "\n"
++        HTML_BLOCK_TAG@14..22
++          TEXT@14..21 "\t</pre>"
++          NEWLINE@21..22 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_section_multiline_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_section_multiline_commonmark.snap
+index 4ffe1f48..32dd90a9 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_section_multiline_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_section_multiline_commonmark.snap
+@@ -7,14 +7,12 @@ DOCUMENT@0..33
+     LIST_ITEM@0..33
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 " "
+-      PLAIN@2..20
+-        INLINE_HTML@2..11
+-          INLINE_HTML_CONTENT@2..11 "<section>"
+-        NEWLINE@11..12 "\n"
+-        LINE_PREFIX@12..14 "  "
+-        TEXT@14..19 "hello"
+-        NEWLINE@19..20 "\n"
+-      HTML_BLOCK@20..33
+-        HTML_BLOCK_TAG@20..33
++      HTML_BLOCK@2..33
++        HTML_BLOCK_TAG@2..12
++          TEXT@2..11 "<section>"
++          NEWLINE@11..12 "\n"
++        HTML_BLOCK_CONTENT@12..33
++          TEXT@12..19 "  hello"
++          NEWLINE@19..20 "\n"
+           TEXT@20..32 "  </section>"
+           NEWLINE@32..33 "\n"

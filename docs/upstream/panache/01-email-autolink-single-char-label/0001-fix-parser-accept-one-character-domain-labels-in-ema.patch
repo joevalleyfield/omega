@@ -1,0 +1,143 @@
+From 9da8d09c58de229058b80a9a5fec25d222dbb770 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 13 Oct 2026 08:21:41 -0400
+Subject: [PATCH] fix(parser): accept one-character domain labels in email
+ autolinks
+
+Under the CommonMark dialect, an email autolink whose domain has a
+one-character label (`<a@b.co>`, `<ab@c.de>`, `<a@b>`) panicked:
+`is_valid_email_label` sliced the label's interior as
+`bytes[1..len - 1]`, which is `1..0` for a one-byte label. CommonMark's
+email grammar allows such labels (`[a-zA-Z0-9]` alone matches), so these
+are autolinks.
+---
+ .../src/parser/inlines/links.rs               | 19 +++++++-
+ .../input.md                                  |  7 +++
+ .../parser-options.toml                       |  1 +
+ .../tests/golden_parser_cases.rs              |  1 +
+ ...nk_email_single_char_label_commonmark.snap | 45 +++++++++++++++++++
+ 5 files changed, 72 insertions(+), 1 deletion(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/autolink_email_single_char_label_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/autolink_email_single_char_label_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_autolink_email_single_char_label_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/inlines/links.rs b/crates/panache-parser/src/parser/inlines/links.rs
+index 09335de1..b94babba 100644
+--- a/crates/panache-parser/src/parser/inlines/links.rs
++++ b/crates/panache-parser/src/parser/inlines/links.rs
+@@ -529,7 +529,9 @@ fn is_valid_email_label(label: &str) -> bool {
+     if !bytes[bytes.len() - 1].is_ascii_alphanumeric() {
+         return false;
+     }
+-    bytes[1..bytes.len() - 1]
++    // A one-character label has no interior (`1..0` is not a valid slice).
++    let interior = bytes.get(1..bytes.len() - 1).unwrap_or_default();
++    interior
+         .iter()
+         .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+ }
+@@ -1500,6 +1502,21 @@ mod tests {
+         assert_eq!(try_parse_autolink(input, false), Some((7, "m:abc")));
+     }
+ 
++    #[test]
++    fn test_parse_autolink_email_single_char_domain_label() {
++        for (input, email) in [
++            ("<a@b.co>", "a@b.co"),
++            ("<ab@c.de>", "ab@c.de"),
++            ("<ab@cd.e>", "ab@cd.e"),
++            ("<a@b>", "a@b"),
++        ] {
++            let expected = Some((input.len(), email));
++            assert_eq!(try_parse_autolink(input, true), expected, "{input}");
++            assert_eq!(try_parse_autolink(input, false), expected, "{input}");
++        }
++        assert_eq!(try_parse_autolink("<a@->", true), None);
++    }
++
+     #[test]
+     fn test_parse_autolink_commonmark_email_disallows_backslash() {
+         let input = "<foo\\+@bar.example.com>";
+diff --git a/crates/panache-parser/tests/fixtures/cases/autolink_email_single_char_label_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/autolink_email_single_char_label_commonmark/input.md
+new file mode 100644
+index 00000000..e3c613ee
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/autolink_email_single_char_label_commonmark/input.md
+@@ -0,0 +1,7 @@
++<a@b.co>
++
++x <a@b> y
++
++<ab@c.de>
++
++<ab@cd.e>
+diff --git a/crates/panache-parser/tests/fixtures/cases/autolink_email_single_char_label_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/autolink_email_single_char_label_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/autolink_email_single_char_label_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 37be39d0..fe829106 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -420,6 +420,7 @@ golden_test_cases!(
+     atx_interrupts_paragraph_multimarkdown,
+     atx_interrupts_paragraph_no_blank_before_header,
+     atx_interrupts_paragraph_pandoc,
++    autolink_email_single_char_label_commonmark,
+     autolink_strict_validation_commonmark,
+     autolink_strict_validation_pandoc,
+     bare_uri_autolink_gfm,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_autolink_email_single_char_label_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_autolink_email_single_char_label_commonmark.snap
+new file mode 100644
+index 00000000..b8ec7271
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_autolink_email_single_char_label_commonmark.snap
+@@ -0,0 +1,45 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..42
++  PARAGRAPH@0..9
++    AUTO_LINK@0..8
++      AUTO_LINK_MARKER@0..1
++        AUTO_LINK_MARKER@0..1 "<"
++      TEXT@1..7 "a@b.co"
++      AUTO_LINK_MARKER@7..8
++        AUTO_LINK_MARKER@7..8 ">"
++    NEWLINE@8..9 "\n"
++  BLANK_LINE@9..10
++    BLANK_LINE@9..10 "\n"
++  PARAGRAPH@10..20
++    TEXT@10..12 "x "
++    AUTO_LINK@12..17
++      AUTO_LINK_MARKER@12..13
++        AUTO_LINK_MARKER@12..13 "<"
++      TEXT@13..16 "a@b"
++      AUTO_LINK_MARKER@16..17
++        AUTO_LINK_MARKER@16..17 ">"
++    TEXT@17..19 " y"
++    NEWLINE@19..20 "\n"
++  BLANK_LINE@20..21
++    BLANK_LINE@20..21 "\n"
++  PARAGRAPH@21..31
++    AUTO_LINK@21..30
++      AUTO_LINK_MARKER@21..22
++        AUTO_LINK_MARKER@21..22 "<"
++      TEXT@22..29 "ab@c.de"
++      AUTO_LINK_MARKER@29..30
++        AUTO_LINK_MARKER@29..30 ">"
++    NEWLINE@30..31 "\n"
++  BLANK_LINE@31..32
++    BLANK_LINE@31..32 "\n"
++  PARAGRAPH@32..42
++    AUTO_LINK@32..41
++      AUTO_LINK_MARKER@32..33
++        AUTO_LINK_MARKER@32..33 "<"
++      TEXT@33..40 "ab@cd.e"
++      AUTO_LINK_MARKER@40..41
++        AUTO_LINK_MARKER@40..41 ">"
++    NEWLINE@41..42 "\n"

@@ -1,1 +1,2 @@
 corpus/** -text
+docs/upstream/** -text

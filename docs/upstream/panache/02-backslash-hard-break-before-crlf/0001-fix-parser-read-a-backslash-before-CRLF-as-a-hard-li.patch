@@ -1,0 +1,270 @@
+From 21fe290cceacad28a294f9a3061699e9c9f5daf2 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 13 Oct 2026 08:41:50 -0400
+Subject: [PATCH] fix(parser): read a backslash before CRLF as a hard line
+ break
+
+A backslash at the end of a line is a hard line break, but only before
+LF: before CRLF, `try_parse_escape` saw `\r` as the escaped character
+and the backslash stayed literal text (`TEXT "a\\"`, `NEWLINE "\r\n"`).
+So CRLF documents lost backslash breaks, and the formatter, which writes
+a CRLF two-space break as backslash + CRLF, was not idempotent: a second
+pass reflowed `a\` + CRLF + `b` into `a\ b`.
+
+`try_parse_escape` now reads backslash + CRLF as one hard break (length
+3, escaped character `\r`), and `emit_escape` writes the CRLF back.
+
+Tests: parser golden cases `crlf_backslash_hard_break` (Pandoc) and
+`crlf_backslash_hard_break_commonmark`, and formatter golden case
+`crlf_hard_breaks_commonmark`, which failed its idempotency check before.
+---
+ .../src/parser/inlines/escapes.rs             | 16 +++++++-
+ .../cases/crlf_backslash_hard_break/input.md  | 10 +++++
+ .../input.md                                  | 10 +++++
+ .../parser-options.toml                       |  1 +
+ .../tests/golden_parser_cases.rs              |  2 +
+ ..._parser_cst_crlf_backslash_hard_break.snap | 37 +++++++++++++++++++
+ ..._crlf_backslash_hard_break_commonmark.snap | 37 +++++++++++++++++++
+ .../crlf_hard_breaks_commonmark/expected.md   |  5 +++
+ .../crlf_hard_breaks_commonmark/input.md      |  5 +++
+ .../crlf_hard_breaks_commonmark/panache.toml  |  1 +
+ tests/golden_cases.rs                         |  1 +
+ 11 files changed, 123 insertions(+), 2 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_crlf_backslash_hard_break.snap
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_crlf_backslash_hard_break_commonmark.snap
+ create mode 100644 tests/fixtures/cases/crlf_hard_breaks_commonmark/expected.md
+ create mode 100644 tests/fixtures/cases/crlf_hard_breaks_commonmark/input.md
+ create mode 100644 tests/fixtures/cases/crlf_hard_breaks_commonmark/panache.toml
+
+diff --git a/crates/panache-parser/src/parser/inlines/escapes.rs b/crates/panache-parser/src/parser/inlines/escapes.rs
+index ebc4a885..915a5b0b 100644
+--- a/crates/panache-parser/src/parser/inlines/escapes.rs
++++ b/crates/panache-parser/src/parser/inlines/escapes.rs
+@@ -24,6 +24,11 @@ pub fn try_parse_escape(text: &str) -> Option<(usize, char, EscapeType)> {
+         return None;
+     }
+ 
++    // A CRLF line ending is one newline: `\` + CRLF is a hard line break.
++    if text[1..].starts_with("\r\n") {
++        return Some((3, '\r', EscapeType::HardLineBreak));
++    }
++
+     let next_char = text[1..].chars().next()?;
+ 
+     if !is_escapable(next_char) {
+@@ -44,7 +49,7 @@ pub fn try_parse_escape(text: &str) -> Option<(usize, char, EscapeType)> {
+ pub enum EscapeType {
+     Literal,          // Regular escaped character like \*
+     NonbreakingSpace, // \<space>
+-    HardLineBreak,    // \<newline>
++    HardLineBreak,    // \<newline> (escaped char `\n`, or `\r` for a CRLF ending)
+ }
+ 
+ /// Emit an escape sequence to the builder.
+@@ -64,9 +69,10 @@ pub fn emit_escape(
+             builder.token(SyntaxKind::NONBREAKING_SPACE.into(), "\\ ");
+         }
+         EscapeType::HardLineBreak => {
++            let newline = if ch == '\r' { "\r\n" } else { "\n" };
+             builder.token(
+                 SyntaxKind::HARD_LINE_BREAK.into(),
+-                &format!("{leading_ws}\\\n"),
++                &format!("{leading_ws}\\{newline}"),
+             );
+         }
+         EscapeType::Literal => {
+@@ -106,6 +112,12 @@ mod tests {
+         assert_eq!(result, Some((2, '\n', EscapeType::HardLineBreak)));
+     }
+ 
++    #[test]
++    fn test_escape_crlf() {
++        let result = try_parse_escape("\\\r\nnext");
++        assert_eq!(result, Some((3, '\r', EscapeType::HardLineBreak)));
++    }
++
+     #[test]
+     fn test_escape_bracket() {
+         let result = try_parse_escape(r"\[");
+diff --git a/crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break/input.md b/crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break/input.md
+new file mode 100644
+index 00000000..eb3b6425
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break/input.md
+@@ -0,0 +1,10 @@
++a\
++b
++
++*c\
++d*
++
++- e\
++  f
++
++last\
+diff --git a/crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break_commonmark/input.md
+new file mode 100644
+index 00000000..eb3b6425
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break_commonmark/input.md
+@@ -0,0 +1,10 @@
++a\
++b
++
++*c\
++d*
++
++- e\
++  f
++
++last\
+diff --git a/crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/crlf_backslash_hard_break_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 37be39d0..610fab53 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -476,6 +476,8 @@ golden_test_cases!(
+     code_spans_unmatched_backtick_run_pandoc,
+     commonmark_entity_references_preserved,
+     commonmark_image_paragraph_no_figure,
++    crlf_backslash_hard_break,
++    crlf_backslash_hard_break_commonmark,
+     crlf_basic,
+     crlf_code_blocks,
+     crlf_definition_lists,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_crlf_backslash_hard_break.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_crlf_backslash_hard_break.snap
+new file mode 100644
+index 00000000..0a8706b9
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_crlf_backslash_hard_break.snap
+@@ -0,0 +1,37 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..40
++  PARAGRAPH@0..7
++    TEXT@0..1 "a"
++    HARD_LINE_BREAK@1..4 "\\\r\n"
++    TEXT@4..5 "b"
++    NEWLINE@5..7 "\r\n"
++  BLANK_LINE@7..9
++    BLANK_LINE@7..9 "\r\n"
++  PARAGRAPH@9..18
++    EMPHASIS@9..16
++      EMPHASIS_MARKER@9..10 "*"
++      TEXT@10..11 "c"
++      HARD_LINE_BREAK@11..14 "\\\r\n"
++      TEXT@14..15 "d"
++      EMPHASIS_MARKER@15..16 "*"
++    NEWLINE@16..18 "\r\n"
++  BLANK_LINE@18..20
++    BLANK_LINE@18..20 "\r\n"
++  LIST@20..31
++    LIST_ITEM@20..31
++      LIST_MARKER@20..21 "-"
++      WHITESPACE@21..22 " "
++      PLAIN@22..31
++        TEXT@22..23 "e"
++        HARD_LINE_BREAK@23..26 "\\\r\n"
++        LINE_PREFIX@26..28 "  "
++        TEXT@28..29 "f"
++        NEWLINE@29..31 "\r\n"
++  BLANK_LINE@31..33
++    BLANK_LINE@31..33 "\r\n"
++  PARAGRAPH@33..40
++    TEXT@33..37 "last"
++    HARD_LINE_BREAK@37..40 "\\\r\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_crlf_backslash_hard_break_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_crlf_backslash_hard_break_commonmark.snap
+new file mode 100644
+index 00000000..7e06b67e
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_crlf_backslash_hard_break_commonmark.snap
+@@ -0,0 +1,37 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..40
++  PARAGRAPH@0..7
++    TEXT@0..1 "a"
++    HARD_LINE_BREAK@1..4 "\\\r\n"
++    TEXT@4..5 "b"
++    NEWLINE@5..7 "\r\n"
++  BLANK_LINE@7..9
++    BLANK_LINE@7..9 "\r\n"
++  PARAGRAPH@9..18
++    EMPHASIS@9..16
++      EMPHASIS_MARKER@9..10 "*"
++      TEXT@10..11 "c"
++      HARD_LINE_BREAK@11..14 "\\\r\n"
++      TEXT@14..15 "d"
++      EMPHASIS_MARKER@15..16 "*"
++    NEWLINE@16..18 "\r\n"
++  BLANK_LINE@18..20
++    BLANK_LINE@18..20 "\r\n"
++  LIST@20..31
++    LIST_ITEM@20..31
++      LIST_MARKER@20..21 "-"
++      WHITESPACE@21..22 " "
++      PLAIN@22..31
++        TEXT@22..23 "e"
++        HARD_LINE_BREAK@23..26 "\\\r\n"
++        LINE_PREFIX@26..28 "  "
++        TEXT@28..29 "f"
++        NEWLINE@29..31 "\r\n"
++  BLANK_LINE@31..33
++    BLANK_LINE@31..33 "\r\n"
++  PARAGRAPH@33..40
++    TEXT@33..38 "last\\"
++    NEWLINE@38..40 "\r\n"
+diff --git a/tests/fixtures/cases/crlf_hard_breaks_commonmark/expected.md b/tests/fixtures/cases/crlf_hard_breaks_commonmark/expected.md
+new file mode 100644
+index 00000000..e63e59a7
+--- /dev/null
++++ b/tests/fixtures/cases/crlf_hard_breaks_commonmark/expected.md
+@@ -0,0 +1,5 @@
++two spaces\
++break
++
++backslash\
++break
+diff --git a/tests/fixtures/cases/crlf_hard_breaks_commonmark/input.md b/tests/fixtures/cases/crlf_hard_breaks_commonmark/input.md
+new file mode 100644
+index 00000000..62175faa
+--- /dev/null
++++ b/tests/fixtures/cases/crlf_hard_breaks_commonmark/input.md
+@@ -0,0 +1,5 @@
++two spaces  
++break
++
++backslash\
++break
+diff --git a/tests/fixtures/cases/crlf_hard_breaks_commonmark/panache.toml b/tests/fixtures/cases/crlf_hard_breaks_commonmark/panache.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/tests/fixtures/cases/crlf_hard_breaks_commonmark/panache.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/tests/golden_cases.rs b/tests/golden_cases.rs
+index 6df479bc..caf931f0 100644
+--- a/tests/golden_cases.rs
++++ b/tests/golden_cases.rs
+@@ -221,6 +221,7 @@ golden_test_cases!(
+     code_spans_unmatched_backtick_run_commonmark,
+     commonmark_code_fence_info_string_preserved,
+     crlf_basic,
++    crlf_hard_breaks_commonmark,
+     crlf_code_blocks,
+     crlf_definition_lists,
+     crlf_display_math,

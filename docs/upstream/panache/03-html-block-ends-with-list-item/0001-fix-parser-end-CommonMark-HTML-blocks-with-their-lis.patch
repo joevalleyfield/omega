@@ -1,0 +1,161 @@
+From 6fab24a36ae81946278b9c3b9079c7ef05083392 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 13 Oct 2026 08:27:11 -0400
+Subject: [PATCH] fix(parser): end CommonMark HTML blocks with their list item
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Under the CommonMark dialect, an HTML block inside a list item ran past
+the item: a dedented line, even the next item's marker line, became part
+of the block. `- a\n\n  <div>\n- b` read `- b` as HTML content instead of
+a second item. The block loop already stopped at a line that leaves an
+enclosing blockquote; it now also stops at a non-blank line that doesn't
+reach the list item's content column (CommonMark §5.2: such a line is not
+part of the item, and HTML blocks take no lazy continuation lines).
+---
+ .../src/parser/blocks/html_blocks.rs          | 11 +++
+ .../input.md                                  | 13 ++++
+ .../parser-options.toml                       |  1 +
+ .../tests/golden_parser_cases.rs              |  1 +
+ ..._block_ends_with_list_item_commonmark.snap | 69 +++++++++++++++++++
+ 5 files changed, 95 insertions(+)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/html_block_ends_with_list_item_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/html_block_ends_with_list_item_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_ends_with_list_item_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/blocks/html_blocks.rs b/crates/panache-parser/src/parser/blocks/html_blocks.rs
+index d739ed64..20041aaa 100644
+--- a/crates/panache-parser/src/parser/blocks/html_blocks.rs
++++ b/crates/panache-parser/src/parser/blocks/html_blocks.rs
+@@ -1729,6 +1729,17 @@ pub(crate) fn parse_html_block_with_wrapper(
+             break;
+         }
+ 
++        // CommonMark §5.2: a non-blank line indented less than the list
++        // item's content column is not part of the item, and an HTML block
++        // takes no lazy continuation lines, so the block ends with the item.
++        if config.dialect == crate::options::Dialect::CommonMark
++            && prefix.list_content_col() > 0
++            && !inner.trim().is_empty()
++            && !prefix.resolve(line).reaches_frame()
++        {
++            break;
++        }
++
+         if blank_terminated && inner.trim().is_empty() {
+             break;
+         }
+diff --git a/crates/panache-parser/tests/fixtures/cases/html_block_ends_with_list_item_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/html_block_ends_with_list_item_commonmark/input.md
+new file mode 100644
+index 00000000..975dbadb
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/html_block_ends_with_list_item_commonmark/input.md
+@@ -0,0 +1,13 @@
++- a
++
++  <div>
++- b
++
++  <!-- comment
++  -->
++- c
++
++> 1. quoted
++>
++>    <div>
++> 2. sibling
+diff --git a/crates/panache-parser/tests/fixtures/cases/html_block_ends_with_list_item_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/html_block_ends_with_list_item_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/html_block_ends_with_list_item_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 37be39d0..368d8a05 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -702,6 +702,7 @@ golden_test_cases!(
+     html_block_dialog_inline_commonmark,
+     html_block_dialog_inline_pandoc,
+     html_block_in_quoted_list_item_pandoc,
++    html_block_ends_with_list_item_commonmark,
+     html_block_indented_style_commonmark,
+     html_block_indented_style_pandoc,
+     html_block_div_butted_close_commonmark,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_ends_with_list_item_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_ends_with_list_item_commonmark.snap
+new file mode 100644
+index 00000000..74079b12
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_ends_with_list_item_commonmark.snap
+@@ -0,0 +1,69 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..82
++  LIST@0..43
++    LIST_ITEM@0..13
++      LIST_MARKER@0..1 "-"
++      WHITESPACE@1..2 " "
++      PLAIN@2..4
++        TEXT@2..3 "a"
++        NEWLINE@3..4 "\n"
++      BLANK_LINE@4..5
++        BLANK_LINE@4..5 "\n"
++      HTML_BLOCK@5..13
++        HTML_BLOCK_TAG@5..13
++          TEXT@5..12 "  <div>"
++          NEWLINE@12..13 "\n"
++    LIST_ITEM@13..39
++      LIST_MARKER@13..14 "-"
++      WHITESPACE@14..15 " "
++      PLAIN@15..17
++        TEXT@15..16 "b"
++        NEWLINE@16..17 "\n"
++      BLANK_LINE@17..18
++        BLANK_LINE@17..18 "\n"
++      HTML_BLOCK@18..39
++        HTML_BLOCK_TAG@18..33
++          TEXT@18..32 "  <!-- comment"
++          NEWLINE@32..33 "\n"
++        HTML_BLOCK_TAG@33..39
++          TEXT@33..38 "  -->"
++          NEWLINE@38..39 "\n"
++    LIST_ITEM@39..43
++      LIST_MARKER@39..40 "-"
++      WHITESPACE@40..41 " "
++      PLAIN@41..43
++        TEXT@41..42 "c"
++        NEWLINE@42..43 "\n"
++  BLANK_LINE@43..44
++    BLANK_LINE@43..44 "\n"
++  BLOCK_QUOTE@44..82
++    BLOCK_QUOTE_MARKER@44..45 ">"
++    WHITESPACE@45..46 " "
++    LIST@46..82
++      LIST_ITEM@46..69
++        LIST_MARKER@46..48 "1."
++        WHITESPACE@48..49 " "
++        PLAIN@49..56
++          TEXT@49..55 "quoted"
++          NEWLINE@55..56 "\n"
++        BLOCK_QUOTE_MARKER@56..57 ">"
++        BLANK_LINE@57..58
++          BLANK_LINE@57..58 "\n"
++        PLAIN@58..60
++          LINE_PREFIX@58..59 ">"
++          LINE_PREFIX@59..60 " "
++        HTML_BLOCK@60..69
++          HTML_BLOCK_TAG@60..69
++            TEXT@60..68 "   <div>"
++            NEWLINE@68..69 "\n"
++      BLOCK_QUOTE_MARKER@69..70 ">"
++      WHITESPACE@70..71 " "
++      LIST_ITEM@71..82
++        LIST_MARKER@71..73 "2."
++        WHITESPACE@73..74 " "
++        PLAIN@74..82
++          TEXT@74..81 "sibling"
++          NEWLINE@81..82 "\n"

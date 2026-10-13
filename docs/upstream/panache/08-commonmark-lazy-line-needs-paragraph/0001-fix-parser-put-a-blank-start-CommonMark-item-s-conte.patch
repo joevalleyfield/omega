@@ -1,0 +1,73 @@
+From 8fa705ee4641241cf4a504bad496bd3bff40a2fb Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 13 Oct 2026 08:47:23 -0400
+Subject: [PATCH 1/2] fix(parser): put a blank-start CommonMark item's content
+ one past the marker
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+CommonMark §5.2 rule 3: when a list item starts with a blank line (the
+marker alone on its line, possibly followed by spaces), its content
+column is one past the marker, however many spaces trail it. Panache
+counted the trailing spaces, so `-   \n  foo` had content column 4, and
+an item with no space at all (`-\n  foo`) had column 1. Neither showed
+in the spec examples because every under-indented line was read as lazy
+continuation; the next commit stops that, and depends on this column.
+
+The `list_item_empty_marker_setext_blocked_commonmark` snapshot changes:
+`  foo`'s two-space item indentation is now all line prefix.
+---
+ .../panache-parser/src/parser/blocks/lists.rs | 22 ++++++++++++++-----
+ ...mpty_marker_setext_blocked_commonmark.snap |  4 ++--
+ 2 files changed, 18 insertions(+), 8 deletions(-)
+
+diff --git a/crates/panache-parser/src/parser/blocks/lists.rs b/crates/panache-parser/src/parser/blocks/lists.rs
+index a8f13b40..a329a148 100644
+--- a/crates/panache-parser/src/parser/blocks/lists.rs
++++ b/crates/panache-parser/src/parser/blocks/lists.rs
+@@ -806,13 +806,23 @@ pub(in crate::parser) fn emit_list_item(
+         }
+     }
+ 
+-    let content_col = list_item_content_col(
+-        item.indent_cols,
+-        item.marker_len,
+-        item.spaces_after_cols,
+-        config,
+-    );
+     let content_start = item.indent_bytes + item.marker_len + item.spaces_after_bytes;
++    // CommonMark §5.2 rule 3: an item that starts with a blank line has its
++    // content one column past the marker, however many spaces trail it.
++    let starts_blank = item
++        .content
++        .get(content_start..)
++        .is_none_or(|rest| trim_end_newlines(rest).trim().is_empty());
++    let content_col = if config.dialect == crate::Dialect::CommonMark && starts_blank {
++        item.indent_cols + item.marker_len + 1
++    } else {
++        list_item_content_col(
++            item.indent_cols,
++            item.marker_len,
++            item.spaces_after_cols,
++            config,
++        )
++    };
+ 
+     let text_to_buffer = if content_start < item.content.len() {
+         let rest = &item.content[content_start..];
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_empty_marker_setext_blocked_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_empty_marker_setext_blocked_commonmark.snap
+index e4439158..d275fca4 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_empty_marker_setext_blocked_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_empty_marker_setext_blocked_commonmark.snap
+@@ -8,8 +8,8 @@ DOCUMENT@0..10
+       LIST_MARKER@0..1 "-"
+       PLAIN@1..8
+         NEWLINE@1..2 "\n"
+-        LINE_PREFIX@2..3 " "
+-        TEXT@3..7 " foo"
++        LINE_PREFIX@2..4 "  "
++        TEXT@4..7 "foo"
+         NEWLINE@7..8 "\n"
+     LIST_ITEM@8..10
+       LIST_MARKER@8..9 "-"

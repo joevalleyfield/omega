@@ -1,0 +1,229 @@
+From 7467fcc6ff116c45ea28e9487842de519ba7be0c Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 13 Oct 2026 08:34:06 -0400
+Subject: [PATCH] fix(parser): detect HTML blocks at a nested list item's
+ content column
+
+An HTML block in a list item nested two or more levels deep was never
+detected: `- a\n  - b\n\n    <div>` read `<div>` as inline HTML in a
+`PLAIN`. `HtmlBlockParser::detect_prepared` measured the at-most-three
+spaces of indentation on `lines.first()`, which keeps the innermost list
+item's indent for emission, and two levels deep that indent is already
+four columns. Detection now measures (and reads the start condition)
+on `lines.first_unconditional()`, the detection-mode strip fences and
+rules use; emission is unchanged.
+
+The same cause hid tab-indented HTML in a one-level item:
+`-\t<div>\n\thello\n\t</div>` now reads `\t</div>` as an HTML block that
+interrupts the paragraph, as its space-indented twin already did
+(`list_item_html_div_tab_indent_commonmark` snapshot updated).
+---
+ .../src/parser/block_dispatcher.rs            |  8 +-
+ .../input.md                                  | 19 ++++
+ .../parser-options.toml                       |  1 +
+ .../tests/golden_parser_cases.rs              |  1 +
+ ..._block_in_nested_list_item_commonmark.snap | 91 +++++++++++++++++++
+ ...t_item_html_div_tab_indent_commonmark.snap | 10 +-
+ 6 files changed, 123 insertions(+), 7 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/html_block_in_nested_list_item_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/html_block_in_nested_list_item_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_in_nested_list_item_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/block_dispatcher.rs b/crates/panache-parser/src/parser/block_dispatcher.rs
+index 86217a0e..69e82313 100644
+--- a/crates/panache-parser/src/parser/block_dispatcher.rs
++++ b/crates/panache-parser/src/parser/block_dispatcher.rs
+@@ -1779,6 +1779,7 @@ impl BlockParser for HtmlBlockParser {
+         lines: &StrippedLines<'_, '_>,
+     ) -> Option<(BlockDetectionResult, Option<Box<dyn Any>>)> {
+         let content = lines.first();
++        let detect_line = lines.first_unconditional();
+         let prefix = lines.prefix();
+         let line_pos = lines.pos();
+         let lines = lines.raw();
+@@ -1787,7 +1788,10 @@ impl BlockParser for HtmlBlockParser {
+         }
+ 
+         {
+-            let bytes = content.as_bytes();
++            // Measure the indent against the innermost list item's content
++            // column: `content` keeps that item's indent for emission, which
++            // two list levels deep is already four columns.
++            let bytes = detect_line.as_bytes();
+             let mut i = 0;
+             while i < bytes.len() && i < 3 && bytes[i] == b' ' {
+                 i += 1;
+@@ -1798,7 +1802,7 @@ impl BlockParser for HtmlBlockParser {
+         }
+ 
+         let is_commonmark = ctx.config.dialect == crate::options::Dialect::CommonMark;
+-        let block_type = try_parse_html_block_start(content, is_commonmark)?;
++        let block_type = try_parse_html_block_start(detect_line, is_commonmark)?;
+ 
+         if let HtmlBlockType::BlockTag {
+             tag_name,
+diff --git a/crates/panache-parser/tests/fixtures/cases/html_block_in_nested_list_item_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/html_block_in_nested_list_item_commonmark/input.md
+new file mode 100644
+index 00000000..44bec262
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/html_block_in_nested_list_item_commonmark/input.md
+@@ -0,0 +1,19 @@
++- a
++
++  - b
++
++    <!-- comment
++    -->
++
++1. a
++   1. b
++      1. c
++
++         <div>
++         block
++         </div>
++
++- a
++  - b
++
++        <div> is indented code
+diff --git a/crates/panache-parser/tests/fixtures/cases/html_block_in_nested_list_item_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/html_block_in_nested_list_item_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/html_block_in_nested_list_item_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 37be39d0..1b64cd07 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -702,6 +702,7 @@ golden_test_cases!(
+     html_block_dialog_inline_commonmark,
+     html_block_dialog_inline_pandoc,
+     html_block_in_quoted_list_item_pandoc,
++    html_block_in_nested_list_item_commonmark,
+     html_block_indented_style_commonmark,
+     html_block_indented_style_pandoc,
+     html_block_div_butted_close_commonmark,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_in_nested_list_item_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_in_nested_list_item_commonmark.snap
+new file mode 100644
+index 00000000..d8ac3edd
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_html_block_in_nested_list_item_commonmark.snap
+@@ -0,0 +1,91 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..152
++  LIST@0..37
++    LIST_ITEM@0..37
++      LIST_MARKER@0..1 "-"
++      WHITESPACE@1..2 " "
++      PLAIN@2..4
++        TEXT@2..3 "a"
++        NEWLINE@3..4 "\n"
++      BLANK_LINE@4..5
++        BLANK_LINE@4..5 "\n"
++      LIST@5..37
++        LIST_ITEM@5..37
++          WHITESPACE@5..7 "  "
++          LIST_MARKER@7..8 "-"
++          WHITESPACE@8..9 " "
++          PLAIN@9..11
++            TEXT@9..10 "b"
++            NEWLINE@10..11 "\n"
++          BLANK_LINE@11..12
++            BLANK_LINE@11..12 "\n"
++          HTML_BLOCK@12..37
++            HTML_BLOCK_TAG@12..29
++              TEXT@12..28 "    <!-- comment"
++              NEWLINE@28..29 "\n"
++            HTML_BLOCK_TAG@29..37
++              TEXT@29..36 "    -->"
++              NEWLINE@36..37 "\n"
++  BLANK_LINE@37..38
++    BLANK_LINE@37..38 "\n"
++  LIST@38..109
++    LIST_ITEM@38..109
++      LIST_MARKER@38..40 "1."
++      WHITESPACE@40..41 " "
++      PLAIN@41..43
++        TEXT@41..42 "a"
++        NEWLINE@42..43 "\n"
++      LIST@43..109
++        LIST_ITEM@43..109
++          WHITESPACE@43..46 "   "
++          LIST_MARKER@46..48 "1."
++          WHITESPACE@48..49 " "
++          PLAIN@49..51
++            TEXT@49..50 "b"
++            NEWLINE@50..51 "\n"
++          LIST@51..109
++            LIST_ITEM@51..109
++              WHITESPACE@51..57 "      "
++              LIST_MARKER@57..59 "1."
++              WHITESPACE@59..60 " "
++              PLAIN@60..62
++                TEXT@60..61 "c"
++                NEWLINE@61..62 "\n"
++              BLANK_LINE@62..63
++                BLANK_LINE@62..63 "\n"
++              HTML_BLOCK@63..109
++                HTML_BLOCK_TAG@63..78
++                  TEXT@63..77 "         <div>"
++                  NEWLINE@77..78 "\n"
++                HTML_BLOCK_CONTENT@78..109
++                  TEXT@78..92 "         block"
++                  NEWLINE@92..93 "\n"
++                  TEXT@93..108 "         </div>"
++                  NEWLINE@108..109 "\n"
++  BLANK_LINE@109..110
++    BLANK_LINE@109..110 "\n"
++  LIST@110..152
++    LIST_ITEM@110..152
++      LIST_MARKER@110..111 "-"
++      WHITESPACE@111..112 " "
++      PLAIN@112..114
++        TEXT@112..113 "a"
++        NEWLINE@113..114 "\n"
++      LIST@114..152
++        LIST_ITEM@114..152
++          WHITESPACE@114..116 "  "
++          LIST_MARKER@116..117 "-"
++          WHITESPACE@117..118 " "
++          PLAIN@118..120
++            TEXT@118..119 "b"
++            NEWLINE@119..120 "\n"
++          BLANK_LINE@120..121
++            BLANK_LINE@120..121 "\n"
++          CODE_BLOCK@121..152
++            CODE_CONTENT@121..152
++              WHITESPACE@121..129 "        "
++              TEXT@129..151 "<div> is indented code"
++              NEWLINE@151..152 "\n"
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_tab_indent_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_tab_indent_commonmark.snap
+index ec965d68..3e0ad28b 100644
+--- a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_tab_indent_commonmark.snap
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_html_div_tab_indent_commonmark.snap
+@@ -7,14 +7,14 @@ DOCUMENT@0..23
+     LIST_ITEM@0..23
+       LIST_MARKER@0..1 "-"
+       WHITESPACE@1..2 "\t"
+-      PLAIN@2..23
++      PLAIN@2..15
+         INLINE_HTML@2..7
+           INLINE_HTML_CONTENT@2..7 "<div>"
+         NEWLINE@7..8 "\n"
+         LINE_PREFIX@8..9 "\t"
+         TEXT@9..14 "hello"
+         NEWLINE@14..15 "\n"
+-        LINE_PREFIX@15..16 "\t"
+-        INLINE_HTML@16..22
+-          INLINE_HTML_CONTENT@16..22 "</div>"
+-        NEWLINE@22..23 "\n"
++      HTML_BLOCK@15..23
++        HTML_BLOCK_TAG@15..23
++          TEXT@15..22 "\t</div>"
++          NEWLINE@22..23 "\n"

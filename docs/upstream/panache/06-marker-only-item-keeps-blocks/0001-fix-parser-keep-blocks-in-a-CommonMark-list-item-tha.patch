@@ -1,0 +1,230 @@
+From d94e0a94e1f6360c9382d4c91633497b186c2ca2 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 13 Oct 2026 08:36:33 -0400
+Subject: [PATCH] fix(parser): keep blocks in a CommonMark list item that
+ starts blank
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Under the CommonMark dialect, a list item that began with a blank line
+(the marker alone on its line) and whose first block wasn't a paragraph
+ended at the next blank line: `-\n  # h\n\n  second\n- y` became a list,
+a top-level paragraph `second`, and a second list. The same happened
+with an HTML block, fenced code, a thematic break, a blockquote or a
+nested list as the first block.
+
+The item's `marker_only` flag, which drives §5.2's "an empty item ends at
+a blank line" rule, was cleared only when text entered the item's
+buffer. A block parsed by the dispatcher, or a container opened inside
+the item, now clears it too.
+---
+ crates/panache-parser/src/parser/core.rs      |  4 +
+ .../src/parser/core/list_items.rs             | 17 ++++
+ .../src/parser/utils/container_stack.rs       |  7 ++
+ .../input.md                                  | 19 +++++
+ .../parser-options.toml                       |  1 +
+ .../tests/golden_parser_cases.rs              |  1 +
+ ...st_marker_blank_then_block_commonmark.snap | 79 +++++++++++++++++++
+ 7 files changed, 128 insertions(+)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/empty_list_marker_blank_then_block_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/empty_list_marker_blank_then_block_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_empty_list_marker_blank_then_block_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 85be43cf..53a2b413 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -2252,6 +2252,8 @@ impl<'a> Parser<'a> {
+                     self.close_open_footnote_definition();
+                 }
+ 
++                self.note_block_in_list_item();
++
+                 let lines_consumed = {
+                     let stripped = StrippedLines::new(&self.lines, self.pos, &dispatcher_prefix);
+                     self.block_registry.parse_prepared(
+@@ -2463,6 +2465,8 @@ impl<'a> Parser<'a> {
+                     self.close_open_footnote_definition();
+                 }
+ 
++                self.note_block_in_list_item();
++
+                 let lines_consumed = {
+                     let stripped = StrippedLines::new(&self.lines, self.pos, &dispatcher_prefix);
+                     self.block_registry.parse_prepared(
+diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
+index 0b4cea24..b6b2f336 100644
+--- a/crates/panache-parser/src/parser/core/list_items.rs
++++ b/crates/panache-parser/src/parser/core/list_items.rs
+@@ -54,6 +54,23 @@ impl<'a> Parser<'a> {
+             && buffer.is_open_grid_table(*content_col)
+     }
+ 
++    /// Record that a block is about to be parsed into the innermost list
++    /// item, so an item that began with a blank line (marker alone on its
++    /// line) is no longer empty.
++    ///
++    /// `marker_only` was otherwise cleared only when text entered the item's
++    /// buffer, so an item whose first block was dispatched (an HTML block,
++    /// heading, fenced code, ...) still counted as empty, and the CommonMark
++    /// rule that an empty item ends at a blank line (§5.2) closed it there:
++    /// `-\n  # h\n\n  second\n- y` split into a list, a top-level paragraph,
++    /// and a second list. Containers opened in the item are covered by
++    /// `ContainerStack::push`.
++    pub(super) fn note_block_in_list_item(&mut self) {
++        if let Some(Container::ListItem { marker_only, .. }) = self.containers.stack.last_mut() {
++            *marker_only = false;
++        }
++    }
++
+     pub(super) fn emit_list_item_buffer_if_needed(&mut self) {
+         if let Some(Container::ListItem { buffer, .. }) = self.containers.stack.last_mut()
+             && !buffer.is_empty()
+diff --git a/crates/panache-parser/src/parser/utils/container_stack.rs b/crates/panache-parser/src/parser/utils/container_stack.rs
+index 7f239b5a..8ffc2a69 100644
+--- a/crates/panache-parser/src/parser/utils/container_stack.rs
++++ b/crates/panache-parser/src/parser/utils/container_stack.rs
+@@ -143,6 +143,13 @@ impl ContainerStack {
+     }
+ 
+     pub(crate) fn push(&mut self, c: Container) {
++        // A container opened inside a list item (a blockquote, a nested
++        // list, ...) is that item's content, so an item that began with a
++        // blank line is no longer empty (see
++        // `Parser::note_block_in_list_item` for leaf blocks).
++        if let Some(Container::ListItem { marker_only, .. }) = self.stack.last_mut() {
++            *marker_only = false;
++        }
+         self.stack.push(c);
+     }
+ 
+diff --git a/crates/panache-parser/tests/fixtures/cases/empty_list_marker_blank_then_block_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/empty_list_marker_blank_then_block_commonmark/input.md
+new file mode 100644
+index 00000000..2f0ae749
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/empty_list_marker_blank_then_block_commonmark/input.md
+@@ -0,0 +1,19 @@
++-
++  <!-- comment
++  -->
++
++  after html
++-
++  # heading
++
++  after heading
++-
++  ```
++  code
++  ```
++
++  after fence
++-
++  > quote
++
++  after quote
+diff --git a/crates/panache-parser/tests/fixtures/cases/empty_list_marker_blank_then_block_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/empty_list_marker_blank_then_block_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/empty_list_marker_blank_then_block_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 37be39d0..2cfba326 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -554,6 +554,7 @@ golden_test_cases!(
+     emphasis_run_split_single_closer_commonmark,
+     emphasis_skips_shortcut_reference_link,
+     emphasis_underscore_run_5_commonmark,
++    empty_list_marker_blank_then_block_commonmark,
+     empty_list_marker_blank_then_content_commonmark,
+     empty_list_marker_blank_then_content_pandoc,
+     equation_attributes,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_empty_list_marker_blank_then_block_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_empty_list_marker_blank_then_block_commonmark.snap
+new file mode 100644
+index 00000000..6f8717ea
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_empty_list_marker_blank_then_block_commonmark.snap
+@@ -0,0 +1,79 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..131
++  LIST@0..131
++    LIST_ITEM@0..37
++      LIST_MARKER@0..1 "-"
++      PLAIN@1..2
++        NEWLINE@1..2 "\n"
++      HTML_BLOCK@2..23
++        HTML_BLOCK_TAG@2..17
++          TEXT@2..16 "  <!-- comment"
++          NEWLINE@16..17 "\n"
++        HTML_BLOCK_TAG@17..23
++          TEXT@17..22 "  -->"
++          NEWLINE@22..23 "\n"
++      BLANK_LINE@23..24
++        BLANK_LINE@23..24 "\n"
++      PLAIN@24..37
++        TEXT@24..36 "  after html"
++        NEWLINE@36..37 "\n"
++    LIST_ITEM@37..68
++      LIST_MARKER@37..38 "-"
++      PLAIN@38..39
++        NEWLINE@38..39 "\n"
++      HEADING@39..51
++        WHITESPACE@39..41 "  "
++        ATX_HEADING_MARKER@41..42
++          ATX_HEADING_MARKER@41..42 "#"
++        WHITESPACE@42..43 " "
++        HEADING_CONTENT@43..50
++          TEXT@43..50 "heading"
++        NEWLINE@50..51 "\n"
++      BLANK_LINE@51..52
++        BLANK_LINE@51..52 "\n"
++      PLAIN@52..68
++        TEXT@52..67 "  after heading"
++        NEWLINE@67..68 "\n"
++    LIST_ITEM@68..104
++      LIST_MARKER@68..69 "-"
++      PLAIN@69..70
++        NEWLINE@69..70 "\n"
++      CODE_BLOCK@70..89
++        LINE_PREFIX@70..71 " "
++        WHITESPACE@71..72 " "
++        CODE_FENCE_OPEN@72..76
++          CODE_FENCE_MARKER@72..75 "```"
++          NEWLINE@75..76 "\n"
++        CODE_CONTENT@76..83
++          LINE_PREFIX@76..77 " "
++          TEXT@77..82 " code"
++          NEWLINE@82..83 "\n"
++        LINE_PREFIX@83..84 " "
++        CODE_FENCE_CLOSE@84..89
++          WHITESPACE@84..85 " "
++          CODE_FENCE_MARKER@85..88 "```"
++          NEWLINE@88..89 "\n"
++      BLANK_LINE@89..90
++        BLANK_LINE@89..90 "\n"
++      PLAIN@90..104
++        TEXT@90..103 "  after fence"
++        NEWLINE@103..104 "\n"
++    LIST_ITEM@104..131
++      LIST_MARKER@104..105 "-"
++      PLAIN@105..106
++        NEWLINE@105..106 "\n"
++      BLOCK_QUOTE@106..116
++        WHITESPACE@106..108 "  "
++        BLOCK_QUOTE_MARKER@108..109 ">"
++        WHITESPACE@109..110 " "
++        PARAGRAPH@110..116
++          TEXT@110..115 "quote"
++          NEWLINE@115..116 "\n"
++      BLANK_LINE@116..117
++        BLANK_LINE@116..117 "\n"
++      PLAIN@117..131
++        TEXT@117..130 "  after quote"
++        NEWLINE@130..131 "\n"

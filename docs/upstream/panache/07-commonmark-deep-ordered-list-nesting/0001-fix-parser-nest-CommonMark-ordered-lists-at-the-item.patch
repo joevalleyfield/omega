@@ -1,0 +1,172 @@
+From b1e3b84f6446ec23afa3d4c8f8d5799d28c4c95f Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 13 Oct 2026 08:38:49 -0400
+Subject: [PATCH] fix(parser): nest CommonMark ordered lists at the item's
+ content column
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Under the CommonMark dialect, an ordered list marker indented four or
+more columns, within three columns of an open ordered list's base indent,
+became a sibling item of that list even when it sat at the open item's
+content column: `1. a\n\n   1. b\n\n      1. c\n         1. d` made `d` a
+sibling of `c`. A bullet marker in the same place nested correctly.
+
+The sibling preference (`deep_ordered_matched_level`) models Pandoc's
+deep ordered lists (#137). CommonMark nests any marker at or past the
+open item's content column (§5.2), so the preference now applies to the
+other dialects only.
+---
+ .../src/parser/core/list_items.rs             |  5 ++
+ .../input.md                                  | 14 ++++
+ .../parser-options.toml                       |  1 +
+ .../tests/golden_parser_cases.rs              |  1 +
+ ...ed_nests_at_content_column_commonmark.snap | 80 +++++++++++++++++++
+ 5 files changed, 101 insertions(+)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/list_deep_ordered_nests_at_content_column_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/list_deep_ordered_nests_at_content_column_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_deep_ordered_nests_at_content_column_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
+index 0b4cea24..77ef0020 100644
+--- a/crates/panache-parser/src/parser/core/list_items.rs
++++ b/crates/panache-parser/src/parser/core/list_items.rs
+@@ -987,7 +987,12 @@ impl<'a> Parser<'a> {
+             virtual_marker_space: prepared.virtual_marker_space,
+         };
+         let current_content_col = paragraphs::current_content_col(&self.containers);
++        // Pandoc's deep ordered (e.g. roman) lists keep a marker within three
++        // columns of its list's base indent as a sibling even at the open
++        // item's content column (#137). CommonMark nests any marker at or past
++        // that column (§5.2), whatever its kind.
+         let deep_ordered_matched_level = matched_level
++            .filter(|_| self.config.dialect != crate::options::Dialect::CommonMark)
+             .and_then(|level| self.containers.stack.get(level).map(|c| (level, c)))
+             .and_then(|(level, container)| match container {
+                 Container::List {
+diff --git a/crates/panache-parser/tests/fixtures/cases/list_deep_ordered_nests_at_content_column_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/list_deep_ordered_nests_at_content_column_commonmark/input.md
+new file mode 100644
+index 00000000..150edf0e
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/list_deep_ordered_nests_at_content_column_commonmark/input.md
+@@ -0,0 +1,14 @@
++1. a
++
++   1. b
++
++      1. c
++         1. d
++
++1) a
++   1) b
++      1) c
++
++         x
++
++         1) d
+diff --git a/crates/panache-parser/tests/fixtures/cases/list_deep_ordered_nests_at_content_column_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/list_deep_ordered_nests_at_content_column_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/list_deep_ordered_nests_at_content_column_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 37be39d0..8b5a061f 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -980,6 +980,7 @@ golden_test_cases!(
+     list_continuation_indent_stripped_pandoc,
+     list_continuation_tab_indent_pandoc,
+     list_deep_marker_no_blank_is_lazy,
++    list_deep_ordered_nests_at_content_column_commonmark,
+     list_gobble_chain_lazy_continuation,
+     list_interrupts_paragraph_commonmark,
+     list_interrupts_paragraph_pandoc,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_deep_ordered_nests_at_content_column_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_deep_ordered_nests_at_content_column_commonmark.snap
+new file mode 100644
+index 00000000..1a742a1e
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_deep_ordered_nests_at_content_column_commonmark.snap
+@@ -0,0 +1,80 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..92
++  LIST@0..40
++    LIST_ITEM@0..40
++      LIST_MARKER@0..2 "1."
++      WHITESPACE@2..3 " "
++      PLAIN@3..5
++        TEXT@3..4 "a"
++        NEWLINE@4..5 "\n"
++      BLANK_LINE@5..6
++        BLANK_LINE@5..6 "\n"
++      LIST@6..40
++        LIST_ITEM@6..40
++          WHITESPACE@6..9 "   "
++          LIST_MARKER@9..11 "1."
++          WHITESPACE@11..12 " "
++          PLAIN@12..14
++            TEXT@12..13 "b"
++            NEWLINE@13..14 "\n"
++          BLANK_LINE@14..15
++            BLANK_LINE@14..15 "\n"
++          LIST@15..40
++            LIST_ITEM@15..40
++              WHITESPACE@15..21 "      "
++              LIST_MARKER@21..23 "1."
++              WHITESPACE@23..24 " "
++              PLAIN@24..26
++                TEXT@24..25 "c"
++                NEWLINE@25..26 "\n"
++              LIST@26..40
++                LIST_ITEM@26..40
++                  WHITESPACE@26..35 "         "
++                  LIST_MARKER@35..37 "1."
++                  WHITESPACE@37..38 " "
++                  PLAIN@38..40
++                    TEXT@38..39 "d"
++                    NEWLINE@39..40 "\n"
++  BLANK_LINE@40..41
++    BLANK_LINE@40..41 "\n"
++  LIST@41..92
++    LIST_ITEM@41..92
++      LIST_MARKER@41..43 "1)"
++      WHITESPACE@43..44 " "
++      PLAIN@44..46
++        TEXT@44..45 "a"
++        NEWLINE@45..46 "\n"
++      LIST@46..92
++        LIST_ITEM@46..92
++          WHITESPACE@46..49 "   "
++          LIST_MARKER@49..51 "1)"
++          WHITESPACE@51..52 " "
++          PLAIN@52..54
++            TEXT@52..53 "b"
++            NEWLINE@53..54 "\n"
++          LIST@54..92
++            LIST_ITEM@54..92
++              WHITESPACE@54..60 "      "
++              LIST_MARKER@60..62 "1)"
++              WHITESPACE@62..63 " "
++              PLAIN@63..65
++                TEXT@63..64 "c"
++                NEWLINE@64..65 "\n"
++              BLANK_LINE@65..66
++                BLANK_LINE@65..66 "\n"
++              PLAIN@66..77
++                TEXT@66..76 "         x"
++                NEWLINE@76..77 "\n"
++              BLANK_LINE@77..78
++                BLANK_LINE@77..78 "\n"
++              LIST@78..92
++                LIST_ITEM@78..92
++                  WHITESPACE@78..87 "         "
++                  LIST_MARKER@87..89 "1)"
++                  WHITESPACE@89..90 " "
++                  PLAIN@90..92
++                    TEXT@90..91 "d"
++                    NEWLINE@91..92 "\n"
