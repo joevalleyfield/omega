@@ -109,25 +109,44 @@ fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
         }
         let before = tree.node(parent).children.len();
         place(&child, parent, tree);
-        if let Some(kind) = enumtype.take() {
-            let placed = tree.node(parent).children.get(before).copied();
-            if let Some(id) = placed.filter(|&id| tree.node(id).kind == Kind::OrderedList) {
-                tree.set_attr(id, "enumtype", kind);
-            }
+        // The annotation waits for the next block that produced a node.
+        if let Some(&id) = tree.node(parent).children.get(before)
+            && let Some(kind) = enumtype.take()
+            && tree.node(id).kind == Kind::OrderedList
+        {
+            tree.set_attr(id, "enumtype", kind);
         }
     }
 }
 
-/// An HTML block that is an Ω-native annotation.
+/// An HTML block that is an Ω-native annotation, or a paragraph that is
+/// only one (Panache's nested-list misreading, as for block carriers).
 fn annotation(node: &SyntaxNode) -> Option<decode::Annotation> {
-    (node.kind() == Md::HTML_BLOCK)
-        .then(|| decode::decode_annotation(&decode::raw_text(node, false)))
-        .flatten()
+    match node.kind() {
+        Md::HTML_BLOCK => decode::decode_annotation(&decode::raw_text(node, false)),
+        Md::PARAGRAPH | Md::PLAIN => {
+            let mut html = None;
+            for element in node.children_with_tokens() {
+                match element.as_node() {
+                    Some(c) if c.kind() == Md::INLINE_HTML && html.is_none() => {
+                        html = Some(c.clone())
+                    }
+                    Some(_) => return None,
+                    None if element
+                        .as_token()
+                        .is_some_and(|t| t.text().trim().is_empty()) => {}
+                    None => return None,
+                }
+            }
+            decode::decode_annotation(&html?.to_string())
+        }
+        _ => None,
+    }
 }
 
 /// Map one CST node under `parent`, by its [`Role`].
 fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
-    if let Some(carried) = link_carrier(node) {
+    if let Some(carried) = link_carrier(node).or_else(|| paragraph_carrier(node)) {
         let id = tree.push(
             parent,
             Kind::Opaque {
@@ -234,6 +253,37 @@ fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool) 
             Piece::Node(node) => place(&node, parent, tree),
         }
     }
+}
+
+/// A block carrier Panache misreads as a paragraph holding inline HTML: in
+/// a list item nested two levels deep, an HTML block is read that way (a
+/// known deviation; CommonMark, and markdown-it-py, say HTML block). Only a
+/// paragraph that holds nothing but whitespace and one inline HTML node
+/// decoding as a complete block carrier counts.
+fn paragraph_carrier(node: &SyntaxNode) -> Option<decode::Carried> {
+    if !matches!(node.kind(), Md::PARAGRAPH | Md::PLAIN) {
+        return None;
+    }
+    let mut html = None;
+    for element in node.children_with_tokens() {
+        match element.as_node() {
+            Some(child) if child.kind() == Md::INLINE_HTML && html.is_none() => {
+                html = Some(child.clone());
+            }
+            Some(_) => return None,
+            None if element
+                .as_token()
+                .is_some_and(|t| t.text().trim().is_empty()) => {}
+            None => return None,
+        }
+    }
+    let unprefixed: String = html?
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| !decode::is_prefix(t.kind()))
+        .map(|t| t.text().to_owned())
+        .collect();
+    decode::decode_carrier(&unprefixed)
 }
 
 /// An inline carrier: a link to `omega:FORMAT:KIND` (or `omega64:`) whose
@@ -385,11 +435,11 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize) {
         }
         let before = tree.node(parent).children.len();
         place(block, parent, tree);
-        if let Some(kind) = pending_enumtype.take() {
-            let placed = tree.node(parent).children.get(before).copied();
-            if let Some(id) = placed.filter(|&id| tree.node(id).kind == Kind::OrderedList) {
-                tree.set_attr(id, "enumtype", kind);
-            }
+        if let Some(&id) = tree.node(parent).children.get(before)
+            && let Some(kind) = pending_enumtype.take()
+            && tree.node(id).kind == Kind::OrderedList
+        {
+            tree.set_attr(id, "enumtype", kind);
         }
     }
 }

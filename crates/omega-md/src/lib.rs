@@ -15,7 +15,13 @@
 //! - in CommonMark and GFM, an email autolink with a one-character local part
 //!   (`<a@b.co>`) panics;
 //! - an HTML block starting on a list marker's line (`- <!-- c -->`) is
-//!   read as inline HTML (CommonMark, and markdown-it-py, say block).
+//!   read as inline HTML (CommonMark, and markdown-it-py, say block);
+//! - an HTML block in a list item nested two levels deep is read as inline
+//!   HTML in a paragraph (block at the first level);
+//! - a list item starting with a blank line (the marker alone) and then an
+//!   HTML block loses the blocks after that HTML block;
+//! - three levels deep, a list at an item's content column after the item's
+//!   second block becomes the item's sibling.
 
 // Span lists (`vec![start..end]`) are lists of ranges by design (see
 // omega-core); a single range in one is the common case.

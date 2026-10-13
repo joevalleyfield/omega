@@ -49,7 +49,8 @@ writes.
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; table cell contents and tabs inside lines are open follow-ons. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (62 files) and the project's own documents. |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends; sessions with IDs and `replace`. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). |
-| Cross-format projection, styles, escape hatches, loss codes | Specified below; not implemented. |
+| Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
+| Styles, loss codes | Specified below; not implemented. |
 
 ## Vocabulary
 
@@ -451,6 +452,73 @@ Markdown or MyST with cell markers).
   (declared once, used inline), and the `raw` directive and role (`raw` output
   only reaches matching writers).
 
+### Carriers implemented (v0)
+
+*Observed, 2026-10-12 (`261012-cross-format-projection`). These are the first
+carrier choices, written so later styles can offer others.*
+
+**CommonMark+Ω** (`omega-md`, `project.rs`). All valid CommonMark.
+- **Block carrier:** an HTML comment. The first line names the format and
+  kind; the body is the raw text; then `-->` on its own line. The line break
+  before `-->` belongs to the carrier, so the body encodes the raw text
+  exactly, with or without a final newline. Inside a container every line
+  carries the container's indentation or `> ` prefix, which decoding removes.
+
+  ```text
+  <!-- omega:rst DIRECTIVE
+  .. note:: raw text, exactly
+  -->
+  ```
+
+  `omega64:` with a base64 body (wrapped at 76 columns) is used when:
+  - the raw text contains `-->` or a lone CR;
+  - or the raw text has a blank line and the carrier sits where Panache misreads
+    HTML blocks as paragraphs (on a list marker's line, or in a list item
+    nested two deep).
+- **Inline carrier:** a link to `omega:FORMAT:KIND` whose text is the raw
+  text escaped as Markdown, e.g. ``[:ref:`x`](omega:rst:INTERPRETED_TEXT)``.
+  - Unlike an inline HTML comment, it's safe at the start of a line (a comment
+    there would open an HTML block).
+  - It keeps the content visible to Markdown readers.
+  - Raw text with a line break uses `omega64:FORMAT:KIND` with base64 text.
+- **Annotations** (Ω-native, on the block that follows):
+  - `<!-- omega:level N -->` before an `######` heading gives section depth
+    past six;
+  - `<!-- omega:enumtype KIND -->` before an ordered list gives alphabetic or
+    Roman numbering.
+
+**rST+Ω** (`omega-rst`, `carrier.rs`; designed by the Sonnet session).
+Docutils accepts every carrier with no warnings.
+- **Preamble:** if any inline carrier occurs, the document starts with
+  `.. role:: omega-md`, declaring a role with no base. Docutils renders such
+  text as a plain `inline` element, and the embedder drops exactly this
+  directive.
+- **Block carrier:** a comment whose first line is
+  `.. omega:FORMAT:KIND [FLAGS]`, followed by the raw text's lines indented
+  three spaces (empty lines stay empty).
+  - KIND is percent-encoded outside `[A-Za-z0-9_.-]`.
+  - Docutils ends a comment at its last non-blank line, so the raw text's
+    trailing whitespace is a TAIL, `\n` by default. Flag `tail=CODES` sets it
+    (`n` newline, `s` space, `t` tab, `u{HEX}` anything else; `tail=-` for
+    none).
+  - Flag `esc` escapes characters docutils treats as line boundaries, and NUL.
+  - `omega:md:X` isn't `name::`, so docutils never tries it as a directive.
+- **Inline carrier:** ``:omega-FORMAT:`KIND RAW` `` on one line.
+  - RAW escapes `\\`, `` \` ``, `\n`, `\r`, `\s` (a trailing space) and
+    `\u{HEX}`.
+  - It's interpreted text with the declared role, so docutils accepts any
+    content. The projector separates it from adjacent text with `\ ` where
+    rST's inline rules require.
+
+**Observed results:**
+- Every rST projection of every Markdown document is accepted by docutils with
+  no errors (49/49).
+- Across formats, every corpus document keeps its meaning except the known
+  mismatches listed in `crates/omega-cli/tests/cross.rs`:
+  - nested inline markup and hard breaks, which rST can't express;
+  - code-block languages, which a plain literal block can't carry;
+  - one panache-parser nesting deviation.
+
 **Draft mismatch matrix, CommonMark × rST (docutils core).** This is draft v0
 (proposed) and will never be final: carriers emerge as grammars with new
 native capabilities are added (Q8). Each cell of the carrier column is one
@@ -528,7 +596,7 @@ mismatches.
 | `omega-md` | Markdown front end over `panache-parser` (a fork is expected for a while) |
 | `omega-rst` | rST front end: own lossless `rowan` parser; `table::structure`; `outline` / `inline_outline` for the oracle |
 | `omega-roundtrip` | round-trip harness and corpus discovery |
-| `omega-cli` | `omega roundtrip`, `tree`, `sem`, `outline`, `tables`, `inlines` |
+| `omega-cli` | `omega roundtrip`, `tree`, `sem`, `view`, `outline`, `tables`, `inlines` |
 | `tools/rst_oracle.py` | compares `omega-rst` with docutils (blocks, tables, inlines), applying documented deviations as patches |
 | `corpus/` | round-trip corpus; never reformatted (see `corpus/SOURCES.md`) |
 

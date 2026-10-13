@@ -9,7 +9,6 @@
 - **[`261011-omega-requirements`]** `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c...
 - **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω...
 - **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
-- **[`261012-cross-format-projection`]** `project_G(ω)` writes any embedded document as Markdown (CommonMark) or rST, in G's default spelling, for every vocabulary construct. Constructs G can...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -21,7 +20,6 @@
 <!-- WORKBOARD:RELATIONSHIP_TREE:START -->
 - `261011-omega-requirements`: `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c... (related `261012-omega-core-stage-0`, `261011-evaluate-panache-markdown-front-end`, `261011-choose-rst-concrete-syntax-parser`, `261011-spatial-world-view`, `261011-style-scope-policy`)
   - `261011-style-scope-policy`: Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
-  - `261012-cross-format-projection`: `project_G(ω)` writes any embedded document as Markdown (CommonMark) or rST, in G's default spelling, for every vocabulary construct. Constructs G can... (depends on `261012-omega-core-stage-0`; related `261012-omega-core-stage-0`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -38,9 +36,9 @@
 - **[`261012-rst-line-and-doctest-blocks`]** - Tests pass; oracle before and after; `omega roundtrip rst` 14/14; `scripts/check.sh`; operator check of `omega tree` o
 - **[`261012-rst-inline-markup`]** - Tests from docutils for each rule; oracle inline comparison on the corpus; `scripts/check.sh`; operator check of `omeg
 - **[`261012-omega-core-stage-0`]** - **L2 through Ω:** `flush(embed(x)) = x` for every corpus and dogfood document, Markdown (all three flavors) and rST; p
+- **[`261012-cross-format-projection`]** - Unit tests per projector: each vocabulary construct spelled in default style; escaping; carriers encode and decode exa
 - **[`261011-scaffold-rust-workspace`]** Build, test, clippy and fmt all pass on the empty workspace; `cargo llvm-cov` reports 66.67% regions, and `omega` prints
 - **[`261011-scaffold-project-disciplines`]** Workboard sync ran cleanly: 4 open, 0 inbox, 1 closed, tree rooted at `261011-omega-requirements`.
 - **[`261011-rst-sections`]** Oracle: **28/1121 blocks** match before first divergence (from 0); every remaining first divergence is a construct owned
 - **[`261011-rst-nested-blocks`]** - The 4 formerly ignored tests pass; `tests/nesting.rs` passes; `omega roundtrip rst` stays 14/14 exact; losslessness pr
-- **[`261011-rst-lists`]** - `tests/lists.rs` passes; oracle score before and after; `omega roundtrip rst` 14/14; `scripts/check.sh` passes; operat
 <!-- WORKBOARD:CLOSED:END -->

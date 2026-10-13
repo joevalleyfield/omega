@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use omega_core::{Embed, Kind, Project};
 use omega_md::{CommonMark, Panache};
-use omega_roundtrip::{ALL, Format, discover};
+use omega_roundtrip::{ALL, CORPUS, Format, discover};
 use omega_rst::{Rst, RstProjector};
 
 fn root() -> PathBuf {
@@ -29,7 +29,11 @@ fn trip(
 }
 
 fn documents(format: Format) -> Vec<(PathBuf, String)> {
-    discover(&root(), ALL)
+    documents_in(ALL, format)
+}
+
+fn documents_in(sources: &[omega_roundtrip::Source], format: Format) -> Vec<(PathBuf, String)> {
+    discover(&root(), sources)
         .unwrap()
         .into_iter()
         .filter(|d| d.format == format)
@@ -70,6 +74,98 @@ fn survey() {
         println!(
             "{label}: {same}/{} documents keep their meaning",
             docs.len()
+        );
+    }
+}
+
+/// Corpus documents whose cross-format trip is known to change their
+/// meaning, with the reason at their first difference. Every other corpus
+/// document must keep its meaning, and these must still differ, so a fix
+/// (or a regression) shows up here. The dogfood documents change too often
+/// to list; `survey` covers them.
+const KNOWN: &[(&str, &str, &str)] = &[
+    (
+        "md→rst→md",
+        "corpus/SOURCES.md",
+        "nested inline markup (code in strong): rST can't nest",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/adversarial/mixed-style-crlf.md",
+        "hard line break: rST has none",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/dogfood-dirty/omega-one-pager.crlf.md",
+        "nested inline markup (link in emphasis)",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/dogfood-dirty/scaffold-task.setext.md",
+        "nested inline markup",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/style-variety/panache-3.15.0-commonmark/omega-one-pager.md",
+        "nested inline markup (link in emphasis)",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/style-variety/panache-3.15.0-pandoc/omega-one-pager.md",
+        "nested inline markup (link in emphasis)",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/toas/operator-spike-runbook.md",
+        "code block language: an rST literal block has none",
+    ),
+    (
+        "rst→md→rst",
+        "corpus/rst/docutils/standard.rst",
+        "panache-parser nests a list three levels deep wrongly (pinned in omega-md)",
+    ),
+];
+
+#[test]
+fn corpus_documents_keep_their_meaning_across_formats() {
+    let mut problems = Vec::new();
+    let mut kept = 0;
+    let mut total = 0;
+    for (label, format) in [("md→rst→md", Format::Markdown), ("rst→md→rst", Format::Rst)] {
+        for (path, text) in documents_in(CORPUS, format) {
+            total += 1;
+            let (a, b, _) = match format {
+                Format::Markdown => trip(&text, &Panache::default(), &RstProjector, &Rst),
+                _ => trip(&text, &Rst, &CommonMark, &Panache::default()),
+            };
+            let name = path.to_string_lossy().replace('\\', "/");
+            let known = KNOWN.iter().any(|(l, p, _)| *l == label && *p == name);
+            match (a == b, known) {
+                (true, false) => kept += 1,
+                (false, true) => {}
+                (true, true) => problems.push(format!(
+                    "{label} {name}: listed as a known mismatch but now keeps its meaning"
+                )),
+                (false, false) => problems.push(format!("{label} {name}: changed meaning")),
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert_eq!(kept + KNOWN.len(), total);
+}
+
+#[test]
+fn an_unedited_view_changes_nothing() {
+    // GetPut, stateful reading: viewing a document in another format leaves
+    // the document itself untouched.
+    for (_, text) in documents_in(CORPUS, Format::Rst).into_iter().take(5) {
+        let session = omega_core::Session::open(Rst, text.clone());
+        let _ = session.view(&CommonMark);
+        assert_eq!(session.flush(), text);
+        assert_eq!(
+            session.view(&RstProjector),
+            text,
+            "own-format view is the source"
         );
     }
 }

@@ -3,7 +3,7 @@ FKA:
 AKA: project_G; cross-format views; projector default spelling; L3 tests; CommonMark+Ω and rST+Ω carriers
 Legacy index:
 
-keywords: model, implementation, active, contract, roundtrip, escape-hatch
+keywords: model, implementation, historical, contract, roundtrip, escape-hatch
 
 Parent: `261011-omega-requirements`
 Depends on: `261012-omega-core-stage-0`
@@ -71,17 +71,82 @@ Write Ω out in a format other than the one a document came from: Markdown docum
   - `Tree::set_attr`, `Tree::raw(id, source)` (a carrier's `raw` attribute, else the source spans), and `Tree::semantic(source)`, the v0 semantic outline: spans dropped, opaque raw text included;
   - `Embed::format()`, a `Project` trait, and `Session::view(projector)`, which is the source itself for the document's own format (L2) and a projection otherwise.
 
-## Progress
-- 2026-10-12: both halves merged (Markdown side: Opus, d4efaad6 and later; rST side: Sonnet, 31eaf96b, with carrier spec, tools/rst_check.py and tools/rst_meaning.py). Survey test `crates/omega-cli/tests/cross.rs` (ignored; run with --ignored --nocapture): md→rst→md 23/48 documents keep their meaning, rst→md→rst 14/17.
-- Remaining md→rst failures are Sonnet's declared rST mismatches (nested inline markup dominates; code-block languages; hard breaks; code indentation).
-- Remaining rst→md failures (3): an opaque block inside a list item reads back as a Paragraph (standard.rst `.. _target:` in a nested item; basics.rst; COPYING.rst nesting). Next step: inspect `omega view --as md corpus/rst/docutils/standard.rst` around line 170, then fix.
-- Fixed along the way: CommonMark+Ω block carriers rewritten (exact raw with or without a final newline; base64 decoded across wrapped lines; container indentation removed); Markdown opaque raw text dedented by its own column; `<!-- omega:enumtype KIND -->` annotation; items opening with an opaque start on the next line.
-- New Panache deviations, pinned for the user's triage: an email autolink with a one-character local part panics; an HTML block on a list marker's line reads as inline HTML (markdown-it-py confirms CommonMark says block).
-- New: `omega view --as md|rst FILE`.
-- Not yet: README Ω-flavors section (CommonMark+Ω and rST+Ω carrier specs; Sonnet's spec is in its message), the docutils floor check over md→rst projections, the operator check, and closing.
+## Decisions (continued)
+- **Shared decoding conventions**, documented on `omega_core::Kind`:
+  - maximal `Text` runs, with `\n` soft breaks and line and edge trimming;
+  - a link's children are its visible text, with `mailto:` targets for
+    emails;
+  - code values end every line in `\n`;
+  - titles hold only inline content;
+  - `raw` is set whenever an opaque's exact text differs from its spans. Both
+    sides dedent opaque text by its own column, so nesting doesn't change it.
+- **Sonnet's rST decode** (agreed):
+  - every rST opaque gets a normalized `raw`;
+  - `enumtype` only for non-decimal lists;
+  - phrase and simple references without an embedded URI are opaque;
+  - the empty comment `..` and the carrier role directive aren't content.
+- **CommonMark+Ω carriers and rST+Ω carriers** as specified in README,
+  "Carriers implemented (v0)". The inline Markdown carrier is a link to
+  `omega:FORMAT:KIND`, not an inline HTML comment: a comment at a line start
+  opens an HTML block, and a link keeps the content visible.
+- **Panache deviations worked around, and pinned for the user's triage** (four
+  new this task). Each has a test in `omega-md/tests/omega.rs`, confirmed
+  against markdown-it-py where a reference was needed:
+  1. a one-character email autolink panics;
+  2. an HTML block on a list marker's line is read as inline;
+  3. an HTML block in a doubly nested list item is read as inline;
+  4. an item starting with a blank line and then an HTML block loses its later
+     blocks (plus the third-level list nesting deviation).
+
+  Workarounds:
+  - the embed accepts a paragraph that holds only a block carrier or an
+    annotation;
+  - the projector keeps a leading carrier on the marker line, uses base64
+    where a blank line would break a misread carrier, and puts a blank line
+    after `enumtype` annotations.
+- Split: Opus did the core, the Markdown side, the merge, the L3 tests and the
+  README. Sonnet did the rST side, including `tools/rst_check.py` and
+  `tools/rst_meaning.py`.
+
+## Evidence
+- **Same-format meaning:** every Markdown document reads back with the same
+  meaning through the CommonMark projector (48/48), and every rST document
+  through the rST projector (17/17). Sonnet's random-tree property test also
+  checks docutils' own reading.
+- **L3 across formats over the corpus** (`omega-cli/tests/cross.rs`): every
+  corpus document keeps its meaning except 8 listed known mismatches, and the
+  test fails if any of them starts passing:
+  - 6 Markdown→rST: nested inline markup ×5 at their first difference, and a
+    hard break;
+  - 1 Markdown→rST: a code-block language;
+  - 1 rST→Markdown: the Panache nesting deviation.
+- **All documents (survey):** Markdown→rST→Markdown 23/48 (the rest are
+  rST's declared limits, dominated by nested inline markup in this repo's own
+  task files); rST→Markdown→rST 16/17.
+- **GetPut:** viewing a document in another format leaves it untouched
+  (`an_unedited_view_changes_nothing`).
+- **The floor, for docutils as reader:** every rST projection of the 49
+  Markdown documents is accepted with no errors. One warning comes from
+  literal U+2028/U+2029 characters, which docutils treats as line breaks and
+  omega-rst doesn't (the conformance front below).
+- **Operator check:** `omega view --as rst` on a toas document reads as
+  ordinary rST; `omega view --as md` on `basics.rst` reads as ordinary
+  Markdown with HTML-comment carriers.
+- `scripts/check.sh` passes.
 
 ## Open Fronts
-- Cross-format writes (PutGet with edits); reference-style links; carriers for vocabulary nodes G can't spell; styles (stage 1).
+- **Readers:** block carriers are HTML comments, so rST directive content
+  (notes, admonitions) is preserved but invisible in rendered Markdown. A
+  visible-fallback carrier is a Q12 style choice for later.
+- **Cross-format writes:** PutGet with edits through a foreign view (the next
+  task).
+- **Unexpressed constructs:** reference-style links (document-wide
+  resolution); carriers for nested inline markup, hard breaks and
+  code-block languages in rST (`.. code:: lang` is neither decoded nor
+  written).
+- **docutils line boundaries:** U+2028, U+2029, `\v`, `\f` and U+0085 split
+  lines in docutils but not in omega-rst (a conformance task).
+- **Upstream:** the Panache deviations above, for the user's triage.
 
 ## Next Actions
-- Core additions (Opus), then both sides in parallel, then the L3 tests.
+- None; closed.

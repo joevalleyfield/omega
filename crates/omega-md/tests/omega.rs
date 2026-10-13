@@ -212,6 +212,69 @@ fn known_deviation_html_block_on_a_list_marker_line_is_inline() {
     assert!(!kinds.contains(&"HTML_BLOCK".to_owned()), "{kinds:?}");
 }
 
+/// Known upstream deviation (pinned; the user triages upstream reports): an
+/// HTML block in a list item nested two levels deep is read as inline HTML
+/// in a paragraph; at the first level it's an HTML block. CommonMark says
+/// HTML block both times (markdown-it-py agrees). The embed reads a block
+/// carrier misread this way as the carrier.
+#[test]
+fn known_deviation_html_block_in_a_nested_list_item_is_inline() {
+    let kinds = |source: &str| -> Vec<String> {
+        omega_md::parse(source, Flavor::CommonMark)
+            .descendants()
+            .map(|n| format!("{:?}", n.kind()))
+            .collect()
+    };
+    assert!(kinds("- a\n\n  <!-- c\n  -->\n").contains(&"HTML_BLOCK".to_owned()));
+    let nested = kinds("- a\n\n  - b\n\n    <!-- c\n    -->\n");
+    assert!(nested.contains(&"INLINE_HTML".to_owned()), "{nested:?}");
+    assert!(!nested.contains(&"HTML_BLOCK".to_owned()), "{nested:?}");
+}
+
+/// Known upstream deviation (pinned; the user triages upstream reports): in
+/// a list three levels deep, an item's second block followed by a list at
+/// its content column makes that list a sibling of the item instead of
+/// nesting it. CommonMark nests it (markdown-it-py agrees).
+#[test]
+fn known_deviation_third_level_list_after_a_second_block_is_a_sibling() {
+    use omega_core::Embed;
+    let source = "1. a\n\n   1. b\n\n      1. c\n\n         x\n\n         1. d\n";
+    let tree = Panache::default().embed(source);
+    // Document > list > item > list > item > list: "c" and "d" are sibling
+    // items (CommonMark: "d" is in a list inside "c").
+    let items = tree
+        .preorder()
+        .into_iter()
+        .filter(|&n| tree.node(n).kind == Kind::ListItem)
+        .count();
+    let lists = tree
+        .preorder()
+        .into_iter()
+        .filter(|&n| tree.node(n).kind == Kind::OrderedList)
+        .count();
+    assert_eq!((lists, items), (3, 4), "{:?}", tree.outline());
+}
+
+/// Known upstream deviation (pinned; the user triages upstream reports): a
+/// list item that starts with a blank line (the marker alone on its line)
+/// and then an HTML block loses the blocks after that HTML block; CommonMark
+/// keeps them in the item (markdown-it-py agrees). With a paragraph first,
+/// the item stays whole. The CommonMark projector never writes this shape.
+#[test]
+fn known_deviation_item_starting_blank_loses_later_blocks() {
+    use omega_core::Embed;
+    let source = "-\n  <!-- c\n  -->\n\n  second\n- y\n";
+    let tree = Panache::default().embed(source);
+    let top: Vec<Kind> = tree
+        .node(tree.root())
+        .children
+        .iter()
+        .map(|&c| tree.node(c).kind.clone())
+        .collect();
+    // CommonMark: one list. Panache: the list, then "second" outside it.
+    assert!(top.len() > 1, "{top:?}");
+}
+
 proptest! {
     /// Any text embeds into a well-formed tree and flushes unchanged, in
     /// every flavor.
