@@ -119,11 +119,6 @@ const KNOWN: &[(&str, &str, &str)] = &[
         "corpus/md/toas/operator-spike-runbook.md",
         "code block language: an rST literal block has none",
     ),
-    (
-        "rst→md→rst",
-        "corpus/rst/docutils/standard.rst",
-        "panache-parser nests a list three levels deep wrongly (pinned in omega-md)",
-    ),
 ];
 
 #[test]

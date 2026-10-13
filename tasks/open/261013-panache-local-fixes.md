@@ -56,5 +56,25 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
 
 ## Progress
 - 2026-10-13: task opened; sibling clone made; all seven reproduce on upstream main.
+- 2026-10-13: baseline on upstream `main` (`87212acd`): `cargo test --workspace` 6589 passed, 0 failed, 10 ignored; an unpatched build lives in a `git worktree` at `../panache-main` for before/after demos.
+- 2026-10-13: branches in `~/Documents/Projects/panache`, each passing the full validation command:
+  - bug 3 → `fix/email-autolink-single-char-label`. observed: the panic is a one-character *domain label* (`b` in `<a@b.co>`), not a one-character local part as `omega-md` documents it.
+  - bug 8 (new, found while fixing 4) → `fix/html-block-ends-with-list-item`: an HTML block in a list item ran past the item, even swallowing the next item's marker line.
+  - bug 4 → `fix/html-block-on-list-marker-line`, **stacked on bug 8** (CommonMark example 175 needs both). observed: every HTML block type on a marker line was inline, and multi-line blocks were cut at line one. The CommonMark harness's test-only HTML renderer skipped HTML blocks in list items; the branch teaches it. 14 existing CommonMark snapshots had recorded the bug and change.
+  - bug 5 → `fix/html-block-in-nested-list-item`: detection measured indent on the emission strip, which keeps the innermost item's indent (four columns two levels deep). It also fixes tab-indented HTML in a one-level item.
+  - bug 6 → `fix/marker-only-item-keeps-blocks`: general, not HTML-specific. An item starting blank whose first block is any non-paragraph block (HTML, heading, fence, rule, quote, list) ended at the next blank line.
+  - bug 7 → `fix/commonmark-deep-ordered-list-nesting`: ordered markers only; a Pandoc sibling preference (upstream #137) applied to CommonMark.
+- 2026-10-13: further upstream deviations found (pre-existing on `main`, not yet fixed; CommonMark reference: markdown-it-py):
+  - 9. after a non-paragraph block in a list item (fence, heading, rule, HTML), an unindented line stays in the item as a paragraph instead of closing the list (`- a\n\n  # h\nlazy`);
+  - 10. a column-0 blockquote holding a list, after a list and a blank line, becomes a child of the preceding `LIST` (`- x\n\n> - q`);
+  - 11. inside a list item, an ordered list not starting at 1 interrupts a paragraph (`1. a\n   9. b`); CommonMark §5.3 says it can't.
+- 2026-10-13: bugs 2 and 9 share a cause → `fix/commonmark-lazy-line-needs-paragraph` (two commits). observed: CommonMark allows lazy continuation only for a paragraph, but Panache buffered any under-indented line into the item. The setext reordering (2) was downstream of that. The first commit gives a blank-start item its §5.2 rule 3 content column (marker + 1), which spec example 279 needs once laziness is right.
+- 2026-10-13: integration branch `omega` = upstream `main` + all eight branches (nine commits, cherry-picked). Conflicts were only fixture registrations and two snapshots, regenerated and reviewed: fixes 4 and 5 agree on `list_item_html_div_tab_indent_commonmark`, and the blank-start content column corrects fix 6's fenced-code content (` code` → `code`, matching markdown-it). Full validation: 6601 passed, 0 failed, 10 ignored (baseline 6589 + 12 new tests).
+- 2026-10-13: `omega-md` now path-depends on a worktree of `omega` at `../panache-omega` (`panache-parser` 0.33.0; the API change from 0.32.0 needed no code changes).
+  - The seven deviation pins flipped and are now regression tests.
+  - Retired workarounds: the embed's tolerance for block carriers and annotations misread as paragraphs; the projector's "fragile" base64 for carriers with blank lines nested two deep or on a marker line (and the item-depth tracking that served it).
+  - Kept: carriers stay on the marker line (now CommonMark-correct, not a dodge), and the blank line after an enumtype annotation (readability; the old reason is gone).
+  - One real fix was needed: `decode_carrier` measured container indentation from the block's first line, which on a marker line starts after the marker. It now takes the block's start column. Found by the corpus test: `COPYING.rst`'s line-block carriers stopped decoding once Panache read them correctly.
+- 2026-10-13: results: `scripts/check.sh` passes; omega 650 passed, 0 failed, 3 ignored; survey rst→md→rst 17/17 (was 16/17, `standard.rst` dropped off `KNOWN`), md→rst→md 23/49 (rST's declared limits); `roundtrip panache:{commonmark,gfm,pandoc}` 49/49 exact each.
 
 ## Acceptance Evidence

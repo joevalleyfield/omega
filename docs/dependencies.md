@@ -19,7 +19,7 @@ Checked 2026-10-11 against crates.io, PyPI, and GitHub.
 
 | Name | Role in Ω | Pin | License | Status | Builds here? |
 |---|---|---|---|---|---|
-| [panache](https://github.com/jolars/panache) | Markdown front end: lossless `rowan` CST (`panache-parser` 0.32.0), formatter as a possible canonical projector | tag `v3.15.0`, `dbf4d6d6f3d0` | MIT | **adopted** (`omega-md`); a fork is expected to be needed for a while (see below) | yes: `panache-parser` suite 3300 passed, 0 failed, 5 ignored (24 s) |
+| [panache](https://github.com/jolars/panache) | Markdown front end: lossless `rowan` CST (`panache-parser`), formatter as a possible canonical projector | reading copy: tag `v3.15.0`, `dbf4d6d6f3d0`; build: the local fork (below) | MIT | **adopted, forked** (`omega-md`, see below) | yes: `panache-parser` suite 3300 passed, 0 failed, 5 ignored (24 s) |
 | [tree-sitter-markdown](https://github.com/tree-sitter-grammars/tree-sitter-markdown) | Markdown concrete syntax (crate `tree-sitter-md`), alternative to Panache | tag `v0.5.3`, `f969cd3ae3f9` | MIT | not chosen (Panache adopted) | yes: Rust binding smoke tests pass (the grammar's own corpus tests need the tree-sitter CLI) |
 | [tree-sitter-rst](https://github.com/stsewd/tree-sitter-rst) | rST concrete syntax; now the only concrete-syntax rST candidate | `master` at `a60f1070b824` (2026-06-09) | MIT | **rejected as a dependency; kept as reference** for inline markup and directive splitting | yes: Rust binding smoke tests pass (same caveat) |
 | [docutils](https://docutils.sourceforge.io) | rST semantics reference (doctree); not a concrete-syntax parser | sdist `0.23`, SHA-256 `746f5060…` | public domain, with listed BSD-licensed exceptions | **adopted as the rST oracle** (`tools/rst_oracle.py`) | yes: 2336 tests passed, 4 skipped (Python 3.9.6) |
@@ -28,6 +28,11 @@ Decisions (2026-10-11):
 - **panache:** adopted for `omega-md` (`panache-parser =0.32.0`). The user expects to maintain a fork for a while: the maintainer is opinionated (upstream #306, keeping two-space hard breaks, was closed as not planned) and the formatter normalizes hard breaks to a backslash form its parser misreads before CRLF.
 - **tree-sitter-rst:** rejected as a dependency. Its block layer misses tables and option lists and gets list boundaries wrong (details in `tasks/closed/261011-choose-rst-concrete-syntax-parser.md`), and its range-based model differs from Panache's token CST. Ω writes its own rST parser instead (`261011-omega-rst-parser`).
 - **docutils:** adopted as the reference oracle for rST structure.
+
+Fork (2026-10-13, `tasks/open/261013-panache-local-fixes.md`): **depend → fork**. `omega-md` builds `panache-parser` 0.33.0 from a local fork instead of crates.io, because the fork fixes seven parser bugs `omega-md` had been working around.
+- The fork is a clone at `~/Documents/Projects/panache`, with one `fix/*` branch per bug, each shaped as an upstream PR. Its `omega` branch is upstream `v3.16.0` (`87212acd`) plus every fix.
+- `omega-md` path-depends on a git worktree of that `omega` branch at `../panache-omega` (a sibling of this repository). The build needs it checked out there.
+- Each fix's patch and PR draft is kept in `docs/upstream/panache/`, since the fork's commits are local-only. Nothing is posted upstream without the user.
 
 Pin notes:
 - **tree-sitter-rst** is pinned to `master`, not the `v0.2.0` tag the crate
@@ -46,7 +51,7 @@ Pin notes:
 
 | Crate | Version | License | Role | Status |
 |---|---|---|---|---|
-| `panache-parser` | 0.32.0 | MIT | Markdown CST (same code as the fetched source) | **adopted** (`omega-md`, exact pin) |
+| `panache-parser` | 0.33.0 | MIT | Markdown CST | **adopted via the local fork** (`omega-md`, exact version, path dependency) |
 | `rowan` | 0.17.0 | MIT OR Apache-2.0 | lossless tree infrastructure (rust-analyzer's); Panache uses it, and `omega-rst` will | candidate (planned for `omega-rst`) |
 | `cstree` | 0.14.0 | MIT OR Apache-2.0 | rowan alternative with interning and thread safety | candidate |
 | `tree-sitter` | 0.27.1 | MIT | runtime for the tree-sitter grammars | not chosen |

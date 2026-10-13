@@ -192,6 +192,14 @@ Local runner note: on the user's machine `rustup` comes from Homebrew and is
 keg-only. If `cargo` isn't found, prepend `/opt/homebrew/opt/rustup/bin` to
 `PATH`. Shared scripts and task instructions should still just say `cargo`.
 
+Panache fork note: `omega-md` builds `panache-parser` from a local fork, a
+worktree of its `omega` branch at `../panache-omega` (sibling of this repo).
+The build fails without it. The fork's clone is `../panache`, with one
+`fix/*` branch per upstream-ready fix (see
+[docs/dependencies.md](docs/dependencies.md) and
+`docs/upstream/panache/`). After changing a fix branch, restack `omega` and
+rerun `scripts/check.sh`.
+
 ### Mechanical vs. Operator-Perspective Verification
 
 Passing tests is necessary but not sufficient. Tests only check what their

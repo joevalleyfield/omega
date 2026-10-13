@@ -51,16 +51,13 @@ fn stylistic_choices_are_their_own_tokens() {
     }
 }
 
-/// Known deviation from CommonMark, pinned so a change upstream is noticed:
-/// a backslash hard break before CRLF parses as text, though it works before
-/// LF. The user is triaging whether it's a bug or a deliberate choice.
+/// A backslash hard break works before CRLF as before LF. (Upstream
+/// Panache read it as text before CRLF; fixed in the local fork,
+/// `tasks/open/261013-panache-local-fixes.md`.)
 #[test]
-fn known_deviation_backslash_break_before_crlf_is_text() {
-    let lf = format!("{:#?}", parse("one\\\ntwo\n", Flavor::CommonMark));
-    let crlf = format!("{:#?}", parse("one\\\r\ntwo\r\n", Flavor::CommonMark));
-    assert!(lf.contains("HARD_LINE_BREAK"), "{lf}");
-    assert!(
-        !crlf.contains("HARD_LINE_BREAK"),
-        "deviation fixed upstream? update docs:\n{crlf}"
-    );
+fn backslash_break_before_crlf_is_a_hard_break() {
+    for source in ["one\\\ntwo\n", "one\\\r\ntwo\r\n"] {
+        let dump = format!("{:#?}", parse(source, Flavor::CommonMark));
+        assert!(dump.contains("HARD_LINE_BREAK"), "{source:?}:\n{dump}");
+    }
 }

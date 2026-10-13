@@ -43,6 +43,14 @@ impl Embed for Panache {
     }
 }
 
+/// The column `node` starts at on its first line, in bytes.
+fn column(node: &SyntaxNode) -> usize {
+    let start = node.text_range().start();
+    let root = node.ancestors().last().unwrap_or_else(|| node.clone());
+    let before = root.text().slice(..start).to_string();
+    before.len() - before.rfind('\n').map_or(0, |i| i + 1)
+}
+
 fn span(node: &SyntaxNode) -> Range<usize> {
     let range = node.text_range();
     usize::from(range.start())..usize::from(range.end())
@@ -119,34 +127,17 @@ fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
     }
 }
 
-/// An HTML block that is an Ω-native annotation, or a paragraph that is
-/// only one (Panache's nested-list misreading, as for block carriers).
+/// An HTML block that is an Ω-native annotation.
 fn annotation(node: &SyntaxNode) -> Option<decode::Annotation> {
     match node.kind() {
         Md::HTML_BLOCK => decode::decode_annotation(&decode::raw_text(node, false)),
-        Md::PARAGRAPH | Md::PLAIN => {
-            let mut html = None;
-            for element in node.children_with_tokens() {
-                match element.as_node() {
-                    Some(c) if c.kind() == Md::INLINE_HTML && html.is_none() => {
-                        html = Some(c.clone())
-                    }
-                    Some(_) => return None,
-                    None if element
-                        .as_token()
-                        .is_some_and(|t| t.text().trim().is_empty()) => {}
-                    None => return None,
-                }
-            }
-            decode::decode_annotation(&html?.to_string())
-        }
         _ => None,
     }
 }
 
 /// Map one CST node under `parent`, by its [`Role`].
 fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
-    if let Some(carried) = link_carrier(node).or_else(|| paragraph_carrier(node)) {
+    if let Some(carried) = link_carrier(node) {
         let id = tree.push(
             parent,
             Kind::Opaque {
@@ -255,37 +246,6 @@ fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool) 
     }
 }
 
-/// A block carrier Panache misreads as a paragraph holding inline HTML: in
-/// a list item nested two levels deep, an HTML block is read that way (a
-/// known deviation; CommonMark, and markdown-it-py, say HTML block). Only a
-/// paragraph that holds nothing but whitespace and one inline HTML node
-/// decoding as a complete block carrier counts.
-fn paragraph_carrier(node: &SyntaxNode) -> Option<decode::Carried> {
-    if !matches!(node.kind(), Md::PARAGRAPH | Md::PLAIN) {
-        return None;
-    }
-    let mut html = None;
-    for element in node.children_with_tokens() {
-        match element.as_node() {
-            Some(child) if child.kind() == Md::INLINE_HTML && html.is_none() => {
-                html = Some(child.clone());
-            }
-            Some(_) => return None,
-            None if element
-                .as_token()
-                .is_some_and(|t| t.text().trim().is_empty()) => {}
-            None => return None,
-        }
-    }
-    let unprefixed: String = html?
-        .descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-        .filter(|t| !decode::is_prefix(t.kind()))
-        .map(|t| t.text().to_owned())
-        .collect();
-    decode::decode_carrier(&unprefixed)
-}
-
 /// An inline carrier: a link to `omega:FORMAT:KIND` (or `omega64:`) whose
 /// text is plain text.
 fn link_carrier(node: &SyntaxNode) -> Option<decode::Carried> {
@@ -328,7 +288,7 @@ fn opaque(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
             .filter(|t| !decode::is_prefix(t.kind()))
             .map(|t| t.text().to_owned())
             .collect();
-        if let Some(carried) = decode::decode_carrier(&unprefixed) {
+        if let Some(carried) = decode::decode_carrier(&unprefixed, column(node)) {
             let id = tree.push(
                 parent,
                 Kind::Opaque {

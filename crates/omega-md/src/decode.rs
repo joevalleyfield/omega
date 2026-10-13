@@ -331,18 +331,24 @@ fn known_format(name: &str) -> Option<&'static str> {
 }
 
 /// Decode a block carrier from an HTML block's text (container prefixes
-/// already removed; see `project.rs` for the syntax). The header line's
-/// indentation is the container's (a list item's indentation stays in an
-/// HTML block's text), so every line loses up to that much first.
-pub(crate) fn decode_carrier(text: &str) -> Option<Carried> {
+/// already removed; see `project.rs` for the syntax). `column` is where the
+/// block starts on its first line. A list item's indentation stays in an
+/// HTML block's text, so the header's column (`column` plus the header
+/// line's own indentation) is the container's, and every later line loses
+/// up to that much first. On a list marker's line (`- <!-- omega:...`), the
+/// block starts after the marker, at the item's content column.
+pub(crate) fn decode_carrier(text: &str, column: usize) -> Option<Carried> {
     let text = text.strip_suffix('\n').unwrap_or(text);
     let text = text.strip_suffix('\r').unwrap_or(text);
-    let indent = text.len() - text.trim_start_matches(' ').len();
+    let header_indent = text.len() - text.trim_start_matches(' ').len();
+    let indent = column + header_indent;
     let lines: Vec<&str> = text
         .split('\n')
-        .map(|l| {
+        .enumerate()
+        .map(|(i, l)| {
             let spaces = l.len() - l.trim_start_matches(' ').len();
-            &l[spaces.min(indent)..]
+            let strip = if i == 0 { header_indent } else { indent };
+            &l[spaces.min(strip)..]
         })
         .collect();
     let (header, rest) = lines.split_first()?;
@@ -452,7 +458,7 @@ mod tests {
     #[test]
     fn carriers() {
         assert_eq!(
-            decode_carrier("<!-- omega:rst DIRECTIVE\n.. note:: x\n-->"),
+            decode_carrier("<!-- omega:rst DIRECTIVE\n.. note:: x\n-->", 0),
             Some(Carried {
                 format: "rst",
                 kind: "DIRECTIVE".into(),
@@ -461,11 +467,16 @@ mod tests {
         );
         // Indented by a list item; base64 wrapped across lines.
         assert_eq!(
-            decode_carrier("  <!-- omega:rst X\n    a\n\n  b\n\n  -->\n").map(|c| c.raw),
+            decode_carrier("  <!-- omega:rst X\n    a\n\n  b\n\n  -->\n", 0).map(|c| c.raw),
             Some("  a\n\nb\n".into())
         );
+        // On a list marker's line: the block starts at the content column.
         assert_eq!(
-            decode_carrier("<!-- omega64:rst X\nYW\nJj\n-->").map(|c| c.raw),
+            decode_carrier("<!-- omega:rst X\n  | a\n    b\n  -->\n", 2).map(|c| c.raw),
+            Some("| a\n  b".into())
+        );
+        assert_eq!(
+            decode_carrier("<!-- omega64:rst X\nYW\nJj\n-->", 0).map(|c| c.raw),
             Some("abc".into())
         );
         assert_eq!(
@@ -478,8 +489,8 @@ mod tests {
         );
         assert_eq!(decode_link_carrier("omega:rst:bad kind", "x"), None);
         assert_eq!(decode_link_carrier("http://x", "x"), None);
-        assert_eq!(decode_carrier("<!-- just a comment -->"), None);
-        assert_eq!(decode_carrier("<!-- omega:tex X y -->"), None);
+        assert_eq!(decode_carrier("<!-- just a comment -->", 0), None);
+        assert_eq!(decode_carrier("<!-- omega:tex X y -->", 0), None);
         assert_eq!(
             decode_annotation("<!-- omega:level 7 -->\n"),
             Some(Annotation::Level(7))

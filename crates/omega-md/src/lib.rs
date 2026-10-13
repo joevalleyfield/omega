@@ -7,21 +7,11 @@
 //!
 //! [`Panache`] also implements `omega_core::Embed` (stage 0; see `embed.rs`).
 //!
-//! Known upstream deviations (under the user's triage; each pinned by a test):
-//! - a backslash hard break before CRLF parses as text (bytes preserved,
-//!   meaning not);
-//! - in CommonMark and GFM, a setext underline in a list item that starts
-//!   with a lazy line reorders bytes (`*\n]\n -\n`);
-//! - in CommonMark and GFM, an email autolink with a one-character local part
-//!   (`<a@b.co>`) panics;
-//! - an HTML block starting on a list marker's line (`- <!-- c -->`) is
-//!   read as inline HTML (CommonMark, and markdown-it-py, say block);
-//! - an HTML block in a list item nested two levels deep is read as inline
-//!   HTML in a paragraph (block at the first level);
-//! - a list item starting with a blank line (the marker alone) and then an
-//!   HTML block loses the blocks after that HTML block;
-//! - three levels deep, a list at an item's content column after the item's
-//!   second block becomes the item's sibling.
+//! Panache is built from a local fork: upstream plus fixes for seven parser
+//! bugs `omega-md` used to work around (a backslash break before CRLF, a
+//! one-character email label, HTML blocks in list items, list nesting and
+//! lazy continuation). Each fix is shaped as an upstream PR and has a
+//! regression test here; see `tasks/open/261013-panache-local-fixes.md`.
 
 // Span lists (`vec![start..end]`) are lists of ranges by design (see
 // omega-core); a single range in one is the common case.

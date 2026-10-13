@@ -53,12 +53,7 @@ impl Project for CommonMark {
     }
 
     fn project(&self, tree: &Tree, source: &str) -> String {
-        let writer = Writer {
-            tree,
-            source,
-            items: std::cell::Cell::new(0),
-            first_in_item: std::cell::Cell::new(false),
-        };
+        let writer = Writer { tree, source };
         let lines = writer.blocks(&tree.node(tree.root()).children);
         let mut out = lines.join("\n");
         if !out.is_empty() {
@@ -71,10 +66,6 @@ impl Project for CommonMark {
 struct Writer<'t> {
     tree: &'t Tree,
     source: &'t str,
-    /// How many list items enclose the block being written.
-    items: std::cell::Cell<usize>,
-    /// The next opaque block opens a list item, on the marker's line.
-    first_in_item: std::cell::Cell<bool>,
 }
 
 impl Writer<'_> {
@@ -136,8 +127,7 @@ impl Writer<'_> {
                 // Markdown numbers only in decimal; other numbering travels
                 // in an annotation.
                 if let Some(kind) = self.attr(id, "enumtype") {
-                    // A blank line after it, so a misread annotation (see
-                    // `opaque_block`) can't swallow the list.
+                    // A blank line after it, so it reads as its own block.
                     out.push(format!("<!-- omega:enumtype {kind} -->"));
                     out.push(String::new());
                 }
@@ -204,21 +194,9 @@ impl Writer<'_> {
             let marker = marker(i);
             let indent = " ".repeat(marker.len() + 1);
             let children = &self.tree.node(item).children;
-            // An item that opens with an opaque block keeps it on the marker's
-            // line. Panache reads a block carrier there as inline HTML in a
-            // paragraph (a known deviation, which the embed tolerates), and
-            // starting the item on the next line instead trips another known
-            // deviation (later blocks fall out of the item). A blank line in
-            // the carrier would end that paragraph, hence `fragile`.
-            let opens_opaque = children
-                .first()
-                .is_some_and(|&c| matches!(self.tree.node(c).kind, Kind::Opaque { .. }));
-            if opens_opaque {
-                self.first_in_item.set(true);
-            }
-            self.items.set(self.items.get() + 1);
+            // An item's first block starts on the marker's line, a block
+            // carrier included (CommonMark starts an HTML block there).
             let lines = self.blocks(children);
-            self.items.set(self.items.get() - 1);
             if lines.is_empty() {
                 out.push(marker);
                 continue;
@@ -266,13 +244,7 @@ impl Writer<'_> {
             let raw = raw.strip_suffix('\n').unwrap_or(&raw);
             return raw.split('\n').map(str::to_owned).collect();
         }
-        // In a list item nested two deep, or on a list marker's line, Panache
-        // reads an HTML block as a paragraph (known deviations), so a blank
-        // line in the body would end it: there, such a body is base64.
-        let opens_item = self.first_in_item.replace(false);
-        let fragile =
-            (self.items.get() >= 2 || opens_item) && raw.split('\n').any(|l| l.trim().is_empty());
-        block_carrier(format, kind, &raw, fragile)
+        block_carrier(format, kind, &raw)
     }
 
     /// Inline children as text (may contain line breaks).
@@ -439,10 +411,10 @@ pub(crate) fn escape(value: &str, at_line_start: bool) -> String {
 }
 
 /// A block carrier (see the module docs).
-fn block_carrier(format: &str, kind: &str, raw: &str, fragile: bool) -> Vec<String> {
+fn block_carrier(format: &str, kind: &str, raw: &str) -> Vec<String> {
     // `-->` would end the comment early; a lone CR would split a line.
     let lone_cr = raw.split("\r\n").any(|part| part.contains('\r'));
-    if raw.contains("-->") || lone_cr || fragile {
+    if raw.contains("-->") || lone_cr {
         let mut out = vec![format!("<!-- omega64:{format} {kind}")];
         let encoded = base64::encode(raw.as_bytes());
         out.extend(
