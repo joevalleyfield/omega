@@ -283,11 +283,21 @@ pub(crate) fn link_target(link: &SyntaxNode) -> Option<(String, Option<String>)>
     Some((url, title))
 }
 
+/// The column `node` starts at on its first line, in bytes.
+pub(crate) fn column(node: &SyntaxNode) -> usize {
+    let start = node.text_range().start();
+    let root = node.ancestors().last().unwrap_or_else(|| node.clone());
+    let before = root.text().slice(..start).to_string();
+    before.len() - before.rfind('\n').map_or(0, |i| i + 1)
+}
+
 /// The exact text of a construct without its container prefixes: what an
 /// opaque node's `raw` attribute holds when that differs from its spans.
 /// A block's lines also lose their common indentation (a list item's
-/// indentation stays in some blocks' text); an inline construct's
-/// continuation lines lose theirs, as `Text` lines do.
+/// indentation stays in some blocks' text). The first line counts from the
+/// column the block starts at, which on a list marker's line is past the
+/// marker. An inline construct's continuation lines lose their
+/// indentation, as `Text` lines do.
 pub(crate) fn raw_text(node: &SyntaxNode, inline: bool) -> String {
     let text: String = node
         .descendants_with_tokens()
@@ -301,14 +311,30 @@ pub(crate) fn raw_text(node: &SyntaxNode, inline: bool) -> String {
         let first = lines.next().unwrap_or("").to_owned();
         return lines.fold(first, |acc, l| format!("{acc}\n{}", &l[indent(l)..]));
     }
+    let column = column(node);
     let common = text
         .split('\n')
-        .filter(|l| !l.trim().is_empty())
-        .map(indent)
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+        .map(|(i, l)| {
+            if i == 0 {
+                column + indent(l)
+            } else {
+                indent(l)
+            }
+        })
         .min()
         .unwrap_or(0);
     text.split('\n')
-        .map(|l| &l[indent(l).min(common)..])
+        .enumerate()
+        .map(|(i, l)| {
+            let strip = if i == 0 {
+                common.saturating_sub(column)
+            } else {
+                common
+            };
+            &l[indent(l).min(strip)..]
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }

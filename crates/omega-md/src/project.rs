@@ -508,6 +508,12 @@ mod tests {
         // Two adjacent bullet lists stay two lists.
         let projected = trip("- a\n\n* b\n");
         assert_eq!(projected, "- a\n\n* b\n");
+        // An HTML block on a marker's line: its raw text loses the item's
+        // indentation, and the projection puts it back once.
+        assert_eq!(
+            trip("- <div>\n  body\n  </div>\n"),
+            "- <div>\n  body\n  </div>\n"
+        );
     }
 
     #[test]

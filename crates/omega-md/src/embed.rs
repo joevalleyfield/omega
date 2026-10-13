@@ -43,14 +43,6 @@ impl Embed for Panache {
     }
 }
 
-/// The column `node` starts at on its first line, in bytes.
-fn column(node: &SyntaxNode) -> usize {
-    let start = node.text_range().start();
-    let root = node.ancestors().last().unwrap_or_else(|| node.clone());
-    let before = root.text().slice(..start).to_string();
-    before.len() - before.rfind('\n').map_or(0, |i| i + 1)
-}
-
 fn span(node: &SyntaxNode) -> Range<usize> {
     let range = node.text_range();
     usize::from(range.start())..usize::from(range.end())
@@ -288,7 +280,7 @@ fn opaque(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
             .filter(|t| !decode::is_prefix(t.kind()))
             .map(|t| t.text().to_owned())
             .collect();
-        if let Some(carried) = decode::decode_carrier(&unprefixed, column(node)) {
+        if let Some(carried) = decode::decode_carrier(&unprefixed, decode::column(node)) {
             let id = tree.push(
                 parent,
                 Kind::Opaque {
