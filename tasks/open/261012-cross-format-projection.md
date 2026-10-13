@@ -71,6 +71,15 @@ Write Ω out in a format other than the one a document came from: Markdown docum
   - `Tree::set_attr`, `Tree::raw(id, source)` (a carrier's `raw` attribute, else the source spans), and `Tree::semantic(source)`, the v0 semantic outline: spans dropped, opaque raw text included;
   - `Embed::format()`, a `Project` trait, and `Session::view(projector)`, which is the source itself for the document's own format (L2) and a projection otherwise.
 
+## Progress
+- 2026-10-12: both halves merged (Markdown side: Opus, d4efaad6 and later; rST side: Sonnet, 31eaf96b, with carrier spec, tools/rst_check.py and tools/rst_meaning.py). Survey test `crates/omega-cli/tests/cross.rs` (ignored; run with --ignored --nocapture): md→rst→md 23/48 documents keep their meaning, rst→md→rst 14/17.
+- Remaining md→rst failures are Sonnet's declared rST mismatches (nested inline markup dominates; code-block languages; hard breaks; code indentation).
+- Remaining rst→md failures (3): an opaque block inside a list item reads back as a Paragraph (standard.rst `.. _target:` in a nested item; basics.rst; COPYING.rst nesting). Next step: inspect `omega view --as md corpus/rst/docutils/standard.rst` around line 170, then fix.
+- Fixed along the way: CommonMark+Ω block carriers rewritten (exact raw with or without a final newline; base64 decoded across wrapped lines; container indentation removed); Markdown opaque raw text dedented by its own column; `<!-- omega:enumtype KIND -->` annotation; items opening with an opaque start on the next line.
+- New Panache deviations, pinned for the user's triage: an email autolink with a one-character local part panics; an HTML block on a list marker's line reads as inline HTML (markdown-it-py confirms CommonMark says block).
+- New: `omega view --as md|rst FILE`.
+- Not yet: README Ω-flavors section (CommonMark+Ω and rST+Ω carrier specs; Sonnet's spec is in its message), the docutils floor check over md→rst projections, the operator check, and closing.
+
 ## Open Fronts
 - Cross-format writes (PutGet with edits); reference-style links; carriers for vocabulary nodes G can't spell; styles (stage 1).
 

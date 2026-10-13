@@ -13,7 +13,9 @@
 //! - in CommonMark and GFM, a setext underline in a list item that starts
 //!   with a lazy line reorders bytes (`*\n]\n -\n`);
 //! - in CommonMark and GFM, an email autolink with a one-character local part
-//!   (`<a@b.co>`) panics.
+//!   (`<a@b.co>`) panics;
+//! - an HTML block starting on a list marker's line (`- <!-- c -->`) is
+//!   read as inline HTML (CommonMark, and markdown-it-py, say block).
 
 // Span lists (`vec![start..end]`) are lists of ranges by design (see
 // omega-core); a single range in one is the common case.

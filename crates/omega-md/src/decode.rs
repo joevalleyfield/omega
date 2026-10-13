@@ -285,12 +285,32 @@ pub(crate) fn link_target(link: &SyntaxNode) -> Option<(String, Option<String>)>
 
 /// The exact text of a construct without its container prefixes: what an
 /// opaque node's `raw` attribute holds when that differs from its spans.
-pub(crate) fn raw_text(node: &SyntaxNode) -> String {
-    node.descendants_with_tokens()
+/// A block's lines also lose their common indentation (a list item's
+/// indentation stays in some blocks' text); an inline construct's
+/// continuation lines lose theirs, as `Text` lines do.
+pub(crate) fn raw_text(node: &SyntaxNode, inline: bool) -> String {
+    let text: String = node
+        .descendants_with_tokens()
         .filter_map(|e| e.into_token())
         .filter(|t| !is_prefix(t.kind()))
         .map(|t| t.text().to_owned())
-        .collect()
+        .collect();
+    let indent = |l: &str| l.len() - l.trim_start_matches([' ', '\t']).len();
+    if inline {
+        let mut lines = text.split('\n');
+        let first = lines.next().unwrap_or("").to_owned();
+        return lines.fold(first, |acc, l| format!("{acc}\n{}", &l[indent(l)..]));
+    }
+    let common = text
+        .split('\n')
+        .filter(|l| !l.trim().is_empty())
+        .map(indent)
+        .min()
+        .unwrap_or(0);
+    text.split('\n')
+        .map(|l| &l[indent(l).min(common)..])
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A CommonMark+Ω carrier, decoded: the source format, the opaque kind, and
@@ -310,26 +330,44 @@ fn known_format(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Decode a block carrier from an HTML comment's full text; see
-/// `project.rs` for the syntax.
-pub(crate) fn decode_carrier(comment: &str) -> Option<Carried> {
-    let body = comment.strip_prefix("<!-- ")?.strip_suffix("-->")?;
-    let (encoded, body) = match body.strip_prefix("omega64:") {
+/// Decode a block carrier from an HTML block's text (container prefixes
+/// already removed; see `project.rs` for the syntax). The header line's
+/// indentation is the container's (a list item's indentation stays in an
+/// HTML block's text), so every line loses up to that much first.
+pub(crate) fn decode_carrier(text: &str) -> Option<Carried> {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    let text = text.strip_suffix('\r').unwrap_or(text);
+    let indent = text.len() - text.trim_start_matches(' ').len();
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|l| {
+            let spaces = l.len() - l.trim_start_matches(' ').len();
+            &l[spaces.min(indent)..]
+        })
+        .collect();
+    let (header, rest) = lines.split_first()?;
+    let (last, body) = rest.split_last()?;
+    if *last != "-->" {
+        return None;
+    }
+    let header = header.strip_prefix("<!-- ")?;
+    let (encoded, header) = match header.strip_prefix("omega64:") {
         Some(rest) => (true, rest),
-        None => (false, body.strip_prefix("omega:")?),
+        None => (false, header.strip_prefix("omega:")?),
     };
-    let (format, rest) = body.split_once(' ')?;
+    let (format, kind) = header.split_once(' ')?;
     let format = known_format(format)?;
-    // A header line, then the raw text, then `-->` on its own line.
-    let (kind, raw) = rest.split_once('\n')?;
-    let raw = raw.to_owned();
     if kind.is_empty() || kind.contains(char::is_whitespace) {
         return None;
     }
+    // The body is the lines between the header and `-->`, joined; the line
+    // break before `-->` is the carrier's, not the raw text's.
+    let body = body.join("\n");
     let raw = if encoded {
-        String::from_utf8(crate::base64::decode(raw.trim())?).ok()?
+        let compact: String = body.split_whitespace().collect();
+        String::from_utf8(crate::base64::decode(&compact)?).ok()?
     } else {
-        raw
+        body
     };
     Some(Carried {
         format,
@@ -363,15 +401,34 @@ pub(crate) fn decode_link_carrier(target: &str, text: &str) -> Option<Carried> {
     })
 }
 
-/// A section-depth annotation `<!-- omega:level N -->`, which lets a
-/// following heading carry a depth Markdown headings can't (N > 6).
-pub(crate) fn decode_level(comment: &str) -> Option<usize> {
-    let n = comment
-        .trim_end()
-        .strip_prefix("<!-- omega:level ")?
-        .strip_suffix(" -->")?;
-    n.parse().ok().filter(|&n| n > 6)
+/// An Ω-native annotation on the block after it (a CommonMark+Ω carrier):
+/// `<!-- omega:level N -->` gives a heading a depth past six;
+/// `<!-- omega:enumtype KIND -->` gives an ordered list alphabetic or Roman
+/// numbering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Annotation {
+    Level(usize),
+    Enumtype(&'static str),
 }
+
+pub(crate) fn decode_annotation(comment: &str) -> Option<Annotation> {
+    let body = comment
+        .trim()
+        .strip_prefix("<!-- omega:")?
+        .strip_suffix(" -->")?;
+    let (name, value) = body.split_once(' ')?;
+    match name {
+        "level" => value.parse().ok().filter(|&n| n > 6).map(Annotation::Level),
+        "enumtype" => ENUMTYPES
+            .iter()
+            .find(|&&t| t == value)
+            .map(|&t| Annotation::Enumtype(t)),
+        _ => None,
+    }
+}
+
+/// The non-decimal enumerator kinds an ordered list can have.
+pub(crate) const ENUMTYPES: [&str; 4] = ["loweralpha", "upperalpha", "lowerroman", "upperroman"];
 
 #[cfg(test)]
 mod tests {
@@ -399,8 +456,17 @@ mod tests {
             Some(Carried {
                 format: "rst",
                 kind: "DIRECTIVE".into(),
-                raw: ".. note:: x\n".into()
+                raw: ".. note:: x".into()
             })
+        );
+        // Indented by a list item; base64 wrapped across lines.
+        assert_eq!(
+            decode_carrier("  <!-- omega:rst X\n    a\n\n  b\n\n  -->\n").map(|c| c.raw),
+            Some("  a\n\nb\n".into())
+        );
+        assert_eq!(
+            decode_carrier("<!-- omega64:rst X\nYW\nJj\n-->").map(|c| c.raw),
+            Some("abc".into())
         );
         assert_eq!(
             decode_link_carrier("omega:rst:INTERPRETED_TEXT", ":r:`x`"),
@@ -414,7 +480,15 @@ mod tests {
         assert_eq!(decode_link_carrier("http://x", "x"), None);
         assert_eq!(decode_carrier("<!-- just a comment -->"), None);
         assert_eq!(decode_carrier("<!-- omega:tex X y -->"), None);
-        assert_eq!(decode_level("<!-- omega:level 7 -->\n"), Some(7));
-        assert_eq!(decode_level("<!-- omega:level 3 -->"), None);
+        assert_eq!(
+            decode_annotation("<!-- omega:level 7 -->\n"),
+            Some(Annotation::Level(7))
+        );
+        assert_eq!(decode_annotation("<!-- omega:level 3 -->"), None);
+        assert_eq!(
+            decode_annotation("<!-- omega:enumtype upperroman -->"),
+            Some(Annotation::Enumtype("upperroman"))
+        );
+        assert_eq!(decode_annotation("<!-- omega:enumtype greek -->"), None);
     }
 }

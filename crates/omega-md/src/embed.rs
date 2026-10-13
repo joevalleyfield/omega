@@ -58,6 +58,9 @@ enum Role {
 
 fn role(node: &SyntaxNode) -> Role {
     match node.kind() {
+        // A paragraph with no content (a list marker alone on its line) is
+        // syntax, not meaning.
+        Md::PARAGRAPH | Md::PLAIN if node.to_string().trim().is_empty() => Role::Syntax,
         Md::PARAGRAPH | Md::PLAIN => Role::Map(Kind::Paragraph),
         Md::BLOCK_QUOTE => Role::Map(Kind::BlockQuote),
         Md::LIST if ordered(node) => Role::Map(Kind::OrderedList),
@@ -95,11 +98,31 @@ fn first_marker(list: &SyntaxNode) -> Option<String> {
         .map(|t| t.text().to_owned())
 }
 
-/// Map `node`'s block children under `parent`.
+/// Map `node`'s block children under `parent`. An enumerator annotation
+/// applies to the ordered list right after it.
 fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
+    let mut enumtype = None;
     for child in node.children() {
+        if let Some(decode::Annotation::Enumtype(kind)) = annotation(&child) {
+            enumtype = Some(kind);
+            continue;
+        }
+        let before = tree.node(parent).children.len();
         place(&child, parent, tree);
+        if let Some(kind) = enumtype.take() {
+            let placed = tree.node(parent).children.get(before).copied();
+            if let Some(id) = placed.filter(|&id| tree.node(id).kind == Kind::OrderedList) {
+                tree.set_attr(id, "enumtype", kind);
+            }
+        }
     }
+}
+
+/// An HTML block that is an Ω-native annotation.
+fn annotation(node: &SyntaxNode) -> Option<decode::Annotation> {
+    (node.kind() == Md::HTML_BLOCK)
+        .then(|| decode::decode_annotation(&decode::raw_text(node, false)))
+        .flatten()
 }
 
 /// Map one CST node under `parent`, by its [`Role`].
@@ -236,11 +259,26 @@ fn link_carrier(node: &SyntaxNode) -> Option<decode::Carried> {
 }
 
 fn opaque(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
-    let raw = decode::raw_text(node);
-    if matches!(node.kind(), Md::HTML_BLOCK | Md::INLINE_HTML) {
-        let comment = raw.strip_suffix('\n').unwrap_or(&raw);
-        let comment = comment.strip_suffix('\r').unwrap_or(comment);
-        if let Some(carried) = decode::decode_carrier(comment) {
+    let inline = node.parent().is_some_and(|p| {
+        matches!(
+            p.kind(),
+            Md::PARAGRAPH
+                | Md::PLAIN
+                | Md::EMPHASIS
+                | Md::STRONG
+                | Md::LINK_TEXT
+                | Md::HEADING_CONTENT
+        )
+    });
+    let raw = decode::raw_text(node, inline);
+    if node.kind() == Md::HTML_BLOCK {
+        let unprefixed: String = node
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| !decode::is_prefix(t.kind()))
+            .map(|t| t.text().to_owned())
+            .collect();
+        if let Some(carried) = decode::decode_carrier(&unprefixed) {
             let id = tree.push(
                 parent,
                 Kind::Opaque {
@@ -286,21 +324,26 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize) {
     let blocks: Vec<SyntaxNode> = document.children().collect();
     // Each heading's level, honoring a depth annotation just before it.
     let mut levels = vec![None; blocks.len()];
-    let mut annotation = None;
+    let mut level_annotation = None;
     let mut annotations = vec![false; blocks.len()];
     for (k, block) in blocks.iter().enumerate() {
-        if block.kind() == Md::HTML_BLOCK
-            && let Some(level) = decode::decode_level(&decode::raw_text(block))
-        {
-            annotation = Some(level);
-            annotations[k] = true;
-            continue;
+        match annotation(block) {
+            Some(decode::Annotation::Level(level)) => {
+                level_annotation = Some(level);
+                annotations[k] = true;
+                continue;
+            }
+            Some(decode::Annotation::Enumtype(_)) => {
+                annotations[k] = true;
+                continue;
+            }
+            None => {}
         }
         if block.kind() == Md::HEADING {
-            levels[k] = Some(annotation.unwrap_or_else(|| heading_level(block)));
+            levels[k] = Some(level_annotation.unwrap_or_else(|| heading_level(block)));
         }
         if block.kind() != Md::BLANK_LINE {
-            annotation = None;
+            level_annotation = None;
         }
     }
     let headings: Vec<(usize, usize)> = blocks
@@ -318,6 +361,7 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize) {
     };
     // Open sections, innermost last: (node, end).
     let mut open: Vec<(NodeId, usize)> = Vec::new();
+    let mut pending_enumtype = None;
     for (k, block) in blocks.iter().enumerate() {
         let at = span(block).start;
         while open.last().is_some_and(|&(_, end)| end <= at) {
@@ -325,6 +369,9 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize) {
         }
         let parent = open.last().map_or(tree.root(), |&(id, _)| id);
         if annotations[k] {
+            if let Some(decode::Annotation::Enumtype(kind)) = annotation(block) {
+                pending_enumtype = Some(kind);
+            }
             continue;
         }
         if let Some(level) = levels[k] {
@@ -336,7 +383,14 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize) {
             open.push((section, end_of(at, level)));
             continue;
         }
+        let before = tree.node(parent).children.len();
         place(block, parent, tree);
+        if let Some(kind) = pending_enumtype.take() {
+            let placed = tree.node(parent).children.get(before).copied();
+            if let Some(id) = placed.filter(|&id| tree.node(id).kind == Kind::OrderedList) {
+                tree.set_attr(id, "enumtype", kind);
+            }
+        }
     }
 }
 

@@ -196,6 +196,22 @@ fn known_deviation_one_character_email_autolink_panics() {
     assert!(panache_lossless("<ab@cd.ef>\n", Flavor::CommonMark));
 }
 
+/// Known upstream deviation (pinned; the user triages upstream reports): an
+/// HTML block that starts on a list marker's line (`- <!-- c -->`) is read
+/// as inline HTML in a paragraph. CommonMark says HTML block
+/// (markdown-it-py agrees). The CommonMark projector avoids it by starting
+/// such an item's content on the next line.
+#[test]
+fn known_deviation_html_block_on_a_list_marker_line_is_inline() {
+    let tree = omega_md::parse("- <!-- c -->\n", Flavor::CommonMark);
+    let kinds: Vec<String> = tree
+        .descendants()
+        .map(|n| format!("{:?}", n.kind()))
+        .collect();
+    assert!(kinds.contains(&"INLINE_HTML".to_owned()), "{kinds:?}");
+    assert!(!kinds.contains(&"HTML_BLOCK".to_owned()), "{kinds:?}");
+}
+
 proptest! {
     /// Any text embeds into a well-formed tree and flushes unchanged, in
     /// every flavor.

@@ -13,6 +13,7 @@ const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
        omega sem [--flavor FLAVOR] [--values] FILE.md|FILE.rst
+       omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
        omega inlines FILE.rst
@@ -31,6 +32,9 @@ sem prints the semantic tree (Ω stage 0) of a .md or .rst file, one node per
 line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
 `Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges; --values adds
 each node's attributes as key=JSON-string pairs.
+view prints a document as viewed in another format through Ω (a projection
+in that format's default spelling, with carriers for what it can't express);
+viewing a document in its own format prints it unchanged.
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
 tables prints the cell structure of each table in an .rst file, one JSON
@@ -48,6 +52,7 @@ fn main() -> ExitCode {
         Some("roundtrip") => roundtrip(&args[1..]),
         Some("tree") => tree(&args[1..]),
         Some("sem") => sem(&args[1..]),
+        Some("view") => view(&args[1..]),
         Some("outline") => outline(&args[1..]),
         Some("tables") => tables(&args[1..]),
         Some("inlines") => inlines(&args[1..]),
@@ -219,6 +224,55 @@ fn sem(args: &[String]) -> ExitCode {
                 }
                 println!("{line}");
             }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("omega: {path}: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn view(args: &[String]) -> ExitCode {
+    let mut flavor = Flavor::default();
+    let mut target = None;
+    let mut rest = args;
+    let path = loop {
+        match rest {
+            [flag, name, tail @ ..] if flag == "--flavor" => match Flavor::from_name(name) {
+                Some(f) => {
+                    flavor = f;
+                    rest = tail;
+                }
+                None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+            },
+            [flag, name, tail @ ..] if flag == "--as" => {
+                target = Some(name.as_str());
+                rest = tail;
+            }
+            [path] => break path,
+            _ => return usage_error(Some("view takes --as md|rst [--flavor FLAVOR] FILE")),
+        }
+    };
+    let Some(target @ ("md" | "rst")) = target else {
+        return usage_error(Some("view needs --as md or --as rst"));
+    };
+    let format = Format::from_path(std::path::Path::new(path));
+    if format.is_none() {
+        return usage_error(Some("view needs a .md or .rst file"));
+    }
+    match std::fs::read_to_string(path) {
+        Ok(source) => {
+            let text = match (format, target) {
+                (Some(Format::Rst), "md") => {
+                    omega_core::Session::open(Rst, source).view(&omega_md::CommonMark)
+                }
+                (Some(Format::Rst), _) => source,
+                (_, "rst") => omega_core::Session::open(Panache::new(flavor), source)
+                    .view(&omega_rst::RstProjector),
+                _ => source,
+            };
+            print!("{text}");
             ExitCode::SUCCESS
         }
         Err(error) => {

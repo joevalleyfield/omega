@@ -21,16 +21,23 @@
 //!   -->
 //!   ```
 //!
-//!   If the raw text contains `-->` or doesn't end in a line break, the body
-//!   is base64 and the comment opens with `omega64:` instead.
+//!   The body is everything between the header line and the `-->` line,
+//!   minus the line break before `-->` (so a raw text ending in a line break
+//!   has an empty last body line). Inside a container, every line carries
+//!   the container's indentation or prefix, which decoding removes. If the
+//!   raw text contains `-->` or a lone CR, the body is base64 (wrapped at
+//!   76 columns) and the comment opens with `omega64:` instead.
 //! - **Inline:** a link to `omega:FORMAT:KIND` whose text is the raw text,
 //!   escaped as Markdown text, so a Markdown reader still sees it:
 //!   `[:ref:\`x\`](omega:rst:INTERPRETED_TEXT)`. If the raw text has a line
 //!   break, the target is `omega64:FORMAT:KIND` and the text is base64. (An
 //!   inline HTML comment would be invisible, but one at the start of a line
 //!   would open an HTML block.)
-//! - **Depth:** `<!-- omega:level N -->` before an `######` heading gives it
-//!   level N > 6.
+//! - **Annotations** (Ω-native, on the block right after them):
+//!   `<!-- omega:level N -->` before an `######` heading gives it level
+//!   N > 6; `<!-- omega:enumtype KIND -->` before an ordered list gives it
+//!   alphabetic or Roman numbering (`loweralpha`, `upperalpha`,
+//!   `lowerroman`, `upperroman`).
 
 use omega_core::{Kind, NodeId, Project, Tree};
 
@@ -116,7 +123,14 @@ impl Writer<'_> {
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(1);
                 let delimiter = if alternate { ")" } else { "." };
-                self.list(id, |i| format!("{}{delimiter}", start + i as u64))
+                let mut out = Vec::new();
+                // Markdown numbers only in decimal; other numbering travels
+                // in an annotation.
+                if let Some(kind) = self.attr(id, "enumtype") {
+                    out.push(format!("<!-- omega:enumtype {kind} -->"));
+                }
+                out.extend(self.list(id, |i| format!("{}{delimiter}", start + i as u64)));
+                out
             }
             Kind::ListItem => self.blocks(&node.children),
             Kind::CodeBlock => self.code_block(id),
@@ -177,9 +191,27 @@ impl Writer<'_> {
             }
             let marker = marker(i);
             let indent = " ".repeat(marker.len() + 1);
-            let lines = self.blocks(&self.tree.node(item).children);
+            let children = &self.tree.node(item).children;
+            let lines = self.blocks(children);
             if lines.is_empty() {
                 out.push(marker);
+                continue;
+            }
+            // An item that opens with an opaque block starts it on the next
+            // line: on the marker's line, Panache reads an HTML block as
+            // inline HTML (a known deviation; CommonMark says block).
+            let opens_opaque = children
+                .first()
+                .is_some_and(|&c| matches!(self.tree.node(c).kind, Kind::Opaque { .. }));
+            if opens_opaque {
+                out.push(marker);
+                out.extend(lines.into_iter().map(|l| {
+                    if l.is_empty() {
+                        l
+                    } else {
+                        format!("{indent}{l}")
+                    }
+                }));
                 continue;
             }
             for (k, line) in lines.into_iter().enumerate() {
@@ -393,7 +425,9 @@ pub(crate) fn escape(value: &str, at_line_start: bool) -> String {
 
 /// A block carrier (see the module docs).
 fn block_carrier(format: &str, kind: &str, raw: &str) -> Vec<String> {
-    if raw.contains("-->") || !raw.ends_with('\n') {
+    // `-->` would end the comment early; a lone CR would split a line.
+    let lone_cr = raw.split("\r\n").any(|part| part.contains('\r'));
+    if raw.contains("-->") || lone_cr {
         let mut out = vec![format!("<!-- omega64:{format} {kind}")];
         let encoded = base64::encode(raw.as_bytes());
         out.extend(
@@ -405,13 +439,11 @@ fn block_carrier(format: &str, kind: &str, raw: &str) -> Vec<String> {
         out.push("-->".to_owned());
         return out;
     }
+    // The body is the raw text's lines; the line break before `-->` is the
+    // carrier's, so a raw text ending in a line break gets an empty last
+    // line.
     let mut out = vec![format!("<!-- omega:{format} {kind}")];
-    out.extend(
-        raw.strip_suffix('\n')
-            .unwrap_or(raw)
-            .split('\n')
-            .map(str::to_owned),
-    );
+    out.extend(raw.split('\n').map(str::to_owned));
     out.push("-->".to_owned());
     out
 }
