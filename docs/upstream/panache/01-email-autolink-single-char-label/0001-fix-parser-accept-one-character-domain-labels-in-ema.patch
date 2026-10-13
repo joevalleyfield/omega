@@ -1,5 +1,5 @@
-From 9da8d09c58de229058b80a9a5fec25d222dbb770 Mon Sep 17 00:00:00 2001
-From: Tim Myers <tim@jvsw.com>
+From 58bfe5031f815a56fe385e9357933a83ddfa8b60 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
 Date: Tue, 13 Oct 2026 08:21:41 -0400
 Subject: [PATCH] fix(parser): accept one-character domain labels in email
  autolinks
@@ -10,6 +10,8 @@ one-character label (`<a@b.co>`, `<ab@c.de>`, `<a@b>`) panicked:
 `bytes[1..len - 1]`, which is `1..0` for a one-byte label. CommonMark's
 email grammar allows such labels (`[a-zA-Z0-9]` alone matches), so these
 are autolinks.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../src/parser/inlines/links.rs               | 19 +++++++-
  .../input.md                                  |  7 +++

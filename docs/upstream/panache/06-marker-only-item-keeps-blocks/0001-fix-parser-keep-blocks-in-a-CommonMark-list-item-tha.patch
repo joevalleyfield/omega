@@ -1,5 +1,5 @@
-From d94e0a94e1f6360c9382d4c91633497b186c2ca2 Mon Sep 17 00:00:00 2001
-From: Tim Myers <tim@jvsw.com>
+From 498decb8cdbefa20636099d806cb0ee2197bdbf8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
 Date: Tue, 13 Oct 2026 08:36:33 -0400
 Subject: [PATCH] fix(parser): keep blocks in a CommonMark list item that
  starts blank
@@ -18,6 +18,8 @@ The item's `marker_only` flag, which drives §5.2's "an empty item ends at
 a blank line" rule, was cleared only when text entered the item's
 buffer. A block parsed by the dispatcher, or a container opened inside
 the item, now clears it too.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  crates/panache-parser/src/parser/core.rs      |  4 +
  .../src/parser/core/list_items.rs             | 17 ++++

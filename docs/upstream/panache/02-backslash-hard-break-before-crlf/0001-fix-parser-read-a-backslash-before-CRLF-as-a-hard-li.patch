@@ -1,5 +1,5 @@
-From 21fe290cceacad28a294f9a3061699e9c9f5daf2 Mon Sep 17 00:00:00 2001
-From: Tim Myers <tim@jvsw.com>
+From 22d9868ca119ce34db1b3ae2785f6a28debb715d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
 Date: Tue, 13 Oct 2026 08:41:50 -0400
 Subject: [PATCH] fix(parser): read a backslash before CRLF as a hard line
  break
@@ -17,6 +17,8 @@ pass reflowed `a\` + CRLF + `b` into `a\ b`.
 Tests: parser golden cases `crlf_backslash_hard_break` (Pandoc) and
 `crlf_backslash_hard_break_commonmark`, and formatter golden case
 `crlf_hard_breaks_commonmark`, which failed its idempotency check before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../src/parser/inlines/escapes.rs             | 16 +++++++-
  .../cases/crlf_backslash_hard_break/input.md  | 10 +++++

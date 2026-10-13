@@ -1,5 +1,5 @@
-From b1e3b84f6446ec23afa3d4c8f8d5799d28c4c95f Mon Sep 17 00:00:00 2001
-From: Tim Myers <tim@jvsw.com>
+From 701249f77b5d4cb5e08323442e16d7afab8d37ff Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
 Date: Tue, 13 Oct 2026 08:38:49 -0400
 Subject: [PATCH] fix(parser): nest CommonMark ordered lists at the item's
  content column
@@ -17,6 +17,8 @@ The sibling preference (`deep_ordered_matched_level`) models Pandoc's
 deep ordered lists (#137). CommonMark nests any marker at or past the
 open item's content column (§5.2), so the preference now applies to the
 other dialects only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../src/parser/core/list_items.rs             |  5 ++
  .../input.md                                  | 14 ++++

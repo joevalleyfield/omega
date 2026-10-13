@@ -1,5 +1,5 @@
-From e35a00712ffffc2485ebb272e89c5fce3c94e607 Mon Sep 17 00:00:00 2001
-From: Tim Myers <tim@jvsw.com>
+From c2a931801ec1ca857f06262dc132305c32e95bb2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
 Date: Tue, 13 Oct 2026 08:25:24 -0400
 Subject: [PATCH] fix(parser): open CommonMark HTML blocks on a list marker's
  line
@@ -29,6 +29,8 @@ Tests:
   175 (`- <div>\n- foo`) passed only because the `<div>` was inline;
 - 14 existing CommonMark golden snapshots change from the inline reading
   to an HTML block, each matching the CommonMark reference reading.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  crates/panache-parser/src/parser/core.rs      |  2 +
  .../src/parser/core/list_items.rs             | 73 +++++++++++++++

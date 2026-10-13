@@ -1,5 +1,5 @@
-From 2d6db6264d25b25e3fe9e1eaecbfd182983c668f Mon Sep 17 00:00:00 2001
-From: Tim Myers <tim@jvsw.com>
+From d7eda85d8969f8b6bb72d051f19e90e237591a25 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
 Date: Tue, 13 Oct 2026 08:47:45 -0400
 Subject: [PATCH 2/2] fix(parser): continue a CommonMark list item lazily only
  from a paragraph
@@ -25,6 +25,8 @@ so it's read at the level it belongs to (`*\n]\n -` is an empty item and
 a setext heading). List marker lines are left to the list parser.
 `ListItemBuffer::has_open_paragraph` tells a buffered paragraph from a
 buffered single-line ATX heading or thematic break.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  crates/panache-parser/src/parser/core.rs      |   2 +
  .../src/parser/core/list_items.rs             |  34 ++++++

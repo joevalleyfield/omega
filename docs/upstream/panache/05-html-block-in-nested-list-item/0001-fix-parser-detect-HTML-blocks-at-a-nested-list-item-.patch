@@ -1,5 +1,5 @@
-From 7467fcc6ff116c45ea28e9487842de519ba7be0c Mon Sep 17 00:00:00 2001
-From: Tim Myers <tim@jvsw.com>
+From b59f38e4ea5b5c7cb72246d38b61ebbc7c9a7d4c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
 Date: Tue, 13 Oct 2026 08:34:06 -0400
 Subject: [PATCH] fix(parser): detect HTML blocks at a nested list item's
  content column
@@ -17,6 +17,8 @@ The same cause hid tab-indented HTML in a one-level item:
 `-\t<div>\n\thello\n\t</div>` now reads `\t</div>` as an HTML block that
 interrupts the paragraph, as its space-indented twin already did
 (`list_item_html_div_tab_indent_commonmark` snapshot updated).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../src/parser/block_dispatcher.rs            |  8 +-
  .../input.md                                  | 19 ++++

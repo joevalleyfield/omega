@@ -1,5 +1,5 @@
-From 6fab24a36ae81946278b9c3b9079c7ef05083392 Mon Sep 17 00:00:00 2001
-From: Tim Myers <tim@jvsw.com>
+From d24393d5672c3173b67163516c0c0e73dbc6756f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
 Date: Tue, 13 Oct 2026 08:27:11 -0400
 Subject: [PATCH] fix(parser): end CommonMark HTML blocks with their list item
 MIME-Version: 1.0
@@ -13,6 +13,8 @@ a second item. The block loop already stopped at a line that leaves an
 enclosing blockquote; it now also stops at a non-blank line that doesn't
 reach the list item's content column (CommonMark §5.2: such a line is not
 part of the item, and HTML blocks take no lazy continuation lines).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../src/parser/blocks/html_blocks.rs          | 11 +++
  .../input.md                                  | 13 ++++

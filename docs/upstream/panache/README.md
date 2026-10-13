@@ -30,6 +30,12 @@ Each folder has:
 - `*.patch`, the branch's commits (`git format-patch`; 04's are relative to
   03).
 
+Authorship follows Panache's own history (four commits authored
+`Claude <noreply@anthropic.com>` and merged in July 2026): each commit is
+authored by `Claude <noreply@anthropic.com>` with a
+`Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` trailer. The person
+posting is the committer.
+
 Notes in a draft refer to other drafts by number. Replace those with PR
 numbers when posting.
 
