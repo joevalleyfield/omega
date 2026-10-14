@@ -5,8 +5,11 @@ hit while building `omega-md` on `panache-parser`. Each fix is shaped as an
 upstream pull request: one behavior, test first, the full validation command
 passing. Task: `tasks/open/261013-panache-local-fixes.md`.
 
-**Status: drafts.** Nothing here has been posted, pushed or filed upstream.
-The user decides what goes upstream, and when.
+**Status:** the branches are published on the public fork,
+[`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).
+Issues and PRs follow the plan the user approved: issues first for the larger
+changes, PRs for the small ones. The user decides what goes upstream, and
+when.
 
 ## The drafts
 
@@ -41,8 +44,8 @@ numbers when posting.
 
 ### Interactions
 
-All eight stack cleanly on the fork's `omega` branch, which `omega-md` builds
-on. Stacking needed two snapshot updates, both reviewed:
+All eight stack cleanly on the `omega` branch of `../panache-omega` (Ω's own
+fork of the public fork), which `omega-md` builds on. Stacking needed two snapshot updates, both reviewed:
 - 04 with 05: `list_item_html_div_tab_indent_commonmark`. Both fixes agree
   on the result: the whole item is one HTML block.
 - 06 with 08: `empty_list_marker_blank_then_block_commonmark`. The fenced

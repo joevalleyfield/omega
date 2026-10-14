@@ -30,9 +30,10 @@ Decisions (2026-10-11):
 - **docutils:** adopted as the reference oracle for rST structure.
 
 Fork (2026-10-13, `tasks/open/261013-panache-local-fixes.md`): **depend → fork**. `omega-md` builds `panache-parser` 0.33.0 from a local fork instead of crates.io, because the fork fixes seven parser bugs `omega-md` had been working around.
-- The fork is a clone at `~/Documents/Projects/panache`, with one `fix/*` branch per bug, each shaped as an upstream PR. Its `omega` branch is upstream `v3.16.0` (`87212acd`) plus every fix.
-- `omega-md` path-depends on a git worktree of that `omega` branch at `../panache-omega` (a sibling of this repository). The build needs it checked out there.
-- Each fix's patch and PR draft is kept in `docs/upstream/panache/`, since the fork's commits are local-only. Nothing is posted upstream without the user.
+- **Public fork** [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache) (decided, user, 2026-10-13): a clean fork carrying only what we choose to offer upstream, namely `main` (= upstream) and one `fix/*` branch per bug, each shaped as an upstream PR. Mirrored upstream branches were removed. The local clone is `../panache`, with `origin` = the fork and `upstream` = jolars/panache.
+- **Ω's fork of the fork** `../panache-omega`: a separate, local-only repository (pushes disabled), whose `omega` branch is upstream `v3.16.0` (`87212acd`) plus every fix. It's the customization point for anything Ω-only. `omega-md` path-depends on it.
+- A git dependency on the published fork was considered and dropped. Ω itself is local-only (no remotes), and the integration branch is Ω's, not the public fork's. Revisit if Ω gets published.
+- Each fix's patch and PR draft is kept in `docs/upstream/panache/`.
 
 Pin notes:
 - **tree-sitter-rst** is pinned to `master`, not the `v0.2.0` tag the crate
