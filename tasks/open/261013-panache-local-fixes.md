@@ -105,6 +105,24 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
 - 2026-10-13: observed: re-cloning `panache-omega` set off a big round of sync conflict copies: 7846 files, plus 1500 symlink copies in the YAML suite, plus 4 differing `.rs` files equal to versions in git history. None was committed (checked every new commit and the stack); `fsck` clean. All were removed.
 - 2026-10-13: observed: Panache's `build.rs` writes completions and man pages to a hard-coded `target/` (116 KB), ignoring `CARGO_TARGET_DIR`. Left alone.
 - 2026-10-13: decided (user): push 09 and 10 to the public fork without linking or commenting, then lay low until upstream moves. Both branches pushed. A daily read-only watch (09:00) reports movement on #559–#567 and upstream `main`; it never posts or pushes.
+- 2026-10-14: observed: upstream moved.
+  - merged: #564, #565 and #567 (#565/#567 rebased in with `Claude` authorship; #564 squashed under joevalleyfield);
+  - the maintainer fixed #562 (`0b852ef7`) and #563 (`2592b04f`) himself and closed them, so our 09 and 10 are superseded upstream;
+  - PRs invited on #559, #560 and #561;
+  - changes requested on #566: formatter re-indentation of nested HTML blocks, the block's extent (that's 03), and the Pandoc body lift needing list prefixes stripped and reinjected. He offered to push to our branch (maintainer edits are on).
+- 2026-10-14: observed: gaps in the maintainer's fixes, checked with markdown-it:
+  - #562 without a blank line (`- x\n> - q`) still nests the quote;
+  - #563 leaves empty items (`- a\n  *`) interrupting;
+  - #563 regresses `- # h\n  9. b`, because his rule treats any buffered text as an open paragraph.
+
+  decided (user): no action on the gaps upstream for now; watch what else he does.
+- 2026-10-14: done (user-approved 1, 2, 4):
+  - 03, 04, 06 and 08 were rebased onto `0b852ef7` and validated (6606/6607 passed, 0 failed), then force-pushed with lease;
+  - opened #573 (03, part of #559), #574 (06, fixes #560) and #575 (08, fixes #561); 04 waits on #573;
+  - replied on #566: he's welcome to push; extent via #573 (rebase #566 on it); formatter and Pandoc points to follow;
+  - `panache-omega`: `omega` was rebuilt on `0b852ef7` + 03, 04, 05, 06, 08 + a local gap commit (blockquote start without a blank line; his #563 rule using `has_open_paragraph`, plus empty items), with fixture `omega_local_list_interrupt_gaps_commonmark`. The old stack is kept as `omega-2026-10-13`.
+
+  omega `scripts/check.sh` passes; survey rst→md→rst 17/17, md→rst→md 33/73; `roundtrip panache:*` 73/73 exact.
 - 2026-10-13: results: `scripts/check.sh` passes; omega 650 passed, 0 failed, 3 ignored; survey rst→md→rst 17/17 (was 16/17, `standard.rst` dropped off `KNOWN`), md→rst→md 23/49 (rST's declared limits); `roundtrip panache:{commonmark,gfm,pandoc}` 49/49 exact each.
 
 ## Acceptance Evidence

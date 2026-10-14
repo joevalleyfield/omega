@@ -31,7 +31,7 @@ Decisions (2026-10-11):
 
 Fork (2026-10-13, `tasks/open/261013-panache-local-fixes.md`): **depend → fork**. `omega-md` builds `panache-parser` 0.33.0 from a local fork instead of crates.io, because the fork fixes seven parser bugs `omega-md` had been working around.
 - **Public fork** [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache) (decided, user, 2026-10-13): a clean fork carrying only what we choose to offer upstream, namely `main` (= upstream) and one `fix/*` branch per bug, each shaped as an upstream PR. Mirrored upstream branches were removed. The local clone is `../panache`, with `origin` = the fork and `upstream` = jolars/panache.
-- **Ω's fork of the fork** `../panache-omega`: a separate, local-only repository (pushes disabled), whose `omega` branch is upstream `v3.16.0` (`87212acd`) plus every fix. It's the customization point for anything Ω-only. `omega-md` path-depends on it.
+- **Ω's fork of the fork** `../panache-omega`: a separate, local-only repository (pushes disabled), whose `omega` branch is upstream `main` (`0b852ef7`, 2026-10-14, which includes the merged fixes and the maintainer's own fixes for #562/#563) plus our unmerged fixes and a local gap commit. The previous stack is kept as `omega-2026-10-13`. It's the customization point for anything Ω-only. `omega-md` path-depends on it.
 - A git dependency on the published fork was considered and dropped. Ω itself is local-only (no remotes), and the integration branch is Ω's, not the public fork's. Revisit if Ω gets published.
 - Each fix's patch and PR draft is kept in `docs/upstream/panache/`.
 

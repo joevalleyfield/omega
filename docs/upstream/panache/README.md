@@ -5,7 +5,11 @@ hit while building `omega-md` on `panache-parser`. Each fix is shaped as an
 upstream pull request: one behavior, test first, the full validation command
 passing. Task: `tasks/open/261013-panache-local-fixes.md`.
 
-**Status:** the branches are published on the public fork,
+**Status (2026-10-14):** 01, 02 and 07 are merged. 03, 06 and 08 are open
+PRs, invited by the maintainer and rebased onto `main` at `0b852ef7`. 04
+follows #573. On #566 (05), changes were requested; we replied and are
+working on them. The maintainer fixed #562 and #563 his own way, so 09 and
+10 aren't offered. Earlier status: the branches are published on the public fork,
 [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).
 Issues and PRs follow the plan the user approved: issues first for the larger
 changes, PRs for the small ones. The user decides what goes upstream, and
@@ -18,16 +22,16 @@ All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
 
 | # | Branch in the fork | Fixes | Depends on | Upstream |
 |---|---|---|---|---|
-| 01 | `fix/email-autolink-single-char-label` | panic on `<a@b.co>` (a one-character domain label) | | [PR #564](https://github.com/jolars/panache/pull/564) |
-| 02 | `fix/backslash-hard-break-before-crlf` | backslash hard break before CRLF read as text; formatter not idempotent on CRLF | | [PR #565](https://github.com/jolars/panache/pull/565) |
-| 03 | `fix/html-block-ends-with-list-item` | an HTML block in a list item runs past the item | | [issue #559](https://github.com/jolars/panache/issues/559) |
-| 04 | `fix/html-block-on-list-marker-line` | HTML on a list marker's line is always inline | 03 | [issue #559](https://github.com/jolars/panache/issues/559) |
-| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected | | [PR #566](https://github.com/jolars/panache/pull/566) |
-| 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block | | [issue #560](https://github.com/jolars/panache/issues/560) |
-| 07 | `fix/commonmark-deep-ordered-list-nesting` | a deep ordered marker at the content column becomes a sibling | | [PR #567](https://github.com/jolars/panache/pull/567) |
-| 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering | | [issue #561](https://github.com/jolars/panache/issues/561) |
-| 09 | `fix/blockquote-after-list` | a blockquote after a list lands inside the list | | [issue #562](https://github.com/jolars/panache/issues/562) |
-| 10 | `fix/ordered-list-interrupt-start-in-list-item` | inside an item, a non-`1` or empty list interrupts a paragraph | | [issue #563](https://github.com/jolars/panache/issues/563) |
+| 01 | `fix/email-autolink-single-char-label` | panic on `<a@b.co>` (a one-character domain label) |  | [merged #564](https://github.com/jolars/panache/pull/564) |
+| 02 | `fix/backslash-hard-break-before-crlf` | backslash hard break before CRLF read as text; formatter not idempotent on CRLF |  | [merged #565](https://github.com/jolars/panache/pull/565) |
+| 03 | `fix/html-block-ends-with-list-item` | an HTML block in a list item runs past the item |  | [PR #573](https://github.com/jolars/panache/pull/573) (#559) |
+| 04 | `fix/html-block-on-list-marker-line` | HTML on a list marker's line is always inline | 03 | after #573 (#559) |
+| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected |  | [PR #566](https://github.com/jolars/panache/pull/566), changes requested |
+| 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block |  | [PR #574](https://github.com/jolars/panache/pull/574) (#560) |
+| 07 | `fix/commonmark-deep-ordered-list-nesting` | a deep ordered marker at the content column becomes a sibling |  | [merged #567](https://github.com/jolars/panache/pull/567) |
+| 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering |  | [PR #575](https://github.com/jolars/panache/pull/575) (#561) |
+| 09 | `fix/blockquote-after-list` | a blockquote after a list lands inside the list |  | superseded: upstream fixed #562 itself (`0b852ef7`) |
+| 10 | `fix/ordered-list-interrupt-start-in-list-item` | inside an item, a non-`1` or empty list interrupts a paragraph |  | superseded: upstream fixed #563 itself (`2592b04f`) |
 
 Each folder has:
 - `pr.md`, the PR body: summary, demo, tests, notes, and the PR template's
