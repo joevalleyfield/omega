@@ -3,6 +3,13 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+# Optional site-local pre-flight hook (machine setup, not part of the repo).
+LOCAL_PRECHECK="${OMEGA_LOCAL_PRECHECK:-${DEV_LOCAL_PRECHECK:-$HOME/.config/dev.local/check-pre.sh}}"
+if [[ -f "$LOCAL_PRECHECK" ]]; then
+    # shellcheck disable=SC1090
+    source "$LOCAL_PRECHECK"
+fi
+
 step() { echo "==> $*"; "$@"; }
 
 step cargo build --quiet

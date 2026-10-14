@@ -93,7 +93,7 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
   - PRs #564 (01), #565 (02), #566 (05) and #567 (07), from the fork's branches.
 
   Bodies come from `docs/upstream/panache/` (draft header and local numbering removed; 05's note cites #559), each ending with the Claude Code line. observed: CI on all four PRs is `action_required`, awaiting the maintainer's approval for a first-time contributor. The spec citation for #563 was corrected to §5.2 exception 1 (was "§5.3").
-- 2026-10-13: observed: `~/Documents` syncs with iCloud Drive, which left 18 `name 2.ext` conflict copies in the panache clones (older or identical versions of snapshots and fixtures), plus a stray `.git/index 2`. `git fsck` is clean, and omega's `.git`/`.jj` have none. They were moved to the session scratchpad, not deleted. Noted in AGENTS.md.
+- 2026-10-13: observed: a file-sync tool left stray `name 2.ext` copies in the panache clones (old or identical files; `git fsck` clean). Moved aside. Build checks now source an optional machine-local pre-flight hook (`scripts/check.sh`).
 - 2026-10-13: results: `scripts/check.sh` passes; omega 650 passed, 0 failed, 3 ignored; survey rst→md→rst 17/17 (was 16/17, `standard.rst` dropped off `KNOWN`), md→rst→md 23/49 (rST's declared limits); `roundtrip panache:{commonmark,gfm,pandoc}` 49/49 exact each.
 
 ## Acceptance Evidence

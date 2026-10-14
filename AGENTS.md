@@ -204,9 +204,6 @@ fails without it. Two repositories, two jobs:
 After changing a fix branch, push it to the public fork, restack `omega`
 in `../panache-omega`, and rerun `scripts/check.sh` (see
 [docs/dependencies.md](docs/dependencies.md) and `docs/upstream/panache/`).
-`~/Documents` syncs with iCloud Drive, which can leave `name 2.ext` conflict
-copies after fast rewrites (checkouts, rebases, snapshot updates); check
-`git status` for them.
 
 ### Mechanical vs. Operator-Perspective Verification
 
