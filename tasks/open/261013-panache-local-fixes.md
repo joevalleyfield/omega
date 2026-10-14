@@ -123,6 +123,13 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
   - `panache-omega`: `omega` was rebuilt on `0b852ef7` + 03, 04, 05, 06, 08 + a local gap commit (blockquote start without a blank line; his #563 rule using `has_open_paragraph`, plus empty items), with fixture `omega_local_list_interrupt_gaps_commonmark`. The old stack is kept as `omega-2026-10-13`.
 
   omega `scripts/check.sh` passes; survey rst→md→rst 17/17, md→rst→md 33/73; `roundtrip panache:*` 73/73 exact.
+- 2026-10-14: decided (user): respond promptly to the maintainer; auto-fix is fine if it doesn't create churn for others. Auto-fix is on for #566 and #573–#575; it only wakes this session, and fixes are pushed deliberately and batched.
+- 2026-10-14: addressed all three #566 review points:
+  - rebased #566 onto 03/#573 (his `  - c` case);
+  - `fix(parser): strip container prefixes before lifting HTML block bodies`: Pandoc's lift inside containers now strips each body line's prefix via `split_pieces` and reinjects it, as the blockquote lifts do. Two call sites (the plain body path, and the close-split path his example took). No existing snapshot moved. New golden case `html_block_div_nested_list_item_pandoc`;
+  - `fix(formatter): move a list item's HTML block to its formatted indent`: swaps the source content column (`container_content_offset`) for the formatted one; falls back to raw output when a line doesn't reach the column, and in ignore regions. New formatter golden case `list_item_html_block_reindent_commonmark` (failed idempotency before; output renders the same as input under markdown-it).
+
+  Validation: 6609 passed, 0 failed. Force-pushed with lease; follow-up comment posted. Both commits were cherry-picked onto `panache-omega`'s `omega`, and omega `scripts/check.sh` passes.
 - 2026-10-13: results: `scripts/check.sh` passes; omega 650 passed, 0 failed, 3 ignored; survey rst→md→rst 17/17 (was 16/17, `standard.rst` dropped off `KNOWN`), md→rst→md 23/49 (rST's declared limits); `roundtrip panache:{commonmark,gfm,pandoc}` 49/49 exact each.
 
 ## Acceptance Evidence

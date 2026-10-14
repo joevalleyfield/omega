@@ -7,8 +7,7 @@ passing. Task: `tasks/open/261013-panache-local-fixes.md`.
 
 **Status (2026-10-14):** 01, 02 and 07 are merged. 03, 06 and 08 are open
 PRs, invited by the maintainer and rebased onto `main` at `0b852ef7`. 04
-follows #573. On #566 (05), changes were requested; we replied and are
-working on them. The maintainer fixed #562 and #563 his own way, so 09 and
+follows #573. On #566 (05), all three requested changes are pushed (stacked on #573). The maintainer fixed #562 and #563 his own way, so 09 and
 10 aren't offered. Earlier status: the branches are published on the public fork,
 [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).
 Issues and PRs follow the plan the user approved: issues first for the larger
@@ -26,7 +25,7 @@ All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
 | 02 | `fix/backslash-hard-break-before-crlf` | backslash hard break before CRLF read as text; formatter not idempotent on CRLF |  | [merged #565](https://github.com/jolars/panache/pull/565) |
 | 03 | `fix/html-block-ends-with-list-item` | an HTML block in a list item runs past the item |  | [PR #573](https://github.com/jolars/panache/pull/573) (#559) |
 | 04 | `fix/html-block-on-list-marker-line` | HTML on a list marker's line is always inline | 03 | after #573 (#559) |
-| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected |  | [PR #566](https://github.com/jolars/panache/pull/566), changes requested |
+| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected |  | [PR #566](https://github.com/jolars/panache/pull/566), review addressed (stacked on #573) |
 | 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block |  | [PR #574](https://github.com/jolars/panache/pull/574) (#560) |
 | 07 | `fix/commonmark-deep-ordered-list-nesting` | a deep ordered marker at the content column becomes a sibling |  | [merged #567](https://github.com/jolars/panache/pull/567) |
 | 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering |  | [PR #575](https://github.com/jolars/panache/pull/575) (#561) |
