@@ -1,7 +1,7 @@
 <!-- PR draft for jolars/panache. Not posted: the user triages and posts
 upstream. Patch: `0001-fix-parser-keep-blocks-in-a-CommonMark-list-item-tha.patch`. Branch in the local fork: `fix/marker-only-item-keeps-blocks`. -->
 
-# fix(parser): keep blocks in a CommonMark list item that
+# fix(parser): keep blocks in a CommonMark list item that starts blank
 
 ## Summary
 

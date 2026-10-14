@@ -67,7 +67,7 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
 - 2026-10-13: further upstream deviations found (pre-existing on `main`, not yet fixed; CommonMark reference: markdown-it-py):
   - 9. after a non-paragraph block in a list item (fence, heading, rule, HTML), an unindented line stays in the item as a paragraph instead of closing the list (`- a\n\n  # h\nlazy`);
   - 10. a column-0 blockquote holding a list, after a list and a blank line, becomes a child of the preceding `LIST` (`- x\n\n> - q`);
-  - 11. inside a list item, an ordered list not starting at 1 interrupts a paragraph (`1. a\n   9. b`); CommonMark §5.3 says it can't.
+  - 11. inside a list item, an ordered list not starting at 1 interrupts a paragraph (`1. a\n   9. b`); CommonMark §5.2 (exception 1) says it can't.
 - 2026-10-13: bugs 2 and 9 share a cause → `fix/commonmark-lazy-line-needs-paragraph` (two commits). observed: CommonMark allows lazy continuation only for a paragraph, but Panache buffered any under-indented line into the item. The setext reordering (2) was downstream of that. The first commit gives a blank-start item its §5.2 rule 3 content column (marker + 1), which spec example 279 needs once laziness is right.
 - 2026-10-13: integration branch `omega` = upstream `main` + all eight branches (nine commits, cherry-picked). Conflicts were only fixture registrations and two snapshots, regenerated and reviewed: fixes 4 and 5 agree on `list_item_html_div_tab_indent_commonmark`, and the blank-start content column corrects fix 6's fenced-code content (` code` → `code`, matching markdown-it). Full validation: 6601 passed, 0 failed, 10 ignored (baseline 6589 + 12 new tests).
 - 2026-10-13: `omega-md` now path-depends on a worktree of `omega` at `../panache-omega` (`panache-parser` 0.33.0; the API change from 0.32.0 needed no code changes).
@@ -88,6 +88,11 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
   - the planned git dependency was dropped, since Ω is local-only.
 
   `scripts/check.sh` passes.
+- 2026-10-13: posted upstream (as joevalleyfield):
+  - issues #559 (03+04, HTML blocks in list items), #560 (06), #561 (08), #562 (blockquote after a list, unfixed) and #563 (ordered list interrupting a paragraph, unfixed), each in the bug form's layout with the fork branches linked;
+  - PRs #564 (01), #565 (02), #566 (05) and #567 (07), from the fork's branches.
+
+  Bodies come from `docs/upstream/panache/` (draft header and local numbering removed; 05's note cites #559), each ending with the Claude Code line. observed: CI on all four PRs is `action_required`, awaiting the maintainer's approval for a first-time contributor. The spec citation for #563 was corrected to §5.2 exception 1 (was "§5.3").
 - 2026-10-13: observed: `~/Documents` syncs with iCloud Drive, which left 18 `name 2.ext` conflict copies in the panache clones (older or identical versions of snapshots and fixtures), plus a stray `.git/index 2`. `git fsck` is clean, and omega's `.git`/`.jj` have none. They were moved to the session scratchpad, not deleted. Noted in AGENTS.md.
 - 2026-10-13: results: `scripts/check.sh` passes; omega 650 passed, 0 failed, 3 ignored; survey rst→md→rst 17/17 (was 16/17, `standard.rst` dropped off `KNOWN`), md→rst→md 23/49 (rST's declared limits); `roundtrip panache:{commonmark,gfm,pandoc}` 49/49 exact each.
 

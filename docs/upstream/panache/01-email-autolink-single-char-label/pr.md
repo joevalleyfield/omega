@@ -1,7 +1,7 @@
 <!-- PR draft for jolars/panache. Not posted: the user triages and posts
 upstream. Patch: `0001-fix-parser-accept-one-character-domain-labels-in-ema.patch`. Branch in the local fork: `fix/email-autolink-single-char-label`. -->
 
-# fix(parser): accept one-character domain labels in email
+# fix(parser): accept one-character domain labels in email autolinks
 
 ## Summary
 

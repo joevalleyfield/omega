@@ -1,7 +1,7 @@
 <!-- PR draft for jolars/panache. Not posted: the user triages and posts
 upstream. Patch: `0001-fix-parser-read-a-backslash-before-CRLF-as-a-hard-li.patch`. Branch in the local fork: `fix/backslash-hard-break-before-crlf`. -->
 
-# fix(parser): read a backslash before CRLF as a hard line
+# fix(parser): read a backslash before CRLF as a hard line break
 
 ## Summary
 

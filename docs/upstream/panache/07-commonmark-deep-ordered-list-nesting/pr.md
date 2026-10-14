@@ -1,7 +1,7 @@
 <!-- PR draft for jolars/panache. Not posted: the user triages and posts
 upstream. Patch: `0001-fix-parser-nest-CommonMark-ordered-lists-at-the-item.patch`. Branch in the local fork: `fix/commonmark-deep-ordered-list-nesting`. -->
 
-# fix(parser): nest CommonMark ordered lists at the item's
+# fix(parser): nest CommonMark ordered lists at the item's content column
 
 ## Summary
 

@@ -15,16 +15,16 @@ when.
 
 All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
 
-| # | Branch in the fork | Fixes | Depends on |
-|---|---|---|---|
-| 01 | `fix/email-autolink-single-char-label` | panic on `<a@b.co>` (a one-character domain label) | |
-| 02 | `fix/backslash-hard-break-before-crlf` | backslash hard break before CRLF read as text; formatter not idempotent on CRLF | |
-| 03 | `fix/html-block-ends-with-list-item` | an HTML block in a list item runs past the item | |
-| 04 | `fix/html-block-on-list-marker-line` | HTML on a list marker's line is always inline | 03 |
-| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected | |
-| 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block | |
-| 07 | `fix/commonmark-deep-ordered-list-nesting` | a deep ordered marker at the content column becomes a sibling | |
-| 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering | |
+| # | Branch in the fork | Fixes | Depends on | Upstream |
+|---|---|---|---|---|
+| 01 | `fix/email-autolink-single-char-label` | panic on `<a@b.co>` (a one-character domain label) | | [PR #564](https://github.com/jolars/panache/pull/564) |
+| 02 | `fix/backslash-hard-break-before-crlf` | backslash hard break before CRLF read as text; formatter not idempotent on CRLF | | [PR #565](https://github.com/jolars/panache/pull/565) |
+| 03 | `fix/html-block-ends-with-list-item` | an HTML block in a list item runs past the item | | [issue #559](https://github.com/jolars/panache/issues/559) |
+| 04 | `fix/html-block-on-list-marker-line` | HTML on a list marker's line is always inline | 03 | [issue #559](https://github.com/jolars/panache/issues/559) |
+| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected | | [PR #566](https://github.com/jolars/panache/pull/566) |
+| 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block | | [issue #560](https://github.com/jolars/panache/issues/560) |
+| 07 | `fix/commonmark-deep-ordered-list-nesting` | a deep ordered marker at the content column becomes a sibling | | [PR #567](https://github.com/jolars/panache/pull/567) |
+| 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering | | [issue #561](https://github.com/jolars/panache/issues/561) |
 
 Each folder has:
 - `pr.md`, the PR body: summary, demo, tests, notes, and the PR template's
@@ -78,5 +78,7 @@ markdown-it-py's.
 
 - A column-0 blockquote holding a list, after a list and a blank line,
   becomes a child of the preceding `LIST` (`- x\n\n> - q`).
+  [Issue #562](https://github.com/jolars/panache/issues/562).
 - Inside a list item, an ordered list that doesn't start at 1 interrupts a
-  paragraph (`1. a\n   9. b`). CommonMark §5.3 says it can't.
+  paragraph (`1. a\n   9. b`). CommonMark §5.2 (exception 1) says it can't.
+  [Issue #563](https://github.com/jolars/panache/issues/563).

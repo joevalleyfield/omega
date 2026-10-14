@@ -1,7 +1,7 @@
 <!-- PR draft for jolars/panache. Not posted: the user triages and posts
 upstream. Patch: `0001-fix-parser-open-CommonMark-HTML-blocks-on-a-list-mar.patch`. Branch in the local fork: `fix/html-block-on-list-marker-line`. -->
 
-# fix(parser): open CommonMark HTML blocks on a list marker's
+# fix(parser): open CommonMark HTML blocks on a list marker's line
 
 ## Summary
 

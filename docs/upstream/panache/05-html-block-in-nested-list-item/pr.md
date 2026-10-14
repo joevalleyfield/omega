@@ -1,7 +1,7 @@
 <!-- PR draft for jolars/panache. Not posted: the user triages and posts
 upstream. Patch: `0001-fix-parser-detect-HTML-blocks-at-a-nested-list-item-.patch`. Branch in the local fork: `fix/html-block-in-nested-list-item`. -->
 
-# fix(parser): detect HTML blocks at a nested list item's
+# fix(parser): detect HTML blocks at a nested list item's content column
 
 ## Summary
 
