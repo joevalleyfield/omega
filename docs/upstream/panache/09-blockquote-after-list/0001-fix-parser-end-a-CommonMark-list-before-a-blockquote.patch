@@ -1,0 +1,278 @@
+From 90d510eb67122f9b38e961c1ace5fc41b59d60cc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 13 Oct 2026 21:31:02 -0400
+Subject: [PATCH] fix(parser): end a CommonMark list before a blockquote it
+ doesn't contain
+
+A column-0 blockquote after a list landed inside the list:
+
+- after a blank line, `- x\n\n> - q` made the quote a child of the
+  `LIST`. The blank-line continuation check stripped every `>` from
+  the next line and judged the quote's content (a matching list
+  marker, or indented text) as if it sat at the list's level;
+- without one, `- x\n> - q` opened the quote inside the list item.
+
+At the list's level such a line's content is the `>` itself, so it
+continues the list only when indented to the item's content column
+(`- x\n\n  > q`). The blank-line check now measures that, counting only
+the quotes around the list, and under the CommonMark dialect a
+blockquote start closes the list items its `>` doesn't reach, as other
+interrupting blocks do (a blockquote start isn't lazy continuation).
+
+Fixes #562
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/panache-parser/src/parser/core.rs      |   9 ++
+ .../src/parser/utils/continuation.rs          |  48 ++++++--
+ .../blockquote_after_list_commonmark/input.md |  18 +++
+ .../parser-options.toml                       |   1 +
+ .../tests/golden_parser_cases.rs              |   1 +
+ ..._cst_blockquote_after_list_commonmark.snap | 107 ++++++++++++++++++
+ 6 files changed, 173 insertions(+), 11 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/blockquote_after_list_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/blockquote_after_list_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_blockquote_after_list_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 85be43cf..09aa1f76 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -1032,6 +1032,15 @@ impl<'a> Parser<'a> {
+                 self.close_containers_to(self.containers.depth() - 1);
+             }
+ 
++            // CommonMark: a blockquote start isn't paragraph continuation
++            // text, so a `>` that doesn't reach an open list item's content
++            // column ends that item (`- x\n> q` is a list, then a quote).
++            if self.config.dialect == crate::options::Dialect::CommonMark {
++                let at_current_depth =
++                    blockquotes::strip_n_blockquote_markers(line, current_bq_depth);
++                self.close_lists_above_indent(leading_indent(at_current_depth).0);
++            }
++
+             let marker_info = self.marker_info_for_line(
+                 blockquote_payload.as_ref(),
+                 line,
+diff --git a/crates/panache-parser/src/parser/utils/continuation.rs b/crates/panache-parser/src/parser/utils/continuation.rs
+index 2d7e5377..789bddb6 100644
+--- a/crates/panache-parser/src/parser/utils/continuation.rs
++++ b/crates/panache-parser/src/parser/utils/continuation.rs
+@@ -177,6 +177,43 @@ impl<'a, 'cfg> ContinuationPolicy<'a, 'cfg> {
+                         continue;
+                     }
+ 
++                    let item_content_col = containers
++                        .stack
++                        .get(i + 1)
++                        .and_then(|c| match c {
++                            crate::parser::utils::container_stack::Container::ListItem {
++                                content_col,
++                                ..
++                            } => Some(*content_col),
++                            _ => None,
++                        })
++                        .unwrap_or(1);
++
++                    // A next line that opens a blockquote this list isn't in
++                    // has that `>` as its content at the list's level: it
++                    // continues the list only as item content indented to the
++                    // item's column (`- x\n\n  > q`). What the quote holds (a
++                    // list marker, indented text) belongs to the quote, not
++                    // to this list.
++                    let quotes_around_list = containers.stack[..i]
++                        .iter()
++                        .filter(|c| {
++                            matches!(
++                                c,
++                                crate::parser::utils::container_stack::Container::BlockQuote { .. }
++                            )
++                        })
++                        .count();
++                    if next_bq_depth > quotes_around_list {
++                        let at_list_level =
++                            strip_n_blockquote_markers(next_line, quotes_around_list);
++                        let (quote_indent, _) = leading_indent(at_list_level);
++                        if quote_indent.saturating_sub(content_indent_so_far) >= item_content_col {
++                            keep_level = i + 1;
++                        }
++                        continue;
++                    }
++
+                     let effective_indent = raw_indent_cols.saturating_sub(content_indent_so_far);
+                     let continues_list = if let Some(ref marker_match) = next_marker {
+                         let indent_in_range = match marker {
+@@ -217,17 +254,6 @@ impl<'a, 'cfg> ContinuationPolicy<'a, 'cfg> {
+                         lists::markers_match(marker, &marker_match.marker, self.config.dialect)
+                             && indent_in_range
+                     } else {
+-                        let item_content_col = containers
+-                            .stack
+-                            .get(i + 1)
+-                            .and_then(|c| match c {
+-                                crate::parser::utils::container_stack::Container::ListItem {
+-                                    content_col,
+-                                    ..
+-                                } => Some(*content_col),
+-                                _ => None,
+-                            })
+-                            .unwrap_or(1);
+                         effective_indent >= item_content_col
+                     };
+                     if continues_list {
+diff --git a/crates/panache-parser/tests/fixtures/cases/blockquote_after_list_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/blockquote_after_list_commonmark/input.md
+new file mode 100644
+index 00000000..058f644f
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/blockquote_after_list_commonmark/input.md
+@@ -0,0 +1,18 @@
++- after a blank
++
++> - quoted list
++
++* no blank
++> quoted
++
++1. indented code in the quote
++
++>     code
++
++> - inside a quote
++>
++> > - nested quote
++
+++ indented into the item
++
++  > - stays in the item
+diff --git a/crates/panache-parser/tests/fixtures/cases/blockquote_after_list_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/blockquote_after_list_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/blockquote_after_list_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 37be39d0..da1f0bdc 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -425,6 +425,7 @@ golden_test_cases!(
+     bare_uri_autolink_gfm,
+     gfm_bare_uri_trailing_delimiters,
+     blankline_concatenation,
++    blockquote_after_list_commonmark,
+     blockquote_definition_later_line_html_div_pandoc,
+     blockquote_depth_change,
+     blockquote_no_interrupt_def_plain_continuation_pandoc,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_blockquote_after_list_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_blockquote_after_list_commonmark.snap
+new file mode 100644
+index 00000000..87660643
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_blockquote_after_list_commonmark.snap
+@@ -0,0 +1,107 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..189
++  LIST@0..16
++    LIST_ITEM@0..16
++      LIST_MARKER@0..1 "-"
++      WHITESPACE@1..2 " "
++      PLAIN@2..16
++        TEXT@2..15 "after a blank"
++        NEWLINE@15..16 "\n"
++  BLANK_LINE@16..17
++    BLANK_LINE@16..17 "\n"
++  BLOCK_QUOTE@17..33
++    BLOCK_QUOTE_MARKER@17..18 ">"
++    WHITESPACE@18..19 " "
++    LIST@19..33
++      LIST_ITEM@19..33
++        LIST_MARKER@19..20 "-"
++        WHITESPACE@20..21 " "
++        PLAIN@21..33
++          TEXT@21..32 "quoted list"
++          NEWLINE@32..33 "\n"
++  BLANK_LINE@33..34
++    BLANK_LINE@33..34 "\n"
++  LIST@34..45
++    LIST_ITEM@34..45
++      LIST_MARKER@34..35 "*"
++      WHITESPACE@35..36 " "
++      PLAIN@36..45
++        TEXT@36..44 "no blank"
++        NEWLINE@44..45 "\n"
++  BLOCK_QUOTE@45..54
++    BLOCK_QUOTE_MARKER@45..46 ">"
++    WHITESPACE@46..47 " "
++    PARAGRAPH@47..54
++      TEXT@47..53 "quoted"
++      NEWLINE@53..54 "\n"
++  BLANK_LINE@54..55
++    BLANK_LINE@54..55 "\n"
++  LIST@55..85
++    LIST_ITEM@55..85
++      LIST_MARKER@55..57 "1."
++      WHITESPACE@57..58 " "
++      PLAIN@58..85
++        TEXT@58..84 "indented code in the  ..."
++        NEWLINE@84..85 "\n"
++  BLANK_LINE@85..86
++    BLANK_LINE@85..86 "\n"
++  BLOCK_QUOTE@86..97
++    BLOCK_QUOTE_MARKER@86..87 ">"
++    WHITESPACE@87..88 " "
++    CODE_BLOCK@88..97
++      CODE_CONTENT@88..97
++        WHITESPACE@88..92 "    "
++        TEXT@92..96 "code"
++        NEWLINE@96..97 "\n"
++  BLANK_LINE@97..98
++    BLANK_LINE@97..98 "\n"
++  BLOCK_QUOTE@98..138
++    BLOCK_QUOTE_MARKER@98..99 ">"
++    WHITESPACE@99..100 " "
++    LIST@100..117
++      LIST_ITEM@100..117
++        LIST_MARKER@100..101 "-"
++        WHITESPACE@101..102 " "
++        PLAIN@102..117
++          TEXT@102..116 "inside a quote"
++          NEWLINE@116..117 "\n"
++    BLOCK_QUOTE_MARKER@117..118 ">"
++    BLANK_LINE@118..119
++      BLANK_LINE@118..119 "\n"
++    BLOCK_QUOTE_MARKER@119..120 ">"
++    WHITESPACE@120..121 " "
++    BLOCK_QUOTE@121..138
++      BLOCK_QUOTE_MARKER@121..122 ">"
++      WHITESPACE@122..123 " "
++      LIST@123..138
++        LIST_ITEM@123..138
++          LIST_MARKER@123..124 "-"
++          WHITESPACE@124..125 " "
++          PLAIN@125..138
++            TEXT@125..137 "nested quote"
++            NEWLINE@137..138 "\n"
++  BLANK_LINE@138..139
++    BLANK_LINE@138..139 "\n"
++  LIST@139..189
++    LIST_ITEM@139..189
++      LIST_MARKER@139..140 "+"
++      WHITESPACE@140..141 " "
++      PLAIN@141..164
++        TEXT@141..163 "indented into the item"
++        NEWLINE@163..164 "\n"
++      BLANK_LINE@164..165
++        BLANK_LINE@164..165 "\n"
++      BLOCK_QUOTE@165..189
++        WHITESPACE@165..167 "  "
++        BLOCK_QUOTE_MARKER@167..168 ">"
++        WHITESPACE@168..169 " "
++        LIST@169..189
++          LIST_ITEM@169..189
++            LIST_MARKER@169..170 "-"
++            WHITESPACE@170..171 " "
++            PLAIN@171..189
++              TEXT@171..188 "stays in the item"
++              NEWLINE@188..189 "\n"

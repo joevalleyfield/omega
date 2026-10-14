@@ -14,6 +14,7 @@ when.
 ## The drafts
 
 All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
+09 and 10 fix the two bugs found along the way (issues #562, #563).
 
 | # | Branch in the fork | Fixes | Depends on | Upstream |
 |---|---|---|---|---|
@@ -25,6 +26,8 @@ All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
 | 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block | | [issue #560](https://github.com/jolars/panache/issues/560) |
 | 07 | `fix/commonmark-deep-ordered-list-nesting` | a deep ordered marker at the content column becomes a sibling | | [PR #567](https://github.com/jolars/panache/pull/567) |
 | 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering | | [issue #561](https://github.com/jolars/panache/issues/561) |
+| 09 | `fix/blockquote-after-list` | a blockquote after a list lands inside the list | | [issue #562](https://github.com/jolars/panache/issues/562) |
+| 10 | `fix/ordered-list-interrupt-start-in-list-item` | inside an item, a non-`1` or empty list interrupts a paragraph | | [issue #563](https://github.com/jolars/panache/issues/563) |
 
 Each folder has:
 - `pr.md`, the PR body: summary, demo, tests, notes, and the PR template's
@@ -44,8 +47,10 @@ numbers when posting.
 
 ### Interactions
 
-All eight stack cleanly on the `omega` branch of `../panache-omega` (Ω's own
-fork of the public fork), which `omega-md` builds on. Stacking needed two snapshot updates, both reviewed:
+All ten stack cleanly on the `omega` branch of `../panache-omega` (Ω's own
+fork of the public fork), which `omega-md` builds on. Stacking needed two snapshot updates, both reviewed, and one hand merge
+(10 and 08 add the same `ListItemBuffer::has_open_paragraph` helper; a
+second merge drops the duplicate):
 - 04 with 05: `list_item_html_div_tab_indent_commonmark`. Both fixes agree
   on the result: the whole item is one HTML block.
 - 06 with 08: `empty_list_marker_blank_then_block_commonmark`. The fenced
@@ -71,14 +76,7 @@ git am --keep-cr docs/upstream/panache/01-email-autolink-single-char-label/*.pat
 `--keep-cr` matters for 02, whose CRLF fixtures otherwise lose their CRs. With
 it, each series reproduces its branch's tree exactly (checked 2026-10-13).
 
-## Found, not fixed yet
+## Fixed after filing
 
-These are pre-existing on upstream `main`. The reference reading is
-markdown-it-py's.
-
-- A column-0 blockquote holding a list, after a list and a blank line,
-  becomes a child of the preceding `LIST` (`- x\n\n> - q`).
-  [Issue #562](https://github.com/jolars/panache/issues/562).
-- Inside a list item, an ordered list that doesn't start at 1 interrupts a
-  paragraph (`1. a\n   9. b`). CommonMark §5.2 (exception 1) says it can't.
-  [Issue #563](https://github.com/jolars/panache/issues/563).
+The two bugs found along the way, fixed after their issues were filed. The
+branches are local until the user decides to publish them.

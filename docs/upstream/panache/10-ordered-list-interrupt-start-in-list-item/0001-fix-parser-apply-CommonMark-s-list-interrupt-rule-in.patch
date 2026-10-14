@@ -1,0 +1,328 @@
+From 8ba1a8592fba022953daa5c8bdc26d8a06e3010e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 13 Oct 2026 21:35:10 -0400
+Subject: [PATCH] fix(parser): apply CommonMark's list-interrupt rule inside
+ list items
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+CommonMark §5.2 (exception 1): a list that interrupts a paragraph must
+not start with an empty item, and an ordered one must start at 1. Panache
+applied that only to a top-level paragraph. Inside a list item, whose
+paragraph lives in the item's buffer, `1. a\n   9. b`, `- a\n  2) b`,
+`- a\n  *` and `- a\n  1.` each opened a nested list. CommonMark keeps
+the line as paragraph continuation text.
+
+The rule now also applies to a marker that would open a list nested in
+an item whose paragraph is open (indented to the item's content column).
+A marker after a blank line or a heading still nests, and a marker that
+doesn't reach the item's column is left to the list parser as before
+(`- a\n9. b` ends the list and starts a new one).
+`ListItemBuffer::has_open_paragraph` tells buffered paragraph text from
+a buffered single-line ATX heading or thematic break.
+
+Fixes #563
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/panache-parser/src/parser/core.rs      |   9 ++
+ .../src/parser/core/list_items.rs             |  49 ++++++++
+ .../src/parser/utils/list_item_buffer.rs      |  23 ++++
+ .../input.md                                  |  24 ++++
+ .../parser-options.toml                       |   1 +
+ .../tests/golden_parser_cases.rs              |   1 +
+ ...ist_item_sublist_interrupt_commonmark.snap | 119 ++++++++++++++++++
+ 7 files changed, 226 insertions(+)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/list_item_sublist_interrupt_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/list_item_sublist_interrupt_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_sublist_interrupt_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 85be43cf..32929a36 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -2373,6 +2373,15 @@ impl<'a> Parser<'a> {
+                         }
+                     }
+ 
++                    if matches!(block_match.effect, BlockEffect::OpenList)
++                        && self.commonmark_sublist_cannot_interrupt(block_match, content)
++                    {
++                        self.append_lazy_continuation_line(
++                            line_to_append.unwrap_or(self.lines[self.pos]),
++                        );
++                        return LineDispatch::consumed(1);
++                    }
++
+                     if matches!(block_match.effect, BlockEffect::OpenList)
+                         && self.try_lazy_list_continuation(block_match, content)
+                     {
+diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
+index 0b4cea24..164dd3ca 100644
+--- a/crates/panache-parser/src/parser/core/list_items.rs
++++ b/crates/panache-parser/src/parser/core/list_items.rs
+@@ -54,6 +54,55 @@ impl<'a> Parser<'a> {
+             && buffer.is_open_grid_table(*content_col)
+     }
+ 
++    /// Whether the list marker in `block_match` would open a list inside the
++    /// innermost list item that may not interrupt the paragraph buffered
++    /// there, so the line is paragraph continuation text instead.
++    ///
++    /// CommonMark §5.2, exception 1: a list that interrupts a paragraph must
++    /// not start with an empty item, and an ordered one must start at `1`
++    /// (`1. a\n   9. b`, `- a\n  * `). The top-level rule lives in the
++    /// dispatch arm. A marker that doesn't reach the item's content column
++    /// isn't a list nested in the item, and is left to the list parser.
++    pub(super) fn commonmark_sublist_cannot_interrupt(
++        &self,
++        block_match: &crate::parser::block_dispatcher::PreparedBlockMatch,
++        content: &str,
++    ) -> bool {
++        use crate::parser::block_dispatcher::ListPrepared;
++        use crate::parser::blocks::lists::OrderedMarker;
++
++        if self.config.dialect != crate::options::Dialect::CommonMark {
++            return false;
++        }
++        let Some(Container::ListItem {
++            content_col,
++            buffer,
++            ..
++        }) = self.containers.last()
++        else {
++            return false;
++        };
++        let Some(prepared) = block_match
++            .payload
++            .as_ref()
++            .and_then(|p| p.downcast_ref::<ListPrepared>())
++        else {
++            return false;
++        };
++        if prepared.indent_cols < *content_col || !buffer.has_open_paragraph(*content_col) {
++            return false;
++        }
++        let starts_at_one = match &prepared.marker {
++            ListMarker::Bullet(_) => true,
++            ListMarker::Ordered(OrderedMarker::Decimal { number, .. }) => number == "1",
++            _ => false,
++        };
++        let after_marker = content
++            .get(prepared.indent_bytes + prepared.marker_len..)
++            .unwrap_or("");
++        !starts_at_one || after_marker.trim().is_empty()
++    }
++
+     pub(super) fn emit_list_item_buffer_if_needed(&mut self) {
+         if let Some(Container::ListItem { buffer, .. }) = self.containers.stack.last_mut()
+             && !buffer.is_empty()
+diff --git a/crates/panache-parser/src/parser/utils/list_item_buffer.rs b/crates/panache-parser/src/parser/utils/list_item_buffer.rs
+index a1920558..c7bfd3a8 100644
+--- a/crates/panache-parser/src/parser/utils/list_item_buffer.rs
++++ b/crates/panache-parser/src/parser/utils/list_item_buffer.rs
+@@ -320,6 +320,29 @@ impl ListItemBuffer {
+     ///
+     /// Used to decide between Plain (tight) and PARAGRAPH (loose).
+     /// Returns true if there's a blank line followed by more content.
++    /// Whether the buffered text ends in an open paragraph, which a lazy
++    /// continuation line could extend. False when the buffer holds no
++    /// non-blank text (an item that so far is only its marker), or only a
++    /// single line that emits as an ATX heading or thematic break.
++    /// `content_col` is the item's content column: continuation lines carry
++    /// up to that much item indentation, which isn't part of the block.
++    pub(crate) fn has_open_paragraph(&self, content_col: usize) -> bool {
++        let text = self.get_text_for_parsing();
++        let mut lines = text.lines().filter(|line| !line.trim().is_empty());
++        let Some(first) = lines.next() else {
++            return false;
++        };
++        let item_indent = first
++            .bytes()
++            .take(content_col)
++            .take_while(|&b| b == b' ')
++            .count();
++        let first = &first[item_indent..];
++        lines.next().is_some()
++            || (try_parse_atx_heading(first).is_none()
++                && try_parse_horizontal_rule(first).is_none())
++    }
++
+     pub(crate) fn has_blank_lines_between_content(&self) -> bool {
+         log::trace!(
+             "has_blank_lines_between_content: segments={} result=false",
+diff --git a/crates/panache-parser/tests/fixtures/cases/list_item_sublist_interrupt_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/list_item_sublist_interrupt_commonmark/input.md
+new file mode 100644
+index 00000000..471168d4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/list_item_sublist_interrupt_commonmark/input.md
+@@ -0,0 +1,24 @@
++1. ordered start above one
++   9. stays paragraph text
++
++- parenthesis delimiter
++  2) stays paragraph text
++
++- empty bullet
++  *
++
++- empty ordered
++  1.
++
++- starts at one
++  1. nests
++
++- bullet
++  - nests
++
++- after a blank line
++
++  9. nests
++
++- # after a heading
++  9. nests
+diff --git a/crates/panache-parser/tests/fixtures/cases/list_item_sublist_interrupt_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/list_item_sublist_interrupt_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/list_item_sublist_interrupt_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 37be39d0..8d49f421 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -1001,6 +1001,7 @@ golden_test_cases!(
+     list_item_grid_table_continuation_blank_pandoc,
+     list_item_grid_table_marker_line_pandoc,
+     list_item_html_div_multiline_open_commonmark,
++    list_item_sublist_interrupt_commonmark,
+     list_item_html_div_multiline_open_pandoc,
+     list_item_html_div_multiline_para_commonmark,
+     list_item_html_div_multiline_para_pandoc,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_sublist_interrupt_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_sublist_interrupt_commonmark.snap
+new file mode 100644
+index 00000000..17a7c11e
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_list_item_sublist_interrupt_commonmark.snap
+@@ -0,0 +1,119 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..261
++  LIST@0..54
++    LIST_ITEM@0..54
++      LIST_MARKER@0..2 "1."
++      WHITESPACE@2..3 " "
++      PLAIN@3..54
++        TEXT@3..26 "ordered start above one"
++        NEWLINE@26..27 "\n"
++        LINE_PREFIX@27..30 "   "
++        TEXT@30..53 "9. stays paragraph text"
++        NEWLINE@53..54 "\n"
++  BLANK_LINE@54..55
++    BLANK_LINE@54..55 "\n"
++  LIST@55..261
++    LIST_ITEM@55..105
++      LIST_MARKER@55..56 "-"
++      WHITESPACE@56..57 " "
++      PLAIN@57..105
++        TEXT@57..78 "parenthesis delimiter"
++        NEWLINE@78..79 "\n"
++        LINE_PREFIX@79..81 "  "
++        TEXT@81..104 "2) stays paragraph text"
++        NEWLINE@104..105 "\n"
++    BLANK_LINE@105..106
++      BLANK_LINE@105..106 "\n"
++    LIST_ITEM@106..125
++      LIST_MARKER@106..107 "-"
++      WHITESPACE@107..108 " "
++      PLAIN@108..125
++        TEXT@108..120 "empty bullet"
++        NEWLINE@120..121 "\n"
++        LINE_PREFIX@121..123 "  "
++        TEXT@123..124 "*"
++        NEWLINE@124..125 "\n"
++    BLANK_LINE@125..126
++      BLANK_LINE@125..126 "\n"
++    LIST_ITEM@126..147
++      LIST_MARKER@126..127 "-"
++      WHITESPACE@127..128 " "
++      PLAIN@128..147
++        TEXT@128..141 "empty ordered"
++        NEWLINE@141..142 "\n"
++        LINE_PREFIX@142..144 "  "
++        TEXT@144..146 "1."
++        NEWLINE@146..147 "\n"
++    BLANK_LINE@147..148
++      BLANK_LINE@147..148 "\n"
++    LIST_ITEM@148..175
++      LIST_MARKER@148..149 "-"
++      WHITESPACE@149..150 " "
++      PLAIN@150..164
++        TEXT@150..163 "starts at one"
++        NEWLINE@163..164 "\n"
++      LIST@164..175
++        LIST_ITEM@164..175
++          WHITESPACE@164..166 "  "
++          LIST_MARKER@166..168 "1."
++          WHITESPACE@168..169 " "
++          PLAIN@169..175
++            TEXT@169..174 "nests"
++            NEWLINE@174..175 "\n"
++    BLANK_LINE@175..176
++      BLANK_LINE@175..176 "\n"
++    LIST_ITEM@176..195
++      LIST_MARKER@176..177 "-"
++      WHITESPACE@177..178 " "
++      PLAIN@178..185
++        TEXT@178..184 "bullet"
++        NEWLINE@184..185 "\n"
++      LIST@185..195
++        LIST_ITEM@185..195
++          WHITESPACE@185..187 "  "
++          LIST_MARKER@187..188 "-"
++          WHITESPACE@188..189 " "
++          PLAIN@189..195
++            TEXT@189..194 "nests"
++            NEWLINE@194..195 "\n"
++    BLANK_LINE@195..196
++      BLANK_LINE@195..196 "\n"
++    LIST_ITEM@196..229
++      LIST_MARKER@196..197 "-"
++      WHITESPACE@197..198 " "
++      PLAIN@198..217
++        TEXT@198..216 "after a blank line"
++        NEWLINE@216..217 "\n"
++      BLANK_LINE@217..218
++        BLANK_LINE@217..218 "\n"
++      LIST@218..229
++        LIST_ITEM@218..229
++          WHITESPACE@218..220 "  "
++          LIST_MARKER@220..222 "9."
++          WHITESPACE@222..223 " "
++          PLAIN@223..229
++            TEXT@223..228 "nests"
++            NEWLINE@228..229 "\n"
++    BLANK_LINE@229..230
++      BLANK_LINE@229..230 "\n"
++    LIST_ITEM@230..261
++      LIST_MARKER@230..231 "-"
++      WHITESPACE@231..232 " "
++      HEADING@232..250
++        ATX_HEADING_MARKER@232..233
++          ATX_HEADING_MARKER@232..233 "#"
++        WHITESPACE@233..234 " "
++        HEADING_CONTENT@234..249
++          TEXT@234..249 "after a heading"
++        NEWLINE@249..250 "\n"
++      LIST@250..261
++        LIST_ITEM@250..261
++          WHITESPACE@250..252 "  "
++          LIST_MARKER@252..254 "9."
++          WHITESPACE@254..255 " "
++          PLAIN@255..261
++            TEXT@255..260 "nests"
++            NEWLINE@260..261 "\n"

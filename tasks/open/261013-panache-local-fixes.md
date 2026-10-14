@@ -94,6 +94,16 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
 
   Bodies come from `docs/upstream/panache/` (draft header and local numbering removed; 05's note cites #559), each ending with the Claude Code line. observed: CI on all four PRs is `action_required`, awaiting the maintainer's approval for a first-time contributor. The spec citation for #563 was corrected to §5.2 exception 1 (was "§5.3").
 - 2026-10-13: observed: a file-sync tool left stray `name 2.ext` copies in the panache clones (old or identical files; `git fsck` clean). Moved aside. Build checks now source an optional machine-local pre-flight hook (`scripts/check.sh`).
+- 2026-10-13: fixed #562 → `fix/blockquote-after-list`. observed:
+  - two paths, one rule ("at the list's level the line's content is the `>`"): the blank-line check (`compute_levels_to_keep` stripped every `>` and judged the quote's content) and, without a blank line, the quote opening inside the item;
+  - the blank-line half applies to every dialect; no Pandoc snapshot moved.
+- 2026-10-13: fixed #563 → `fix/ordered-list-interrupt-start-in-list-item`. observed:
+  - CommonMark §5.2 exception 1 (empty item, or ordered start ≠ 1) was enforced only for a top-level paragraph, and the empty-item half was also broken inside items;
+  - a marker at column 0 after an item (`- a\n9. b`) correctly starts a new list (markdown-it agrees) and is untouched;
+  - it reuses 08's `has_open_paragraph`, duplicated so the branch stays independent.
+- 2026-10-13: both are validated on their own branches (6590 passed, 0 failed) and stacked on `panache-omega`'s `omega` (one hand merge in `list_items.rs`). `scripts/check.sh` passes. Drafts 09 and 10 are in `docs/upstream/panache/`. Not pushed or posted yet.
+- 2026-10-13: observed: re-cloning `panache-omega` set off a big round of sync conflict copies: 7846 files, plus 1500 symlink copies in the YAML suite, plus 4 differing `.rs` files equal to versions in git history. None was committed (checked every new commit and the stack); `fsck` clean. All were removed.
+- 2026-10-13: observed: Panache's `build.rs` writes completions and man pages to a hard-coded `target/` (116 KB), ignoring `CARGO_TARGET_DIR`. Left alone.
 - 2026-10-13: results: `scripts/check.sh` passes; omega 650 passed, 0 failed, 3 ignored; survey rst→md→rst 17/17 (was 16/17, `standard.rst` dropped off `KNOWN`), md→rst→md 23/49 (rST's declared limits); `roundtrip panache:{commonmark,gfm,pandoc}` 49/49 exact each.
 
 ## Acceptance Evidence
