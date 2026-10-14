@@ -104,6 +104,7 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
 - 2026-10-13: both are validated on their own branches (6590 passed, 0 failed) and stacked on `panache-omega`'s `omega` (one hand merge in `list_items.rs`). `scripts/check.sh` passes. Drafts 09 and 10 are in `docs/upstream/panache/`. Not pushed or posted yet.
 - 2026-10-13: observed: re-cloning `panache-omega` set off a big round of sync conflict copies: 7846 files, plus 1500 symlink copies in the YAML suite, plus 4 differing `.rs` files equal to versions in git history. None was committed (checked every new commit and the stack); `fsck` clean. All were removed.
 - 2026-10-13: observed: Panache's `build.rs` writes completions and man pages to a hard-coded `target/` (116 KB), ignoring `CARGO_TARGET_DIR`. Left alone.
+- 2026-10-13: decided (user): push 09 and 10 to the public fork without linking or commenting, then lay low until upstream moves. Both branches pushed. A daily read-only watch (09:00) reports movement on #559–#567 and upstream `main`; it never posts or pushes.
 - 2026-10-13: results: `scripts/check.sh` passes; omega 650 passed, 0 failed, 3 ignored; survey rst→md→rst 17/17 (was 16/17, `standard.rst` dropped off `KNOWN`), md→rst→md 23/49 (rST's declared limits); `roundtrip panache:{commonmark,gfm,pandoc}` 49/49 exact each.
 
 ## Acceptance Evidence

@@ -78,5 +78,6 @@ it, each series reproduces its branch's tree exactly (checked 2026-10-13).
 
 ## Fixed after filing
 
-The two bugs found along the way, fixed after their issues were filed. The
-branches are local until the user decides to publish them.
+The two bugs found along the way, fixed after their issues were filed. Both
+branches are on the public fork, but no issue links to them yet; we're
+waiting for upstream to respond first.
