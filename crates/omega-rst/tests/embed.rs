@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use omega_core::{Embed, Kind, Session};
+use omega_core::{Embed, Kind, Session, Spec};
 use omega_roundtrip::{ALL, Format, discover};
 use omega_rst::Rst;
 use proptest::prelude::*;
@@ -596,5 +596,117 @@ fn split_and_merge_hold_on_every_corpus_file() {
     assert!(
         joined * 10 >= joins * 2,
         "only {joined} of {joins} merges happened"
+    );
+}
+
+/// The blocks the tests describe and ask the document to spell.
+fn specs() -> Vec<Spec> {
+    vec![
+        Spec::paragraph(
+            "Plain *stars* _under_ [brackets] <tag> # hash 1. one \\ back `tick` & amp",
+        ),
+        Spec::paragraph("- not a list, 1. not a list, # not a heading"),
+        Spec::paragraph_of(vec![
+            Spec::text("Some "),
+            Spec::emphasis(vec![Spec::text("em")]),
+            Spec::text(" and "),
+            Spec::strong(vec![Spec::text("bold")]),
+            Spec::text(" with "),
+            Spec::inline_code("code()"),
+            Spec::text("."),
+        ]),
+        Spec::bullet_list(vec![
+            vec![Spec::paragraph("alpha")],
+            vec![Spec::paragraph("beta")],
+        ]),
+        Spec::ordered_list(
+            3,
+            vec![
+                vec![Spec::paragraph("three")],
+                vec![Spec::paragraph("four")],
+            ],
+        ),
+        Spec::block_quote(vec![Spec::paragraph("quoted")]),
+        Spec::code_block(Some("rust"), "fn main() {}\n"),
+        Spec::code_block(None, "plain\ncode\n"),
+        Spec::thematic_break(),
+    ]
+}
+
+/// Described blocks are spelled faithfully, or refused: never misspelled.
+#[test]
+fn insert_node_holds_on_every_corpus_file() {
+    use omega_core::laws;
+    let specs = specs();
+    let (mut asked, mut done) = (0, 0);
+    let mut refused: Vec<String> = Vec::new();
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        let containers: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Document | Kind::Section { .. }))
+            .collect();
+        let step = (containers.len() / 3).max(1);
+        for &c in containers.iter().step_by(step) {
+            let first = usize::from(tree.node(c).kind != Kind::Document);
+            for spec in &specs {
+                let mut session = Session::open(Rst, text.clone());
+                let ok = laws::insert_node(
+                    &mut session,
+                    probe.id(c),
+                    first,
+                    spec,
+                    &omega_rst::RstProjector,
+                )
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                asked += 1;
+                done += usize::from(ok);
+                if !ok {
+                    refused.push(format!("{:?}", spec.kind));
+                }
+            }
+        }
+    }
+    refused.sort();
+    refused.dedup();
+    eprintln!("nodes {done}/{asked}; refused kinds: {refused:?}");
+    assert!(
+        done * 10 >= asked * 7,
+        "only {done} of {asked} nodes were written"
+    );
+}
+
+/// Described blocks are written into a small document, and the ones rST can
+/// spell there come out as a person would write them.
+#[test]
+fn insert_node_spells_described_blocks_readably() {
+    let mut session = Session::open(Rst, "Doc\n===\n\nOld paragraph.\n".to_owned());
+    let doc = session.id(session.tree().preorder()[1]);
+    for (n, spec) in specs().iter().take(5).enumerate() {
+        session
+            .insert_node(doc, 1 + n, spec, &omega_rst::RstProjector)
+            .unwrap_or_else(|e| panic!("{:?}: {e:?}", spec.kind));
+    }
+    assert_eq!(
+        session.flush(),
+        "Doc
+===
+
+Plain \\*stars\\* _under\\_ [brackets] <tag> # hash 1. one \\\\ back \\`tick\\` & amp
+
+\\- not a list, 1. not a list, # not a heading
+
+Some *em* and **bold** with ``code()``.
+
+- alpha
+- beta
+
+3. three
+4. four
+
+Old paragraph.
+"
     );
 }

@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
+use crate::spec::Spec;
 use crate::tree::{Kind, NodeId, Tree};
 
 /// A front end: turns source text into a semantic [`Tree`] whose spans
@@ -286,6 +287,43 @@ impl<E: Embed> Session<E> {
             .collect())
     }
 
+    /// Insert the block `spec` describes, spelled by `projector` (which must
+    /// be the document's own format) in its default spelling, like
+    /// [`Session::insert_source`]. Returns the new block's ID.
+    ///
+    /// The spelling is checked as well as the placement: the text must read
+    /// back, on its own, as exactly the tree `spec` describes. If the
+    /// projector can't spell the spec faithfully (a character it has no way to
+    /// escape, say) the write is refused with [`WriteError::Inexpressible`]
+    /// and nothing changes.
+    pub fn insert_node(
+        &mut self,
+        parent: Id,
+        index: usize,
+        spec: &Spec,
+        projector: &impl Project,
+    ) -> Result<Id, WriteError> {
+        if projector.format() != self.embedder.format() {
+            return Err(WriteError::Inexpressible(parent));
+        }
+        let wanted = spec.to_tree();
+        let text = projector.project(&wanted, "");
+        let alone = self.embedder.embed(&text);
+        let spelled = alone.node(alone.root()).children.clone();
+        let [only] = spelled.as_slice() else {
+            return Err(WriteError::Inexpressible(parent));
+        };
+        let want = wanted.semantic_subtree("", wanted.node(wanted.root()).children[0]);
+        if alone.semantic_subtree(&text, *only) != want {
+            return Err(WriteError::Inexpressible(parent));
+        }
+        let new = self.insert_source(parent, index, &text)?;
+        match new.as_slice() {
+            [one] => Ok(*one),
+            _ => Err(WriteError::Inexpressible(parent)),
+        }
+    }
+
     /// Move the block `id` names to be child `index` of the document or of
     /// the section `parent`, counting children as they will be after the
     /// block has left its old place. The block and everything inside it keep
@@ -548,7 +586,24 @@ impl<E: Embed> Session<E> {
         let bytes = self.source.as_bytes();
         if let Some(&next) = kids.get(index) {
             let at = indent_line_start(bytes, self.tree.node(next).extent().start);
-            return vec![(at, format!("{src}\n")), (at, src.to_owned())];
+            // A block that follows a non-blank line needs a blank one of its
+            // own, or it may fuse with that line (`---` under a heading line
+            // makes a setext heading).
+            let previous = bytes[..at].strip_suffix(b"\n").unwrap_or(&bytes[..at]);
+            let previous = previous.rsplit(|&b| b == b'\n').next().unwrap_or(&[]);
+            let lead = if at > 0 && !is_blank(previous) {
+                "\n"
+            } else {
+                ""
+            };
+            let mut out = vec![
+                (at, format!("{lead}{src}\n")),
+                (at, format!("{lead}{src}")),
+                (at, format!("{src}\n")),
+                (at, src.to_owned()),
+            ];
+            out.dedup();
+            return out;
         }
         let base = kids
             .last()

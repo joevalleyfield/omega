@@ -582,3 +582,80 @@ pub fn merge<E: Embed>(session: &mut Session<E>, first: Id, second: Id) -> Resul
     }
     Ok(true)
 }
+
+/// **Insert a described node**: writing the block `spec` describes, spelled
+/// by `projector`, as child `index` of `parent` either is refused
+/// (`Ok(false)`, nothing changes) or succeeds (`Ok(true)`) and then
+///
+/// - the new block means exactly what `spec` says (the spelling is faithful),
+/// - the tree is what a fresh embed gives, and every existing node keeps its
+///   ID, kind and order,
+/// - the block is child `index` of `parent`,
+/// - and deleting it again (where the document allows it) restores the
+///   document's meaning.
+pub fn insert_node<E: Embed>(
+    session: &mut Session<E>,
+    parent: Id,
+    index: usize,
+    spec: &crate::Spec,
+    projector: &impl crate::Project,
+) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let meaning = session.tree().semantic(&before);
+    let old = named(session);
+    let what = format!("Insert node {:?} at {index} of {parent:?}", spec.kind);
+
+    let new = match session.insert_node(parent, index, spec, projector) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused insert changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(new) => new,
+    };
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let node = session
+        .node(new)
+        .ok_or_else(|| format!("{what}: the new block is gone"))?;
+    let wanted = spec.to_tree();
+    let want = wanted.semantic_subtree("", wanted.node(wanted.root()).children[0]);
+    if session.tree().semantic_subtree(session.flush(), node) != want {
+        return Err(format!(
+            "{what}: the spelling {:?} does not mean what the spec says",
+            session.text(new).unwrap_or("?")
+        ));
+    }
+    let kept: Vec<_> = named(session)
+        .into_iter()
+        .filter(|(id, _)| old.iter().any(|(o, _)| o == id))
+        .collect();
+    if kept != old {
+        return Err(format!(
+            "{what}: existing nodes were renamed, lost or reordered"
+        ));
+    }
+    let container = session
+        .node(parent)
+        .ok_or_else(|| format!("{what}: the container is gone"))?;
+    if session.tree().node(container).children.get(index) != Some(&node) {
+        return Err(format!("{what}: the block is not at the requested place"));
+    }
+    match session.delete(new) {
+        Ok(()) => {
+            if session.tree().semantic(session.flush()) != meaning {
+                return Err(format!("{what}: deleting it did not restore the meaning"));
+            }
+        }
+        Err(e) if is_refusal(&e) => {}
+        Err(e) => return Err(format!("{what}: undoing: {e:?}")),
+    }
+    Ok(true)
+}

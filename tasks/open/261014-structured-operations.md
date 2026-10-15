@@ -67,12 +67,19 @@ Grow the session's write path from `replace` to the operation set a block editor
   - observed: on the corpus, Markdown splits 720/812 and merges 110/110; rST splits 136/137 and merges 16/16. The Markdown refusals are cuts through markup.
   - observed (operator check): splitting between words, after a link and at an rST wrapped line break reads as the edit a person would make; cuts inside emphasis and inside a link are refused.
   - observed (tooling): `scripts/check.sh` failed with stale-looking errors (`omega_core` without methods that exist in the source) when run with the machine-local pre-flight hook's relocated target directory, which is keyed on the repo root and so shared by the jj workspaces under `.workspaces/` (another workspace, `panache-fixes`, appeared during this session). With a private `CARGO_TARGET_DIR` the same tree passes. Not fixed here; the hook is machine setup.
-- Remaining: spelling a semantic node for insert (needs the projectors and the style question), blocks inside quotes and list items, `retype`, `split`, `merge`.
+- 2026-10-15: step 3 continued: spelling a described node. `Spec` (kind, attributes, children, with constructors for the common blocks) and `Session::insert_node(parent, index, &spec, &projector)`; `laws::insert_node`; `Tree::semantic_subtree`.
+  - decided (assistant, design): the document's own projector spells the node in its default spelling, and the spelling is *checked*: the text must read back on its own as exactly the tree the spec describes, else `Inexpressible` and nothing changes. A projector can therefore be incomplete but never silently wrong. Placement then goes through `insert_source`, so all its checks apply.
+  - decided (assistant, design): only the document's own format spells (`projector.format()` must equal the embedder's); a foreign spelling would need carriers, which is the cross-format stage.
+  - observed: the checked spelling found no misspelling over the corpora (Markdown 1977/2070, rST 375/423 inserts of nine described blocks; every refusal is one of the named limits below).
+  - observed (fixed): inserting `---` directly after a heading line that had no blank line below it made a setext heading. Candidate insertions now start with a blank line when the previous line is not blank.
+  - named limits (refused, not worked around): (1) a list placed next to a list of the same kind would merge with it; (2) rST has no plain spelling of a code block with a language (`.. code:: lang` reads back as an opaque directive); (3) rST text indented after a list reads as list content, so a quote or literal block can't follow one directly.
+  - observed (operator check): Markdown output reads as hand-written (escapes only where needed, fenced code with its language, ordered list from 3); rST likewise (`*`/`_` escaped, double-backtick inline code). Pinned as regression tests in both formats.
+- Remaining: the operations on blocks inside quotes and list items (they need that container's line prefixes), `retype`, and the style question for spelling (inserted nodes take the projector's default spelling, recorded as residual once styles exist).
 
 ## Plan
 1. Property tests for GetPut and PutGet using only `replace`, to fix the harness.
 2. Tree-level `delete`, `insert`, `move` (done for top-level blocks); then spelling for inserted nodes.
-3. `split`, `merge` (done for top-level paragraphs); then `retype`.
+3. `split`, `merge` (done for top-level paragraphs); then `retype`; `insert_node` is done for top-level blocks.
 4. `omega-cli` subcommand to apply an operation and print the diff, for the operator check.
 
 ## Evidence

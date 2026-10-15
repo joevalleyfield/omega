@@ -194,6 +194,27 @@ impl Tree {
         out
     }
 
+    /// The meaning of the subtree rooted at `id`, like [`Tree::semantic`] but
+    /// with depths counted from `id` (which is depth 0).
+    pub fn semantic_subtree(
+        &self,
+        source: &str,
+        id: NodeId,
+    ) -> Vec<(usize, Kind, BTreeMap<String, String>)> {
+        let mut out = Vec::new();
+        let mut stack = vec![(id, 0)];
+        while let Some((n, depth)) = stack.pop() {
+            let node = self.node(n);
+            let mut attrs = node.attrs.clone();
+            if matches!(node.kind, Kind::Opaque { .. }) {
+                attrs.insert("raw".to_owned(), self.raw(n, source).into_owned());
+            }
+            out.push((depth, node.kind.clone(), attrs));
+            stack.extend(node.children.iter().rev().map(|&c| (c, depth + 1)));
+        }
+        out
+    }
+
     /// The node whose children include `id`, or `None` for the root.
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.preorder()
