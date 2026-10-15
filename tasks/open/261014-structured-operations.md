@@ -44,6 +44,18 @@ Grow the session's write path from `replace` to the operation set a block editor
 - **an idea of mine: build the property tests first**, as generators of valid operation sequences over corpus documents. Reason: a block editor will produce arbitrary sequences, and sequence bugs (ID drift, trivia loss) are the likely ones.
 - risk: an operation whose result is inexpressible in the document's format (a heading deeper than 6 in Markdown). Mitigation: escape hatch or an error naming the code, never a silent drop (L8, loss is named).
 
+## Progress
+- 2026-10-14: step 1 done. `omega_core::laws::{get_put, put_get}` check the laws on any `Session`; the Markdown and rST corpus tests run them (PutGet on about eight nodes per document, with four replacement texts each).
+  - observed: the first run found a real defect. Re-anchoring trimmed an edit to the bytes that changed, so replacing a list item with two copies of itself left the written ID on the *first* copy, which no longer read back what was written. Fixed: the written node keeps its ID only if a node of its kind now covers exactly the new text (regression test in `session.rs`).
+- 2026-10-14: step 2, `delete`, done for blocks. `Session::delete(id)` and `laws::delete`.
+  - decided (assistant, design): the tree is the authority and the text a spelling of it. A delete tries candidate ranges (the block plus the blank lines after, or before, or alone; a last child keeps the blank lines after it, which separate its container from what follows) and accepts the first whose re-embedded document means exactly the old tree minus the subtree (`Tree::semantic_without`). None passes: `WriteError::Inexpressible`, document unchanged.
+  - decided (assistant, design): after a delete, IDs re-anchor by preorder position, because the semantic check makes the two trees correspond node for node. Exact-span anchoring failed on real documents (a nested list that moved onto its marker line; a section whose span ran over the removed blank lines).
+  - refused by design: inline nodes, titles and the document (`NotABlock`); the only child of a quote, list or list item (`Inexpressible`; delete the container).
+  - law: refused deletes change nothing; accepted ones leave the tree equal to a fresh embed, the rest meaning what it meant, the deleted subtree's IDs retired and every other ID live with its kind. Over the corpus, at least 80% of top-level paragraphs delete (both formats).
+  - `omega delete FILE N` applies it (row N of `omega sem`) for the operator check.
+  - observed (operator check, `/tmp` samples in both formats): block deletes read like what a person would have done by hand. Untidy but valid: deleting the first paragraph of an rST list item leaves `-   nested para`; deleting a Markdown quote's last paragraph keeps any `>` separator line above it unless it is blank-like.
+- Remaining: `insert`, `move`, `retype`, `split`, `merge`, and the spelling step for inserted nodes (step 2 of the plan).
+
 ## Plan
 1. Property tests for GetPut and PutGet using only `replace`, to fix the harness.
 2. Tree-level `delete`, `insert`, `move`; then spelling for inserted nodes.

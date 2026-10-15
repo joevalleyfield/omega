@@ -13,6 +13,7 @@ const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
        omega sem [--flavor FLAVOR] [--values] FILE.md|FILE.rst
+       omega delete [--flavor FLAVOR] FILE.md|FILE.rst N
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
@@ -32,6 +33,10 @@ sem prints the semantic tree (Ω stage 0) of a .md or .rst file, one node per
 line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
 `Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges; --values adds
 each node's attributes as key=JSON-string pairs.
+delete removes the block that row N of `omega sem FILE` names (rows count
+from 0) through a session, and prints the resulting document; if no spelling
+of the rest means the same as the tree without that block, it says so and
+exits 1.
 view prints a document as viewed in another format through Ω (a projection
 in that format's default spelling, with carriers for what it can't express);
 viewing a document in its own format prints it unchanged.
@@ -53,6 +58,7 @@ fn main() -> ExitCode {
         Some("tree") => tree(&args[1..]),
         Some("sem") => sem(&args[1..]),
         Some("view") => view(&args[1..]),
+        Some("delete") => delete(&args[1..]),
         Some("outline") => outline(&args[1..]),
         Some("tables") => tables(&args[1..]),
         Some("inlines") => inlines(&args[1..]),
@@ -231,6 +237,65 @@ fn sem(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn delete(args: &[String]) -> ExitCode {
+    let mut flavor = Flavor::default();
+    let mut rest = args;
+    let (path, row) = loop {
+        match rest {
+            [flag, name, tail @ ..] if flag == "--flavor" => match Flavor::from_name(name) {
+                Some(f) => {
+                    flavor = f;
+                    rest = tail;
+                }
+                None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+            },
+            [path, row] => break (path, row),
+            _ => return usage_error(Some("delete takes [--flavor FLAVOR] FILE N")),
+        }
+    };
+    let Ok(row) = row.parse::<usize>() else {
+        return usage_error(Some("delete needs a row number from `omega sem`"));
+    };
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("omega: {path}: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match Format::from_path(std::path::Path::new(path)) {
+        Some(Format::Rst) => delete_row(Rst, source, row),
+        Some(_) => delete_row(Panache::new(flavor), source, row),
+        None => return usage_error(Some("delete needs a .md or .rst file")),
+    };
+    match result {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            eprintln!("omega: {path}: {problem}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn delete_row<E: omega_core::Embed>(
+    embedder: E,
+    source: String,
+    row: usize,
+) -> Result<String, String> {
+    let mut session = omega_core::Session::open(embedder, source);
+    let Some(&node) = session.tree().preorder().get(row) else {
+        return Err(format!("no row {row}"));
+    };
+    let id = session.id(node);
+    session
+        .delete(id)
+        .map_err(|e| format!("row {row} not deleted: {e:?}"))?;
+    Ok(session.flush().to_owned())
 }
 
 fn view(args: &[String]) -> ExitCode {

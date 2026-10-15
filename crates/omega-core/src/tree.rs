@@ -167,9 +167,22 @@ impl Tree {
     /// Two documents mean the same thing in v0 when their semantic outlines
     /// are equal (a first, strict answer to the README's Q7).
     pub fn semantic(&self, source: &str) -> Vec<(usize, Kind, BTreeMap<String, String>)> {
+        self.semantic_without(source, None)
+    }
+
+    /// [`Tree::semantic`] with the subtree rooted at `skip` left out: what
+    /// the document should mean after that node is deleted.
+    pub fn semantic_without(
+        &self,
+        source: &str,
+        skip: Option<NodeId>,
+    ) -> Vec<(usize, Kind, BTreeMap<String, String>)> {
         let mut out = Vec::new();
         let mut stack = vec![(self.root(), 0)];
         while let Some((id, depth)) = stack.pop() {
+            if Some(id) == skip {
+                continue;
+            }
             let node = self.node(id);
             let mut attrs = node.attrs.clone();
             if matches!(node.kind, Kind::Opaque { .. }) {
@@ -179,6 +192,13 @@ impl Tree {
             stack.extend(node.children.iter().rev().map(|&c| (c, depth + 1)));
         }
         out
+    }
+
+    /// The node whose children include `id`, or `None` for the root.
+    pub fn parent(&self, id: NodeId) -> Option<NodeId> {
+        self.preorder()
+            .into_iter()
+            .find(|&p| self.node(p).children.contains(&id))
     }
 
     /// Every node, parents before children, children in order.

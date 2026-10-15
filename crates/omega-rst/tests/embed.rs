@@ -405,3 +405,80 @@ fn a_paragraph_edited_to_end_in_double_colon_turns_the_next_block_into_code() {
         Rst.embed(session.flush()).outline()
     );
 }
+
+/// What a node's text is replaced with, to probe PutGet.
+fn variants(text: &str) -> [String; 4] {
+    let body = text.trim_end();
+    let tail = &text[body.len()..];
+    [
+        String::new(),
+        text.repeat(2),
+        format!("{body} extra{tail}"),
+        format!("{body}::{tail}"),
+    ]
+}
+
+#[test]
+fn the_lens_laws_hold_on_every_corpus_file() {
+    use omega_core::laws;
+    for (path, text) in corpus() {
+        let mut session = Session::open(Rst, text.clone());
+        laws::get_put(&mut session).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        let probe = Session::open(Rst, text.clone());
+        let nodes = probe.tree().preorder();
+        let stride = (nodes.len() / 8).max(1);
+        for &node in nodes.iter().step_by(stride) {
+            let id = probe.id(node);
+            let Ok(old) = probe.text(id) else { continue };
+            for new in variants(old) {
+                let mut session = Session::open(Rst, text.clone());
+                laws::put_get(&mut session, id, &new)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            }
+        }
+    }
+}
+
+/// Delete is law-abiding on real documents, and not vacuously refused: most
+/// top-level paragraphs can be deleted.
+#[test]
+fn delete_holds_on_every_corpus_file() {
+    use omega_core::laws;
+    let (mut paragraphs, mut deleted) = (0, 0);
+    let mut refusals = Vec::new();
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let nodes = probe.tree().preorder();
+        let stride = (nodes.len() / 8).max(1);
+        for (i, &node) in nodes.iter().enumerate() {
+            let top_paragraph = probe.tree().node(node).kind == Kind::Paragraph
+                && probe
+                    .tree()
+                    .parent(node)
+                    .is_some_and(|p| probe.tree().node(p).kind == Kind::Document);
+            if i % stride != 0 && !top_paragraph {
+                continue;
+            }
+            let mut session = Session::open(Rst, text.clone());
+            let ok = laws::delete(&mut session, probe.id(node))
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            if top_paragraph {
+                paragraphs += 1;
+                deleted += usize::from(ok);
+                if !ok {
+                    refusals.push(format!(
+                        "{}: {:?}",
+                        path.display(),
+                        probe.text(probe.id(node)).unwrap_or("")
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        deleted * 10 >= paragraphs * 8,
+        "only {deleted} of {paragraphs} top-level paragraphs deleted; refused:\n{}",
+        refusals.join("\n")
+    );
+}

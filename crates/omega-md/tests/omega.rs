@@ -50,25 +50,9 @@ fn every_document_flushes_unchanged_and_is_well_formed() {
 #[test]
 fn self_assignment_of_every_node_is_a_no_op() {
     for (path, text) in documents() {
-        let mut session = Session::open(Panache::default(), text.clone());
-        let before = session.tree().outline();
-        let ids: Vec<Id> = session
-            .tree()
-            .preorder()
-            .into_iter()
-            .map(|n| session.id(n))
-            .collect();
-        for &id in &ids {
-            let current = session.text(id).unwrap().to_owned();
-            session.replace(id, &current).unwrap();
-        }
-        assert_eq!(session.flush(), text, "{}", path.display());
-        assert_eq!(session.tree().outline(), before, "{}", path.display());
-        assert!(
-            ids.iter().all(|&id| session.node(id).is_some()),
-            "{}: an ID was lost",
-            path.display()
-        );
+        let mut session = Session::open(Panache::default(), text);
+        omega_core::laws::get_put(&mut session)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     }
 }
 
@@ -325,5 +309,81 @@ fn projection_reads_back_as_the_same_meaning() {
         failures.len(),
         docs.len(),
         failures.join("\n")
+    );
+}
+
+/// What a node's text is replaced with, to probe PutGet: nothing, a copy
+/// twice, an extra word, and a different construct altogether.
+fn variants(text: &str) -> [String; 4] {
+    let body = text.trim_end();
+    let tail = &text[body.len()..];
+    [
+        String::new(),
+        text.repeat(2),
+        format!("{body} extra{tail}"),
+        format!("# {}\n", body.lines().next().unwrap_or("")),
+    ]
+}
+
+#[test]
+fn put_get_holds_on_every_document() {
+    use omega_core::laws;
+    for (path, text) in documents() {
+        // PutGet on a spread of nodes (about eight per document).
+        let probe = Session::open(Panache::default(), text.clone());
+        let nodes = probe.tree().preorder();
+        let stride = (nodes.len() / 8).max(1);
+        for &node in nodes.iter().step_by(stride) {
+            let id = probe.id(node);
+            let Ok(old) = probe.text(id) else { continue };
+            for new in variants(old) {
+                let mut session = Session::open(Panache::default(), text.clone());
+                laws::put_get(&mut session, id, &new)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            }
+        }
+    }
+}
+
+/// Delete is law-abiding on real documents, and not vacuously refused: most
+/// top-level paragraphs can be deleted.
+#[test]
+fn delete_holds_on_every_document() {
+    use omega_core::laws;
+    let (mut paragraphs, mut deleted) = (0, 0);
+    let mut refusals = Vec::new();
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let nodes = probe.tree().preorder();
+        let stride = (nodes.len() / 8).max(1);
+        for (i, &node) in nodes.iter().enumerate() {
+            let top_paragraph = probe.tree().node(node).kind == Kind::Paragraph
+                && probe
+                    .tree()
+                    .parent(node)
+                    .is_some_and(|p| probe.tree().node(p).kind == Kind::Document);
+            if i % stride != 0 && !top_paragraph {
+                continue;
+            }
+            let mut session = Session::open(Panache::default(), text.clone());
+            let ok = laws::delete(&mut session, probe.id(node))
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            if top_paragraph {
+                paragraphs += 1;
+                deleted += usize::from(ok);
+                if !ok {
+                    refusals.push(format!(
+                        "{}: {:?}",
+                        path.display(),
+                        probe.text(probe.id(node)).unwrap_or("")
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        deleted * 10 >= paragraphs * 8,
+        "only {deleted} of {paragraphs} top-level paragraphs deleted; refused:\n{}",
+        refusals.join("\n")
     );
 }

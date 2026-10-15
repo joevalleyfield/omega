@@ -6,7 +6,7 @@
 //! unedited session gives back exactly what was embedded (law L2), and a
 //! write is a splice of the source followed by a re-embed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::tree::{Kind, NodeId, Tree};
@@ -49,6 +49,13 @@ pub enum WriteError {
     /// The node covers several source ranges (a table cell, say), so there
     /// is no single range to replace. Stage 0 only writes contiguous nodes.
     NotContiguous(Id),
+    /// The operation applies to blocks (a paragraph, a list item, a section),
+    /// and this node is not one: the document, a title, or inline content.
+    NotABlock(Id),
+    /// No spelling of the document without this node means the tree without
+    /// it: removing it would merge its neighbours, leave an empty container,
+    /// or otherwise change what the rest means. The document is unchanged.
+    Inexpressible(Id),
 }
 
 /// A document under Ω's authority. `E` is the front end that embeds it.
@@ -87,6 +94,11 @@ impl<E: Embed> Session<E> {
         self.nodes.insert(id, node);
         self.ids.insert(node, id);
         id
+    }
+
+    /// The front end that embeds this session's document.
+    pub fn embedder(&self) -> &E {
+        &self.embedder
     }
 
     /// The current semantic tree.
@@ -142,18 +154,222 @@ impl<E: Embed> Session<E> {
     /// of the same kind at the same spans, shifted past the bytes that
     /// actually changed. That covers nodes before and after the change, nodes
     /// that contain it, and the replaced node itself when it still parses as
-    /// the same kind, even under a new parent. Nodes the change cuts into lose
-    /// their IDs; new nodes get fresh ones.
+    /// the same kind covering exactly the new text, even under a new parent.
+    /// Nodes the change cuts into lose their IDs; new nodes get fresh ones.
     /// The whole document is re-embedded because one node's text can change
     /// how its neighbours parse (an rST paragraph ending in `::` makes the
     /// next block literal).
     pub fn replace(&mut self, id: Id, source: &str) -> Result<(), WriteError> {
         let edit = self.single_span(id)?;
-        let mut text = String::with_capacity(self.source.len() - edit.len() + source.len());
-        text.push_str(&self.source[..edit.start]);
-        text.push_str(source);
-        text.push_str(&self.source[edit.end..]);
+        let target = self.nodes[&id];
+        let text = splice(&self.source, &edit, source);
         let tree = self.embedder.embed(&text);
+        self.commit(&edit, source, text, tree, Write::Node(target));
+        Ok(())
+    }
+
+    /// Delete the block `id` names, with the blank lines that separated it
+    /// from its neighbours.
+    ///
+    /// The tree is the authority, the text a spelling of it: the write is
+    /// accepted only if the re-embedded document means exactly the old tree
+    /// minus this subtree ([`Tree::semantic_without`]). Of the candidate
+    /// ranges (the block with the blank lines after it, or before it, or
+    /// alone) the first that passes is used. If none does, the write is
+    /// refused with [`WriteError::Inexpressible`] and nothing changes.
+    ///
+    /// The deleted node and its descendants lose their IDs; every other node
+    /// keeps its own.
+    pub fn delete(&mut self, id: Id) -> Result<(), WriteError> {
+        let extent = self.single_span(id)?;
+        let target = self.nodes[&id];
+        if !self.is_block(target) {
+            return Err(WriteError::NotABlock(id));
+        }
+        // The only child of a quote or a list item would leave an empty
+        // container; delete the container instead.
+        let parent = self.tree.parent(target).expect("a block has a parent");
+        let siblings = &self.tree.node(parent).children;
+        let last_of_several = siblings.len() > 1 && siblings.last() == Some(&target);
+        if siblings.len() == 1
+            && matches!(
+                self.tree.node(parent).kind,
+                Kind::BlockQuote | Kind::ListItem | Kind::BulletList | Kind::OrderedList
+            )
+        {
+            return Err(WriteError::Inexpressible(id));
+        }
+        let expected = self.tree.semantic_without(&self.source, Some(target));
+        for edit in self.removals(&extent, last_of_several) {
+            let text = splice(&self.source, &edit, "");
+            let tree = self.embedder.embed(&text);
+            if tree.semantic(&text) == expected {
+                let mut gone = HashSet::new();
+                let mut stack = vec![target];
+                while let Some(n) = stack.pop() {
+                    gone.insert(n);
+                    stack.extend(&self.tree.node(n).children);
+                }
+                self.commit(&edit, "", text, tree, Write::Remove(gone));
+                return Ok(());
+            }
+        }
+        Err(WriteError::Inexpressible(id))
+    }
+
+    /// Whether `node` is a block among blocks: the kinds that stand alone in
+    /// a container (the document, a section, a quote or a list item).
+    fn is_block(&self, node: NodeId) -> bool {
+        let kind = &self.tree.node(node).kind;
+        let Some(parent) = self.tree.parent(node) else {
+            return false;
+        };
+        let parent = &self.tree.node(parent).kind;
+        matches!(
+            kind,
+            Kind::Section { .. }
+                | Kind::Paragraph
+                | Kind::BlockQuote
+                | Kind::BulletList
+                | Kind::OrderedList
+                | Kind::ListItem
+                | Kind::CodeBlock
+                | Kind::ThematicBreak
+                | Kind::Opaque { .. }
+        ) && matches!(
+            parent,
+            Kind::Document
+                | Kind::Section { .. }
+                | Kind::BlockQuote
+                | Kind::ListItem
+                | Kind::BulletList
+                | Kind::OrderedList
+        )
+    }
+
+    /// Candidate source ranges that remove a block of `extent`, best first:
+    /// whole lines plus the blank lines after, plus the blank lines before
+    /// (for a last block), the whole lines alone, and the extent alone.
+    fn removals(&self, extent: &Range<usize>, last_of_several: bool) -> Vec<Range<usize>> {
+        let bytes = self.source.as_bytes();
+        // A line holding only a block quote's `>` markers is as blank as an
+        // empty one. (For a format with no such markers a lone `>` paragraph
+        // is misjudged, but the semantic check in `delete` still guards the
+        // result.)
+        let blank = |line: &[u8]| {
+            line.iter()
+                .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'>'))
+        };
+        // Back to the start of the line when only indentation precedes it.
+        let line_start = bytes[..extent.start]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
+        let start = if blank(&bytes[line_start..extent.start]) {
+            line_start
+        } else {
+            extent.start
+        };
+        // Forward over the blank lines after.
+        let mut after = extent.end;
+        while after < bytes.len() {
+            let line_end = bytes[after..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(bytes.len(), |i| after + i + 1);
+            if !blank(&bytes[after..line_end]) {
+                break;
+            }
+            after = line_end;
+        }
+        // Back over the blank lines before.
+        let mut before = start;
+        while before > 0 {
+            let prev_start = bytes[..before - 1]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |i| i + 1);
+            if !blank(&bytes[prev_start..before]) {
+                break;
+            }
+            before = prev_start;
+        }
+        // A last block takes the blank lines before it, and leaves the ones
+        // after, which separate its container from what follows. Any other
+        // block takes the ones after.
+        let end = extent.end.max(start);
+        let mut out = if last_of_several {
+            vec![before..end, start..end, start..after]
+        } else if after == bytes.len() {
+            vec![before..after, start..after, before..end, start..end]
+        } else {
+            vec![start..after, before..end, start..end]
+        };
+        out.push(extent.clone());
+        let mut seen = Vec::new();
+        out.retain(|r| {
+            let new = !seen.contains(r);
+            seen.push(r.clone());
+            new
+        });
+        out
+    }
+
+    /// Install `tree`, the embedding of `text` (the source with `source`
+    /// written over `edit`), and re-anchor IDs, as `write` says.
+    fn commit(
+        &mut self,
+        edit: &Range<usize>,
+        source: &str,
+        text: String,
+        tree: Tree,
+        write: Write,
+    ) {
+        let (nodes, ids) = match &write {
+            Write::Remove(gone) => self.align_by_position(gone, &tree),
+            Write::Node(target) => self.align_by_span(edit, source, &tree, *target),
+        };
+        self.source = text;
+        self.tree = tree;
+        self.nodes = nodes;
+        self.ids = ids;
+        for node in self.tree.preorder() {
+            if !self.ids.contains_key(&node) {
+                self.fresh(node);
+            }
+        }
+    }
+
+    /// After a removal the new tree means the old one minus the removed
+    /// subtree (checked before committing), so their nodes correspond in
+    /// preorder: the strongest evidence there is.
+    fn align_by_position(&self, gone: &HashSet<NodeId>, tree: &Tree) -> Aligned {
+        let kept = self
+            .tree
+            .preorder()
+            .into_iter()
+            .filter(|n| !gone.contains(n));
+        let mut nodes = HashMap::new();
+        let mut ids = HashMap::new();
+        for (old, new) in kept.zip(tree.preorder()) {
+            let id = self.ids[&old];
+            nodes.insert(id, new);
+            ids.insert(new, id);
+        }
+        (nodes, ids)
+    }
+
+    /// After a rewrite in place, a node keeps its ID when the new tree has a
+    /// node of the same kind at its spans, shifted past the bytes that
+    /// changed. `target` keeps its ID only if a node of its kind now covers
+    /// exactly what was written.
+    fn align_by_span(
+        &self,
+        edit: &Range<usize>,
+        source: &str,
+        tree: &Tree,
+        target: NodeId,
+    ) -> Aligned {
         // Re-anchor against only the bytes that changed: text the old and new
         // spellings share at either end isn't part of the edit. This makes
         // self-assignment an empty edit that touches no node.
@@ -188,7 +404,16 @@ impl<E: Embed> Session<E> {
         let mut ids = HashMap::new();
         for old in self.tree.preorder() {
             let n = self.tree.node(old);
-            let Some(spans) = shift(&n.spans, &changed, changed_len) else {
+            // The written node keeps its ID only if a node of its kind now
+            // covers exactly what was written (PutGet: the ID reads back the
+            // new text). Trimming the edit to the bytes that changed would
+            // otherwise leave it on a prefix, such as the first of two copies.
+            let moved = if old == target {
+                Some(vec![edit.start..edit.start + source.len()])
+            } else {
+                shift(&n.spans, &changed, changed_len)
+            };
+            let Some(spans) = moved else {
                 continue;
             };
             if let Some(new) = by_place
@@ -200,17 +425,28 @@ impl<E: Embed> Session<E> {
                 ids.insert(new, id);
             }
         }
-        self.source = text;
-        self.tree = tree;
-        self.nodes = nodes;
-        self.ids = ids;
-        for node in self.tree.preorder() {
-            if !self.ids.contains_key(&node) {
-                self.fresh(node);
-            }
-        }
-        Ok(())
+        (nodes, ids)
     }
+}
+
+/// Which node each live ID names, and the reverse.
+type Aligned = (HashMap<Id, NodeId>, HashMap<NodeId, Id>);
+
+/// What a commit is doing to the document, for re-anchoring.
+enum Write {
+    /// The node was rewritten in place.
+    Node(NodeId),
+    /// These nodes (a subtree) were removed along with the edit's range.
+    Remove(HashSet<NodeId>),
+}
+
+/// `text` with `new` written over `edit`.
+fn splice(text: &str, edit: &Range<usize>, new: &str) -> String {
+    let mut out = String::with_capacity(text.len() - edit.len() + new.len());
+    out.push_str(&text[..edit.start]);
+    out.push_str(new);
+    out.push_str(&text[edit.end..]);
+    out
 }
 
 /// Where `spans` land after `edit` is replaced by `len` bytes, or `None` if
@@ -360,6 +596,77 @@ mod tests {
         s.replace(para, "# Title").unwrap();
         assert_eq!(s.replace(para, "x"), Err(WriteError::UnknownId(para)));
         assert_eq!(s.flush(), "# Title\n");
+    }
+
+    #[test]
+    fn the_lens_laws_hold_on_the_toy_front_end() {
+        use crate::laws;
+        let text = "# A\n\npara\n\n# B\n\nmore\n";
+        let mut s = session(text);
+        laws::get_put(&mut s).unwrap();
+        let ids: Vec<Id> = s.tree().preorder().into_iter().map(|n| s.id(n)).collect();
+        for id in ids {
+            for new in ["", "x", "# T", "twice twice", "a\n\nb"] {
+                let mut s = session(text);
+                laws::put_get(&mut s, id, new).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_written_id_never_reads_back_less_than_was_written() {
+        // Writing a paragraph twice over leaves two paragraphs and no one
+        // node reading back the whole text, so the ID is retired rather than
+        // left on the first copy.
+        let mut s = session("para\n\nmore\n");
+        let para = nth(&s, 1);
+        s.replace(para, "para\n\npara").unwrap();
+        assert_eq!(s.flush(), "para\n\npara\n\nmore\n");
+        assert_eq!(s.node(para), None);
+        assert_eq!(s.tree().check(s.flush().len()), Ok(()));
+    }
+
+    #[test]
+    fn delete_removes_a_block_and_keeps_the_rest_named() {
+        let mut s = session("# A\n\npara\n\n# B\n\nmore\n");
+        let (a, para, b, more) = (nth(&s, 1), nth(&s, 3), nth(&s, 4), nth(&s, 6));
+        s.delete(para).unwrap();
+        assert!(!s.flush().contains("para"));
+        assert_eq!(s.node(para), None);
+        for id in [a, b, more] {
+            assert!(s.node(id).is_some());
+        }
+        assert_eq!(s.text(more).unwrap(), "more");
+        s.delete(more).unwrap();
+        assert!(!s.flush().contains("more"));
+        assert_eq!(s.tree().check(s.flush().len()), Ok(()));
+    }
+
+    #[test]
+    fn delete_refuses_what_is_not_a_block() {
+        let mut s = session("# A\n\npara\n");
+        let (doc, title) = (nth(&s, 0), nth(&s, 2));
+        assert_eq!(s.delete(doc), Err(WriteError::NotABlock(doc)));
+        assert_eq!(s.delete(title), Err(WriteError::NotABlock(title)));
+        assert_eq!(s.flush(), "# A\n\npara\n");
+    }
+
+    #[test]
+    fn the_delete_law_holds_on_the_toy_front_end() {
+        use crate::laws;
+        let text = "# A\n\npara\n\n# B\n\nmore\n\nlast\n";
+        let ids: Vec<Id> = {
+            let s = session(text);
+            s.tree().preorder().into_iter().map(|n| s.id(n)).collect()
+        };
+        let mut deleted = 0;
+        for id in ids {
+            let mut s = session(text);
+            if laws::delete(&mut s, id).unwrap() {
+                deleted += 1;
+            }
+        }
+        assert!(deleted >= 4, "only {deleted} deletes happened");
     }
 
     #[test]

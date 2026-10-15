@@ -12,6 +12,7 @@
 // range in one is the common case, not a typo for a range of numbers.
 #![allow(clippy::single_range_in_vec_init)]
 
+pub mod laws;
 mod session;
 mod tree;
 

@@ -48,7 +48,7 @@ writes.
 | Markdown front end (`omega-md`, on `panache-parser` 0.32.0) | Byte-exact on 45/45 corpus Markdown files in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. One known deviation (a backslash hard break before CRLF parses as text), under the user's triage. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; table cell contents and tabs inside lines are open follow-ons. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (62 files) and the project's own documents. |
-| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends; sessions with IDs and `replace`. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). |
+| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends; sessions with IDs, `replace` and `delete`; the lens laws (GetPut, PutGet, Delete) are checkable functions in `omega_core::laws`, run over the corpus in both formats. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
 | Styles, loss codes | Specified below; not implemented. |
 
