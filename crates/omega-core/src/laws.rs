@@ -228,3 +228,184 @@ pub fn delete<E: Embed>(session: &mut Session<E>, id: Id) -> Result<bool, String
     }
     Ok(true)
 }
+
+/// Whether `err` is a refusal that must leave the document untouched.
+fn is_refusal(err: &WriteError) -> bool {
+    matches!(
+        err,
+        WriteError::NotABlock(_)
+            | WriteError::NotContiguous(_)
+            | WriteError::Inexpressible(_)
+            | WriteError::NotAContainer(_)
+            | WriteError::BadIndex(_)
+    )
+}
+
+/// IDs and kinds in preorder, for "nothing existing was renamed".
+fn named<E: Embed>(session: &Session<E>) -> Vec<(Id, Kind)> {
+    session
+        .tree()
+        .preorder()
+        .into_iter()
+        .map(|n| (session.id(n), session.tree().node(n).kind.clone()))
+        .collect()
+}
+
+/// **Insert**: writing `source` as child `index` of `parent` either
+///
+/// - is refused (`Ok(false)`) and changes nothing, or
+/// - succeeds (`Ok(true)`) and then
+///   - the tree is what a fresh embed of the text gives,
+///   - every existing node keeps its ID and kind, in the same order,
+///   - the returned IDs are new, live, and are `parent`'s children from
+///     position `index` on,
+///   - and deleting them again (where the document allows it) gives back a
+///     document that means what the original did.
+pub fn insert<E: Embed>(
+    session: &mut Session<E>,
+    parent: Id,
+    index: usize,
+    source: &str,
+) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let meaning = session.tree().semantic(&before);
+    let old = named(session);
+    let what = format!("Insert {source:?} at {index} of {parent:?}");
+
+    let new = match session.insert_source(parent, index, source) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused insert changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(new) => new,
+    };
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let now = named(session);
+    let kept: Vec<_> = now
+        .iter()
+        .filter(|(id, _)| old.iter().any(|(o, _)| o == id))
+        .cloned()
+        .collect();
+    if kept != old {
+        return Err(format!(
+            "{what}: existing nodes were renamed, lost or reordered"
+        ));
+    }
+    let container = session
+        .node(parent)
+        .ok_or_else(|| format!("{what}: the container is gone"))?;
+    let kids: Vec<Id> = session
+        .tree()
+        .node(container)
+        .children
+        .iter()
+        .map(|&c| session.id(c))
+        .collect();
+    if new.is_empty() || kids.get(index..index + new.len()) != Some(new.as_slice()) {
+        return Err(format!(
+            "{what}: the new blocks are not at the requested place"
+        ));
+    }
+    if new.iter().any(|id| old.iter().any(|(o, _)| o == id)) {
+        return Err(format!("{what}: a new block reused an old ID"));
+    }
+    // The inverse: delete what was inserted.
+    for id in &new {
+        match session.delete(*id) {
+            Ok(()) => {}
+            Err(e) if is_refusal(&e) => return Ok(true),
+            Err(e) => return Err(format!("{what}: undoing: {e:?}")),
+        }
+    }
+    if session.tree().semantic(session.flush()) != meaning {
+        return Err(format!(
+            "{what}: deleting the inserted blocks did not restore the meaning"
+        ));
+    }
+    Ok(true)
+}
+
+/// **Move**: relocating the block `id` names to child `index` of `parent`
+/// either is refused (`Ok(false)`, nothing changes) or succeeds (`Ok(true)`)
+/// and then
+///
+/// - the tree is what a fresh embed of the text gives,
+/// - the same IDs exist with the same kinds (a move creates and destroys
+///   nothing),
+/// - the moved block is child `index` of `parent`,
+/// - and every other node is in the same order relative to the others.
+pub fn move_block<E: Embed>(
+    session: &mut Session<E>,
+    id: Id,
+    parent: Id,
+    index: usize,
+) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named(session);
+    let what = format!("Move {id:?} to {index} of {parent:?}");
+
+    match session.move_block(id, parent, index) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused move changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(()) => {}
+    }
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let now = named(session);
+    let (mut a, mut b) = (old.clone(), now.clone());
+    a.sort_by_key(|(id, _)| *id);
+    b.sort_by_key(|(id, _)| *id);
+    if a != b {
+        return Err(format!(
+            "{what}: a move created, destroyed or renamed nodes"
+        ));
+    }
+    let moved = session
+        .node(id)
+        .ok_or_else(|| format!("{what}: the block is gone"))?;
+    let container = session
+        .node(parent)
+        .ok_or_else(|| format!("{what}: the container is gone"))?;
+    if session.tree().node(container).children.get(index) != Some(&moved) {
+        return Err(format!("{what}: the block is not at the requested place"));
+    }
+    // The others keep their relative order. (The moved block's descendants
+    // travel with it.)
+    let mut inside = vec![id];
+    let mut stack = vec![moved];
+    while let Some(n) = stack.pop() {
+        for &c in &session.tree().node(n).children {
+            inside.push(session.id(c));
+            stack.push(c);
+        }
+    }
+    let rest = |v: &[(Id, Kind)]| -> Vec<Id> {
+        v.iter()
+            .map(|(i, _)| *i)
+            .filter(|i| !inside.contains(i))
+            .collect()
+    };
+    if rest(&old) != rest(&now) {
+        return Err(format!("{what}: other nodes changed their relative order"));
+    }
+    Ok(true)
+}

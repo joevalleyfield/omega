@@ -482,3 +482,56 @@ fn delete_holds_on_every_corpus_file() {
         refusals.join("\n")
     );
 }
+
+/// Insert and move are law-abiding on real documents, and mostly possible.
+#[test]
+fn insert_and_move_hold_on_every_corpus_file() {
+    use omega_core::laws;
+    let (mut asked, mut inserted) = (0, 0);
+    let (mut moves, mut moved) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        // Containers that take blocks: the document and its sections.
+        let containers: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Document | Kind::Section { .. }))
+            .collect();
+        let step = (containers.len() / 6).max(1);
+        for &c in containers.iter().step_by(step) {
+            let first = usize::from(tree.node(c).kind != Kind::Document);
+            let mut session = Session::open(Rst, text.clone());
+            let ok = laws::insert(&mut session, probe.id(c), first, "Inserted paragraph.\n")
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            asked += 1;
+            inserted += usize::from(ok);
+        }
+        // Move top-level blocks to the front of the first section.
+        let Some(&home) = containers.get(1) else {
+            continue;
+        };
+        let blocks: Vec<_> = containers
+            .iter()
+            .flat_map(|&c| tree.node(c).children.iter().copied())
+            .filter(|&n| tree.node(n).kind == Kind::Paragraph)
+            .collect();
+        let step = (blocks.len() / 6).max(1);
+        for &b in blocks.iter().step_by(step) {
+            let mut session = Session::open(Rst, text.clone());
+            let ok = laws::move_block(&mut session, probe.id(b), probe.id(home), 1)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            moves += 1;
+            moved += usize::from(ok);
+        }
+    }
+    eprintln!("inserts {inserted}/{asked}, moves {moved}/{moves}");
+    assert!(
+        inserted * 10 >= asked * 8,
+        "only {inserted} of {asked} inserts happened"
+    );
+    assert!(
+        moved * 10 >= moves * 5,
+        "only {moved} of {moves} moves happened"
+    );
+}

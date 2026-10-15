@@ -14,6 +14,8 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
        omega sem [--flavor FLAVOR] [--values] FILE.md|FILE.rst
        omega delete [--flavor FLAVOR] FILE.md|FILE.rst N
+       omega insert [--flavor FLAVOR] FILE PARENT_ROW INDEX TEXT
+       omega move [--flavor FLAVOR] FILE ROW PARENT_ROW INDEX
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
@@ -37,6 +39,10 @@ delete removes the block that row N of `omega sem FILE` names (rows count
 from 0) through a session, and prints the resulting document; if no spelling
 of the rest means the same as the tree without that block, it says so and
 exits 1.
+insert writes TEXT (spelled in the file's own format) as child INDEX of the
+document or section at row PARENT_ROW; move relocates the block at ROW to be
+child INDEX of the container at PARENT_ROW (counted after it has left). Both
+print the resulting document, or say why not and exit 1.
 view prints a document as viewed in another format through Ω (a projection
 in that format's default spelling, with carriers for what it can't express);
 viewing a document in its own format prints it unchanged.
@@ -59,6 +65,8 @@ fn main() -> ExitCode {
         Some("sem") => sem(&args[1..]),
         Some("view") => view(&args[1..]),
         Some("delete") => delete(&args[1..]),
+        Some("insert") => edit("insert", &args[1..]),
+        Some("move") => edit("move", &args[1..]),
         Some("outline") => outline(&args[1..]),
         Some("tables") => tables(&args[1..]),
         Some("inlines") => inlines(&args[1..]),
@@ -280,6 +288,78 @@ fn delete(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// `insert` and `move`: the same shape as `delete`, with more arguments.
+fn edit(op: &str, args: &[String]) -> ExitCode {
+    let mut flavor = Flavor::default();
+    let mut rest = args;
+    while let [flag, name, tail @ ..] = rest {
+        if flag != "--flavor" {
+            break;
+        }
+        match Flavor::from_name(name) {
+            Some(f) => flavor = f,
+            None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+        }
+        rest = tail;
+    }
+    let [path, a, b, c] = rest else {
+        return usage_error(Some(&format!("{op} takes FILE and three more arguments")));
+    };
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("omega: {path}: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match Format::from_path(std::path::Path::new(path)) {
+        Some(Format::Rst) => edit_rows(Rst, source, op, a, b, c),
+        _ => edit_rows(Panache::new(flavor), source, op, a, b, c),
+    };
+    match result {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            eprintln!("omega: {path}: {problem}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn edit_rows<E: omega_core::Embed>(
+    embedder: E,
+    source: String,
+    op: &str,
+    a: &str,
+    b: &str,
+    c: &str,
+) -> Result<String, String> {
+    let number = |s: &str| {
+        s.parse::<usize>()
+            .map_err(|_| format!("{s:?} is not a row number"))
+    };
+    let mut session = omega_core::Session::open(embedder, source);
+    let order = session.tree().preorder();
+    let row = |n: usize| order.get(n).copied().ok_or(format!("no row {n}"));
+    if op == "insert" {
+        // omega insert FILE PARENT_ROW INDEX TEXT
+        let parent = session.id(row(number(a)?)?);
+        session
+            .insert_source(parent, number(b)?, c)
+            .map_err(|e| format!("not inserted: {e:?}"))?;
+    } else {
+        // omega move FILE ROW PARENT_ROW INDEX
+        let id = session.id(row(number(a)?)?);
+        let parent = session.id(row(number(b)?)?);
+        session
+            .move_block(id, parent, number(c)?)
+            .map_err(|e| format!("not moved: {e:?}"))?;
+    }
+    Ok(session.flush().to_owned())
 }
 
 fn delete_row<E: omega_core::Embed>(

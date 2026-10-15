@@ -54,11 +54,18 @@ Grow the session's write path from `replace` to the operation set a block editor
   - law: refused deletes change nothing; accepted ones leave the tree equal to a fresh embed, the rest meaning what it meant, the deleted subtree's IDs retired and every other ID live with its kind. Over the corpus, at least 80% of top-level paragraphs delete (both formats).
   - `omega delete FILE N` applies it (row N of `omega sem`) for the operator check.
   - observed (operator check, `/tmp` samples in both formats): block deletes read like what a person would have done by hand. Untidy but valid: deleting the first paragraph of an rST list item leaves `-   nested para`; deleting a Markdown quote's last paragraph keeps any `>` separator line above it unless it is blank-like.
-- Remaining: `insert`, `move`, `retype`, `split`, `merge`, and the spelling step for inserted nodes (step 2 of the plan).
+- 2026-10-15: step 2 continued: `insert_source` and `move_block` for blocks in the document or a section; `laws::insert` and `laws::move_block`; `omega insert` and `omega move` for the operator check.
+  - decided (assistant, design): all three operations share one mechanism. Each builds the *expected rows* (the old tree's meaning with the change applied, each row tagged with the old node it is or `None`), tries candidate texts, and accepts the first whose re-embedding means exactly those rows. IDs then align by position. A move therefore creates and destroys no IDs, and an insert leaves every existing ID alone.
+  - decided (assistant, design): `insert_source` takes text already spelled in the document's format, like `replace`, and refuses anything that parses to a heading or title. Spelling a semantic node is still the open piece of this task.
+  - decided (assistant, design): containers are limited to the document and sections. A block in a quote or list item needs that container's line prefixes; a section's level depends on where it sits, so sections don't move yet.
+  - observed: the move law caught a wrong no-op shortcut (it compared ID order but not depth, so moving a paragraph out of a section looked like "already there").
+  - observed: on the corpus, Markdown inserts 467/467 and moves 362/366; rST inserts 58/59 and moves 56/67 (the rest refused, none corrupted).
+  - observed (operator check): block inserts and moves read as hand edits, with one blank line between blocks, in both formats.
+- Remaining: spelling a semantic node for insert (needs the projectors and the style question), blocks inside quotes and list items, `retype`, `split`, `merge`.
 
 ## Plan
 1. Property tests for GetPut and PutGet using only `replace`, to fix the harness.
-2. Tree-level `delete`, `insert`, `move`; then spelling for inserted nodes.
+2. Tree-level `delete`, `insert`, `move` (done for top-level blocks); then spelling for inserted nodes.
 3. `retype`, `split`, `merge`.
 4. `omega-cli` subcommand to apply an operation and print the diff, for the operator check.
 

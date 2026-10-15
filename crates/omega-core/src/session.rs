@@ -6,7 +6,7 @@
 //! unedited session gives back exactly what was embedded (law L2), and a
 //! write is a splice of the source followed by a re-embed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use crate::tree::{Kind, NodeId, Tree};
@@ -56,6 +56,12 @@ pub enum WriteError {
     /// it: removing it would merge its neighbours, leave an empty container,
     /// or otherwise change what the rest means. The document is unchanged.
     Inexpressible(Id),
+    /// Blocks go into the document or a section; this node is neither.
+    NotAContainer(Id),
+    /// The position is not among the container's children (a section's
+    /// title is always first), or the container is inside the block being
+    /// moved.
+    BadIndex(Id),
 }
 
 /// A document under Ω's authority. `E` is the front end that embeds it.
@@ -164,7 +170,12 @@ impl<E: Embed> Session<E> {
         let target = self.nodes[&id];
         let text = splice(&self.source, &edit, source);
         let tree = self.embedder.embed(&text);
-        self.commit(&edit, source, text, tree, Write::Node(target));
+        let write = Write::Node {
+            target,
+            edit,
+            source: source.to_owned(),
+        };
+        self.commit(text, tree, write);
         Ok(())
     }
 
@@ -199,20 +210,293 @@ impl<E: Embed> Session<E> {
         {
             return Err(WriteError::Inexpressible(id));
         }
-        let expected = self.tree.semantic_without(&self.source, Some(target));
-        for edit in self.removals(&extent, last_of_several) {
-            let text = splice(&self.source, &edit, "");
-            let tree = self.embedder.embed(&text);
-            if tree.semantic(&text) == expected {
-                let mut gone = HashSet::new();
-                let mut stack = vec![target];
-                while let Some(n) = stack.pop() {
-                    gone.insert(n);
-                    stack.extend(&self.tree.node(n).children);
-                }
-                self.commit(&edit, "", text, tree, Write::Remove(gone));
-                return Ok(());
+        let rows = self.rows();
+        let at = row_of(&rows, target);
+        let len = subtree_len(&rows, at);
+        let expected = rows
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !(at..at + len).contains(i))
+            .map(|(_, (row, node))| (row.clone(), Some(*node)))
+            .collect();
+        let texts = self
+            .removals(&extent, last_of_several)
+            .iter()
+            .map(|edit| splice(&self.source, edit, ""))
+            .collect();
+        self.realize(id, texts, expected).map(|_| ())
+    }
+
+    /// Insert blocks, already spelled in the document's own format, as
+    /// children of the document or of a section, at child position `index`
+    /// (a section's title is child 0, so its blocks start at 1). Returns the
+    /// new blocks' IDs, in order.
+    ///
+    /// Accepted only if the re-embedded document means exactly the old tree
+    /// with the blocks `source` parses to on its own added at that place.
+    /// `source` must not contain a heading or title (that would reshape the
+    /// sections around it) and must hold at least one block; else
+    /// [`WriteError::Inexpressible`]. Every existing node keeps its ID.
+    pub fn insert_source(
+        &mut self,
+        parent: Id,
+        index: usize,
+        source: &str,
+    ) -> Result<Vec<Id>, WriteError> {
+        let p = self.node(parent).ok_or(WriteError::UnknownId(parent))?;
+        let kids = self.container_children(parent, p)?;
+        if index < self.first_block(p) || index > kids.len() {
+            return Err(WriteError::BadIndex(parent));
+        }
+        let src = ensure_newline(source);
+        let alone = self.embedder.embed(&src);
+        let alone_rows = alone.semantic(&src);
+        if alone.node(alone.root()).children.is_empty()
+            || alone
+                .node(alone.root())
+                .children
+                .iter()
+                .any(|&c| matches!(alone.node(c).kind, Kind::Section { .. }))
+        {
+            return Err(WriteError::Inexpressible(parent));
+        }
+        let rows = self.rows();
+        let pr = row_of(&rows, p);
+        let depth = rows[pr].0.0;
+        let at = insertion_row(&rows, pr, index);
+        let mut expected: Vec<(Row, Option<NodeId>)> = rows
+            .iter()
+            .map(|(row, node)| (row.clone(), Some(*node)))
+            .collect();
+        let added = alone_rows
+            .into_iter()
+            .skip(1)
+            .map(|(d, kind, attrs)| ((d + depth, kind, attrs), None));
+        expected.splice(at..at, added);
+        let texts = self
+            .insertions(&kids, index, &src)
+            .into_iter()
+            .map(|(pos, text)| splice(&self.source, &(pos..pos), &text))
+            .collect();
+        let fresh = self.realize(parent, texts, expected)?;
+        Ok(fresh
+            .into_iter()
+            .filter(|(d, _)| *d == depth + 1)
+            .map(|(_, id)| id)
+            .collect())
+    }
+
+    /// Move the block `id` names to be child `index` of the document or of
+    /// the section `parent`, counting children as they will be after the
+    /// block has left its old place. The block and everything inside it keep
+    /// their IDs.
+    ///
+    /// Both the old and the new container must be the document or a
+    /// section (a block inside a quote or a list item would need that
+    /// container's line prefixes). A section is not movable yet: its level
+    /// depends on where it sits. Accepted only if the re-embedded document
+    /// means exactly the old tree with that subtree relocated; else
+    /// [`WriteError::Inexpressible`].
+    pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
+        let extent = self.single_span(id)?;
+        let target = self.nodes[&id];
+        let old_parent = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
+        if !self.is_block(target)
+            || matches!(self.tree.node(target).kind, Kind::Section { .. })
+            || !self.is_container(old_parent)
+        {
+            return Err(WriteError::NotABlock(id));
+        }
+        let p = self.node(parent).ok_or(WriteError::UnknownId(parent))?;
+        let all = self.container_children(parent, p)?;
+        let mut up = Some(p);
+        while let Some(n) = up {
+            if n == target {
+                return Err(WriteError::BadIndex(parent));
             }
+            up = self.tree.parent(n);
+        }
+        let kids: Vec<NodeId> = all.into_iter().filter(|&k| k != target).collect();
+        if index < self.first_block(p) || index > kids.len() {
+            return Err(WriteError::BadIndex(parent));
+        }
+
+        let rows = self.rows();
+        let at = row_of(&rows, target);
+        let len = subtree_len(&rows, at);
+        let mut moved: Vec<(Row, Option<NodeId>)> = rows[at..at + len]
+            .iter()
+            .map(|(row, node)| (row.clone(), Some(*node)))
+            .collect();
+        let rest: Vec<(Row, NodeId)> = rows
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !(at..at + len).contains(i))
+            .map(|(_, r)| r.clone())
+            .collect();
+        let pr = row_of(&rest, p);
+        let into = insertion_row(&rest, pr, index);
+        let shift = rest[pr].0.0 + 1;
+        let was = moved[0].0.0;
+        for (row, _) in &mut moved {
+            row.0 = row.0 + shift - was;
+        }
+        let mut expected: Vec<(Row, Option<NodeId>)> = rest
+            .iter()
+            .map(|(row, node)| (row.clone(), Some(*node)))
+            .collect();
+        expected.splice(into..into, moved);
+        if expected
+            .iter()
+            .map(|(row, n)| (row.0, *n))
+            .eq(rows.iter().map(|(row, n)| (row.0, Some(*n))))
+        {
+            return Ok(()); // already there
+        }
+
+        let src = ensure_newline(&self.source[extent.clone()]);
+        let last_of_several = self.tree.node(old_parent).children.len() > 1
+            && self.tree.node(old_parent).children.last() == Some(&target);
+        let mut texts = Vec::new();
+        for gone in self.removals(&extent, last_of_several) {
+            for (pos, put) in self.insertions(&kids, index, &src) {
+                if pos > gone.start && pos < gone.end {
+                    continue;
+                }
+                let text = if pos <= gone.start {
+                    format!(
+                        "{}{put}{}{}",
+                        &self.source[..pos],
+                        &self.source[pos..gone.start],
+                        &self.source[gone.end..]
+                    )
+                } else {
+                    format!(
+                        "{}{}{put}{}",
+                        &self.source[..gone.start],
+                        &self.source[gone.end..pos],
+                        &self.source[pos..]
+                    )
+                };
+                texts.push(text);
+            }
+        }
+        self.realize(id, texts, expected).map(|_| ())
+    }
+
+    /// The document or section `node` (named by `id`) and its children.
+    fn container_children(&self, id: Id, node: NodeId) -> Result<Vec<NodeId>, WriteError> {
+        if !self.is_container(node) {
+            return Err(WriteError::NotAContainer(id));
+        }
+        Ok(self.tree.node(node).children.clone())
+    }
+
+    fn is_container(&self, node: NodeId) -> bool {
+        matches!(
+            self.tree.node(node).kind,
+            Kind::Document | Kind::Section { .. }
+        )
+    }
+
+    /// The first child position that holds blocks: a section's title is 0.
+    fn first_block(&self, node: NodeId) -> usize {
+        usize::from(matches!(self.tree.node(node).kind, Kind::Section { .. }))
+    }
+
+    /// `(position, text)` edits that put the block `src` (ending in a
+    /// newline) as child `index` among `kids` (the container's children), best
+    /// first: with a blank line to separate it, then without.
+    fn insertions(&self, kids: &[NodeId], index: usize, src: &str) -> Vec<(usize, String)> {
+        let bytes = self.source.as_bytes();
+        if let Some(&next) = kids.get(index) {
+            let at = indent_line_start(bytes, self.tree.node(next).extent().start);
+            return vec![(at, format!("{src}\n")), (at, src.to_owned())];
+        }
+        let base = kids
+            .last()
+            .map_or(bytes.len(), |&k| self.tree.node(k).extent().end);
+        // After the rest of the last block's line.
+        let rest = &bytes[base..];
+        let end = match rest.iter().position(|&b| b == b'\n') {
+            Some(i) if is_blank(&rest[..i]) => base + i + 1,
+            None if is_blank(rest) => bytes.len(),
+            _ => base,
+        };
+        let lead = if end > 0 && bytes[end - 1] != b'\n' {
+            "\n"
+        } else {
+            ""
+        };
+        let spaced = (end, format!("{lead}\n{src}"));
+        let tight = (end, format!("{lead}{src}"));
+        if end == 0 {
+            vec![tight, spaced]
+        } else {
+            vec![spaced, tight]
+        }
+    }
+
+    /// Install `tree` as the embedding of `text`, and re-anchor IDs as
+    /// `write` says.
+    fn commit(&mut self, text: String, tree: Tree, write: Write) {
+        let (nodes, ids) = match &write {
+            Write::Aligned(aligned) => self.align_by_position(aligned, &tree),
+            Write::Node {
+                target,
+                edit,
+                source,
+            } => self.align_by_span(edit, source, &tree, *target),
+        };
+        self.source = text;
+        self.tree = tree;
+        self.nodes = nodes;
+        self.ids = ids;
+        for node in self.tree.preorder() {
+            if !self.ids.contains_key(&node) {
+                self.fresh(node);
+            }
+        }
+    }
+
+    /// The document as `(row, node)` in preorder: what each node means, for
+    /// building the tree an operation should produce.
+    fn rows(&self) -> Vec<(Row, NodeId)> {
+        self.tree
+            .semantic(&self.source)
+            .into_iter()
+            .zip(self.tree.preorder())
+            .collect()
+    }
+
+    /// Try each candidate text in turn; install the first whose embedding
+    /// means exactly `expected`, aligning IDs by position (a `Some` row is
+    /// that old node, a `None` row is new). Returns the new rows' depth and
+    /// fresh ID. If none passes, refuse with [`WriteError::Inexpressible`]
+    /// naming `id`; nothing changes.
+    fn realize(
+        &mut self,
+        id: Id,
+        texts: Vec<String>,
+        expected: Vec<(Row, Option<NodeId>)>,
+    ) -> Result<Vec<(usize, Id)>, WriteError> {
+        for text in texts {
+            let tree = self.embedder.embed(&text);
+            let got = tree.semantic(&text);
+            if got.len() != expected.len() || !got.iter().zip(&expected).all(|(g, (e, _))| g == e) {
+                continue;
+            }
+            let aligned: Vec<Option<NodeId>> = expected.iter().map(|(_, o)| *o).collect();
+            self.commit(text, tree, Write::Aligned(aligned.clone()));
+            return Ok(self
+                .tree
+                .preorder()
+                .into_iter()
+                .zip(&aligned)
+                .zip(&expected)
+                .filter(|((_, old), _)| old.is_none())
+                .map(|((new, _), (row, _))| (row.0, self.ids[&new]))
+                .collect());
         }
         Err(WriteError::Inexpressible(id))
     }
@@ -315,46 +599,19 @@ impl<E: Embed> Session<E> {
         out
     }
 
-    /// Install `tree`, the embedding of `text` (the source with `source`
-    /// written over `edit`), and re-anchor IDs, as `write` says.
-    fn commit(
-        &mut self,
-        edit: &Range<usize>,
-        source: &str,
-        text: String,
-        tree: Tree,
-        write: Write,
-    ) {
-        let (nodes, ids) = match &write {
-            Write::Remove(gone) => self.align_by_position(gone, &tree),
-            Write::Node(target) => self.align_by_span(edit, source, &tree, *target),
-        };
-        self.source = text;
-        self.tree = tree;
-        self.nodes = nodes;
-        self.ids = ids;
-        for node in self.tree.preorder() {
-            if !self.ids.contains_key(&node) {
-                self.fresh(node);
-            }
-        }
-    }
-
-    /// After a removal the new tree means the old one minus the removed
-    /// subtree (checked before committing), so their nodes correspond in
-    /// preorder: the strongest evidence there is.
-    fn align_by_position(&self, gone: &HashSet<NodeId>, tree: &Tree) -> Aligned {
-        let kept = self
-            .tree
-            .preorder()
-            .into_iter()
-            .filter(|n| !gone.contains(n));
+    /// After an operation the new tree means what the operation said it
+    /// should (checked before committing), so its nodes correspond in
+    /// preorder to the old nodes they came from: the strongest evidence
+    /// there is.
+    fn align_by_position(&self, aligned: &[Option<NodeId>], tree: &Tree) -> Aligned {
         let mut nodes = HashMap::new();
         let mut ids = HashMap::new();
-        for (old, new) in kept.zip(tree.preorder()) {
-            let id = self.ids[&old];
-            nodes.insert(id, new);
-            ids.insert(new, id);
+        for (new, old) in tree.preorder().into_iter().zip(aligned) {
+            if let Some(old) = old {
+                let id = self.ids[old];
+                nodes.insert(id, new);
+                ids.insert(new, id);
+            }
         }
         (nodes, ids)
     }
@@ -434,10 +691,74 @@ type Aligned = (HashMap<Id, NodeId>, HashMap<NodeId, Id>);
 
 /// What a commit is doing to the document, for re-anchoring.
 enum Write {
-    /// The node was rewritten in place.
-    Node(NodeId),
-    /// These nodes (a subtree) were removed along with the edit's range.
-    Remove(HashSet<NodeId>),
+    /// `target` was rewritten in place: `source` now covers `edit`.
+    Node {
+        target: NodeId,
+        edit: Range<usize>,
+        source: String,
+    },
+    /// Each node of the new tree is the old node listed, or new (`None`).
+    Aligned(Vec<Option<NodeId>>),
+}
+
+/// A node's meaning: depth, kind and attributes ([`Tree::semantic`]).
+type Row = (usize, Kind, BTreeMap<String, String>);
+
+/// Where the node is among `rows`.
+fn row_of(rows: &[(Row, NodeId)], node: NodeId) -> usize {
+    rows.iter()
+        .position(|(_, n)| *n == node)
+        .expect("a live node has a row")
+}
+
+/// How many rows the subtree starting at `at` spans.
+fn subtree_len(rows: &[(Row, NodeId)], at: usize) -> usize {
+    let depth = rows[at].0.0;
+    1 + rows[at + 1..]
+        .iter()
+        .take_while(|(r, _)| r.0 > depth)
+        .count()
+}
+
+/// The row where child number `index` of the container at row `pr` starts, or
+/// the row just past the container's subtree if `index` is its child count.
+fn insertion_row(rows: &[(Row, NodeId)], pr: usize, index: usize) -> usize {
+    let end = pr + subtree_len(rows, pr);
+    let child_depth = rows[pr].0.0 + 1;
+    rows[pr + 1..end]
+        .iter()
+        .enumerate()
+        .filter(|(_, (r, _))| r.0 == child_depth)
+        .nth(index)
+        .map_or(end, |(i, _)| pr + 1 + i)
+}
+
+fn is_blank(line: &[u8]) -> bool {
+    line.iter()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+}
+
+/// `at`, moved back to the start of its line when only indentation precedes
+/// it.
+fn indent_line_start(bytes: &[u8], at: usize) -> usize {
+    let line_start = bytes[..at]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
+    if is_blank(&bytes[line_start..at]) {
+        line_start
+    } else {
+        at
+    }
+}
+
+/// `text`, with a final newline if it lacks one.
+fn ensure_newline(text: &str) -> String {
+    if text.ends_with('\n') {
+        text.to_owned()
+    } else {
+        format!("{text}\n")
+    }
 }
 
 /// `text` with `new` written over `edit`.
@@ -667,6 +988,73 @@ mod tests {
             }
         }
         assert!(deleted >= 4, "only {deleted} deletes happened");
+    }
+
+    #[test]
+    fn insert_puts_blocks_where_asked() {
+        let mut s = session("# A\n\npara\n\n# B\n\nmore\n");
+        let a = nth(&s, 1);
+        let para = nth(&s, 3);
+        let new = s.insert_source(a, 1, "fresh").unwrap();
+        assert_eq!(new.len(), 1);
+        assert_eq!(s.text(new[0]).unwrap(), "fresh");
+        let kids = &s.tree().node(s.node(a).unwrap()).children;
+        assert_eq!(s.id(kids[1]), new[0]);
+        assert_eq!(s.text(para).unwrap(), "para");
+        // At the end of a section, and not before its title.
+        s.insert_source(a, 3, "last").unwrap();
+        assert_eq!(s.insert_source(a, 0, "x"), Err(WriteError::BadIndex(a)));
+        assert_eq!(
+            s.insert_source(a, 1, "# T"),
+            Err(WriteError::Inexpressible(a))
+        );
+        let title = nth(&s, 2);
+        assert_eq!(
+            s.insert_source(title, 0, "x"),
+            Err(WriteError::NotAContainer(title))
+        );
+    }
+
+    #[test]
+    fn move_relocates_a_block_and_keeps_every_id() {
+        let mut s = session("# A\n\none\n\ntwo\n\n# B\n\nmore\n");
+        let a = nth(&s, 1);
+        let (one, two) = (nth(&s, 3), nth(&s, 4));
+        let b = nth(&s, 5);
+        s.move_block(one, a, 2).unwrap();
+        let kids = &s.tree().node(s.node(a).unwrap()).children;
+        assert_eq!((s.id(kids[1]), s.id(kids[2])), (two, one));
+        s.move_block(one, b, 1).unwrap();
+        let kids = &s.tree().node(s.node(b).unwrap()).children;
+        assert_eq!(s.id(kids[1]), one);
+        assert_eq!(s.text(one).unwrap(), "one");
+        // A block can't go into itself or its own descendants.
+        assert_eq!(s.move_block(a, a, 1), Err(WriteError::NotABlock(a)));
+    }
+
+    #[test]
+    fn the_insert_and_move_laws_hold_on_the_toy_front_end() {
+        use crate::laws;
+        let text = "intro\n\n# A\n\none\n\ntwo\n\n# B\n\nmore\n";
+        let ids: Vec<Id> = {
+            let s = session(text);
+            s.tree().preorder().into_iter().map(|n| s.id(n)).collect()
+        };
+        let (mut inserted, mut moved) = (0, 0);
+        for &parent in &ids {
+            for index in 0..5 {
+                let mut s = session(text);
+                inserted += usize::from(laws::insert(&mut s, parent, index, "new").unwrap());
+            }
+            for &id in &ids {
+                for index in 0..4 {
+                    let mut s = session(text);
+                    moved += usize::from(laws::move_block(&mut s, id, parent, index).unwrap());
+                }
+            }
+        }
+        assert!(inserted >= 6, "only {inserted} inserts happened");
+        assert!(moved >= 10, "only {moved} moves happened");
     }
 
     #[test]
