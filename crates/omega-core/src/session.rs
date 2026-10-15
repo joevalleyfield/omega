@@ -384,6 +384,143 @@ impl<E: Embed> Session<E> {
         self.realize(id, texts, expected).map(|_| ())
     }
 
+    /// Split the paragraph `id` names in two at byte offset `at` of its text
+    /// (see [`Session::text`]); whitespace around the cut is dropped. The
+    /// original keeps its ID as the first half, and the second half's ID is
+    /// returned.
+    ///
+    /// The paragraph must be directly in the document or a section. The write
+    /// is accepted only if each half is exactly one paragraph on its own and
+    /// the two together say what the original said: the same text, ignoring
+    /// whitespace, with no emphasis, link or code span cut in two. Else
+    /// [`WriteError::Inexpressible`].
+    pub fn split(&mut self, id: Id, at: usize) -> Result<Id, WriteError> {
+        let extent = self.single_span(id)?;
+        let target = self.nodes[&id];
+        self.require_top_level_paragraph(id, target)?;
+        let text = &self.source[extent.clone()];
+        if at == 0 || at >= text.len() || !text.is_char_boundary(at) {
+            return Err(WriteError::BadIndex(id));
+        }
+        let (a, b) = (text[..at].trim_end(), text[at..].trim_start());
+        if a.is_empty() || b.is_empty() {
+            return Err(WriteError::BadIndex(id));
+        }
+        let rows = self.rows();
+        let row = row_of(&rows, target);
+        let len = subtree_len(&rows, row);
+        let depth = rows[row].0.0;
+        let (Some(first), Some(second)) = (
+            self.paragraph_alone(&ensure_newline(a), depth),
+            self.paragraph_alone(&ensure_newline(b), depth),
+        ) else {
+            return Err(WriteError::Inexpressible(id));
+        };
+        let old: Vec<&Row> = rows[row..row + len].iter().map(|(r, _)| r).collect();
+        if flat(first.iter().chain(&second)) != flat(old.iter().copied()) {
+            return Err(WriteError::Inexpressible(id));
+        }
+        let mut expected: Vec<(Row, Option<NodeId>)> = Vec::new();
+        expected.extend(rows[..row].iter().map(|(r, n)| (r.clone(), Some(*n))));
+        expected.extend(
+            first
+                .into_iter()
+                .enumerate()
+                .map(|(i, r)| (r, (i == 0).then_some(target))),
+        );
+        expected.extend(second.into_iter().map(|r| (r, None)));
+        expected.extend(rows[row + len..].iter().map(|(r, n)| (r.clone(), Some(*n))));
+        let texts = vec![splice(&self.source, &extent, &format!("{a}\n\n{b}"))];
+        let fresh = self.realize(id, texts, expected)?;
+        fresh
+            .into_iter()
+            .find(|(d, _)| *d == depth)
+            .map(|(_, id)| id)
+            .ok_or(WriteError::Inexpressible(id))
+    }
+
+    /// Join the paragraph `second` names onto the end of the paragraph
+    /// `first` names, which must be adjacent in the document or a section.
+    /// The line break between them is a soft one. `first` keeps its ID; the
+    /// second paragraph's ID is retired.
+    ///
+    /// Accepted only if the joined text is exactly one paragraph that says
+    /// what the two said: no emphasis, link or code span may form or break
+    /// across the join. Else [`WriteError::Inexpressible`].
+    pub fn merge(&mut self, first: Id, second: Id) -> Result<(), WriteError> {
+        let (ea, eb) = (self.single_span(first)?, self.single_span(second)?);
+        let (na, nb) = (self.nodes[&first], self.nodes[&second]);
+        let parent = self.require_top_level_paragraph(first, na)?;
+        self.require_top_level_paragraph(second, nb)?;
+        let kids = &self.tree.node(parent).children;
+        let ia = kids.iter().position(|&k| k == na);
+        if ia.is_none() || kids.get(ia.unwrap() + 1) != Some(&nb) {
+            return Err(WriteError::BadIndex(second));
+        }
+        let joined = format!(
+            "{}\n{}",
+            self.source[ea.clone()].trim_end(),
+            self.source[eb.clone()].trim_start()
+        );
+        let rows = self.rows();
+        let ra = row_of(&rows, na);
+        let la = subtree_len(&rows, ra);
+        let rb = row_of(&rows, nb);
+        let lb = subtree_len(&rows, rb);
+        let depth = rows[ra].0.0;
+        let Some(merged) = self.paragraph_alone(&ensure_newline(&joined), depth) else {
+            return Err(WriteError::Inexpressible(first));
+        };
+        let old = rows[ra..ra + la]
+            .iter()
+            .chain(&rows[rb..rb + lb])
+            .map(|(r, _)| r);
+        if flat(merged.iter()) != flat(old) {
+            return Err(WriteError::Inexpressible(first));
+        }
+        let mut expected: Vec<(Row, Option<NodeId>)> = Vec::new();
+        expected.extend(rows[..ra].iter().map(|(r, n)| (r.clone(), Some(*n))));
+        expected.extend(
+            merged
+                .into_iter()
+                .enumerate()
+                .map(|(i, r)| (r, (i == 0).then_some(na))),
+        );
+        expected.extend(rows[rb + lb..].iter().map(|(r, n)| (r.clone(), Some(*n))));
+        let texts = vec![splice(&self.source, &(ea.start..eb.end), &joined)];
+        self.realize(first, texts, expected).map(|_| ())
+    }
+
+    /// The container of `node` if it is a paragraph directly inside the
+    /// document or a section, else the error for `id`.
+    fn require_top_level_paragraph(&self, id: Id, node: NodeId) -> Result<NodeId, WriteError> {
+        let parent = self.tree.parent(node);
+        match parent {
+            Some(p) if self.tree.node(node).kind == Kind::Paragraph && self.is_container(p) => {
+                Ok(p)
+            }
+            _ => Err(WriteError::NotABlock(id)),
+        }
+    }
+
+    /// The rows of `src` parsed on its own, with its one top-level block
+    /// placed at `depth`, if it is exactly one paragraph.
+    fn paragraph_alone(&self, src: &str, depth: usize) -> Option<Vec<Row>> {
+        let alone = self.embedder.embed(src);
+        let kids = &alone.node(alone.root()).children;
+        if kids.len() != 1 || alone.node(kids[0]).kind != Kind::Paragraph {
+            return None;
+        }
+        Some(
+            alone
+                .semantic(src)
+                .into_iter()
+                .skip(1)
+                .map(|(d, kind, attrs)| (d + depth - 1, kind, attrs))
+                .collect(),
+        )
+    }
+
     /// The document or section `node` (named by `id`) and its children.
     fn container_children(&self, id: Id, node: NodeId) -> Result<Vec<NodeId>, WriteError> {
         if !self.is_container(node) {
@@ -733,6 +870,20 @@ fn insertion_row(rows: &[(Row, NodeId)], pr: usize, index: usize) -> usize {
         .map_or(end, |(i, _)| pr + 1 + i)
 }
 
+/// What rows say, as text with all whitespace removed: the content of text
+/// runs, code and opaque nodes. Two paragraphs with the same `flat` hold the
+/// same words in the same order; a cut through emphasis, a link or a code
+/// span changes it (the markers become literal text).
+fn flat<'a>(rows: impl Iterator<Item = &'a Row>) -> String {
+    rows.filter_map(|(_, kind, attrs)| match kind {
+        Kind::Text | Kind::InlineCode => attrs.get("value"),
+        Kind::Opaque { .. } => attrs.get("raw"),
+        _ => None,
+    })
+    .flat_map(|v| v.chars().filter(|c| !c.is_whitespace()))
+    .collect()
+}
+
 fn is_blank(line: &[u8]) -> bool {
     line.iter()
         .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
@@ -1055,6 +1206,50 @@ mod tests {
         }
         assert!(inserted >= 6, "only {inserted} inserts happened");
         assert!(moved >= 10, "only {moved} moves happened");
+    }
+
+    #[test]
+    fn split_and_merge_round_trip_a_paragraph() {
+        let mut s = session("# A\n\none two\n\nthree\n");
+        let one = nth(&s, 3);
+        let three = nth(&s, 4);
+        let two = s.split(one, 3).unwrap();
+        assert_eq!(s.flush(), "# A\n\none\n\ntwo\n\nthree\n");
+        assert_eq!(s.text(one).unwrap(), "one");
+        assert_eq!(s.text(two).unwrap(), "two");
+        assert!(s.node(three).is_some());
+        s.merge(one, two).unwrap();
+        assert_eq!(s.flush(), "# A\n\none\ntwo\n\nthree\n");
+        assert_eq!(s.node(two), None);
+        // Not at the ends, not through a char boundary, not a title.
+        assert_eq!(s.split(one, 0), Err(WriteError::BadIndex(one)));
+        let title = nth(&s, 2);
+        assert_eq!(s.split(title, 1), Err(WriteError::NotABlock(title)));
+        // Only neighbours merge.
+        assert_eq!(s.merge(three, one), Err(WriteError::BadIndex(one)));
+    }
+
+    #[test]
+    fn the_split_and_merge_laws_hold_on_the_toy_front_end() {
+        use crate::laws;
+        let text = "# A\n\none two three\n\nfour five\n\n# B\n\nsix\n";
+        let ids: Vec<Id> = {
+            let s = session(text);
+            s.tree().preorder().into_iter().map(|n| s.id(n)).collect()
+        };
+        let (mut split, mut merged) = (0, 0);
+        for &id in &ids {
+            for at in [0, 1, 3, 4, 8, 20] {
+                let mut s = session(text);
+                split += usize::from(laws::split(&mut s, id, at).unwrap());
+            }
+            for &other in &ids {
+                let mut s = session(text);
+                merged += usize::from(laws::merge(&mut s, id, other).unwrap());
+            }
+        }
+        assert!(split >= 4, "only {split} splits happened");
+        assert!(merged >= 1, "only {merged} merges happened");
     }
 
     #[test]

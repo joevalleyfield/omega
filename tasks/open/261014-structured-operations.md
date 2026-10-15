@@ -61,12 +61,18 @@ Grow the session's write path from `replace` to the operation set a block editor
   - observed: the move law caught a wrong no-op shortcut (it compared ID order but not depth, so moving a paragraph out of a section looked like "already there").
   - observed: on the corpus, Markdown inserts 467/467 and moves 362/366; rST inserts 58/59 and moves 56/67 (the rest refused, none corrupted).
   - observed (operator check): block inserts and moves read as hand edits, with one blank line between blocks, in both formats.
+- 2026-10-15: step 3 started: `split` and `merge` for paragraphs directly in the document or a section; `laws::split` and `laws::merge`; `omega split` and `omega merge`.
+  - decided (assistant, design): the expected rows come from parsing each half (or the joined text) on its own and requiring exactly one paragraph. The cut or join is also required to preserve the paragraph's *words*: text runs, code and opaque content with whitespace removed. That is what makes a cut through emphasis, a link or a code span refuse (the markers would become literal text), while a mid-word cut, which changes only whitespace, is allowed.
+  - decided (assistant, design): split drops the whitespace at the cut and separates the halves with a blank line; merge joins with a soft line break. The first half keeps the original ID, and merge keeps the first paragraph's.
+  - observed: on the corpus, Markdown splits 720/812 and merges 110/110; rST splits 136/137 and merges 16/16. The Markdown refusals are cuts through markup.
+  - observed (operator check): splitting between words, after a link and at an rST wrapped line break reads as the edit a person would make; cuts inside emphasis and inside a link are refused.
+  - observed (tooling): `scripts/check.sh` failed with stale-looking errors (`omega_core` without methods that exist in the source) when run with the machine-local pre-flight hook's relocated target directory, which is keyed on the repo root and so shared by the jj workspaces under `.workspaces/` (another workspace, `panache-fixes`, appeared during this session). With a private `CARGO_TARGET_DIR` the same tree passes. Not fixed here; the hook is machine setup.
 - Remaining: spelling a semantic node for insert (needs the projectors and the style question), blocks inside quotes and list items, `retype`, `split`, `merge`.
 
 ## Plan
 1. Property tests for GetPut and PutGet using only `replace`, to fix the harness.
 2. Tree-level `delete`, `insert`, `move` (done for top-level blocks); then spelling for inserted nodes.
-3. `retype`, `split`, `merge`.
+3. `split`, `merge` (done for top-level paragraphs); then `retype`.
 4. `omega-cli` subcommand to apply an operation and print the diff, for the operator check.
 
 ## Evidence

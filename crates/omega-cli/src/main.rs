@@ -16,6 +16,8 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega delete [--flavor FLAVOR] FILE.md|FILE.rst N
        omega insert [--flavor FLAVOR] FILE PARENT_ROW INDEX TEXT
        omega move [--flavor FLAVOR] FILE ROW PARENT_ROW INDEX
+       omega split [--flavor FLAVOR] FILE ROW AT
+       omega merge [--flavor FLAVOR] FILE ROW NEXT_ROW
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
@@ -43,6 +45,9 @@ insert writes TEXT (spelled in the file's own format) as child INDEX of the
 document or section at row PARENT_ROW; move relocates the block at ROW to be
 child INDEX of the container at PARENT_ROW (counted after it has left). Both
 print the resulting document, or say why not and exit 1.
+split cuts the paragraph at ROW at byte AT of its text; merge joins the
+paragraph at NEXT_ROW onto the one at ROW. They refuse any cut or join that
+would change what the paragraph says (through emphasis or a link).
 view prints a document as viewed in another format through Ω (a projection
 in that format's default spelling, with carriers for what it can't express);
 viewing a document in its own format prints it unchanged.
@@ -67,6 +72,8 @@ fn main() -> ExitCode {
         Some("delete") => delete(&args[1..]),
         Some("insert") => edit("insert", &args[1..]),
         Some("move") => edit("move", &args[1..]),
+        Some("split") => edit("split", &args[1..]),
+        Some("merge") => edit("merge", &args[1..]),
         Some("outline") => outline(&args[1..]),
         Some("tables") => tables(&args[1..]),
         Some("inlines") => inlines(&args[1..]),
@@ -304,8 +311,13 @@ fn edit(op: &str, args: &[String]) -> ExitCode {
         }
         rest = tail;
     }
+    let padded: Vec<String>;
+    if matches!(op, "split" | "merge") {
+        padded = rest.iter().cloned().chain([String::new()]).collect();
+        rest = &padded;
+    }
     let [path, a, b, c] = rest else {
-        return usage_error(Some(&format!("{op} takes FILE and three more arguments")));
+        return usage_error(Some(&format!("{op} has the wrong number of arguments")));
     };
     let source = match std::fs::read_to_string(path) {
         Ok(source) => source,
@@ -351,6 +363,18 @@ fn edit_rows<E: omega_core::Embed>(
         session
             .insert_source(parent, number(b)?, c)
             .map_err(|e| format!("not inserted: {e:?}"))?;
+    } else if op == "split" {
+        // omega split FILE ROW AT
+        let id = session.id(row(number(a)?)?);
+        session
+            .split(id, number(b)?)
+            .map_err(|e| format!("not split: {e:?}"))?;
+    } else if op == "merge" {
+        // omega merge FILE ROW NEXT_ROW
+        let (first, second) = (session.id(row(number(a)?)?), session.id(row(number(b)?)?));
+        session
+            .merge(first, second)
+            .map_err(|e| format!("not merged: {e:?}"))?;
     } else {
         // omega move FILE ROW PARENT_ROW INDEX
         let id = session.id(row(number(a)?)?);

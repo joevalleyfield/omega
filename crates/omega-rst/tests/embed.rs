@@ -535,3 +535,66 @@ fn insert_and_move_hold_on_every_corpus_file() {
         "only {moved} of {moves} moves happened"
     );
 }
+
+/// Split and merge are law-abiding on real documents, and mostly possible.
+#[test]
+fn split_and_merge_hold_on_every_corpus_file() {
+    use omega_core::laws;
+    let (mut cuts, mut cut) = (0, 0);
+    let (mut joins, mut joined) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        let paragraphs: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| tree.node(n).kind == Kind::Paragraph)
+            .filter(|&n| {
+                tree.parent(n).is_some_and(|p| {
+                    matches!(tree.node(p).kind, Kind::Document | Kind::Section { .. })
+                })
+            })
+            .collect();
+        let step = (paragraphs.len() / 8).max(1);
+        for &n in paragraphs.iter().step_by(step) {
+            let id = probe.id(n);
+            let own = probe.text(id).unwrap();
+            let boundary = |mut k: usize| {
+                while !own.is_char_boundary(k) {
+                    k += 1;
+                }
+                k
+            };
+            // A cut at a space past the middle, and one mid-word.
+            let middle = boundary(own.len() / 2);
+            let word = own[middle..].find(' ').map(|k| middle + k);
+            for at in [word, Some(boundary(own.len() / 3))].into_iter().flatten() {
+                let mut session = Session::open(Rst, text.clone());
+                let ok = laws::split(&mut session, id, at)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                cuts += 1;
+                cut += usize::from(ok);
+            }
+            // Merge with the paragraph right after it, if there is one.
+            let parent = tree.parent(n).unwrap();
+            let kids = &tree.node(parent).children;
+            let at = kids.iter().position(|&k| k == n).unwrap();
+            if let Some(&next) = kids
+                .get(at + 1)
+                .filter(|&&k| tree.node(k).kind == Kind::Paragraph)
+            {
+                let mut session = Session::open(Rst, text.clone());
+                let ok = laws::merge(&mut session, id, probe.id(next))
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                joins += 1;
+                joined += usize::from(ok);
+            }
+        }
+    }
+    eprintln!("splits {cut}/{cuts}, merges {joined}/{joins}");
+    assert!(cut * 10 >= cuts * 8, "only {cut} of {cuts} splits happened");
+    assert!(
+        joined * 10 >= joins * 2,
+        "only {joined} of {joins} merges happened"
+    );
+}

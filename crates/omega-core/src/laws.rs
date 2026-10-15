@@ -409,3 +409,176 @@ pub fn move_block<E: Embed>(
     }
     Ok(true)
 }
+
+/// The words under `id`, whitespace removed: text runs, code and opaque
+/// nodes, in order (see `Session::split`).
+fn words<E: Embed>(session: &Session<E>, id: Id) -> String {
+    let Some(start) = session.node(id) else {
+        return String::new();
+    };
+    let tree = session.tree();
+    let mut out = String::new();
+    let mut stack = vec![start];
+    while let Some(n) = stack.pop() {
+        let node = tree.node(n);
+        let text = match node.kind {
+            Kind::Text | Kind::InlineCode => node.attrs.get("value").cloned(),
+            Kind::Opaque { .. } => Some(tree.raw(n, session.flush()).into_owned()),
+            _ => None,
+        };
+        out.extend(
+            text.iter()
+                .flat_map(|t| t.chars())
+                .filter(|c| !c.is_whitespace()),
+        );
+        stack.extend(node.children.iter().rev());
+    }
+    out
+}
+
+/// Every node under `id` (not `id` itself).
+fn below<E: Embed>(session: &Session<E>, id: Id) -> Vec<Id> {
+    let mut out = Vec::new();
+    let mut stack: Vec<_> = session
+        .node(id)
+        .map(|n| session.tree().node(n).children.clone())
+        .unwrap_or_default();
+    while let Some(n) = stack.pop() {
+        out.push(session.id(n));
+        stack.extend(&session.tree().node(n).children);
+    }
+    out
+}
+
+/// **Split**: cutting the paragraph `id` names at byte `at` of its text
+/// either is refused (`Ok(false)`, nothing changes) or succeeds (`Ok(true)`)
+/// and then
+///
+/// - the tree is what a fresh embed of the text gives,
+/// - the original is still a paragraph under its own ID, directly followed by
+///   the returned one,
+/// - the two together hold the original's words (cutting through emphasis, a
+///   link or a code span is refused, not done),
+/// - every node outside the paragraph keeps its ID, kind and order.
+pub fn split<E: Embed>(session: &mut Session<E>, id: Id, at: usize) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named(session);
+    let inside = below(session, id);
+    let said = words(session, id);
+    let what = format!("Split {id:?} at {at}");
+
+    let second = match session.split(id, at) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused split changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(second) => second,
+    };
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let first = session
+        .node(id)
+        .ok_or_else(|| format!("{what}: the original is gone"))?;
+    let next = session.tree().parent(first).and_then(|p| {
+        let kids = &session.tree().node(p).children;
+        let i = kids.iter().position(|&k| k == first)?;
+        kids.get(i + 1).copied()
+    });
+    if next != session.node(second) || session.tree().node(first).kind != Kind::Paragraph {
+        return Err(format!("{what}: the halves are not adjacent paragraphs"));
+    }
+    if format!("{}{}", words(session, id), words(session, second)) != said {
+        return Err(format!(
+            "{what}: the halves do not hold the original's words"
+        ));
+    }
+    let outside = |v: &[(Id, Kind)]| -> Vec<(Id, Kind)> {
+        v.iter()
+            .filter(|(i, _)| !inside.contains(i))
+            .cloned()
+            .collect()
+    };
+    let now = named(session);
+    let kept: Vec<_> = outside(&now)
+        .into_iter()
+        .filter(|(i, _)| *i != second)
+        .collect();
+    // The halves' own inline content is new; only what is outside them counts.
+    let (below_first, below_second) = (below(session, id), below(session, second));
+    let kept: Vec<_> = kept
+        .into_iter()
+        .filter(|(i, _)| !below_first.contains(i) && !below_second.contains(i))
+        .collect();
+    if kept != outside(&old) {
+        return Err(format!("{what}: nodes outside the paragraph changed"));
+    }
+    Ok(true)
+}
+
+/// **Merge**: joining the paragraph `second` onto `first` either is refused
+/// (`Ok(false)`, nothing changes) or succeeds (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed of the text gives,
+/// - `first` is still a paragraph under its own ID and holds both
+///   paragraphs' words, and `second` is gone,
+/// - every node outside the two paragraphs keeps its ID, kind and order.
+pub fn merge<E: Embed>(session: &mut Session<E>, first: Id, second: Id) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named(session);
+    let gone: Vec<Id> = [first, second]
+        .into_iter()
+        .flat_map(|i| [vec![i], below(session, i)].concat())
+        .collect();
+    let said = format!("{}{}", words(session, first), words(session, second));
+    let what = format!("Merge {second:?} into {first:?}");
+
+    match session.merge(first, second) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused merge changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(()) => {}
+    }
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let node = session
+        .node(first)
+        .ok_or_else(|| format!("{what}: the first paragraph is gone"))?;
+    if session.tree().node(node).kind != Kind::Paragraph || session.node(second).is_some() {
+        return Err(format!("{what}: the paragraphs were not joined"));
+    }
+    if words(session, first) != said {
+        return Err(format!("{what}: the words changed"));
+    }
+    let outside = |v: &[(Id, Kind)]| -> Vec<(Id, Kind)> {
+        v.iter()
+            .filter(|(i, _)| !gone.contains(i))
+            .cloned()
+            .collect()
+    };
+    let inside_first = below(session, first);
+    let now: Vec<_> = named(session)
+        .into_iter()
+        .filter(|(i, _)| !inside_first.contains(i))
+        .collect();
+    if outside(&now) != outside(&old) {
+        return Err(format!("{what}: nodes outside the paragraphs changed"));
+    }
+    Ok(true)
+}
