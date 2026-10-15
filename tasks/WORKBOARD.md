@@ -10,6 +10,8 @@
 - **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω...
 - **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
 - **[`261013-panache-local-fixes`]** One local branch per bug, based on upstream `main`, each passing Panache's full validation command and containing: a golden parser fixture (and snapsh...
+- **[`261014-block-view-readme`]** A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown...
+- **[`261014-structured-operations`]** A named operation set on `Session`, each addressed by session ID: `insert(parent, index, node)`, `delete(id)`, `move(id, parent, index)`; `retype(id, ...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -22,6 +24,8 @@
 - `261011-omega-requirements`: `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c... (related `261012-omega-core-stage-0`, `261011-evaluate-panache-markdown-front-end`, `261011-choose-rst-concrete-syntax-parser`, `261011-spatial-world-view`, `261011-style-scope-policy`)
   - `261011-style-scope-policy`: Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
   - `261013-panache-local-fixes`: One local branch per bug, based on upstream `main`, each passing Panache's full validation command and containing: a golden parser fixture (and snapsh... (related `261012-cross-format-projection`, `261011-evaluate-panache-markdown-front-end`)
+  - `261014-block-view-readme`: A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown... (depends on `261014-structured-operations`; related `261014-structured-operations`, `261011-spatial-world-view`)
+  - `261014-structured-operations`: A named operation set on `Session`, each addressed by session ID: `insert(parent, index, node)`, `delete(id)`, `move(id, parent, index)`; `retype(id, ... (depends on `261012-omega-core-stage-0`, `261012-cross-format-projection`; blocks `261014-block-view-readme`; related `261014-block-view-readme`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
