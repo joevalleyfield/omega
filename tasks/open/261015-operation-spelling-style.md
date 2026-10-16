@@ -11,12 +11,12 @@ Blocks:
 Blocked by: stage 1 styles
 Related: `261011-style-scope-policy`; `261014-block-view-readme`
 
-# How operations spell what they write, once styles exist
+# How operations write new text, once styles exist
 
-The structured operations write text Ω has to spell itself (a described node, a new heading). Today they take the projector's or front end's default spelling. This task decides how that spelling follows a document's style, and whether to lift the named limits that make some writes refuse.
+Some operations write text that Ω has to choose the form of: a described node, a new heading. Today they use the projector's or front end's default form. This task decides how that form should follow a document's style, and whether to lift the limits that make some writes refuse.
 
 ## Current Reality
-- observed (2026-10-15): `Session::insert_node` spells a described block with the document's own projector, and `Session::retype` with `Embed::heading_spellings`. Both use a default spelling (Markdown `-` bullets and `#` headings; rST's own adornment for a level). Each result is checked by meaning, so a spelling is faithful or refused, never wrong.
+- observed (2026-10-15): `Session::insert_node` spells a described block with the document's own projector, and `Session::retype` with `Embed::heading_spellings`. Both use a default spelling (Markdown `-` bullets and `#` headings; rST's own adornment for a level). Each result is checked, so a spelling either reads back correctly or is refused.
 - observed: styles (README, "Trivia and styles") are specified, not implemented. Stage 0 holds trivia as the source text itself, so a written node carries no residual record; the text it was written as is the record.
 - observed: the writes refuse in some cases for want of a spelling, named in `261014-structured-operations` (Progress) and listed below.
 

@@ -930,3 +930,79 @@ fn retype_turns_a_heading_into_a_paragraph_in_the_section_before_it() {
         .unwrap();
     assert_eq!(session.tree().node(first).children.len(), 5);
 }
+
+/// Headings shift past neighbouring blocks, or the shift is refused: nothing
+/// else about the document changes.
+#[test]
+fn shift_heading_holds_on_every_document() {
+    use omega_core::laws;
+    let (mut asked, mut shifted) = (0, 0);
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let tree = probe.tree();
+        let sections: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Section { .. }))
+            .collect();
+        let step = (sections.len() / 6).max(1);
+        for &n in sections.iter().step_by(step) {
+            for by in [-2, -1, 1, 2] {
+                let mut session = Session::open(Panache::default(), text.clone());
+                let ok = laws::shift_heading(&mut session, probe.id(n), by)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                asked += 1;
+                shifted += usize::from(ok);
+            }
+        }
+    }
+    eprintln!("shifts {shifted}/{asked}");
+    // Many headings sit next to other headings, which a shift can't cross.
+    assert!(
+        shifted * 10 >= asked * 2,
+        "only {shifted} of {asked} shifts happened"
+    );
+}
+
+#[test]
+fn shift_heading_changes_what_a_section_holds() {
+    let text = "# Top\n\nalpha\n\nbeta\n\n## Sub\n\ngamma\n\ndelta\n\n### Deeper\n\nepsilon\n";
+    let sub = |session: &Session<Panache>| {
+        session
+            .tree()
+            .preorder()
+            .into_iter()
+            .map(|n| session.id(n))
+            .find(|&id| session.text(id).is_ok_and(|t| t.starts_with("## Sub")))
+            .unwrap()
+    };
+    // Up one block: `beta` joins the section.
+    let mut session = Session::open(Panache::default(), text.to_owned());
+    let id = sub(&session);
+    session.shift_heading(id, -1).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# Top\n\nalpha\n\n## Sub\n\nbeta\n\ngamma\n\ndelta\n\n### Deeper\n\nepsilon\n"
+    );
+    // Down two blocks: `gamma` and `delta` leave it, and it keeps its ID and
+    // its subsection.
+    let mut session = Session::open(Panache::default(), text.to_owned());
+    let id = sub(&session);
+    session.shift_heading(id, 2).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# Top\n\nalpha\n\nbeta\n\ngamma\n\ndelta\n\n## Sub\n\n### Deeper\n\nepsilon\n"
+    );
+    assert!(session.node(id).is_some());
+    // It never crosses another heading, or the start of the document.
+    for by in [-3, 3, 4] {
+        let mut session = Session::open(Panache::default(), text.to_owned());
+        let id = sub(&session);
+        assert_eq!(
+            session.shift_heading(id, by),
+            Err(omega_core::WriteError::BadIndex(id)),
+            "by {by}"
+        );
+        assert_eq!(session.flush(), text);
+    }
+}

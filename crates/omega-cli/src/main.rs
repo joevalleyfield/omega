@@ -19,6 +19,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega split [--flavor FLAVOR] FILE ROW AT
        omega merge [--flavor FLAVOR] FILE ROW NEXT_ROW
        omega retype [--flavor FLAVOR] FILE ROW heading:LEVEL|paragraph
+       omega shift [--flavor FLAVOR] FILE ROW BY
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
@@ -52,6 +53,9 @@ would change what the paragraph says (through emphasis or a link).
 retype turns the paragraph at ROW into a heading of LEVEL (taking the blocks
 after it, up to the next heading of its level or higher), or the heading at
 ROW into a paragraph.
+shift moves the heading of the section at ROW up (BY negative) or down past
+BY blocks, changing which blocks the section holds. It stops at any other
+heading.
 view prints a document as viewed in another format through Ω (a projection
 in that format's default spelling, with carriers for what it can't express);
 viewing a document in its own format prints it unchanged.
@@ -79,6 +83,7 @@ fn main() -> ExitCode {
         Some("split") => edit("split", &args[1..]),
         Some("merge") => edit("merge", &args[1..]),
         Some("retype") => edit("retype", &args[1..]),
+        Some("shift") => edit("shift", &args[1..]),
         Some("outline") => outline(&args[1..]),
         Some("tables") => tables(&args[1..]),
         Some("inlines") => inlines(&args[1..]),
@@ -317,7 +322,7 @@ fn edit(op: &str, args: &[String]) -> ExitCode {
         rest = tail;
     }
     let padded: Vec<String>;
-    if matches!(op, "split" | "merge" | "retype") {
+    if matches!(op, "split" | "merge" | "retype" | "shift") {
         padded = rest.iter().cloned().chain([String::new()]).collect();
         rest = &padded;
     }
@@ -374,6 +379,15 @@ fn edit_rows<E: omega_core::Embed>(
         session
             .split(id, number(b)?)
             .map_err(|e| format!("not split: {e:?}"))?;
+    } else if op == "shift" {
+        // omega shift FILE ROW BY
+        let id = session.id(row(number(a)?)?);
+        let by: isize = b
+            .parse()
+            .map_err(|_| format!("{b:?} is not a number of blocks"))?;
+        session
+            .shift_heading(id, by)
+            .map_err(|e| format!("not shifted: {e:?}"))?;
     } else if op == "retype" {
         // omega retype FILE ROW heading:LEVEL|paragraph
         let id = session.id(row(number(a)?)?);

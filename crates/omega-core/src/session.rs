@@ -210,12 +210,11 @@ impl<E: Embed> Session<E> {
     /// Delete the block `id` names, with the blank lines that separated it
     /// from its neighbours.
     ///
-    /// The tree is the authority, the text a spelling of it: the write is
-    /// accepted only if the re-embedded document means exactly the old tree
-    /// minus this subtree ([`Tree::semantic_without`]). Of the candidate
-    /// ranges (the block with the blank lines after it, or before it, or
-    /// alone) the first that passes is used. If none does, the write is
-    /// refused with [`WriteError::Inexpressible`] and nothing changes.
+    /// The result is checked, not assumed. It tries candidate ranges (the
+    /// block with the blank lines after it, or before it, or alone) and uses
+    /// the first one where the re-read document equals the old tree minus this
+    /// subtree ([`Tree::semantic_without`]). If none does, it returns
+    /// [`WriteError::Inexpressible`] and nothing changes.
     ///
     /// The deleted node and its descendants lose their IDs; every other node
     /// keeps its own.
@@ -255,16 +254,19 @@ impl<E: Embed> Session<E> {
         self.realize(id, texts, expected).map(|_| ())
     }
 
-    /// Insert blocks, already spelled in the document's own format, as
-    /// children of the document or of a section, at child position `index`
-    /// (a section's title is child 0, so its blocks start at 1). Returns the
-    /// new blocks' IDs, in order.
+    /// Insert blocks, already written in the document's own format, as
+    /// children of the document, a section, a block quote or a list item, at
+    /// child position `index`. A section's title is child 0, so its blocks
+    /// start at 1, and a list item can't take position 0 (the new block would
+    /// share the marker's line). Returns the new blocks' IDs, in order.
     ///
-    /// Accepted only if the re-embedded document means exactly the old tree
-    /// with the blocks `source` parses to on its own added at that place.
-    /// `source` must not contain a heading or title (that would reshape the
-    /// sections around it) and must hold at least one block; else
-    /// [`WriteError::Inexpressible`]. Every existing node keeps its ID.
+    /// `source` is written without the container's line prefix; the prefix
+    /// (`> `, a list item's indent) is added. The result is checked: the
+    /// re-read document must equal the old tree with the blocks `source`
+    /// parses to on its own added at that place. `source` must not contain a
+    /// heading (that would change the sections around it) and must hold at
+    /// least one block; otherwise [`WriteError::Inexpressible`]. Every
+    /// existing node keeps its ID.
     pub fn insert_source(
         &mut self,
         parent: Id,
@@ -315,15 +317,15 @@ impl<E: Embed> Session<E> {
             .collect())
     }
 
-    /// Insert the block `spec` describes, spelled by `projector` (which must
-    /// be the document's own format) in its default spelling, like
+    /// Insert the block `spec` describes, written by `projector` (which must
+    /// be for the document's own format) in its default form, like
     /// [`Session::insert_source`]. Returns the new block's ID.
     ///
-    /// The spelling is checked as well as the placement: the text must read
-    /// back, on its own, as exactly the tree `spec` describes. If the
-    /// projector can't spell the spec faithfully (a character it has no way to
-    /// escape, say) the write is refused with [`WriteError::Inexpressible`]
-    /// and nothing changes.
+    /// The text the projector writes is checked as well as where it goes: parsed
+    /// on its own it must give exactly the tree `spec` describes. If the
+    /// projector can't write the spec faithfully (a character it has no way to
+    /// escape, say), this returns [`WriteError::Inexpressible`] and nothing
+    /// changes.
     pub fn insert_node(
         &mut self,
         parent: Id,
@@ -358,10 +360,10 @@ impl<E: Embed> Session<E> {
     /// their IDs.
     ///
     /// Both the old and the new container must be the document, a section, a
-    /// block quote or a list item; the block's lines are re-prefixed for the
-    /// new container (`> `, a list item's indent). A section is not movable
-    /// yet: its level depends on where it sits. Accepted only if the re-embedded document
-    /// means exactly the old tree with that subtree relocated; else
+    /// block quote or a list item. The block's lines get the new container's
+    /// prefix (`> `, a list item's indent). A section can't be moved: its level
+    /// depends on where it sits. The result is checked: the re-read document
+    /// must equal the old tree with that subtree moved, else
     /// [`WriteError::Inexpressible`].
     pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
         let extent = self.single_span(id)?;
@@ -430,30 +432,109 @@ impl<E: Embed> Session<E> {
         let cont = self.continuation(&kids);
         let last_of_several = self.tree.node(old_parent).children.len() > 1
             && self.tree.node(old_parent).children.last() == Some(&target);
+        let texts = self.relocated(
+            &self.removals(&extent, last_of_several),
+            &self.insertions(&kids, index, &src, &cont),
+        );
+        self.realize(id, texts, expected).map(|_| ())
+    }
+
+    /// Candidate texts for taking out one range and putting text in at
+    /// another place: every removal range paired with every insertion, except
+    /// where the insertion would land inside the removed range.
+    fn relocated(&self, removals: &[Range<usize>], puts: &[(usize, String)]) -> Vec<String> {
         let mut texts = Vec::new();
-        for gone in self.removals(&extent, last_of_several) {
-            for (pos, put) in self.insertions(&kids, index, &src, &cont) {
-                if pos > gone.start && pos < gone.end {
+        for gone in removals {
+            for (pos, put) in puts {
+                if *pos > gone.start && *pos < gone.end {
                     continue;
                 }
-                let text = if pos <= gone.start {
+                texts.push(if *pos <= gone.start {
                     format!(
                         "{}{put}{}{}",
-                        &self.source[..pos],
-                        &self.source[pos..gone.start],
+                        &self.source[..*pos],
+                        &self.source[*pos..gone.start],
                         &self.source[gone.end..]
                     )
                 } else {
                     format!(
                         "{}{}{put}{}",
                         &self.source[..gone.start],
-                        &self.source[gone.end..pos],
-                        &self.source[pos..]
+                        &self.source[gone.end..*pos],
+                        &self.source[*pos..]
                     )
-                };
-                texts.push(text);
+                });
             }
         }
+        texts
+    }
+
+    /// Move where the section `id` names starts, by `by` blocks: negative
+    /// moves its heading up, so the blocks just above it become the section's
+    /// first blocks; positive moves it down, so its first blocks leave it
+    /// (they stay in whatever section or container came before). The section
+    /// keeps its ID, and so does everything else.
+    ///
+    /// This only crosses blocks. If another heading is in the way, or the
+    /// document runs out, it returns [`WriteError::BadIndex`]. The result is
+    /// checked like the other operations: the re-read document must be the
+    /// old tree with the heading moved past those blocks, else
+    /// [`WriteError::Inexpressible`].
+    pub fn shift_heading(&mut self, id: Id, by: isize) -> Result<(), WriteError> {
+        let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
+        if !matches!(self.tree.node(target).kind, Kind::Section { .. }) {
+            return Err(WriteError::NotABlock(id));
+        }
+        if by == 0 {
+            return Ok(());
+        }
+        let title = *self
+            .tree
+            .node(target)
+            .children
+            .first()
+            .filter(|&&t| self.tree.node(t).kind == Kind::Title)
+            .ok_or(WriteError::Inexpressible(id))?;
+        let heading_text = self.tree.node(title).extent();
+
+        let rows = self.rows();
+        let mut items = outline_items(&rows);
+        let here = items
+            .iter()
+            .position(|item| item.rows()[0].1 == Some(target))
+            .ok_or(WriteError::Inexpressible(id))?;
+        let steps = by.unsigned_abs();
+        let crossed: Vec<usize> = if by < 0 {
+            (here.checked_sub(steps).ok_or(WriteError::BadIndex(id))?..here).collect()
+        } else {
+            (here + 1..here + 1 + steps).collect()
+        };
+        if crossed
+            .iter()
+            .any(|&i| !matches!(items.get(i), Some(Item::Block(_))))
+        {
+            return Err(WriteError::BadIndex(id));
+        }
+        let node_of = |item: &Item| item.rows()[0].1.expect("an existing block");
+        let nearest = node_of(
+            &items[if by < 0 {
+                crossed[0]
+            } else {
+                crossed[steps - 1]
+            }],
+        );
+
+        let heading = items.remove(here);
+        items.insert(if by < 0 { here - steps } else { here + steps }, heading);
+        let expected = renest(&rows[0], items);
+
+        let src = ensure_newline(&self.source[heading_text.clone()]);
+        let puts = if by < 0 {
+            self.insertions(&[nearest], 0, &src, "")
+        } else {
+            self.insertions(&[nearest], 1, &src, "")
+        };
+        let texts = self.relocated(&self.removals(&heading_text, false), &puts);
         self.realize(id, texts, expected).map(|_| ())
     }
 
@@ -462,15 +543,14 @@ impl<E: Embed> Session<E> {
     /// new block's ID. The block's inline content keeps its IDs; the block
     /// itself is a different kind, so it gets a new one.
     ///
-    /// The block must be directly in the document or a section. Sections nest
-    /// by the stack rule (a heading closes the open sections of its level or
-    /// deeper), so a new heading takes the blocks after it up to the next
-    /// heading of its level or higher, and a heading turned paragraph leaves
-    /// what it held in the section before it, if there is one. The spelling is
-    /// the front end's
-    /// ([`Embed::heading_spellings`]); the write is accepted only if the
-    /// result means exactly the tree the retype describes, with the blocks a
-    /// new heading takes in its section. Else [`WriteError::Inexpressible`].
+    /// The block must be directly in the document or a section. A heading
+    /// closes any open sections of its level or deeper, so a new heading takes
+    /// the blocks after it up to the next heading of its level or higher, and
+    /// a heading turned into a paragraph leaves what it held in the section
+    /// before it, if there is one. The front end writes the heading
+    /// ([`Embed::heading_spellings`]). The result is checked: the re-read
+    /// document must equal the retyped tree, with the blocks a new heading
+    /// takes moved into its section, else [`WriteError::Inexpressible`].
     pub fn retype(&mut self, id: Id, to: Retype) -> Result<Id, WriteError> {
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         let parent = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
@@ -833,8 +913,9 @@ impl<E: Embed> Session<E> {
         self.dedent_lines(node).map(|d| d.plain)
     }
 
-    /// [`Session::dedented`], with the way back: where each line's kept
-    /// text sits in the source.
+    /// Like [`Session::dedented`], and also records where each line's kept
+    /// text sits in the source, so a source offset can be mapped into the
+    /// dedented text.
     fn dedent_lines(&self, node: NodeId) -> Option<Dedent> {
         let cont = self.cont_of(node);
         let extent = self.tree.node(node).extent();

@@ -162,8 +162,7 @@ pub fn put_get<E: Embed>(session: &mut Session<E>, id: Id, new: &str) -> Result<
 ///     a paragraph that shared a line with the removed block starts
 ///     elsewhere).
 ///
-/// "Changes only what it names" is the point of IDs: a delete must never
-/// renumber, misname or lose a neighbour.
+/// A delete must not renumber, rename or lose any other node.
 pub fn delete<E: Embed>(session: &mut Session<E>, id: Id) -> Result<bool, String> {
     let before = session.flush().to_owned();
     let outline = session.tree().outline();
@@ -587,7 +586,7 @@ pub fn merge<E: Embed>(session: &mut Session<E>, first: Id, second: Id) -> Resul
 /// by `projector`, as child `index` of `parent` either is refused
 /// (`Ok(false)`, nothing changes) or succeeds (`Ok(true)`) and then
 ///
-/// - the new block means exactly what `spec` says (the spelling is faithful),
+/// - the new block means exactly what `spec` says,
 /// - the tree is what a fresh embed gives, and every existing node keeps its
 ///   ID, kind and order,
 /// - the block is child `index` of `parent`,
@@ -788,6 +787,84 @@ pub fn retype<E: Embed>(
         }
         Err(e) if is_refusal(&e) => {}
         Err(e) => return Err(format!("{what}: undoing: {e:?}")),
+    }
+    Ok(true)
+}
+
+/// The IDs of everything that isn't a section or inside a title, in document
+/// order: the blocks and what is inside them.
+fn content_order<E: Embed>(session: &Session<E>) -> Vec<Id> {
+    let tree = session.tree();
+    let mut out = Vec::new();
+    let mut stack = vec![tree.root()];
+    while let Some(n) = stack.pop() {
+        let node = tree.node(n);
+        match node.kind {
+            Kind::Title => continue,
+            Kind::Section { .. } => {}
+            _ => out.push(session.id(n)),
+        }
+        stack.extend(node.children.iter().rev());
+    }
+    out
+}
+
+/// **Shift a heading**: moving the heading of the section `id` names past
+/// `by` blocks either is refused (`Ok(false)`, nothing changes) or succeeds
+/// (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed gives,
+/// - every node keeps its ID and kind (nothing is created or destroyed),
+/// - the blocks and their contents are in the same order in the document, with
+///   only the headings moved among them,
+/// - and shifting back by `-by` restores the document's meaning.
+pub fn shift_heading<E: Embed>(
+    session: &mut Session<E>,
+    id: Id,
+    by: isize,
+) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let meaning = session.tree().semantic(&before);
+    let old = named(session);
+    let order = content_order(session);
+    let what = format!("Shift heading {id:?} by {by}");
+
+    match session.shift_heading(id, by) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused shift changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(()) => {}
+    }
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let (mut a, mut b) = (old.clone(), named(session));
+    a.sort_by_key(|(i, _)| *i);
+    b.sort_by_key(|(i, _)| *i);
+    if a != b {
+        return Err(format!("{what}: nodes were created, destroyed or renamed"));
+    }
+    if content_order(session) != order {
+        return Err(format!("{what}: the blocks changed order"));
+    }
+    if by != 0 {
+        match session.shift_heading(id, -by) {
+            Ok(()) => {
+                if session.tree().semantic(session.flush()) != meaning {
+                    return Err(format!("{what}: shifting back did not restore the meaning"));
+                }
+            }
+            Err(e) if is_refusal(&e) => {}
+            Err(e) => return Err(format!("{what}: undoing: {e:?}")),
+        }
     }
     Ok(true)
 }

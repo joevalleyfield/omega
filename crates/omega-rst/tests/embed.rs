@@ -903,3 +903,64 @@ fn retype_reuses_the_documents_adornment_for_a_level() {
         "Doc\n===\n\nIntro.\n\nMake heading\n\nBody here.\n\nSub\n\nSub body.\n"
     );
 }
+
+/// Headings shift past neighbouring blocks, or the shift is refused: nothing
+/// else about the document changes.
+#[test]
+fn shift_heading_holds_on_every_corpus_file() {
+    use omega_core::laws;
+    let (mut asked, mut shifted) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        let sections: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Section { .. }))
+            .collect();
+        let step = (sections.len() / 6).max(1);
+        for &n in sections.iter().step_by(step) {
+            for by in [-2, -1, 1, 2] {
+                let mut session = Session::open(Rst, text.clone());
+                let ok = laws::shift_heading(&mut session, probe.id(n), by)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                asked += 1;
+                shifted += usize::from(ok);
+            }
+        }
+    }
+    eprintln!("shifts {shifted}/{asked}");
+    // Many headings sit next to other headings, which a shift can't cross.
+    assert!(
+        shifted * 10 >= asked * 2,
+        "only {shifted} of {asked} shifts happened"
+    );
+}
+
+#[test]
+fn shift_heading_moves_the_underline_with_the_title() {
+    let text = "Top\n===\n\nalpha\n\nbeta\n\nSub\n---\n\ngamma\n\ndelta\n";
+    let sub = |session: &Session<Rst>| {
+        session
+            .tree()
+            .preorder()
+            .into_iter()
+            .map(|n| session.id(n))
+            .find(|&id| session.text(id).is_ok_and(|t| t.starts_with("Sub\n---")))
+            .unwrap()
+    };
+    let mut session = Session::open(Rst, text.to_owned());
+    let id = sub(&session);
+    session.shift_heading(id, -1).unwrap();
+    assert_eq!(
+        session.flush(),
+        "Top\n===\n\nalpha\n\nSub\n---\n\nbeta\n\ngamma\n\ndelta\n"
+    );
+    let mut session = Session::open(Rst, text.to_owned());
+    let id = sub(&session);
+    session.shift_heading(id, 1).unwrap();
+    assert_eq!(
+        session.flush(),
+        "Top\n===\n\nalpha\n\nbeta\n\ngamma\n\nSub\n---\n\ndelta\n"
+    );
+}

@@ -39,7 +39,7 @@ A task for a spike follows once the section is accepted.
 
 ## Models / Forecasts / Risks
 - **an idea of mine: specify the view by its operations and its read model, not by its UI.** Reason: the same contract then serves a web editor, a TUI and the spatial world.
-- risk: the section hardens into a design before the operation set is real. Mitigation: label everything proposed and keep this task blocked on the operations task.
+- risk: the section hardens into a design before anyone has built a view. Mitigation: every claim carries a label, and the section stays *proposed* until the user accepts it.
 
 ## Progress
 - 2026-10-15: drafted, as **proposed**, in README "Block view". It covers what the view reads (blocks, inline inside the block, opaque nodes as locked blocks), what it may issue (the closed operation set, with the one contract they share and the named limits), what it holds (IDs only, selection fallback), re-anchoring, spelling and style, the format, and seven open questions (V1 to V7). Status table, contents and v0 scope updated to point at it.
