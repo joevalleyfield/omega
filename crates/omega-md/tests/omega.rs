@@ -456,7 +456,10 @@ fn split_and_merge_hold_on_every_document() {
             .filter(|&n| tree.node(n).kind == Kind::Paragraph)
             .filter(|&n| {
                 tree.parent(n).is_some_and(|p| {
-                    matches!(tree.node(p).kind, Kind::Document | Kind::Section { .. })
+                    matches!(
+                        tree.node(p).kind,
+                        Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+                    )
                 })
             })
             .collect();
@@ -497,7 +500,8 @@ fn split_and_merge_hold_on_every_document() {
         }
     }
     eprintln!("splits {cut}/{cuts}, merges {joined}/{joins}");
-    assert!(cut * 10 >= cuts * 8, "only {cut} of {cuts} splits happened");
+    // Cuts that land inside a continuation line's `> ` or indent are refused.
+    assert!(cut * 10 >= cuts * 7, "only {cut} of {cuts} splits happened");
     assert!(
         joined * 10 >= joins * 2,
         "only {joined} of {joins} merges happened"
@@ -754,5 +758,38 @@ fn insert_node_into_nested_containers_is_prefixed() {
 
 Tail.
 "
+    );
+}
+
+/// Splitting and joining paragraphs inside a quote and a list item keeps the
+/// container's prefix on every line.
+#[test]
+fn split_and_merge_inside_containers_keep_the_prefix() {
+    let text = "# T\n\n> quoted one two\n> continued here\n\n- item a b\n\n  more of a\n";
+    let mut session = Session::open(Panache::default(), text.to_owned());
+    let paragraphs: Vec<Id> = session
+        .tree()
+        .preorder()
+        .into_iter()
+        .filter(|&n| session.tree().node(n).kind == Kind::Paragraph)
+        .map(|n| session.id(n))
+        .collect();
+    let [quote, item, more] = paragraphs[..] else {
+        panic!("expected three paragraphs");
+    };
+    // After "one" in the quote's first line, and "item" in the list item.
+    let second = session.split(quote, 6).unwrap();
+    let kept = session.split(item, 4).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# T\n\n> quoted\n>\n> one two\n> continued here\n\n- item\n\n  a b\n\n  more of a\n"
+    );
+    // The halves join again with a soft break, in the same prefix.
+    session.merge(quote, second).unwrap();
+    session.merge(item, kept).unwrap();
+    session.merge(item, more).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# T\n\n> quoted\n> one two\n> continued here\n\n- item\n  a b\n  more of a\n"
     );
 }

@@ -435,7 +435,8 @@ impl<E: Embed> Session<E> {
     /// original keeps its ID as the first half, and the second half's ID is
     /// returned.
     ///
-    /// The paragraph must be directly in the document or a section. The write
+    /// The paragraph must be directly in the document, a section, a block quote
+    /// or a list item; the second half takes the container's line prefix. The write
     /// is accepted only if each half is exactly one paragraph on its own and
     /// the two together say what the original said: the same text, ignoring
     /// whitespace, with no emphasis, link or code span cut in two. Else
@@ -443,12 +444,23 @@ impl<E: Embed> Session<E> {
     pub fn split(&mut self, id: Id, at: usize) -> Result<Id, WriteError> {
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
-        self.require_top_level_paragraph(id, target)?;
+        self.require_paragraph(id, target)?;
         let text = &self.source[extent.clone()];
         if at == 0 || at >= text.len() || !text.is_char_boundary(at) {
             return Err(WriteError::BadIndex(id));
         }
-        let (a, b) = (text[..at].trim_end(), text[at..].trim_start());
+        let cont = self.cont_of(target);
+        let dedent = self
+            .dedent_lines(target)
+            .ok_or(WriteError::Inexpressible(id))?;
+        let plain_at = dedent
+            .plain_offset(extent.start + at)
+            .filter(|&k| dedent.plain.is_char_boundary(k))
+            .ok_or(WriteError::BadIndex(id))?;
+        let (a, b) = (
+            dedent.plain[..plain_at].trim_end(),
+            dedent.plain[plain_at..].trim_start(),
+        );
         if a.is_empty() || b.is_empty() {
             return Err(WriteError::BadIndex(id));
         }
@@ -476,7 +488,12 @@ impl<E: Embed> Session<E> {
         );
         expected.extend(second.into_iter().map(|r| (r, None)));
         expected.extend(rows[row + len..].iter().map(|(r, n)| (r.clone(), Some(*n))));
-        let texts = vec![splice(&self.source, &extent, &format!("{a}\n\n{b}"))];
+        let written = indent_after_first(&format!("{a}\n\n{b}"), &cont);
+        let texts = vec![splice(
+            &self.source,
+            &(dedent.visible..extent.end),
+            &written,
+        )];
         let fresh = self.realize(id, texts, expected)?;
         fresh
             .into_iter()
@@ -486,7 +503,8 @@ impl<E: Embed> Session<E> {
     }
 
     /// Join the paragraph `second` names onto the end of the paragraph
-    /// `first` names, which must be adjacent in the document or a section.
+    /// `first` names, which must be adjacent in the document, a section, a quote
+    /// or a list item.
     /// The line break between them is a soft one. `first` keeps its ID; the
     /// second paragraph's ID is retired.
     ///
@@ -494,20 +512,23 @@ impl<E: Embed> Session<E> {
     /// what the two said: no emphasis, link or code span may form or break
     /// across the join. Else [`WriteError::Inexpressible`].
     pub fn merge(&mut self, first: Id, second: Id) -> Result<(), WriteError> {
-        let (ea, eb) = (self.single_span(first)?, self.single_span(second)?);
+        let (_ea, eb) = (self.single_span(first)?, self.single_span(second)?);
         let (na, nb) = (self.nodes[&first], self.nodes[&second]);
-        let parent = self.require_top_level_paragraph(first, na)?;
-        self.require_top_level_paragraph(second, nb)?;
+        let parent = self.require_paragraph(first, na)?;
+        self.require_paragraph(second, nb)?;
         let kids = &self.tree.node(parent).children;
         let ia = kids.iter().position(|&k| k == na);
         if ia.is_none() || kids.get(ia.unwrap() + 1) != Some(&nb) {
             return Err(WriteError::BadIndex(second));
         }
-        let joined = format!(
-            "{}\n{}",
-            self.source[ea.clone()].trim_end(),
-            self.source[eb.clone()].trim_start()
-        );
+        let cont = self.cont_of(na);
+        if cont != self.cont_of(nb) {
+            return Err(WriteError::Inexpressible(first));
+        }
+        let (Some(da), Some(db)) = (self.dedent_lines(na), self.dedent_lines(nb)) else {
+            return Err(WriteError::Inexpressible(first));
+        };
+        let joined = format!("{}\n{}", da.plain.trim_end(), db.plain.trim_start());
         let rows = self.rows();
         let ra = row_of(&rows, na);
         let la = subtree_len(&rows, ra);
@@ -533,16 +554,18 @@ impl<E: Embed> Session<E> {
                 .map(|(i, r)| (r, (i == 0).then_some(na))),
         );
         expected.extend(rows[rb + lb..].iter().map(|(r, n)| (r.clone(), Some(*n))));
-        let texts = vec![splice(&self.source, &(ea.start..eb.end), &joined)];
+        let written = indent_after_first(&joined, &cont);
+        let texts = vec![splice(&self.source, &(da.visible..eb.end), &written)];
         self.realize(first, texts, expected).map(|_| ())
     }
 
-    /// The container of `node` if it is a paragraph directly inside the
-    /// document or a section, else the error for `id`.
-    fn require_top_level_paragraph(&self, id: Id, node: NodeId) -> Result<NodeId, WriteError> {
-        let parent = self.tree.parent(node);
-        match parent {
-            Some(p) if self.tree.node(node).kind == Kind::Paragraph && self.is_flow(p) => Ok(p),
+    /// The container of `node` if it is a paragraph directly inside one (the
+    /// document, a section, a quote or a list item), else the error for `id`.
+    fn require_paragraph(&self, id: Id, node: NodeId) -> Result<NodeId, WriteError> {
+        match self.tree.parent(node) {
+            Some(p) if self.tree.node(node).kind == Kind::Paragraph && self.is_container(p) => {
+                Ok(p)
+            }
             _ => Err(WriteError::NotABlock(id)),
         }
     }
@@ -582,15 +605,6 @@ impl<E: Embed> Session<E> {
         )
     }
 
-    /// The document or a section: containers whose blocks carry no line
-    /// prefix, which is all `split` and `merge` handle so far.
-    fn is_flow(&self, node: NodeId) -> bool {
-        matches!(
-            self.tree.node(node).kind,
-            Kind::Document | Kind::Section { .. }
-        )
-    }
-
     /// The first child position that holds blocks: a section's title is 0.
     fn first_block(&self, node: NodeId) -> usize {
         usize::from(matches!(self.tree.node(node).kind, Kind::Section { .. }))
@@ -606,6 +620,17 @@ impl<E: Embed> Session<E> {
 
     /// The continuation prefix implied by the line `node` starts on.
     fn cont_of(&self, node: NodeId) -> String {
+        // The document and sections have no prefix; any indentation a block
+        // there starts with is the block's own.
+        let flow = self.tree.parent(node).is_some_and(|p| {
+            matches!(
+                self.tree.node(p).kind,
+                Kind::Document | Kind::Section { .. }
+            )
+        });
+        if flow {
+            return String::new();
+        }
         let bytes = self.source.as_bytes();
         let mut start = self.tree.node(node).extent().start;
         // A list item's later blocks start their span at the line's start,
@@ -627,26 +652,53 @@ impl<E: Embed> Session<E> {
     }
 
     /// The text of the block `node` with its container's continuation prefix
-    /// taken off every line after the first, or `None` if a line doesn't
-    /// carry it (lazy continuation, say).
+    /// taken off every line after the first (and the indentation its span
+    /// may start with), or `None` if a line doesn't carry the prefix (lazy
+    /// continuation, say).
     fn dedented(&self, node: NodeId) -> Option<String> {
+        self.dedent_lines(node).map(|d| d.plain)
+    }
+
+    /// [`Session::dedented`], with the way back: where each line's kept
+    /// text sits in the source.
+    fn dedent_lines(&self, node: NodeId) -> Option<Dedent> {
         let cont = self.cont_of(node);
-        let text = &self.source[self.tree.node(node).extent()];
-        if cont.is_empty() {
-            return Some(text.to_owned());
+        let extent = self.tree.node(node).extent();
+        let bytes = self.source.as_bytes();
+        let mut visible = extent.start;
+        while visible < extent.end && matches!(bytes[visible], b' ' | b'\t') {
+            visible += 1;
         }
-        let mut out = String::new();
-        for (i, line) in text.split_inclusive('\n').enumerate() {
+        let mut plain = String::new();
+        let mut lines = Vec::new();
+        let mut at = visible;
+        for (i, line) in self.source[visible..extent.end]
+            .split_inclusive('\n')
+            .enumerate()
+        {
             let body = line.trim_end_matches(['\n', '\r']);
-            if i == 0 {
-                out.push_str(line.trim_start_matches([' ', '\t']));
+            let kept = if i == 0 || cont.is_empty() {
+                0
             } else if body.trim().is_empty() || body.trim_end() == cont.trim_end() {
-                out.push_str(&line[body.len()..]);
+                body.len()
+            } else if line.starts_with(cont.as_str()) {
+                cont.len()
             } else {
-                out.push_str(line.strip_prefix(cont.as_str())?);
-            }
+                return None;
+            };
+            lines.push(DedentLine {
+                kept: at + kept,
+                end: at + body.len(),
+                plain: plain.len(),
+            });
+            plain.push_str(&line[kept..]);
+            at += line.len();
         }
-        Some(out)
+        Some(Dedent {
+            plain,
+            lines,
+            visible,
+        })
     }
 
     /// `(position, text)` edits that put the block `src` (ending in a
@@ -1001,6 +1053,34 @@ enum Write {
     Aligned(Vec<Option<NodeId>>),
 }
 
+/// A block's text with its container's prefix taken off (see
+/// [`Session::dedent_lines`]).
+struct Dedent {
+    plain: String,
+    lines: Vec<DedentLine>,
+    /// Where the block's text starts in the source, past any indentation.
+    visible: usize,
+}
+
+/// Where one line's kept text sits in the source, and in `Dedent::plain`.
+struct DedentLine {
+    /// Source offset of the first kept byte.
+    kept: usize,
+    /// Source offset of the end of the line, before its line ending.
+    end: usize,
+    /// Offset of the line in `plain`.
+    plain: usize,
+}
+
+impl Dedent {
+    /// The offset in `plain` of the source offset `at`, or `None` if `at`
+    /// falls in a prefix that was taken off.
+    fn plain_offset(&self, at: usize) -> Option<usize> {
+        let line = self.lines.iter().rev().find(|l| l.kept <= at)?;
+        (at <= line.end).then(|| line.plain + (at - line.kept))
+    }
+}
+
 /// A node's meaning: depth, kind and attributes ([`Tree::semantic`]).
 type Row = (usize, Kind, BTreeMap<String, String>);
 
@@ -1077,6 +1157,18 @@ fn indent(src: &str, cont: &str) -> String {
         out.push_str(line);
     }
     out
+}
+
+/// [`indent`], except that the first line is left as it is (it follows a
+/// prefix already in the source).
+fn indent_after_first(src: &str, cont: &str) -> String {
+    if cont.is_empty() {
+        return src.to_owned();
+    }
+    match src.split_once('\n') {
+        Some((first, rest)) => format!("{first}\n{}", indent(rest, cont)),
+        None => src.to_owned(),
+    }
 }
 
 /// `text`, with a final newline if it lacks one.

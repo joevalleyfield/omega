@@ -551,7 +551,10 @@ fn split_and_merge_hold_on_every_corpus_file() {
             .filter(|&n| tree.node(n).kind == Kind::Paragraph)
             .filter(|&n| {
                 tree.parent(n).is_some_and(|p| {
-                    matches!(tree.node(p).kind, Kind::Document | Kind::Section { .. })
+                    matches!(
+                        tree.node(p).kind,
+                        Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+                    )
                 })
             })
             .collect();
