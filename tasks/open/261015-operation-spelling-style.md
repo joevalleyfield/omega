@@ -1,0 +1,52 @@
+Filed as: 261015-operation-spelling-style
+FKA:
+AKA: spelling for operations; residual for written nodes; operation named limits
+Legacy index:
+
+keywords: model, trivia, encoding, follow-on, parked, fidelity
+
+Parent: `261011-omega-requirements`
+Depends on: `261014-structured-operations` (closed); stage 1 styles (selector plus residual; not yet a task)
+Blocks:
+Blocked by: stage 1 styles
+Related: `261011-style-scope-policy`; `261014-block-view-readme`
+
+# How operations spell what they write, once styles exist
+
+The structured operations write text Ω has to spell itself (a described node, a new heading). Today they take the projector's or front end's default spelling. This task decides how that spelling follows a document's style, and whether to lift the named limits that make some writes refuse.
+
+## Current Reality
+- observed (2026-10-15): `Session::insert_node` spells a described block with the document's own projector, and `Session::retype` with `Embed::heading_spellings`. Both use a default spelling (Markdown `-` bullets and `#` headings; rST's own adornment for a level). Each result is checked by meaning, so a spelling is faithful or refused, never wrong.
+- observed: styles (README, "Trivia and styles") are specified, not implemented. Stage 0 holds trivia as the source text itself, so a written node carries no residual record; the text it was written as is the record.
+- observed: the writes refuse in some cases for want of a spelling, named in `261014-structured-operations` (Progress) and listed below.
+
+## Desired Reality
+- A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when it has none, the default is used and the choice is recorded as residual only if it is acted on (README, "Document choices").
+- The named limits below are each either lifted or recorded as permanent, with the reason.
+
+## Gap Analysis
+- Needs stage 1 (selector plus residual) to exist before "follow the style" has anything to follow. Until then the default is the only spelling.
+- The limits are independent of styles and could be taken earlier.
+
+## Known Facts / Assumptions / Unknowns
+- observed, limits that make a write refuse (all named, none silent):
+  1. a list next to a list of the same kind would merge with it (the projector alternates markers only inside one projection);
+  2. rST has no plain spelling of a code block with a language (`.. code:: lang` reads back as an opaque directive);
+  3. rST text indented after a list reads as list content, so a quote or literal block can't follow a list directly;
+  4. in rST, a new heading level whose style would appear before an existing shallower level's first use can't be spelled;
+  5. an item's only block can't always move out of a list item: the leftover empty marker right after a paragraph line reads as a setext underline.
+- proposed: limit 1 is lifted by choosing the other marker (`*` for `-`), which is a style choice in its own right. Limit 2 needs a carrier (README, "Carriers"). Limits 3 to 5 are properties of the formats and stay.
+- unknown: whether a written node's spelling should ever be inferred from its neighbours (the document's nearest bullet) instead of from the document's selector.
+
+## Models / Forecasts / Risks
+- risk: choosing a spelling from neighbours is the minimal-residual idea at node scale; it can surprise when a document is mixed. The selector is the predictable source.
+
+## Transformations
+- When stage 1 lands: give `insert_node` and `Embed::heading_spellings` the document's selector, and record a residual only for acted-on choices.
+- Lift limit 1 by retrying with the alternate marker; lift limit 2 with a carrier, if one is wanted for rST.
+
+## Evidence
+- The corpus insert and retype tests still pass; written nodes in a document with a chosen style round-trip under that style (a new law: written text is canonical under the selector).
+
+## Next Actions
+- Parked until stage 1 styles have an owner. Limit 1 can be taken at any time.

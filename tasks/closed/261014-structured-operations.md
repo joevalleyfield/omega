@@ -3,13 +3,13 @@ FKA:
 AKA: operation set; structural writes; PutGet through a view; insert delete move retype
 Legacy index:
 
-keywords: model, view, implementation, follow-on, contract, lens, roundtrip
+keywords: model, view, implementation, historical, contract, lens, roundtrip
 
 Parent: `261011-omega-requirements`
 Depends on: `261012-omega-core-stage-0` (closed); `261012-cross-format-projection` (closed)
-Blocks: `261014-block-view-readme`
+Blocks:
 Blocked by:
-Related: `261014-block-view-readme`
+Related: `261014-block-view-readme`; `261015-operation-spelling-style`
 
 # Structured operations on sessions, with PutGet
 
@@ -95,3 +95,30 @@ Grow the session's write path from `replace` to the operation set a block editor
   - observed: on the corpus, Markdown paragraph to heading 736/740 (368/370 at each of two levels), heading to paragraph 396/436; rST paragraph to heading 61/67 at the next level (the second level down is always refused), heading to paragraph 35/46. Pinned as regression tests (Markdown stacking and joining; rST style reuse and the refused third level).
   - observed (operator check): headings, demotions and a wrapped paragraph turned heading read as hand edits in both formats.
 - Operation set complete for blocks (delete, insert from text or a described node, move, split, merge, retype). Remaining in this task: the style question for spelling (inserted nodes and headings take the projector's or front end's default, recorded as residual once styles exist) and closing. Constructs outside the vocabulary (tables, definition lists, directives) stay opaque and move or delete as units.
+
+## Evidence
+Closed 2026-10-15. Commits (jj), in order: `8bac0353` laws and delete; `c737693c` insert and move; `633aebc5` split and merge; `e035ce3b` insert a described node; `0a2d34e6` blocks inside quotes and list items; `bbf76fba` split and merge inside containers; `f9ac433a` retype. `scripts/check.sh` passed at each.
+
+Against Desired Reality:
+- **Named operation set, addressed by ID:** `delete`, `insert_source`, `insert_node`, `move_block`, `split`, `merge`, `retype` on `Session`, plus `replace`. Met for blocks in the document, sections, quotes and list items. Narrower than first written, on purpose:
+  - `retype` is paragraph to heading and back. Other retypes (list to quote, bullet to ordered) reduce to delete plus `insert_node` and are not a separate operation.
+  - `split` and `merge` are for paragraphs. A list item is split or joined as a container of blocks, not as text.
+  - a section does not move (its level depends on where it sits).
+- **Validated, refused where the format can't express it, usable by re-anchoring:** every operation builds the tree it should produce, accepts a candidate text only if the re-embedded document means exactly that, and otherwise refuses with a named error and changes nothing. IDs re-anchor by position from that correspondence.
+- **Properties over the corpus, both formats:** GetPut and PutGet (`laws::get_put`, `laws::put_get`), and a law per operation (`delete`, `insert`, `insert_node`, `move_block`, `split`, `merge`, `retype`) run on sampled nodes of every corpus document; each also checks that refused writes change nothing and that untouched nodes keep their IDs. The laws found real defects (listed under Progress).
+- **Spelling for nodes Ω must invent:** met with the default spelling, checked by meaning, never silent. Following a document's chosen style, and the named limits, moved to `261015-operation-spelling-style`.
+- **Operator check:** each operation was run on real documents through `omega delete|insert|move|split|merge|retype` and the output read as a person using that format would; the readable outputs are pinned as tests.
+
+## Decisions
+- The tree is the authority and the text one spelling of it: operations are verified by meaning, not by byte patterns (Progress, 2026-10-14).
+- Section nesting is the stack rule over a flat sequence of headings and blocks (2026-10-15).
+- A kind change retires the ID; the text inside keeps its IDs.
+- A container's line prefix is learned from the text, not known per format.
+
+## Open Fronts
+- Carried to `261015-operation-spelling-style`: following the document's style, and the five named limits.
+- Carried to `261014-block-view-readme`: which of these operations a block view may issue, and its open questions.
+- Not done, by decision: operations inside tables, definition lists and directives (opaque in v0); moving a section; cross-format writes through a foreign view.
+
+## Next Actions
+- None; closed.
