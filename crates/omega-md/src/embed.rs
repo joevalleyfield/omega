@@ -41,6 +41,27 @@ impl Embed for Panache {
         sections(&cst, &mut tree, source.len());
         tree
     }
+
+    fn heading_spellings(
+        &self,
+        _tree: &Tree,
+        _source: &str,
+        level: usize,
+        title: &str,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        if (1..=6).contains(&level) {
+            out.push(format!("{} {title}\n", "#".repeat(level)));
+        }
+        // Setext headings, for the two levels that have one.
+        let width = title.chars().count().max(3);
+        match level {
+            1 => out.push(format!("{title}\n{}\n", "=".repeat(width))),
+            2 => out.push(format!("{title}\n{}\n", "-".repeat(width))),
+            _ => {}
+        }
+        out
+    }
 }
 
 fn span(node: &SyntaxNode) -> Range<usize> {

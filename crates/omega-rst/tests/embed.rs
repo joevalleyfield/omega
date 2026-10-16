@@ -796,3 +796,110 @@ fn nested_containers_hold_on_every_corpus_file() {
         "only {moved} of {moves} moves happened"
     );
 }
+
+/// Paragraphs become headings and headings become paragraphs, or the retype
+/// is refused: never a different document.
+#[test]
+fn retype_holds_on_every_corpus_file() {
+    use omega_core::{Retype, laws};
+    let (mut asked, mut headed) = (0, 0);
+    let (mut sections, mut flattened) = (0, 0);
+    let mut by_offset = [(0, 0); 2];
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        let paragraphs: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| tree.node(n).kind == Kind::Paragraph)
+            .filter_map(|n| {
+                let p = tree.parent(n)?;
+                match tree.node(p).kind {
+                    Kind::Document => Some((n, 0)),
+                    Kind::Section { level } => Some((n, level)),
+                    _ => None,
+                }
+            })
+            .collect();
+        let step = (paragraphs.len() / 6).max(1);
+        for &(n, above) in paragraphs.iter().step_by(step) {
+            for (k, level) in [above + 1, above + 2].into_iter().enumerate() {
+                let mut session = Session::open(Rst, text.clone());
+                let ok = laws::retype(&mut session, probe.id(n), Retype::Heading { level })
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                asked += 1;
+                headed += usize::from(ok);
+                by_offset[k].0 += 1;
+                by_offset[k].1 += usize::from(ok);
+            }
+        }
+        let secs: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Section { .. }))
+            .collect();
+        let step = (secs.len() / 6).max(1);
+        for &n in secs.iter().step_by(step) {
+            let mut session = Session::open(Rst, text.clone());
+            let ok = laws::retype(&mut session, probe.id(n), Retype::Paragraph)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            sections += 1;
+            flattened += usize::from(ok);
+        }
+    }
+    eprintln!(
+        "headings {headed}/{asked} (+1: {:?}, +2: {:?}), paragraphs {flattened}/{sections}",
+        by_offset[0], by_offset[1]
+    );
+    assert!(
+        headed * 10 >= asked * 3,
+        "only {headed} of {asked} headings were made"
+    );
+    assert!(
+        flattened * 10 >= sections * 5,
+        "only {flattened} of {sections} headings became paragraphs"
+    );
+}
+
+#[test]
+fn retype_reuses_the_documents_adornment_for_a_level() {
+    use omega_core::Retype;
+    let text = "Doc\n===\n\nIntro.\n\nMake heading\n\nBody here.\n\nSub\n---\n\nSub body.\n";
+    let paragraph = |session: &Session<Rst>, words: &str| {
+        session
+            .tree()
+            .preorder()
+            .into_iter()
+            .map(|n| session.id(n))
+            .find(|&id| session.text(id).is_ok_and(|t| t.trim() == words))
+            .unwrap()
+    };
+    // Level 2 is the style the document already uses for it (`-`).
+    let mut session = Session::open(Rst, text.to_owned());
+    let id = paragraph(&session, "Make heading");
+    session.retype(id, Retype::Heading { level: 2 }).unwrap();
+    assert_eq!(
+        session.flush(),
+        "Doc\n===\n\nIntro.\n\nMake heading\n------------\n\nBody here.\n\nSub\n---\n\nSub body.\n"
+    );
+    // A third level would introduce a style before level 2's first use, which
+    // would swap the two: refused, and nothing changes.
+    let mut session = Session::open(Rst, text.to_owned());
+    let id = paragraph(&session, "Make heading");
+    assert!(session.retype(id, Retype::Heading { level: 3 }).is_err());
+    assert_eq!(session.flush(), text);
+    // A heading becomes a paragraph, its section's blocks staying in place.
+    let mut session = Session::open(Rst, text.to_owned());
+    let sub = session
+        .tree()
+        .preorder()
+        .into_iter()
+        .find(|&n| session.tree().node(n).kind == Kind::Section { level: 2 })
+        .map(|n| session.id(n))
+        .unwrap();
+    session.retype(sub, Retype::Paragraph).unwrap();
+    assert_eq!(
+        session.flush(),
+        "Doc\n===\n\nIntro.\n\nMake heading\n\nBody here.\n\nSub\n\nSub body.\n"
+    );
+}

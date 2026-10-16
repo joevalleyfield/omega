@@ -19,6 +19,23 @@ pub trait Embed {
     fn format(&self) -> &'static str;
 
     fn embed(&self, source: &str) -> Tree;
+
+    /// Ways to write the one-line heading `title` (inline source) at section
+    /// `level` in this format, best first, for [`Session::retype`]. The format
+    /// knows its own syntax, and what the document already uses: `tree` and
+    /// `source` are the current document (rST fixes a level by the order
+    /// adornment styles first appear, so it reuses the document's own). The
+    /// session accepts a spelling only if the result reads back at that level.
+    /// A format that can't make headings leaves the default, no spellings.
+    fn heading_spellings(
+        &self,
+        _tree: &Tree,
+        _source: &str,
+        _level: usize,
+        _title: &str,
+    ) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A projector: writes a document in its format, in the format's default
@@ -34,6 +51,16 @@ pub trait Project {
     fn format(&self) -> &'static str;
 
     fn project(&self, tree: &Tree, source: &str) -> String;
+}
+
+/// What [`Session::retype`] turns a block into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retype {
+    /// A paragraph becomes a heading of this level, taking the blocks after
+    /// it up to the next heading of its level or higher.
+    Heading { level: usize },
+    /// A heading becomes a paragraph; the blocks it held stay after it.
+    Paragraph,
 }
 
 /// A node's name for the length of a session. IDs survive writes that
@@ -428,6 +455,153 @@ impl<E: Embed> Session<E> {
             }
         }
         self.realize(id, texts, expected).map(|_| ())
+    }
+
+    /// Turn the block `id` names into another kind (see [`Retype`]): a
+    /// paragraph into a heading, or a heading into a paragraph. Returns the
+    /// new block's ID. The block's inline content keeps its IDs; the block
+    /// itself is a different kind, so it gets a new one.
+    ///
+    /// The block must be directly in the document or a section. Sections nest
+    /// by the stack rule (a heading closes the open sections of its level or
+    /// deeper), so a new heading takes the blocks after it up to the next
+    /// heading of its level or higher, and a heading turned paragraph leaves
+    /// what it held in the section before it, if there is one. The spelling is
+    /// the front end's
+    /// ([`Embed::heading_spellings`]); the write is accepted only if the
+    /// result means exactly the tree the retype describes, with the blocks a
+    /// new heading takes in its section. Else [`WriteError::Inexpressible`].
+    pub fn retype(&mut self, id: Id, to: Retype) -> Result<Id, WriteError> {
+        let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
+        let parent = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
+        if !matches!(
+            self.tree.node(parent).kind,
+            Kind::Document | Kind::Section { .. }
+        ) {
+            return Err(WriteError::NotABlock(id));
+        }
+        match (&self.tree.node(target).kind, to) {
+            (Kind::Paragraph, Retype::Heading { level }) => {
+                self.paragraph_to_heading(id, target, level)
+            }
+            (Kind::Section { .. }, Retype::Paragraph) => self.heading_to_paragraph(id, target),
+            _ => Err(WriteError::NotABlock(id)),
+        }
+    }
+
+    fn paragraph_to_heading(
+        &mut self,
+        id: Id,
+        target: NodeId,
+        level: usize,
+    ) -> Result<Id, WriteError> {
+        if level == 0 {
+            return Err(WriteError::BadIndex(id));
+        }
+        let extent = self.single_span(id)?;
+        let dedent = self
+            .dedent_lines(target)
+            .ok_or(WriteError::Inexpressible(id))?;
+        let title = dedent
+            .plain
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let texts = self
+            .embedder
+            .heading_spellings(&self.tree, &self.source, level, &title)
+            .into_iter()
+            .map(|spelled| splice(&self.source, &(dedent.visible..extent.end), &spelled))
+            .collect();
+
+        let rows = self.rows();
+        let mut items = outline_items(&rows);
+        let at = items
+            .iter()
+            .position(|item| item.rows()[0].1 == Some(target))
+            .ok_or(WriteError::Inexpressible(id))?;
+        let Item::Block(block) = &items[at] else {
+            return Err(WriteError::Inexpressible(id));
+        };
+        // The text keeps its nodes, one level deeper, under a new title.
+        let mut heading = vec![
+            ((0, Kind::Section { level }, BTreeMap::new()), None),
+            ((1, Kind::Title, BTreeMap::new()), None),
+        ];
+        // A title is one line: the paragraph's soft line breaks become spaces.
+        heading.extend(block[1..].iter().map(|((d, k, a), n)| {
+            let mut attrs = a.clone();
+            if let (Kind::Text, Some(value)) = (k, attrs.get_mut("value")) {
+                *value = value.replace('\n', " ");
+            }
+            ((d + 1, k.clone(), attrs), *n)
+        }));
+        items[at] = Item::Heading(level, heading);
+        let expected = renest(&rows[0], items);
+        let depth = self.new_block_depth(&expected);
+        let fresh = self.realize(id, texts, expected)?;
+        fresh
+            .into_iter()
+            .find(|(d, _)| *d == depth.unwrap_or(1))
+            .map(|(_, id)| id)
+            .ok_or(WriteError::Inexpressible(id))
+    }
+
+    fn heading_to_paragraph(&mut self, id: Id, target: NodeId) -> Result<Id, WriteError> {
+        let title = *self
+            .tree
+            .node(target)
+            .children
+            .first()
+            .filter(|&&t| self.tree.node(t).kind == Kind::Title)
+            .ok_or(WriteError::Inexpressible(id))?;
+        let inline = self.tree.node(title).children.clone();
+        let (Some(&first), Some(&last)) = (inline.first(), inline.last()) else {
+            return Err(WriteError::Inexpressible(id));
+        };
+        let words =
+            &self.source[self.tree.node(first).extent().start..self.tree.node(last).extent().end];
+        let edit = self.tree.node(title).extent();
+        let texts = vec![splice(&self.source, &edit, &format!("{}\n", words.trim()))];
+
+        let rows = self.rows();
+        let mut items = outline_items(&rows);
+        let at = items
+            .iter()
+            .position(|item| item.rows()[0].1 == Some(target))
+            .ok_or(WriteError::Inexpressible(id))?;
+        let Item::Heading(_, heading) = &items[at] else {
+            return Err(WriteError::Inexpressible(id));
+        };
+        // The title's text becomes the paragraph's, one level up; what the
+        // section held stays where it was in the document.
+        let mut paragraph = vec![((0, Kind::Paragraph, BTreeMap::new()), None)];
+        paragraph.extend(
+            heading[2..]
+                .iter()
+                .map(|((d, k, a), n)| ((d - 1, k.clone(), a.clone()), *n)),
+        );
+        items[at] = Item::Block(paragraph);
+        let expected = renest(&rows[0], items);
+        let depth = self.new_block_depth(&expected);
+        let fresh = self.realize(id, texts, expected)?;
+        fresh
+            .into_iter()
+            .find(|(d, _)| *d == depth.unwrap_or(1))
+            .map(|(_, id)| id)
+            .ok_or(WriteError::Inexpressible(id))
+    }
+
+    /// The depth of the first new (unmatched) block-level row in `expected`.
+    fn new_block_depth(&self, expected: &[(Row, Option<NodeId>)]) -> Option<usize> {
+        expected
+            .iter()
+            .find(|(row, node)| {
+                node.is_none() && matches!(row.1, Kind::Section { .. } | Kind::Paragraph)
+            })
+            .map(|(row, _)| row.0)
     }
 
     /// Split the paragraph `id` names in two at byte offset `at` of its text
@@ -1051,6 +1225,77 @@ enum Write {
     },
     /// Each node of the new tree is the old node listed, or new (`None`).
     Aligned(Vec<Option<NodeId>>),
+}
+
+/// One step of a document read as a flat sequence: a heading (its level and
+/// rows, section row then title) or a block (its rows). Row depths are
+/// relative to the item.
+enum Item {
+    Heading(usize, Vec<(Row, Option<NodeId>)>),
+    Block(Vec<(Row, Option<NodeId>)>),
+}
+
+impl Item {
+    fn rows(&self) -> &[(Row, Option<NodeId>)] {
+        match self {
+            Item::Heading(_, rows) | Item::Block(rows) => rows,
+        }
+    }
+}
+
+/// The document's rows (root first) as a flat sequence of headings and
+/// blocks in document order, sections opened out.
+fn outline_items(rows: &[(Row, NodeId)]) -> Vec<Item> {
+    fn walk(rows: &[(Row, NodeId)], mut at: usize, end: usize, depth: usize, out: &mut Vec<Item>) {
+        while at < end {
+            let len = subtree_len(rows, at);
+            let rebased =
+                |range: std::ops::Range<usize>, base: usize| -> Vec<(Row, Option<NodeId>)> {
+                    rows[range]
+                        .iter()
+                        .map(|((d, k, a), n)| ((d - base, k.clone(), a.clone()), Some(*n)))
+                        .collect()
+                };
+            if let Kind::Section { level } = rows[at].0.1 {
+                let title = subtree_len(rows, at + 1);
+                let mut heading = rebased(at..at + 1, depth);
+                heading.extend(rebased(at + 1..at + 1 + title, depth));
+                out.push(Item::Heading(level, heading));
+                walk(rows, at + 1 + title, at + len, depth + 1, out);
+            } else {
+                out.push(Item::Block(rebased(at..at + len, depth)));
+            }
+            at += len;
+        }
+    }
+    let mut out = Vec::new();
+    walk(rows, 1, rows.len(), 1, &mut out);
+    out
+}
+
+/// A flat sequence of headings and blocks nested into rows again by the
+/// stack rule: a heading closes the open sections of its level or deeper and
+/// opens its own; a block goes in the innermost open section.
+fn renest(root: &(Row, NodeId), items: Vec<Item>) -> Vec<(Row, Option<NodeId>)> {
+    let mut out = vec![(root.0.clone(), Some(root.1))];
+    let mut open: Vec<usize> = Vec::new();
+    for item in items {
+        if let Item::Heading(level, _) = &item {
+            while open.last().is_some_and(|&l| l >= *level) {
+                open.pop();
+            }
+        }
+        let base = open.len() + 1;
+        let (Item::Heading(_, rows) | Item::Block(rows)) = &item;
+        out.extend(
+            rows.iter()
+                .map(|((d, k, a), n)| ((d + base, k.clone(), a.clone()), *n)),
+        );
+        if let Item::Heading(level, _) = &item {
+            open.push(*level);
+        }
+    }
+    out
 }
 
 /// A block's text with its container's prefix taken off (see

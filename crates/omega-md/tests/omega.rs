@@ -793,3 +793,140 @@ fn split_and_merge_inside_containers_keep_the_prefix() {
         "# T\n\n> quoted\n> one two\n> continued here\n\n- item\n  a b\n  more of a\n"
     );
 }
+
+/// Paragraphs become headings and headings become paragraphs, or the retype
+/// is refused: never a different document.
+#[test]
+fn retype_holds_on_every_document() {
+    use omega_core::{Retype, laws};
+    let (mut asked, mut headed) = (0, 0);
+    let (mut sections, mut flattened) = (0, 0);
+    let mut by_offset = [(0, 0); 2];
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let tree = probe.tree();
+        let paragraphs: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| tree.node(n).kind == Kind::Paragraph)
+            .filter_map(|n| {
+                let p = tree.parent(n)?;
+                match tree.node(p).kind {
+                    Kind::Document => Some((n, 0)),
+                    Kind::Section { level } => Some((n, level)),
+                    _ => None,
+                }
+            })
+            .collect();
+        let step = (paragraphs.len() / 6).max(1);
+        for &(n, above) in paragraphs.iter().step_by(step) {
+            for (k, level) in [above + 1, above + 2].into_iter().enumerate() {
+                let mut session = Session::open(Panache::default(), text.clone());
+                let ok = laws::retype(&mut session, probe.id(n), Retype::Heading { level })
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                asked += 1;
+                headed += usize::from(ok);
+                by_offset[k].0 += 1;
+                by_offset[k].1 += usize::from(ok);
+            }
+        }
+        let secs: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Section { .. }))
+            .collect();
+        let step = (secs.len() / 6).max(1);
+        for &n in secs.iter().step_by(step) {
+            let mut session = Session::open(Panache::default(), text.clone());
+            let ok = laws::retype(&mut session, probe.id(n), Retype::Paragraph)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            sections += 1;
+            flattened += usize::from(ok);
+        }
+    }
+    eprintln!(
+        "headings {headed}/{asked} (+1: {:?}, +2: {:?}), paragraphs {flattened}/{sections}",
+        by_offset[0], by_offset[1]
+    );
+    assert!(
+        headed * 10 >= asked * 3,
+        "only {headed} of {asked} headings were made"
+    );
+    assert!(
+        flattened * 10 >= sections * 5,
+        "only {flattened} of {sections} headings became paragraphs"
+    );
+}
+
+/// The block whose text is `text`, by ID.
+fn block_with(session: &Session<Panache>, text: &str) -> Id {
+    session
+        .tree()
+        .preorder()
+        .into_iter()
+        .map(|n| session.id(n))
+        .find(|&id| session.text(id).is_ok_and(|t| t.trim() == text))
+        .unwrap_or_else(|| panic!("no block {text:?}"))
+}
+
+#[test]
+fn retype_makes_headings_that_take_the_blocks_after_them() {
+    use omega_core::Retype;
+    let text = "# Top\n\nMake me a heading\n\nBody under it.\n\n## Existing sub\n\nSub body.\n";
+    let mut session = Session::open(Panache::default(), text.to_owned());
+    let id = block_with(&session, "Make me a heading");
+    let body = block_with(&session, "Body under it.");
+    let new = session.retype(id, Retype::Heading { level: 2 }).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# Top\n\n## Make me a heading\n\nBody under it.\n\n## Existing sub\n\nSub body.\n"
+    );
+    // The old ID retired with its kind; the body kept its own, now inside the
+    // new section.
+    assert_eq!(session.node(id), None);
+    assert!(session.node(body).is_some());
+    let section = session.node(new).unwrap();
+    assert!(session.tree().node(section).children.len() == 2);
+    // A multi-line paragraph becomes a one-line title.
+    let mut session = Session::open(
+        Panache::default(),
+        "# Top\n\nA long paragraph that wraps\nacross two lines.\n".to_owned(),
+    );
+    let id = block_with(&session, "A long paragraph that wraps\nacross two lines.");
+    session.retype(id, Retype::Heading { level: 2 }).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# Top\n\n## A long paragraph that wraps across two lines.\n"
+    );
+}
+
+#[test]
+fn retype_turns_a_heading_into_a_paragraph_in_the_section_before_it() {
+    use omega_core::Retype;
+    let text =
+        "# Top\n\n## First\n\nFirst body.\n\n## Second\n\nSecond body.\n\n### Deep\n\nDeep body.\n";
+    let mut session = Session::open(Panache::default(), text.to_owned());
+    let level_two: Vec<_> = session
+        .tree()
+        .preorder()
+        .into_iter()
+        .filter(|&n| session.tree().node(n).kind == Kind::Section { level: 2 })
+        .map(|n| session.id(n))
+        .collect();
+    let second = level_two[1];
+    let deep_body = block_with(&session, "Deep body.");
+    session.retype(second, Retype::Paragraph).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# Top\n\n## First\n\nFirst body.\n\nSecond\n\nSecond body.\n\n### Deep\n\nDeep body.\n"
+    );
+    assert!(session.node(deep_body).is_some());
+    // Everything that was Second's now belongs to First.
+    let first = session
+        .tree()
+        .preorder()
+        .into_iter()
+        .find(|&n| session.tree().node(n).kind == Kind::Section { level: 2 })
+        .unwrap();
+    assert_eq!(session.tree().node(first).children.len(), 5);
+}

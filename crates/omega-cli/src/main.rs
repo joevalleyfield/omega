@@ -18,6 +18,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega move [--flavor FLAVOR] FILE ROW PARENT_ROW INDEX
        omega split [--flavor FLAVOR] FILE ROW AT
        omega merge [--flavor FLAVOR] FILE ROW NEXT_ROW
+       omega retype [--flavor FLAVOR] FILE ROW heading:LEVEL|paragraph
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
@@ -48,6 +49,9 @@ print the resulting document, or say why not and exit 1.
 split cuts the paragraph at ROW at byte AT of its text; merge joins the
 paragraph at NEXT_ROW onto the one at ROW. They refuse any cut or join that
 would change what the paragraph says (through emphasis or a link).
+retype turns the paragraph at ROW into a heading of LEVEL (taking the blocks
+after it, up to the next heading of its level or higher), or the heading at
+ROW into a paragraph.
 view prints a document as viewed in another format through Ω (a projection
 in that format's default spelling, with carriers for what it can't express);
 viewing a document in its own format prints it unchanged.
@@ -74,6 +78,7 @@ fn main() -> ExitCode {
         Some("move") => edit("move", &args[1..]),
         Some("split") => edit("split", &args[1..]),
         Some("merge") => edit("merge", &args[1..]),
+        Some("retype") => edit("retype", &args[1..]),
         Some("outline") => outline(&args[1..]),
         Some("tables") => tables(&args[1..]),
         Some("inlines") => inlines(&args[1..]),
@@ -312,7 +317,7 @@ fn edit(op: &str, args: &[String]) -> ExitCode {
         rest = tail;
     }
     let padded: Vec<String>;
-    if matches!(op, "split" | "merge") {
+    if matches!(op, "split" | "merge" | "retype") {
         padded = rest.iter().cloned().chain([String::new()]).collect();
         rest = &padded;
     }
@@ -369,6 +374,19 @@ fn edit_rows<E: omega_core::Embed>(
         session
             .split(id, number(b)?)
             .map_err(|e| format!("not split: {e:?}"))?;
+    } else if op == "retype" {
+        // omega retype FILE ROW heading:LEVEL|paragraph
+        let id = session.id(row(number(a)?)?);
+        let to = match b.strip_prefix("heading:") {
+            Some(level) => omega_core::Retype::Heading {
+                level: number(level)?,
+            },
+            None if b == "paragraph" => omega_core::Retype::Paragraph,
+            None => return Err(format!("{b:?} is not heading:LEVEL or paragraph")),
+        };
+        session
+            .retype(id, to)
+            .map_err(|e| format!("not retyped: {e:?}"))?;
     } else if op == "merge" {
         // omega merge FILE ROW NEXT_ROW
         let (first, second) = (session.id(row(number(a)?)?), session.id(row(number(b)?)?));

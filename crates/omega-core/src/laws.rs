@@ -659,3 +659,135 @@ pub fn insert_node<E: Embed>(
     }
     Ok(true)
 }
+
+/// Whether any text run under `id` holds a line break (so a retype that joins
+/// lines can't be undone exactly).
+fn has_line_break<E: Embed>(session: &Session<E>, id: Id) -> bool {
+    let Some(start) = session.node(id) else {
+        return false;
+    };
+    let tree = session.tree();
+    let mut stack = vec![start];
+    while let Some(n) = stack.pop() {
+        let node = tree.node(n);
+        if node.kind == Kind::Text && node.attrs.get("value").is_some_and(|v| v.contains('\n')) {
+            return true;
+        }
+        stack.extend(&node.children);
+    }
+    false
+}
+
+/// **Retype**: turning the block `id` names into another kind either is
+/// refused (`Ok(false)`, nothing changes) or succeeds (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed gives,
+/// - the returned block is the requested kind (a section of the right level,
+///   or a paragraph) and the old ID is retired, as an ID never changes kind,
+/// - every other node keeps its ID and kind, except a heading's title node,
+///   which goes with it; so the text inside keeps its IDs,
+/// - the heading's title and the paragraph hold the same words,
+/// - and, when no line was joined, retyping back restores the document's
+///   meaning exactly.
+pub fn retype<E: Embed>(
+    session: &mut Session<E>,
+    id: Id,
+    to: crate::Retype,
+) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let meaning = session.tree().semantic(&before);
+    let old = named(session);
+    let old_node = session
+        .node(id)
+        .ok_or_else(|| "Retype: unknown ID".to_owned())?;
+    let old_kind = session.tree().node(old_node).kind.clone();
+    let title_id = (old_kind != Kind::Paragraph)
+        .then(|| session.tree().node(old_node).children.first().copied())
+        .flatten()
+        .map(|t| session.id(t));
+    let said = match (&old_kind, title_id) {
+        (Kind::Paragraph, _) => words(session, id),
+        (_, Some(title)) => words(session, title),
+        _ => String::new(),
+    };
+    let joined_lines = match title_id {
+        Some(title) => has_line_break(session, title),
+        None => session.text(id).is_ok_and(|t| t.trim().contains('\n')),
+    };
+    let what = format!("Retype {old_kind:?} {id:?} to {to:?}");
+
+    let new = match session.retype(id, to) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused retype changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(new) => new,
+    };
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let node = session
+        .node(new)
+        .ok_or_else(|| format!("{what}: the new block is gone"))?;
+    let kind = session.tree().node(node).kind.clone();
+    let wanted = match to {
+        crate::Retype::Heading { level } => Kind::Section { level },
+        crate::Retype::Paragraph => Kind::Paragraph,
+    };
+    if kind != wanted {
+        return Err(format!("{what}: the new block is {kind:?}, not {wanted:?}"));
+    }
+    if session.node(id).is_some() {
+        return Err(format!("{what}: the old ID outlived its kind"));
+    }
+    let gone: Vec<Id> = [id].into_iter().chain(title_id).collect();
+    let kept: Vec<_> = named(session)
+        .into_iter()
+        .filter(|(i, _)| old.iter().any(|(o, _)| o == i))
+        .collect();
+    let expect: Vec<_> = old
+        .iter()
+        .filter(|(i, _)| !gone.contains(i))
+        .cloned()
+        .collect();
+    if kept != expect {
+        return Err(format!(
+            "{what}: other nodes were renamed, lost or reordered"
+        ));
+    }
+    let now = match to {
+        crate::Retype::Heading { .. } => {
+            let title = session.tree().node(node).children[0];
+            words(session, session.id(title))
+        }
+        crate::Retype::Paragraph => words(session, new),
+    };
+    if now != said {
+        return Err(format!("{what}: the words changed"));
+    }
+    if joined_lines {
+        return Ok(true);
+    }
+    let back = match (&old_kind, to) {
+        (Kind::Paragraph, _) => crate::Retype::Paragraph,
+        (Kind::Section { level }, _) => crate::Retype::Heading { level: *level },
+        _ => return Ok(true),
+    };
+    match session.retype(new, back) {
+        Ok(_) => {
+            if session.tree().semantic(session.flush()) != meaning {
+                return Err(format!("{what}: retyping back did not restore the meaning"));
+            }
+        }
+        Err(e) if is_refusal(&e) => {}
+        Err(e) => return Err(format!("{what}: undoing: {e:?}")),
+    }
+    Ok(true)
+}

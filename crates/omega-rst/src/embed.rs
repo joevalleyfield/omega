@@ -68,6 +68,62 @@ impl Embed for Rst {
         embedder.document(&cst);
         embedder.tree
     }
+
+    /// rST fixes a section's level by the order its adornment style first
+    /// appears, so a heading at a level the document already has reuses that
+    /// level's style, and one a level deeper than any takes a style the
+    /// document hasn't used. Any other level has no spelling.
+    fn heading_spellings(
+        &self,
+        tree: &Tree,
+        source: &str,
+        level: usize,
+        title: &str,
+    ) -> Vec<String> {
+        // The (overlined, character) style of each level, from the sections
+        // the document has.
+        let mut styles: Vec<Option<(bool, char)>> = Vec::new();
+        for node in tree.preorder() {
+            let Kind::Section { level: l } = tree.node(node).kind else {
+                continue;
+            };
+            let Some(&heading) = tree.node(node).children.first() else {
+                continue;
+            };
+            let text = &source[tree.node(heading).extent()];
+            let lines: Vec<&str> = text.lines().collect();
+            let Some(rule) = lines.last().filter(|_| lines.len() >= 2) else {
+                continue;
+            };
+            let Some(c) = rule.chars().next() else {
+                continue;
+            };
+            if c.is_alphanumeric() || !rule.chars().all(|x| x == c) {
+                continue;
+            }
+            if styles.len() < l {
+                styles.resize(l, None);
+            }
+            styles[l - 1].get_or_insert((lines.len() >= 3 && lines[0] == *rule, c));
+        }
+        let style = match styles.get(level.wrapping_sub(1)) {
+            Some(Some(style)) => *style,
+            _ if level == styles.len() + 1 && styles.iter().all(Option::is_some) => {
+                let used: Vec<char> = styles.iter().flatten().map(|&(_, c)| c).collect();
+                let Some(c) = "=-`:'\"~^_*+#".chars().find(|c| !used.contains(c)) else {
+                    return Vec::new();
+                };
+                (false, c)
+            }
+            _ => return Vec::new(),
+        };
+        let rule = style.1.to_string().repeat(title.chars().count().max(3));
+        vec![if style.0 {
+            format!("{rule}\n{title}\n{rule}\n")
+        } else {
+            format!("{title}\n{rule}\n")
+        }]
+    }
 }
 
 /// A piece of an inline run: decoded text with the source it came from, or
