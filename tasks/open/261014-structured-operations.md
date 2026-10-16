@@ -74,14 +74,11 @@ Grow the session's write path from `replace` to the operation set a block editor
   - observed (fixed): inserting `---` directly after a heading line that had no blank line below it made a setext heading. Candidate insertions now start with a blank line when the previous line is not blank.
   - named limits (refused, not worked around): (1) a list placed next to a list of the same kind would merge with it; (2) rST has no plain spelling of a code block with a language (`.. code:: lang` reads back as an opaque directive); (3) rST text indented after a list reads as list content, so a quote or literal block can't follow one directly.
   - observed (operator check): Markdown output reads as hand-written (escapes only where needed, fenced code with its language, ordered list from 3); rST likewise (`*`/`_` escaped, double-backtick inline code). Pinned as regression tests in both formats.
-- Remaining: the operations on blocks inside quotes and list items (they need that container's line prefixes), `retype`, and the style question for spelling (inserted nodes take the projector's default spelling, recorded as residual once styles exist).
-
-## Plan
-1. Property tests for GetPut and PutGet using only `replace`, to fix the harness.
-2. Tree-level `delete`, `insert`, `move` (done for top-level blocks); then spelling for inserted nodes.
-3. `split`, `merge` (done for top-level paragraphs); then `retype`; `insert_node` is done for top-level blocks.
-4. `omega-cli` subcommand to apply an operation and print the diff, for the operator check.
-
-## Evidence
-- Property tests pass in both formats over the corpus and dogfood files; `scripts/check.sh`.
-- Operator check: apply each operation to a real document, read the diff as a user of that format would, and record what was inspected.
+- 2026-10-15: step 3 continued: blocks inside block quotes and list items. `insert_source`, `insert_node`, `move_block` (and so the laws) now take a quote or a list item as the container; `delete` already worked. `split` and `merge` still need the document or a section.
+  - decided (assistant, design): a container's line prefix is learned from the text, not known per format. The continuation prefix is the first child's line prefix with list markers turned into spaces (`- ` becomes two spaces, `> ` stays, `1. ` becomes three). Inserted text gets it on every line (blank lines get it with trailing spaces trimmed, so `>` stays and an indent disappears); a moved block has the old container's prefix taken off and the new one put on. A line that doesn't carry the prefix (lazy continuation) makes the move Inexpressible. The result is still accepted only if it means exactly the tree the operation says.
+  - decided (assistant, design): the first position of a list item is refused (the new block would have to share the marker's line); a quote's first position is fine.
+  - observed (fixed): a block's span can end after its newline, so appending read "the rest of the line" from the next line and inserted after the blank line that follows. Top-level appends had the same flaw (hidden because the result is semantically equal). Fixed; also a list item's later blocks have spans that start at the line start, indentation included, so the prefix learner skips leading blanks.
+  - observed (fixed): moving a block off a list marker's line removed its newline too, fusing the next line into the marker (`- - b`). A candidate now keeps the line ending, leaving an empty item.
+  - named limit (refused): an item's only block can't always move out. The leftover empty marker right after a paragraph line reads as a setext underline (`The important split is:` then `- `), and no spelling keeps the item.
+  - observed: on the corpus, nested insert 400/463 (Markdown) and 45/45 (rST); nested described nodes 2059/2315 and 135/225; moves 484/671 and 25/44 (into a container 212/212 in Markdown; the shortfall is blocks leaving an item). Pinned: described blocks in a quote and a list item come out prefixed (`> - alpha`, indented fenced code).
+- Remaining: `split` and `merge` inside quotes and list items (the cut offset must account for the prefix on continuation lines), `retype`, and the style question for spelling (inserted nodes take the projector's default spelling, recorded as residual once styles exist).

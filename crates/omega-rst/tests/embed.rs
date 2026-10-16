@@ -710,3 +710,86 @@ Old paragraph.
 "
     );
 }
+
+/// Blocks go into and out of quotes and list items: the container's line
+/// prefix is learned from the text, and every result is checked by meaning.
+#[test]
+fn nested_containers_hold_on_every_corpus_file() {
+    use omega_core::laws;
+    let specs = specs();
+    let (mut asked, mut inserted) = (0, 0);
+    let (mut nodes, mut spelled) = (0, 0);
+    let (mut moves, mut moved) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        let nested: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::BlockQuote | Kind::ListItem))
+            .collect();
+        let step = (nested.len() / 6).max(1);
+        for &c in nested.iter().step_by(step) {
+            let end = tree.node(c).children.len();
+            let mut session = Session::open(Rst, text.clone());
+            let ok = laws::insert(&mut session, probe.id(c), end, "Inserted paragraph.\n")
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            asked += 1;
+            inserted += usize::from(ok);
+            for spec in specs.iter().step_by(2) {
+                let mut session = Session::open(Rst, text.clone());
+                let ok = laws::insert_node(
+                    &mut session,
+                    probe.id(c),
+                    end,
+                    spec,
+                    &omega_rst::RstProjector,
+                )
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                nodes += 1;
+                spelled += usize::from(ok);
+            }
+            // Bring a top-level paragraph in, and send this container's first
+            // paragraph out to the front of the document.
+            let top: Vec<_> = tree
+                .node(tree.root())
+                .children
+                .iter()
+                .copied()
+                .filter(|&n| tree.node(n).kind == Kind::Paragraph)
+                .collect();
+            if let Some(&p) = top.first() {
+                let mut session = Session::open(Rst, text.clone());
+                let ok = laws::move_block(&mut session, probe.id(p), probe.id(c), end)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                moves += 1;
+                moved += usize::from(ok);
+            }
+            if let Some(&inner) = tree
+                .node(c)
+                .children
+                .iter()
+                .find(|&&n| tree.node(n).kind == Kind::Paragraph)
+            {
+                let mut session = Session::open(Rst, text.clone());
+                let ok = laws::move_block(&mut session, probe.id(inner), probe.id(tree.root()), 0)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                moves += 1;
+                moved += usize::from(ok);
+            }
+        }
+    }
+    eprintln!("nested: inserts {inserted}/{asked}, nodes {spelled}/{nodes}, moves {moved}/{moves}");
+    assert!(
+        inserted * 10 >= asked * 7,
+        "only {inserted} of {asked} inserts happened"
+    );
+    assert!(
+        spelled * 10 >= nodes * 6,
+        "only {spelled} of {nodes} nodes were written"
+    );
+    assert!(
+        moved * 10 >= moves * 5,
+        "only {moved} of {moves} moves happened"
+    );
+}

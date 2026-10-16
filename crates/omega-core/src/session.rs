@@ -274,8 +274,9 @@ impl<E: Embed> Session<E> {
             .skip(1)
             .map(|(d, kind, attrs)| ((d + depth, kind, attrs), None));
         expected.splice(at..at, added);
+        let cont = self.continuation(&kids);
         let texts = self
-            .insertions(&kids, index, &src)
+            .insertions(&kids, index, &src, &cont)
             .into_iter()
             .map(|(pos, text)| splice(&self.source, &(pos..pos), &text))
             .collect();
@@ -329,10 +330,10 @@ impl<E: Embed> Session<E> {
     /// block has left its old place. The block and everything inside it keep
     /// their IDs.
     ///
-    /// Both the old and the new container must be the document or a
-    /// section (a block inside a quote or a list item would need that
-    /// container's line prefixes). A section is not movable yet: its level
-    /// depends on where it sits. Accepted only if the re-embedded document
+    /// Both the old and the new container must be the document, a section, a
+    /// block quote or a list item; the block's lines are re-prefixed for the
+    /// new container (`> `, a list item's indent). A section is not movable
+    /// yet: its level depends on where it sits. Accepted only if the re-embedded document
     /// means exactly the old tree with that subtree relocated; else
     /// [`WriteError::Inexpressible`].
     pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
@@ -392,12 +393,19 @@ impl<E: Embed> Session<E> {
             return Ok(()); // already there
         }
 
-        let src = ensure_newline(&self.source[extent.clone()]);
+        let Some(plain) = self.dedented(target) else {
+            return Err(WriteError::Inexpressible(id));
+        };
+        if kids.is_empty() {
+            return Err(WriteError::Inexpressible(id));
+        }
+        let src = ensure_newline(&plain);
+        let cont = self.continuation(&kids);
         let last_of_several = self.tree.node(old_parent).children.len() > 1
             && self.tree.node(old_parent).children.last() == Some(&target);
         let mut texts = Vec::new();
         for gone in self.removals(&extent, last_of_several) {
-            for (pos, put) in self.insertions(&kids, index, &src) {
+            for (pos, put) in self.insertions(&kids, index, &src, &cont) {
                 if pos > gone.start && pos < gone.end {
                     continue;
                 }
@@ -534,9 +542,7 @@ impl<E: Embed> Session<E> {
     fn require_top_level_paragraph(&self, id: Id, node: NodeId) -> Result<NodeId, WriteError> {
         let parent = self.tree.parent(node);
         match parent {
-            Some(p) if self.tree.node(node).kind == Kind::Paragraph && self.is_container(p) => {
-                Ok(p)
-            }
+            Some(p) if self.tree.node(node).kind == Kind::Paragraph && self.is_flow(p) => Ok(p),
             _ => Err(WriteError::NotABlock(id)),
         }
     }
@@ -559,7 +565,7 @@ impl<E: Embed> Session<E> {
         )
     }
 
-    /// The document or section `node` (named by `id`) and its children.
+    /// The container `node` (named by `id`) and its children.
     fn container_children(&self, id: Id, node: NodeId) -> Result<Vec<NodeId>, WriteError> {
         if !self.is_container(node) {
             return Err(WriteError::NotAContainer(id));
@@ -567,7 +573,18 @@ impl<E: Embed> Session<E> {
         Ok(self.tree.node(node).children.clone())
     }
 
+    /// A node whose children are blocks: the document, a section, a block
+    /// quote or a list item.
     fn is_container(&self, node: NodeId) -> bool {
+        matches!(
+            self.tree.node(node).kind,
+            Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+        )
+    }
+
+    /// The document or a section: containers whose blocks carry no line
+    /// prefix, which is all `split` and `merge` handle so far.
+    fn is_flow(&self, node: NodeId) -> bool {
         matches!(
             self.tree.node(node).kind,
             Kind::Document | Kind::Section { .. }
@@ -579,28 +596,103 @@ impl<E: Embed> Session<E> {
         usize::from(matches!(self.tree.node(node).kind, Kind::Section { .. }))
     }
 
-    /// `(position, text)` edits that put the block `src` (ending in a
-    /// newline) as child `index` among `kids` (the container's children), best
-    /// first: with a blank line to separate it, then without.
-    fn insertions(&self, kids: &[NodeId], index: usize, src: &str) -> Vec<(usize, String)> {
+    /// What a container's continuation lines start with, learned from its
+    /// first child: that child's line prefix with list markers turned into
+    /// spaces (`- ` becomes two spaces, `> ` stays). Empty for the document and
+    /// sections.
+    fn continuation(&self, kids: &[NodeId]) -> String {
+        kids.first().map_or_else(String::new, |&k| self.cont_of(k))
+    }
+
+    /// The continuation prefix implied by the line `node` starts on.
+    fn cont_of(&self, node: NodeId) -> String {
         let bytes = self.source.as_bytes();
+        let mut start = self.tree.node(node).extent().start;
+        // A list item's later blocks start their span at the line's start,
+        // indentation included.
+        while matches!(bytes.get(start), Some(b' ' | b'\t')) {
+            start += 1;
+        }
+        let line = line_start(bytes, start);
+        self.source[line..start]
+            .chars()
+            .map(|c| {
+                if c == '>' || c.is_whitespace() {
+                    c
+                } else {
+                    ' '
+                }
+            })
+            .collect()
+    }
+
+    /// The text of the block `node` with its container's continuation prefix
+    /// taken off every line after the first, or `None` if a line doesn't
+    /// carry it (lazy continuation, say).
+    fn dedented(&self, node: NodeId) -> Option<String> {
+        let cont = self.cont_of(node);
+        let text = &self.source[self.tree.node(node).extent()];
+        if cont.is_empty() {
+            return Some(text.to_owned());
+        }
+        let mut out = String::new();
+        for (i, line) in text.split_inclusive('\n').enumerate() {
+            let body = line.trim_end_matches(['\n', '\r']);
+            if i == 0 {
+                out.push_str(line.trim_start_matches([' ', '\t']));
+            } else if body.trim().is_empty() || body.trim_end() == cont.trim_end() {
+                out.push_str(&line[body.len()..]);
+            } else {
+                out.push_str(line.strip_prefix(cont.as_str())?);
+            }
+        }
+        Some(out)
+    }
+
+    /// `(position, text)` edits that put the block `src` (ending in a
+    /// newline, with no container prefix) as child `index` among `kids` (the
+    /// container's children), best first: with a blank line to separate it,
+    /// then without. `cont` is the container's continuation prefix; a spot
+    /// that would have to share a line with a list marker yields nothing.
+    fn insertions(
+        &self,
+        kids: &[NodeId],
+        index: usize,
+        src: &str,
+        cont: &str,
+    ) -> Vec<(usize, String)> {
+        let bytes = self.source.as_bytes();
+        let body = indent(src, cont);
+        // A blank line at this depth (`>` inside a quote).
+        let gap = format!("{}\n", cont.trim_end());
         if let Some(&next) = kids.get(index) {
-            let at = indent_line_start(bytes, self.tree.node(next).extent().start);
+            let start = self.tree.node(next).extent().start;
+            let at = line_start(bytes, start);
+            if !bytes[at..start]
+                .iter()
+                .all(|b| matches!(b, b' ' | b'\t' | b'>'))
+            {
+                return Vec::new();
+            }
             // A block that follows a non-blank line needs a blank one of its
             // own, or it may fuse with that line (`---` under a heading line
             // makes a setext heading).
             let previous = bytes[..at].strip_suffix(b"\n").unwrap_or(&bytes[..at]);
             let previous = previous.rsplit(|&b| b == b'\n').next().unwrap_or(&[]);
-            let lead = if at > 0 && !is_blank(previous) {
-                "\n"
+            let lead = if at > 0
+                && !previous
+                    .iter()
+                    .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'>'))
+            {
+                gap.as_str()
             } else {
                 ""
             };
             let mut out = vec![
-                (at, format!("{lead}{src}\n")),
-                (at, format!("{lead}{src}")),
-                (at, format!("{src}\n")),
-                (at, src.to_owned()),
+                (at, format!("{lead}{body}{gap}")),
+                (at, format!("{lead}{body}")),
+                (at, format!("{body}{gap}")),
+                (at, body.clone()),
             ];
             out.dedup();
             return out;
@@ -610,18 +702,22 @@ impl<E: Embed> Session<E> {
             .map_or(bytes.len(), |&k| self.tree.node(k).extent().end);
         // After the rest of the last block's line.
         let rest = &bytes[base..];
-        let end = match rest.iter().position(|&b| b == b'\n') {
-            Some(i) if is_blank(&rest[..i]) => base + i + 1,
-            None if is_blank(rest) => bytes.len(),
-            _ => base,
+        let end = if base > 0 && bytes[base - 1] == b'\n' {
+            base // the block already ends with its line
+        } else {
+            match rest.iter().position(|&b| b == b'\n') {
+                Some(i) if is_blank(&rest[..i]) => base + i + 1,
+                None if is_blank(rest) => bytes.len(),
+                _ => base,
+            }
         };
         let lead = if end > 0 && bytes[end - 1] != b'\n' {
             "\n"
         } else {
             ""
         };
-        let spaced = (end, format!("{lead}\n{src}"));
-        let tight = (end, format!("{lead}{src}"));
+        let spaced = (end, format!("{lead}{gap}{body}"));
+        let tight = (end, format!("{lead}{body}"));
         if end == 0 {
             vec![tight, spaced]
         } else {
@@ -782,6 +878,18 @@ impl<E: Embed> Session<E> {
             vec![start..after, before..end, start..end]
         };
         out.push(extent.clone());
+        // A block on a list marker's line leaves the marker, with its own
+        // line ending, so the next line doesn't fuse into it.
+        let kept = if self.source[..extent.end].ends_with("\r\n") {
+            extent.end - 2
+        } else if self.source[..extent.end].ends_with('\n') {
+            extent.end - 1
+        } else {
+            extent.end
+        };
+        if kept > extent.start {
+            out.push(extent.start..kept);
+        }
         let mut seen = Vec::new();
         out.retain(|r| {
             let new = !seen.contains(r);
@@ -944,18 +1052,31 @@ fn is_blank(line: &[u8]) -> bool {
         .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
-/// `at`, moved back to the start of its line when only indentation precedes
-/// it.
-fn indent_line_start(bytes: &[u8], at: usize) -> usize {
-    let line_start = bytes[..at]
+/// The start of the line `at` is on.
+fn line_start(bytes: &[u8], at: usize) -> usize {
+    bytes[..at]
         .iter()
         .rposition(|&b| b == b'\n')
-        .map_or(0, |i| i + 1);
-    if is_blank(&bytes[line_start..at]) {
-        line_start
-    } else {
-        at
+        .map_or(0, |i| i + 1)
+}
+
+/// `src` with `cont` in front of every line; a blank line gets the prefix
+/// without its trailing spaces (`>` stays, an indent disappears).
+fn indent(src: &str, cont: &str) -> String {
+    if cont.is_empty() {
+        return src.to_owned();
     }
+    let mut out = String::with_capacity(src.len() + cont.len() * 4);
+    for line in src.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        out.push_str(if body.is_empty() {
+            cont.trim_end()
+        } else {
+            cont
+        });
+        out.push_str(line);
+    }
+    out
 }
 
 /// `text`, with a final newline if it lacks one.

@@ -643,3 +643,116 @@ Old paragraph.
 "
     );
 }
+
+/// Blocks go into and out of quotes and list items: the container's line
+/// prefix is learned from the text, and every result is checked by meaning.
+#[test]
+fn nested_containers_hold_on_every_document() {
+    use omega_core::laws;
+    let specs = specs();
+    let (mut asked, mut inserted) = (0, 0);
+    let (mut nodes, mut spelled) = (0, 0);
+    let (mut moves, mut moved) = (0, 0);
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let tree = probe.tree();
+        let nested: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::BlockQuote | Kind::ListItem))
+            .collect();
+        let step = (nested.len() / 6).max(1);
+        for &c in nested.iter().step_by(step) {
+            let end = tree.node(c).children.len();
+            let mut session = Session::open(Panache::default(), text.clone());
+            let ok = laws::insert(&mut session, probe.id(c), end, "Inserted paragraph.\n")
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            asked += 1;
+            inserted += usize::from(ok);
+            for spec in specs.iter().step_by(2) {
+                let mut session = Session::open(Panache::default(), text.clone());
+                let ok =
+                    laws::insert_node(&mut session, probe.id(c), end, spec, &omega_md::CommonMark)
+                        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                nodes += 1;
+                spelled += usize::from(ok);
+            }
+            // Bring a top-level paragraph in, and send this container's first
+            // paragraph out to the front of the document.
+            let top: Vec<_> = tree
+                .node(tree.root())
+                .children
+                .iter()
+                .copied()
+                .filter(|&n| tree.node(n).kind == Kind::Paragraph)
+                .collect();
+            if let Some(&p) = top.first() {
+                let mut session = Session::open(Panache::default(), text.clone());
+                let ok = laws::move_block(&mut session, probe.id(p), probe.id(c), end)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                moves += 1;
+                moved += usize::from(ok);
+            }
+            if let Some(&inner) = tree
+                .node(c)
+                .children
+                .iter()
+                .find(|&&n| tree.node(n).kind == Kind::Paragraph)
+            {
+                let mut session = Session::open(Panache::default(), text.clone());
+                let ok = laws::move_block(&mut session, probe.id(inner), probe.id(tree.root()), 0)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                moves += 1;
+                moved += usize::from(ok);
+            }
+        }
+    }
+    eprintln!("nested: inserts {inserted}/{asked}, nodes {spelled}/{nodes}, moves {moved}/{moves}");
+    assert!(
+        inserted * 10 >= asked * 7,
+        "only {inserted} of {asked} inserts happened"
+    );
+    assert!(
+        spelled * 10 >= nodes * 6,
+        "only {spelled} of {nodes} nodes were written"
+    );
+    assert!(
+        moved * 10 >= moves * 5,
+        "only {moved} of {moves} moves happened"
+    );
+}
+
+/// Described blocks written into a quote and a list item come out prefixed.
+#[test]
+fn insert_node_into_nested_containers_is_prefixed() {
+    let text = "# T\n\n> quoted\n\n- item\n\nTail.\n";
+    let mut session = Session::open(Panache::default(), text.to_owned());
+    let order = session.tree().preorder();
+    let quote = session.id(order[4]);
+    let item = session.id(order[8]);
+    let specs = specs();
+    session
+        .insert_node(quote, 1, &specs[3], &omega_md::CommonMark)
+        .unwrap();
+    session
+        .insert_node(item, 1, &specs[6], &omega_md::CommonMark)
+        .unwrap();
+    assert_eq!(
+        session.flush(),
+        "# T
+
+> quoted
+>
+> - alpha
+> - beta
+
+- item
+
+  ```rust
+  fn main() {}
+  ```
+
+Tail.
+"
+    );
+}
