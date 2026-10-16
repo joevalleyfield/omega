@@ -31,9 +31,10 @@ An unlabelled sentence is explanation, not a new commitment.
 5. [Trivia and styles](#trivia-and-styles) and [document choices](#document-choices-flavor-readers-style)
 6. [Escape hatches and the mismatch matrix](#escape-hatches-and-the-mismatch-matrix)
 7. [Loss codes](#loss-codes)
-8. [Scope of v0](#scope-of-v0)
-9. [Architecture](#architecture)
-10. [Open questions](#open-questions)
+8. [Block view](#block-view) (proposed)
+9. [Scope of v0](#scope-of-v0)
+10. [Architecture](#architecture)
+11. [Open questions](#open-questions)
 
 ## Status
 
@@ -50,6 +51,8 @@ writes.
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (62 files) and the project's own documents. |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends; sessions with IDs and the writes `replace`, `delete`, `insert` (from text or from a described node), `move`, `split` and `merge` (block-level, in the document, sections, quotes and list items), and `retype` (paragraph to heading and back); the lens laws (GetPut, PutGet, Delete) are checkable functions in `omega_core::laws`, run over the corpus in both formats. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
+| Structured writes | `replace`, `delete`, `insert`, `move`, `split`, `merge`, `retype` on blocks in the document, sections, quotes and list items, in both formats. Each is accepted only if the re-read document means exactly the tree the operation names; the lens laws are checks over the corpus (`omega_core::laws`). |
+| Block view | Contract drafted below as **proposed**; no implementation. |
 | Styles, loss codes | Specified below; not implemented. |
 
 ## Vocabulary
@@ -572,6 +575,142 @@ mismatches.
   vocabulary? Deviations are currently recorded in task files and patched
   into the oracle, not coded.
 
+## Block view
+
+*Proposed, 2026-10-15. Nothing here is decided until the user accepts it. The
+operations it builds on are observed (they exist and are tested); the view
+itself is not built.*
+
+A block view shows a session as a tree of blocks that can be selected,
+reordered, split, joined and retyped, in the manner of Blockly, but for
+documents. It is a view in the L9 sense: it holds IDs, reads from the session,
+and writes only through named operations. This section specifies it by what it
+reads and what it may issue, not by a screen, so the same contract serves a
+terminal editor, a web editor and the spatial world.
+
+### What it reads
+
+- **Blocks** (proposed): the nodes that stand alone in a container, namely
+  sections (their title is the block's label), paragraphs, block quotes, lists
+  and list items, code blocks, thematic breaks and opaque nodes. Each is shown
+  by its ID, kind and attributes, and for a leaf its text.
+- **Inline content is inside the block** (proposed). Emphasis, links and code
+  spans are not blocks; a paragraph is edited as text. The operations enforce
+  the same view: a cut through emphasis, a link or a code span is refused,
+  not approximated.
+- **Opaque nodes are locked blocks** (proposed). A directive, a table or a
+  substitution shows as its format, its kind and its first line. It can be
+  moved or deleted as a unit and is never opened (L8). Observed: `delete` and
+  `move` take any block, opaque ones included, but the corpus tests sample
+  nodes of every kind for `delete` and mostly paragraphs for `move`, so opaque
+  moves are less exercised.
+- **The view re-reads after every write** (proposed). A write to one block can
+  change how its neighbours parse (an rST paragraph that now ends in `::`), so
+  the view never patches its own copy.
+
+### What it may issue
+
+*Observed.* The operations below are all the view may issue (L9). Each takes
+IDs, not positions in text. Containers are the document, a section, a block
+quote or a list item.
+
+| Operation | Does | Returns |
+|---|---|---|
+| `delete(id)` | removes a block and the blank lines that separated it | nothing; the block and everything inside it lose their IDs |
+| `insert_source(container, index, text)` | writes blocks already spelled in the document's format | the new blocks' IDs |
+| `insert_node(container, index, spec, projector)` | writes a described block (kind, attributes, children) in the document's own format and default spelling | the new block's ID |
+| `move_block(id, container, index)` | relocates a block, re-prefixing its lines for the new container (`> `, a list item's indent) | nothing; the block and its contents keep their IDs |
+| `split(id, at)` | cuts a paragraph in two | the second half's ID; the first keeps the original's |
+| `merge(first, second)` | joins two adjacent paragraphs with a soft line break | nothing; the second's ID retires |
+| `retype(id, Heading { level } or Paragraph)` | turns a paragraph into a heading, taking the blocks after it, or a heading into a paragraph | the new block's ID; the old one retires |
+| `replace(id, text)` | writes new text over one block (the text-level escape, for editing a leaf) | nothing |
+
+Every operation obeys one contract (observed):
+
+- **Verified by meaning.** The session builds the tree the operation should
+  produce, tries candidate texts, and accepts the first whose re-embedded
+  document means exactly that tree. If none does, the write is refused as
+  `Inexpressible` (or a more specific error) and **nothing changes**.
+- **Names are stable.** Every existing node keeps its ID and kind, except
+  those the operation retires (a kind change, a deleted block, a joined
+  paragraph). A block that changes kind gets a new ID; the text inside keeps
+  its own.
+- **Refusal is a result, not an error.** The view should treat it as "this
+  isn't possible here" and say so.
+
+Named limits (observed; each refuses, none degrades): a list can't be placed
+next to a list of the same kind; a quote or literal block can't follow a list in
+rST; rST has no plain spelling of a code block with a language; a new rST
+heading level can't be introduced ahead of an existing shallower level's first
+use; an item's only block may not be able to leave it; a section can't be moved;
+nothing can be edited inside an opaque node. See
+`tasks/open/261015-operation-spelling-style.md` for which are permanent.
+
+### What it holds
+
+- **IDs and nothing else** (proposed, from L9). Selection, folding and scroll
+  are the view's own interface state, not the document's. The view keeps no
+  copy of text or structure that the session does not.
+- **Selection survives by ID, with a fallback** (proposed). The view
+  remembers the selected block's parent ID at selection time. If a write
+  retires the selected ID, it reselects the ID the operation returned (for
+  `split` and `retype`), else the parent, then the parent's parent.
+
+### When the file changes underneath
+
+*Proposed*, using the re-anchoring already accepted under
+[Sessions](#sessions): IDs that clear the confidence threshold survive; the
+rest are invalidated individually and their holders told. The view reacts to
+that notice per ID, as above, and re-reads the tree. A write the view issues
+against a retired ID is refused (observed: `UnknownId`), so a stale gesture
+cannot damage the document.
+
+### Spelling and style
+
+- **Now** (observed): written blocks use the projector's or front end's default
+  spelling (Markdown `-` bullets and `#` headings; rST reuses the document's own
+  underline for a level), and each is checked to read back as intended.
+- **Later** (proposed): once styles exist, a written block follows the
+  document's selector. The view shows meaning, not spelling, so it offers no
+  spelling choices; a different spelling is a style change, not a block
+  operation. This is Q5's price for not choosing a canon.
+
+### Which format
+
+*Proposed.* The view derives from the session's tree, not from either front
+end, and the document's own format is a per-document fact. Operations spell in
+that format (observed: `insert_node` refuses a projector of another format). A
+block view over an rST file that edits "as Markdown" is a cross-format write and
+is not part of this contract.
+
+### Open questions
+
+*Questioned.*
+
+- **V1. Moving a section.** A section's level depends on where it sits, so
+  `move_block` refuses sections. Does the view need it? Possibly as a move plus
+  a level change, which are two operations whose intermediate state might be
+  invalid.
+- **V2. Other retypes.** Bullet to ordered, list to quote, quote to list reduce to
+  `delete` plus `insert_node`, which loses the contents' IDs. Is a dedicated
+  `retype` worth having to keep them?
+- **V3. Undo.** Each operation is atomic, but a session keeps no history, and a
+  drag may be several operations. Is undo the version-control history, a
+  per-session log of operations, or both?
+- **V4. Refusal reasons.** Refusals are coarse today (`Inexpressible`). Should
+  they carry stable codes like the loss codes (`md/...`, `rst/...`), so a view
+  can say why?
+- **V5. Affordances.** "What can I do here?" is answerable by trying each
+  operation, but each try is a full re-embed. Because operations verify before
+  they commit, a dry run that reports accepted or refused is cheap to add.
+  Should it be an operation?
+- **V6. Containers beyond these four.** Tables, definition lists and directives
+  are opaque in v0, so the view cannot edit inside them. Promoting a construct
+  out of opaque one at a time (the stage-0 plan) widens what the view can do.
+- **V7. The surface.** Terminal, web or Godot is unchosen, and the contract is
+  meant to not depend on it. The first spike should pick one only to test the
+  contract.
+
 ## Scope of v0
 
 *Proposed.*
@@ -584,7 +723,8 @@ mismatches.
 - **Laws enforced:** L1, L2, L3 (as GetPut and PutGet), L4 and L8.
   L5 and L6 arrive with the first proven style.
 - **Views:** the two format projections. The canonical linted view, the
-  block-structure editor and the spatial world come later and are out of v0.
+  block-structure editor (its contract is drafted under
+  [Block view](#block-view)) and the spatial world come later and are out of v0.
 
 ## Architecture
 
