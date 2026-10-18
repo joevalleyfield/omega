@@ -570,14 +570,75 @@ impl<E: Embed> Session<E> {
         self.realize(id, texts, expected).map(|_| ())
     }
 
-    /// An item's content as plain blocks: from its first block to its end,
-    /// with the marker's indentation and the container's prefix taken off.
+    /// An item's content as plain blocks: from just after its marker (so a
+    /// task checkbox stays with it) to its end, with the container's prefix
+    /// and the marker's width taken off the lines after the first.
     fn unwrapped(&self, item: NodeId) -> Option<String> {
         let first = *self.tree.node(item).children.first()?;
-        let cont = self.cont_of(first);
+        let from = match self.marker_span(item) {
+            Some(m) => m.end,
+            None => self.tree.node(first).extent().start,
+        };
+        let cont = self.item_cont(item);
         let end = self.tree.node(item).extent().end;
-        self.dedent_range(self.tree.node(first).extent().start, end, &cont)
-            .map(|d| d.plain)
+        self.dedent_range(from, end, &cont).map(|d| d.plain)
+    }
+
+    /// What the lines after the first of a list item's content start with: the
+    /// prefix of the item's line, then spaces as wide as its marker. A task
+    /// checkbox doesn't count: the lines under it line up with the text.
+    fn item_cont(&self, item: NodeId) -> String {
+        match self.marker_span(item) {
+            Some(m) => {
+                let width = self.source[m].trim_start().chars().count();
+                format!("{}{}", self.cont_of(item), " ".repeat(width))
+            }
+            None => self
+                .tree
+                .node(item)
+                .children
+                .first()
+                .map_or_else(|| self.cont_of(item), |&c| self.cont_of(c)),
+        }
+    }
+
+    /// The source range of an item's marker: its indentation, the bullet or
+    /// enumerator with its delimiter, and the spaces after it. `None` if the
+    /// item doesn't start with one this knows (then callers go by the first
+    /// block's position instead).
+    fn marker_span(&self, item: NodeId) -> Option<Range<usize>> {
+        let start = self.tree.node(item).extent().start;
+        let rest = &self.source[start..];
+        let lead = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        let text = &rest[lead..];
+        let mut chars = text.char_indices().peekable();
+        let paren = text.starts_with('(');
+        if paren {
+            chars.next();
+        }
+        let mut end = match chars.peek().copied() {
+            Some((_, c)) if !paren && matches!(c, '-' | '+' | '*' | '•' | '‣' | '⁃') => {
+                c.len_utf8()
+            }
+            Some((at, c)) if c.is_ascii_alphanumeric() || c == '#' => {
+                // An enumerator: digits, letters (also roman numerals) or `#`.
+                let word = text[at..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '#')
+                    .collect::<String>();
+                let after = at + word.len();
+                if word.len() > 9 || !matches!(text[after..].chars().next(), Some('.' | ')')) {
+                    return None;
+                }
+                after + 1
+            }
+            _ => return None,
+        };
+        let rest = text.as_bytes();
+        while matches!(rest.get(end), Some(b' ' | b'\t')) {
+            end += 1;
+        }
+        Some(start..start + lead + end)
     }
 
     /// The marker for a new item at `index` among `kids` (a list's items):
@@ -589,12 +650,18 @@ impl<E: Embed> Session<E> {
         ordered: bool,
         number: Option<u64>,
     ) -> String {
+        // The marker alone: no indentation a span may start with, and no
+        // task checkbox after it.
         let marker_of = |item: NodeId| -> String {
-            let start = self.tree.node(item).extent().start;
-            let first = self.tree.node(item).children.first();
-            let end = first.map_or(start, |&c| self.tree.node(c).extent().start);
-            // Without the indentation a span may start with.
-            self.source[start..end.max(start)].trim_start().to_owned()
+            match self.marker_span(item) {
+                Some(m) => self.source[m].trim_start().to_owned(),
+                None => {
+                    let start = self.tree.node(item).extent().start;
+                    let first = self.tree.node(item).children.first();
+                    let end = first.map_or(start, |&c| self.tree.node(c).extent().start);
+                    self.source[start..end.max(start)].trim_start().to_owned()
+                }
+            }
         };
         let Some(&reference) = kids.first() else {
             return "- ".to_owned();
@@ -1590,7 +1657,11 @@ impl<E: Embed> Session<E> {
     /// spaces (`- ` becomes two spaces, `> ` stays). Empty for the document and
     /// sections.
     fn continuation(&self, kids: &[NodeId]) -> String {
-        kids.first().map_or_else(String::new, |&k| self.cont_of(k))
+        kids.first()
+            .map_or_else(String::new, |&k| match self.tree.parent(k) {
+                Some(p) if self.tree.node(p).kind == Kind::ListItem => self.item_cont(p),
+                _ => self.cont_of(k),
+            })
     }
 
     /// The continuation prefix implied by the line `node` starts on.
@@ -1667,7 +1738,16 @@ impl<E: Embed> Session<E> {
             } else if line.starts_with(cont) {
                 cont.len()
             } else {
-                return None;
+                // A lazy continuation line: part of the paragraph above, but
+                // without the container's prefix (or with part of it). Keep
+                // what it shares with the prefix off and the rest as it is;
+                // writing it back prefixes it fully. The caller's check
+                // refuses the result if the line wasn't really part of the
+                // block.
+                line.bytes()
+                    .zip(cont.bytes())
+                    .take_while(|(a, b)| a == b)
+                    .count()
             };
             lines.push(DedentLine {
                 kept: at + kept,

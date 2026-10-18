@@ -1563,3 +1563,38 @@ fn nesting_and_unnesting_items_are_inverses() {
     assert!(s.unnest_item(x).is_err());
     assert_eq!(s.flush(), "- a\n  - x\n  - y\n- b\n");
 }
+
+/// Lazy continuation lines and task checkboxes travel with their item when it
+/// nests and comes out; a lazy line comes out fully indented (spelling, not
+/// meaning).
+#[test]
+fn items_with_lazy_lines_and_checkboxes_nest_and_unnest() {
+    let item = |s: &Session<Panache>, start: &str| {
+        s.id(s
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| {
+                s.tree().node(n).kind == Kind::ListItem
+                    && s.text(s.id(n))
+                        .is_ok_and(|x| x.trim_start().starts_with(start))
+            })
+            .unwrap())
+    };
+    // A task list keeps each item's own checkbox.
+    let text = "- [ ] a\n- [x] b\n- [ ] c\n";
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let b = item(&s, "- [x] b");
+    s.nest_item(b).unwrap();
+    assert_eq!(s.flush(), "- [ ] a\n  - [x] b\n- [ ] c\n");
+    s.unnest_item(b).unwrap();
+    assert_eq!(s.flush(), text);
+    // A lazy line stays lazy under its item (it is not re-indented).
+    let text = "- a\n- b\ncontinued\n- c\n";
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let b = item(&s, "- b");
+    s.nest_item(b).unwrap();
+    assert_eq!(s.flush(), "- a\n  - b\n  continued\n- c\n");
+    s.unnest_item(b).unwrap();
+    assert_eq!(s.flush(), "- a\n- b\n  continued\n- c\n");
+}

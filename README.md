@@ -828,11 +828,13 @@ section doesn't cover.
   `unnest_item`, shown as In and Out on a selected item). Still open: Out on a
   middle item of a nested list (today refused; the items after it would have to
   become its children, which can't be undone by In), numbered lists whose
-  markers are letters or roman numerals, taking an item back out of a document
-  that uses lazy continuation lines (nesting works, un-nesting is refused), blank
-  lines between items (nest then un-nest may change a loose list's spacing), and
-  whether an item dropped into a section should become one block, or all the
-  blocks it held (today: all of them, in order).
+  markers are letters or roman numerals, and whether an item dropped into a
+  section should become one block, or all the blocks it held (today: all of
+  them, in order). Lazy continuation lines (a paragraph line in an item or quote
+  without the prefix) are accepted when a block moves: the line is carried as it
+  is and the checked result decides, so spacing may change (a canonization side
+  effect, not a meaning change). A task item keeps its own checkbox when it
+  moves.
 - **V12. Enclosing.** Wrapping selected blocks in a new container. Built for a
   quote, one item, and a list with an item per block (`enclose`), and for a
   section (`enclose_section`). A quote or list is a prefix on each line, tried
