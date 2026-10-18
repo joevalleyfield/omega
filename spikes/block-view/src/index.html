@@ -34,6 +34,7 @@
   #status { min-height:1.4em; margin:0 0 10px; }
   #status.bad { color:var(--bad); } #status.ok { color:var(--ok); }
   .none { color:var(--muted); }
+  .group { margin:0 0 8px; } .gtitle { display:inline-block; min-width:84px; font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
 </style>
 </head>
 <body>
@@ -49,7 +50,7 @@
   </section>
 </main>
 <script>
-let state = null, sel = null, can = {};
+let state = null, sel = [], can = {}, parentOf = new Map(), byId = new Map();
 const $ = id => document.getElementById(id);
 
 async function post(path, params) {
@@ -58,10 +59,9 @@ async function post(path, params) {
 }
 function say(msg, ok) { const s = $('status'); s.textContent = msg; s.className = ok ? 'ok' : 'bad'; }
 
-function find(node, id) {
-  if (node.id === id) return node;
-  for (const c of node.children) { const f = find(c, id); if (f) return f; }
-  return null;
+function index(node, parent) {
+  byId.set(node.id, node); parentOf.set(node.id, parent);
+  for (const c of node.children) index(c, node);
 }
 
 function draw(node) {
@@ -70,7 +70,7 @@ function draw(node) {
     for (const c of node.children) el.appendChild(draw(c));
     return el;
   }
-  el.className = 'block' + (node.id === sel ? ' sel' : '') + (node.opaque ? ' opaque' : '');
+  el.className = 'block' + (sel.includes(node.id) ? ' sel' : '') + (node.opaque ? ' opaque' : '');
   const row = document.createElement('div');
   row.className = 'row';
   const kind = document.createElement('span');
@@ -80,7 +80,7 @@ function draw(node) {
   text.className = 'text';
   text.textContent = node.text;
   row.append(kind, text);
-  row.onclick = e => { e.stopPropagation(); select(node.id); };
+  row.onclick = e => { e.stopPropagation(); pick(node.id, e.shiftKey); };
   el.appendChild(row);
   if (node.children.length) {
     const kids = document.createElement('div');
@@ -92,75 +92,117 @@ function draw(node) {
 }
 
 function render() {
+  byId.clear(); parentOf.clear(); index(state.tree, null);
   $('file').textContent = state.file + ' (' + state.format + ')';
-  const tree = $('tree');
-  tree.replaceChildren(draw(state.tree));
+  $('tree').replaceChildren(draw(state.tree));
   $('text').textContent = state.text;
-  if (sel && !find(state.tree, sel)) sel = null;
+  sel = sel.filter(id => byId.has(id));
   tools();
 }
 
-function button(label, key, fn) {
+// A click selects one block; shift-click extends to the clicked sibling.
+function pick(id, extend) {
+  if (extend && sel.length) {
+    const parent = parentOf.get(sel[0]);
+    if (parent && parentOf.get(id) === parent) {
+      const kids = parent.children.map(c => c.id);
+      const [a, b] = [kids.indexOf(sel[0]), kids.indexOf(id)].sort((x, y) => x - y);
+      sel = kids.slice(a, b + 1);
+    } else {
+      say('Select blocks that share a parent.', false);
+      return;
+    }
+  } else {
+    sel = [id];
+  }
+  can = {}; render(); probe();
+}
+
+function button(label, key, fn, hint) {
   const b = document.createElement('button');
   b.textContent = label;
-  b.disabled = key ? !can[key] : false;
+  const c = key ? can[key] : null;
+  b.disabled = key ? !(c && c.ok) : false;
+  const note = key ? (c ? c.note : '') : (hint || '');
+  b.title = note;
+  b.onmouseenter = () => { $('hint').textContent = note || ' '; };
+  b.onfocus = b.onmouseenter;
   b.onclick = fn;
   return b;
+}
+
+function group(title, ...buttons) {
+  const g = document.createElement('div');
+  g.className = 'group';
+  const h = document.createElement('span');
+  h.className = 'gtitle'; h.textContent = title;
+  g.append(h, ...buttons);
+  return g;
 }
 
 function tools() {
   const p = $('tools');
   p.replaceChildren();
-  const h = document.createElement('h3'); h.textContent = 'Selected block'; p.appendChild(h);
-  const node = sel && find(state.tree, sel);
-  if (!node) { const n = document.createElement('p'); n.className = 'none'; n.textContent = 'Click a block.'; p.appendChild(n); return; }
+  const h = document.createElement('h3');
+  h.textContent = sel.length > 1 ? sel.length + ' blocks selected' : 'Selected block';
+  p.appendChild(h);
+  if (!sel.length) {
+    const n = document.createElement('p'); n.className = 'none';
+    n.textContent = 'Click a block. Shift-click another to select the blocks between.';
+    p.appendChild(n); return;
+  }
   const op = (params) => async () => {
-    const j = await post('/op', { id: sel, ...params });
+    const j = await post('/op', { ids: sel.join(','), ...params });
     state = j.state;
-    if (j.select) sel = j.select;
-    say(j.ok ? 'Done.' : j.message, j.ok);
+    if (j.ok) sel = j.select;
+    say(j.ok ? (j.message ? 'Done: ' + j.message + '.' : 'Done.') : j.message, j.ok);
     render(); probe();
   };
+  const one = sel.length === 1 ? byId.get(sel[0]) : null;
   p.append(
-    button('Delete', 'delete', op({ op: 'delete' })),
-    button('Up', 'up', op({ op: 'up' })),
-    button('Down', 'down', op({ op: 'down' })),
-    button('Merge with next', 'merge', op({ op: 'merge' })),
-    document.createElement('br'),
-    button('Heading 1', 'h1', op({ op: 'retype', to: 'heading:1' })),
-    button('Heading 2', 'h2', op({ op: 'retype', to: 'heading:2' })),
-    button('Heading 3', 'h3', op({ op: 'retype', to: 'heading:3' })),
-    button('Paragraph', 'paragraph', op({ op: 'retype', to: 'paragraph' })),
-    document.createElement('br'),
-    button('Heading up a block', 'shift_up', op({ op: 'shift', by: '-1' })),
-    button('Heading down a block', 'shift_down', op({ op: 'shift', by: '1' })),
-    document.createElement('br'),
-    button('Split at…', null, () => {
-      const at = prompt('Split at which byte of the block\'s text? (see the file text on the right)');
-      if (at !== null) op({ op: 'split', at })();
-    }),
-    button('Add paragraph after…', null, () => {
-      const text = prompt('Text of the new paragraph');
-      if (text) op({ op: 'insert_after', text })();
-    })
+    group('Order', button('Up', 'up', op({ op: 'up' })), button('Down', 'down', op({ op: 'down' }))),
+    group('Depth', button('Out', 'out', op({ op: 'out' })), button('In', 'in', op({ op: 'in' }))),
+    group('Selection',
+      button('Select contents', null, () => {
+        if (one && one.children.length) { sel = one.children.map(c => c.id); can = {}; render(); probe(); }
+      }, 'Select everything inside this block, to move it without the block itself.'),
+      button('Delete', 'delete', op({ op: 'delete' }))),
   );
-  if (node.children.length === 0 && node.kind !== 'document') {
-    const t = document.createElement('textarea');
-    t.value = node.text;
-    p.append(document.createElement('br'), t, document.createElement('br'),
-      button('Replace text', null, () => op({ op: 'replace', text: t.value })()));
+  if (one) {
+    p.append(
+      group('Kind',
+        button('Heading 1', 'h1', op({ op: 'retype', to: 'heading:1' })),
+        button('Heading 2', 'h2', op({ op: 'retype', to: 'heading:2' })),
+        button('Heading 3', 'h3', op({ op: 'retype', to: 'heading:3' })),
+        button('Paragraph', 'paragraph', op({ op: 'retype', to: 'paragraph' }))),
+      group('Text',
+        button('Merge with next', 'merge', op({ op: 'merge' })),
+        button('Split at…', null, () => {
+          const at = prompt('Split at which byte of the block\'s text? (see the file text on the right)');
+          if (at !== null) op({ op: 'split', at })();
+        }, 'Cut a paragraph in two at a byte offset.'),
+        button('Add paragraph after…', null, () => {
+          const text = prompt('Text of the new paragraph');
+          if (text) op({ op: 'insert_after', text })();
+        }, 'Add a paragraph after this block.')));
+    if (one.children.length === 0) {
+      const t = document.createElement('textarea');
+      t.value = one.text;
+      p.append(t, button('Replace text', null, () => op({ op: 'replace', text: t.value })(), 'Write this text over the block.'));
+    }
   }
+  const hint = document.createElement('p');
+  hint.id = 'hint'; hint.className = 'none'; hint.textContent = ' ';
+  p.appendChild(hint);
 }
 
 async function probe() {
-  if (!sel) { can = {}; tools(); return; }
-  const wanted = sel;
-  const r = await fetch('/can?id=' + encodeURIComponent(sel));
+  if (!sel.length) { can = {}; tools(); return; }
+  const wanted = sel.join(',');
+  const r = await fetch('/can?ids=' + encodeURIComponent(wanted));
   const j = await r.json();
-  if (wanted === sel) { can = j; tools(); }
+  if (wanted === sel.join(',')) { can = j; tools(); }
 }
-
-function select(id) { sel = id; can = {}; render(); probe(); }
 
 $('save').onclick = async () => {
   const j = await post('/save', {});

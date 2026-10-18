@@ -964,3 +964,40 @@ fn shift_heading_moves_the_underline_with_the_title() {
         "Top\n===\n\nalpha\n\nbeta\n\ngamma\n\nSub\n---\n\ndelta\n"
     );
 }
+
+/// Sections swap places with a neighbouring section, whole, or the move is
+/// refused: the same IDs exist afterwards and only the order changes.
+#[test]
+fn section_moves_hold_on_every_corpus_file() {
+    use omega_core::laws;
+    let (mut asked, mut moved) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        for parent in tree.preorder() {
+            let kids = &tree.node(parent).children;
+            let first = usize::from(matches!(tree.node(parent).kind, Kind::Section { .. }));
+            for (i, &kid) in kids.iter().enumerate().skip(first) {
+                if !matches!(tree.node(kid).kind, Kind::Section { .. }) {
+                    continue;
+                }
+                // Up one place, and down one (indexes count the section out).
+                for to in [i.checked_sub(1), Some(i + 1)].into_iter().flatten() {
+                    if to < first || to >= kids.len() {
+                        continue;
+                    }
+                    let mut session = Session::open(Rst, text.clone());
+                    let ok = laws::move_block(&mut session, probe.id(kid), probe.id(parent), to)
+                        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    asked += 1;
+                    moved += usize::from(ok);
+                }
+            }
+        }
+    }
+    eprintln!("section moves {moved}/{asked}");
+    assert!(
+        moved * 10 >= asked * 5,
+        "only {moved} of {asked} section moves happened"
+    );
+}

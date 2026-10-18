@@ -361,18 +361,19 @@ impl<E: Embed> Session<E> {
     ///
     /// Both the old and the new container must be the document, a section, a
     /// block quote or a list item. The block's lines get the new container's
-    /// prefix (`> `, a list item's indent). A section can't be moved: its level
-    /// depends on where it sits. The result is checked: the re-read document
-    /// must equal the old tree with that subtree moved, else
+    /// prefix (`> `, a list item's indent). A section moves whole, with its
+    /// subsections, and keeps its level: it can move within its parent, or
+    /// to a parent whose level leaves it the same level. Anywhere else the
+    /// headings would have to change, and the move is refused. A section can't
+    /// go among the blocks of its new parent, since the blocks after it would
+    /// become its content. The result is checked: the re-read document must
+    /// equal the old tree with that subtree moved, else
     /// [`WriteError::Inexpressible`].
     pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
         let old_parent = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
-        if !self.is_block(target)
-            || matches!(self.tree.node(target).kind, Kind::Section { .. })
-            || !self.is_container(old_parent)
-        {
+        if !self.is_block(target) || !self.is_container(old_parent) {
             return Err(WriteError::NotABlock(id));
         }
         let p = self.node(parent).ok_or(WriteError::UnknownId(parent))?;
@@ -428,14 +429,18 @@ impl<E: Embed> Session<E> {
         if kids.is_empty() {
             return Err(WriteError::Inexpressible(id));
         }
-        let src = ensure_newline(&plain);
+        // A section's span includes the blank lines after it, which belong
+        // to the gap between it and what follows, not to the section.
+        let is_section = matches!(self.tree.node(target).kind, Kind::Section { .. });
+        let src = ensure_newline(if is_section { plain.trim_end() } else { &plain });
         let cont = self.continuation(&kids);
         let last_of_several = self.tree.node(old_parent).children.len() > 1
             && self.tree.node(old_parent).children.last() == Some(&target);
-        let texts = self.relocated(
-            &self.removals(&extent, last_of_several),
-            &self.insertions(&kids, index, &src, &cont),
-        );
+        let mut gone = self.removals(&extent, last_of_several);
+        if is_section {
+            gone.insert(0, extent.clone());
+        }
+        let texts = self.relocated(&gone, &self.insertions(&kids, index, &src, &cont));
         self.realize(id, texts, expected).map(|_| ())
     }
 
@@ -1004,9 +1009,21 @@ impl<E: Embed> Session<E> {
             out.dedup();
             return out;
         }
-        let base = kids
-            .last()
-            .map_or(bytes.len(), |&k| self.tree.node(k).extent().end);
+        let base = kids.last().map_or(bytes.len(), |&k| {
+            // A section's span ends after its trailing blank lines; the
+            // new block goes right after its last line of content.
+            let extent = self.tree.node(k).extent();
+            let mut end = extent.end;
+            while end > extent.start && bytes[end - 1] == b'\n' {
+                let line = line_start(bytes, end - 1);
+                if line > extent.start && is_blank(&bytes[line..end - 1]) {
+                    end = line;
+                } else {
+                    break;
+                }
+            }
+            end
+        });
         // After the rest of the last block's line.
         let rest = &bytes[base..];
         let end = if base > 0 && bytes[base - 1] == b'\n' {
@@ -1773,8 +1790,8 @@ mod tests {
         let kids = &s.tree().node(s.node(b).unwrap()).children;
         assert_eq!(s.id(kids[1]), one);
         assert_eq!(s.text(one).unwrap(), "one");
-        // A block can't go into itself or its own descendants.
-        assert_eq!(s.move_block(a, a, 1), Err(WriteError::NotABlock(a)));
+        // A section can't go into itself or its own descendants.
+        assert_eq!(s.move_block(a, a, 1), Err(WriteError::BadIndex(a)));
     }
 
     #[test]

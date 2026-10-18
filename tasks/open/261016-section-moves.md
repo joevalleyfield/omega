@@ -13,11 +13,12 @@ Related: `261014-block-view-readme`; `261015-operation-spelling-style`
 
 # Moving sections and their headings
 
-A block editor needs to move a section, and to adjust where a section starts. The first is not built. The second is.
+A block editor needs to move a section, and to adjust where a section starts. Moving a section whole where its level fits is built, and so is adjusting where a section starts. Changing a section's level is not.
 
 ## Current Reality
 - observed (2026-10-16): `Session::shift_heading(id, by)` moves a section's heading up or down past `by` neighbouring blocks, so the section holds different blocks. It refuses to cross another heading. The section and every other node keep their IDs.
-- observed: `move_block` refuses sections (`NotABlock`). `retype` makes or removes a heading, and nothing else changes where a whole section sits.
+- observed (2026-10-18): `move_block` now moves a section whole, with its subsections, where its level still fits: within its parent, or to a parent that leaves it the same level. It refuses anywhere that would need different headings, and a place among a parent's blocks. Corpus: 716 of 822 swaps in Markdown, 122 of 147 in rST.
+- decided (user, 2026-10-18): the view has no action on a heading by itself. A section moves whole, and a section's contents move as a selected group. Depth changes are "out" and "in"; order changes are "up" and "down". `shift_heading` stays as the primitive under out and in for a section.
 - decided (user, 2026-10-16): shifting a heading is wanted, "but not super far". Hence the refusal to cross another heading: crossing one would change levels and nesting.
 - observed: a section is the whole element, as in DocBook. Markdown and rST mark only its opening, so it ends at the next heading of its level or higher. A section's blocks come before its subsections.
 
@@ -45,7 +46,7 @@ A block editor needs to move a section, and to adjust where a section starts. Th
 
 ## Evidence
 - Done for `shift_heading`: `laws::shift_heading` runs over both corpora (Markdown 802 of 1792 shifts accepted, rST 122 of 184; the rest are refused for a heading in the way), checking that no node is created, destroyed or renamed, that the blocks stay in order, and that shifting back restores the meaning. Exact outputs are pinned in both formats.
-- Still to do for `move_section`: the same, plus a case for each relation.
+- Done for section moves that keep their level: `laws::move_block` over both corpora with sections, and exact outputs in Markdown. Still to do for level changes: the same, plus a case for each relation.
 
 ## Next Actions
 - Decide the interface (README V1), then build `move_section`.

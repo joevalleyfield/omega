@@ -1006,3 +1006,91 @@ fn shift_heading_changes_what_a_section_holds() {
         assert_eq!(session.flush(), text);
     }
 }
+
+#[test]
+fn a_section_moves_whole_where_its_level_still_fits() {
+    let text = "# Top\n\n## A\n\na body\n\n### A1\n\na1 body\n\n## B\n\nb body\n\n# Other\n\n## C\n\nc body\n";
+    let sections = |session: &Session<Panache>| -> Vec<Id> {
+        session
+            .tree()
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(session.tree().node(n).kind, Kind::Section { .. }))
+            .map(|n| session.id(n))
+            .collect()
+    };
+    // Top, A, A1, B, Other, C.
+    let mut session = Session::open(Panache::default(), text.to_owned());
+    let ids = sections(&session);
+    let (top, a, b, other) = (ids[0], ids[1], ids[3], ids[4]);
+    // Swapping two siblings carries A's subsection with it.
+    session.move_block(b, top, 1).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# Top\n\n## B\n\nb body\n\n## A\n\na body\n\n### A1\n\na1 body\n\n# Other\n\n## C\n\nc body\n"
+    );
+    // A second-level section can go under another first-level one: its level
+    // still fits.
+    session.move_block(a, other, 2).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# Top\n\n## B\n\nb body\n\n# Other\n\n## C\n\nc body\n\n## A\n\na body\n\n### A1\n\na1 body\n"
+    );
+    // It can't go under a section of its own level (it would need a deeper
+    // heading), or among a section's blocks (the blocks after it would become
+    // its content). A refusal changes nothing.
+    let before = session.flush().to_owned();
+    // Top, B, Other, C, A, A1: after C's body, which would need level 3.
+    let c = sections(&session)[3];
+    assert!(
+        session.move_block(a, c, 2).is_err(),
+        "under a level-2 section"
+    );
+    assert_eq!(session.flush(), before);
+    // Among the blocks of a section: `text` would become the new section's.
+    let text = "# T\n\ntext\n\n## S\n\ns body\n";
+    let mut session = Session::open(Panache::default(), text.to_owned());
+    let ids = sections(&session);
+    assert!(
+        session.move_block(ids[1], ids[0], 1).is_err(),
+        "before a section's blocks"
+    );
+    assert_eq!(session.flush(), text);
+}
+
+/// Sections swap places with a neighbouring section, whole, or the move is
+/// refused: the same IDs exist afterwards and only the order changes.
+#[test]
+fn section_moves_hold_on_every_document() {
+    use omega_core::laws;
+    let (mut asked, mut moved) = (0, 0);
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let tree = probe.tree();
+        for parent in tree.preorder() {
+            let kids = &tree.node(parent).children;
+            let first = usize::from(matches!(tree.node(parent).kind, Kind::Section { .. }));
+            for (i, &kid) in kids.iter().enumerate().skip(first) {
+                if !matches!(tree.node(kid).kind, Kind::Section { .. }) {
+                    continue;
+                }
+                // Up one place, and down one (indexes count the section out).
+                for to in [i.checked_sub(1), Some(i + 1)].into_iter().flatten() {
+                    if to < first || to >= kids.len() {
+                        continue;
+                    }
+                    let mut session = Session::open(Panache::default(), text.clone());
+                    let ok = laws::move_block(&mut session, probe.id(kid), probe.id(parent), to)
+                        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    asked += 1;
+                    moved += usize::from(ok);
+                }
+            }
+        }
+    }
+    eprintln!("section moves {moved}/{asked}");
+    assert!(
+        moved * 10 >= asked * 5,
+        "only {moved} of {asked} section moves happened"
+    );
+}

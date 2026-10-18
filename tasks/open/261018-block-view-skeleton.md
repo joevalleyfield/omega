@@ -62,9 +62,20 @@ What the skeleton showed was missing or wrong:
 5. **Selection after a delete.** The spike drops the selection. The README's parent fallback is easy and wasn't built.
 6. **A heading made from a long paragraph is a one-line heading of the whole paragraph.** That is correct, but a user probably wants to split first. A view should offer retype on a selected piece of text.
 
+After the first run the user found the controls surprising: "up/down" meant three different things. The user's decision (2026-10-18), in terms of a boat's controls, where each control moves along one axis and a few mix both:
+- **Up and down** stay as the order axis (earlier and later among siblings). **Out and in** are the depth axis.
+- Movement moves all children. There is no action on a heading by itself. To move a section's contents without the section, select the contents and act on them as a group.
+
+What that changed, and what it showed:
+7. **The two axes map onto existing operations.** Up and down are `move_block` to a neighbouring index. Out and in are the heading moving past blocks (`shift_heading`, seen from the blocks' side) for a section, and `move_block` to just after (out) or the end of the block above (in) for a quote or list item. The depth actions never reorder the text, which the law for `shift_heading` already checks.
+8. **Groups work.** Shift-click selects a run of neighbouring blocks, and "Select contents" selects what is inside a block. A group action is run on a scratch copy first, so it happens completely or not at all. This needed no new session operation, only plans of existing ones (V10 asks whether the session should own this).
+9. **Section moves needed a small core change.** `move_block` now moves a section whole, where its level still fits (within its parent, or to a parent of the same level). The existing check already refuses the rest. Changing a section's level is still `261016-section-moves`.
+10. **Buttons that can't work say why.** The tooltip of a greyed button holds the reason ("Only a section's first blocks can leave it."), and an enabled one says what it will do ("'gamma' and 1 more leaves 'Sub'"). That answers the surprise better than the labels did.
+11. **Block labels needed the title text without its markers.** The page now builds it from the title's text runs, so rST overlines and underlines no longer show.
+
 Spike details, not findings: a one-request-at-a-time server hung on idle browser connections, so each request is read on its own thread; and the launcher's sandboxed process never bound its port, so the servers were started from the shell and the browser pane attached by URL.
 
 ## Next Actions
-- Decide what to do with the spike: delete it, or keep it under `spikes/` while the contract changes (items 2 to 4 above are README questions: V4, a flavor question, and a text and position question).
+- Decide what to do with the spike: delete it, or keep it under `spikes/` while the contract changes (items 2 to 4 above are README questions: V4, V8 and V9; item 8 is V10).
 - Feed the findings into the README "Block view" section (done for the questions below).
 - `.claude/launch.json` was created to attach the browser pane to the spike's servers. It is local tooling; decide whether to keep it.

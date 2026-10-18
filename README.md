@@ -594,6 +594,20 @@ lines) that open it. Markdown and rST mark only the opening, so a section runs
 until the next heading of its level or higher. That is why some placements
 below are refused: the formats can't close a section early.
 
+**Two directions, and groups** (proposed, from using the skeleton). A block can
+move along two separate axes, and the view keeps them separate:
+
+- **Up and down** change the order among siblings. The block keeps its depth.
+- **Out and in** change the depth: a block leaves or joins the section, quote
+  or list item next to it. The text keeps its reading order. A block leaves a
+  section by the section's heading moving past it, and joins one the same way
+  from the other side.
+- Moving a section always moves everything in it. There is no action on a
+  heading by itself. To move the contents of a section without the section,
+  select the contents (a run of neighbouring blocks) and act on them as a group.
+- A **group** is a run of neighbouring sibling blocks selected together. The
+  actions apply to the whole group, completely or not at all.
+
 ### What it shows
 
 - **Blocks** (proposed). Sections (the title is the label), paragraphs, block
@@ -624,11 +638,11 @@ or a list item.
 | `delete(id)` | removes a block and the blank lines around it | nothing. The block and everything in it lose their IDs. |
 | `insert_source(container, index, text)` | adds blocks you have already written in the document's format | the new blocks' IDs |
 | `insert_node(container, index, spec, projector)` | adds a block you describe (kind, attributes, children), written in the document's format | the new block's ID |
-| `move_block(id, container, index)` | moves a block, adjusting its line prefixes for the new container (`> `, a list item's indent) | nothing. The block and its contents keep their IDs. |
+| `move_block(id, container, index)` | moves a block, adjusting its line prefixes for the new container (`> `, a list item's indent). A section moves whole, with its subsections, and keeps its level. | nothing. The block and its contents keep their IDs. |
 | `split(id, at)` | cuts a paragraph in two | the second half's ID. The first half keeps the original's. |
 | `merge(first, second)` | joins two neighbouring paragraphs with a soft line break | nothing. The second paragraph's ID is gone. |
 | `retype(id, Heading { level })` or `retype(id, Paragraph)` | makes a paragraph the heading of a new section (the blocks after it, up to the next heading of its level or higher, go inside), or removes a section's heading and leaves its contents where they were | the new block's ID. The old one is gone. |
-| `shift_heading(id, by)` | moves a section's heading up or down past `by` neighbouring blocks, so the section holds different blocks. It stops at any other heading. | nothing. Every ID stays. |
+| `shift_heading(id, by)` | moves a section's heading up or down past `by` neighbouring blocks, so the section holds different blocks. It stops at any other heading. | nothing. Every ID stays. The view doesn't offer this on its own: its Out and In use it. |
 | `replace(id, text)` | writes new text over one block, for editing a leaf | nothing |
 
 Observed, for every operation:
@@ -652,7 +666,8 @@ Observed, cases the operations refuse:
 - in rST, a new heading level ahead of the first use of a shallower one;
 - moving the only block out of a list item, when the empty item left behind
   would read as something else;
-- moving a section;
+- moving a section to a place where its heading would have to change level, or
+  among the blocks of its new parent;
 - changing anything inside an opaque node.
 
 `tasks/open/261015-operation-spelling-style.md` says which of these are
@@ -701,9 +716,12 @@ section doesn't cover.
 
 *Questioned.*
 
-- **V1. Moving a whole section.** Wanted, not built. `move_block` refuses
-  sections today. Moving a section moves the whole element, and where it lands
-  is a choice among a few relations to its new neighbours:
+- **V1. Changing a section's level.** Partly built. A section can move whole
+  within its parent, or to a parent at the same level, because its headings
+  don't change. Moving it anywhere that needs a different level, or making a
+  section out of or into a section's neighbour, needs the headings of the whole
+  subtree rewritten. Where it lands is a choice among a few relations to its
+  new neighbours:
   - a sibling, between two sections of the same parent;
   - a child of another section, among that section's subsections or at the
     end (a section's blocks come before its subsections, so it can't sit
@@ -714,13 +732,10 @@ section doesn't cover.
     its level or higher.
 
   The level follows from the relation, so the caller states the relation and
-  not a level. Sections that end up deeper get deeper headings, and in rST
-  that can need an underline style the document can't introduce at that point,
-  in which case the move is refused. The operation should report where the
-  section landed, what it now holds, and which headings changed level, so a
-  dry run (V5) can show it before anything is written. `shift_heading` already
-  covers the small version: moving a heading past neighbouring blocks, without
-  crossing another heading.
+  not a level. In rST, deeper headings can need an underline style the document
+  can't introduce at that point, and then the move is refused. The operation
+  should report where the section landed, what it now holds and which headings
+  changed level, so a dry run (V5) can show it before anything is written.
 - **V2. Other kind changes.** Bullet list to ordered list, list to quote and
   quote to list can be done as `delete` plus `insert_node`, but that loses the
   IDs of what's inside. Is a separate `retype` worth it to keep them?
@@ -749,6 +764,11 @@ section doesn't cover.
   default flavor a pipe table is a paragraph, in others a locked block. The
   view should show the flavor the session opened with and let the user choose
   it.
+- **V10. Actions on a group.** The skeleton does an action on a group as
+  several operations, tried first on a scratch copy of the document so it
+  happens completely or not at all. That works, but each operation re-reads
+  the whole document, and an undo would have to know the group. Should the
+  session have group operations, or a transaction around several?
 
 ## Scope of v0
 

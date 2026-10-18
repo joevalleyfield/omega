@@ -88,16 +88,17 @@ fn handle<E: Embed + Clone>(
     let (status, kind, out) = match (method.as_str(), route) {
         ("GET", "/") => ("200 OK", "text/html; charset=utf-8", PAGE.to_owned()),
         ("GET", "/state") => ("200 OK", JSON, state(session, path, format)),
-        ("GET", "/can") => ("200 OK", JSON, can(embedder, session, &get(&query, "id"))),
+        ("GET", "/can") => ("200 OK", JSON, can(embedder, session, &get(&query, "ids"))),
         ("POST", "/op") => {
-            let (ok, message, select) = match run(session, &form) {
-                Ok(select) => (true, String::new(), select),
-                Err(message) => (false, message, None),
+            let (ok, message, select) = match run(embedder, session, &form) {
+                Ok(outcome) => (true, outcome.note, outcome.select),
+                Err(message) => (false, message, Vec::new()),
             };
+            let select: Vec<String> = select.iter().map(|t| quote(t)).collect();
             let out = format!(
-                "{{\"ok\":{ok},\"message\":{},\"select\":{},\"state\":{}}}",
+                "{{\"ok\":{ok},\"message\":{},\"select\":[{}],\"state\":{}}}",
                 quote(&message),
-                select.map_or("null".to_owned(), |s| quote(&s)),
+                select.join(","),
                 state(session, path, format)
             );
             ("200 OK", JSON, out)
@@ -238,6 +239,24 @@ fn state<E: Embed>(session: &Session<E>, path: &str, format: &str) -> String {
     )
 }
 
+/// The text of a section's title without its markers (`## `, an rST
+/// underline): the source between its first and last text run.
+fn title_text<E: Embed>(session: &Session<E>, section: NodeId) -> String {
+    let tree = session.tree();
+    let Some(&title) = tree.node(section).children.first() else {
+        return String::new();
+    };
+    let runs = &tree.node(title).children;
+    let (Some(&first), Some(&last)) = (runs.first(), runs.last()) else {
+        return String::new();
+    };
+    let at = tree.node(first).extent().start..tree.node(last).extent().end;
+    session.flush()[at]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A node, and below it the blocks it holds. Paragraphs and other leaves show
 /// their text; inline content is not shown.
 fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
@@ -258,13 +277,7 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
         other => (format!("{other:?}").to_lowercase(), 0, false),
     };
     let text = match &node.kind {
-        Kind::Section { .. } => node
-            .children
-            .first()
-            .and_then(|&t| session.text(session.id(t)).ok())
-            .unwrap_or("")
-            .trim()
-            .to_owned(),
+        Kind::Section { .. } => title_text(session, n),
         _ if container => String::new(),
         _ => session
             .text(id)
@@ -302,123 +315,439 @@ fn why(e: &WriteError) -> String {
                 .to_owned()
         }
         WriteError::NotAContainer(_) => "Blocks can't go inside that.".to_owned(),
-        WriteError::BadIndex(_) => {
-            "That position doesn't exist, or it would cross another heading.".to_owned()
-        }
+        WriteError::BadIndex(_) => "That position doesn't exist.".to_owned(),
     }
 }
 
-/// Run one operation. Returns the token of a block to select afterwards, if
-/// the operation made a new one.
-fn run<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Option<String>, String> {
+/// One session operation, as part of a plan for an action on a group.
+enum Step {
+    Move { id: Id, parent: Id, index: usize },
+    Shift { section: Id, by: isize },
+    Delete { id: Id },
+}
+
+/// What a group action will do, and the session operations that do it.
+struct Plan {
+    steps: Vec<Step>,
+    note: String,
+}
+
+/// The selected blocks: their parent, the parent's children, and where the
+/// selection sits among them. The selection must be neighbouring siblings.
+struct Group {
+    parent: NodeId,
+    kids: Vec<NodeId>,
+    first: usize,
+    count: usize,
+}
+
+fn group<E: Embed>(session: &Session<E>, tokens: &[String]) -> Result<Group, String> {
+    let gone = "That block no longer exists.";
+    let nodes: Vec<NodeId> = tokens
+        .iter()
+        .map(|t| find(session, t).and_then(|id| session.node(id)).ok_or(gone))
+        .collect::<Result<_, _>>()?;
+    let first = *nodes.first().ok_or("Nothing is selected.")?;
+    let parent = session
+        .tree()
+        .parent(first)
+        .ok_or("The document itself can't be moved.")?;
+    let kids = session.tree().node(parent).children.clone();
+    let mut at: Vec<usize> = nodes
+        .iter()
+        .map(|n| kids.iter().position(|k| k == n))
+        .collect::<Option<_>>()
+        .ok_or("Select blocks that share a parent.")?;
+    at.sort_unstable();
+    if at.windows(2).any(|w| w[1] != w[0] + 1) {
+        return Err("Select neighbouring blocks.".to_owned());
+    }
+    Ok(Group {
+        parent,
+        kids,
+        first: at[0],
+        count: at.len(),
+    })
+}
+
+fn is_section<E: Embed>(session: &Session<E>, n: NodeId) -> bool {
+    matches!(session.tree().node(n).kind, Kind::Section { .. })
+}
+
+/// A few words naming the selection, for the notes on buttons.
+fn describe<E: Embed>(session: &Session<E>, members: &[NodeId]) -> String {
+    let Some(&first) = members.first() else {
+        return String::new();
+    };
+    let words = if is_section(session, first) {
+        format!("section '{}'", title_text(session, first))
+    } else {
+        let text = session.text(session.id(first)).unwrap_or("a block");
+        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let short: String = text.chars().take(24).collect();
+        format!(
+            "'{short}{}'",
+            if text.chars().count() > 24 { "…" } else { "" }
+        )
+    };
+    match members.len() {
+        1 => words,
+        n => format!("{words} and {} more", n - 1),
+    }
+}
+
+/// What the action `op` (up, down, out, in, delete) does to the selection, as
+/// session operations. Moving a section moves everything in it. Depth changes
+/// (`out`, `in`) never reorder the text: a block leaves or joins a section by
+/// the section's heading moving past it, and leaves a quote or list item by
+/// moving to just after it.
+fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<Plan, String> {
+    let g = group(session, tokens)?;
+    let tree = session.tree();
+    let pid = session.id(g.parent);
+    let members = &g.kids[g.first..g.first + g.count];
+    let who = describe(session, members);
+    let parent_is_section = is_section(session, g.parent);
+    let all_blocks = || members.iter().all(|&m| !is_section(session, m));
+    let steps = match op {
+        "up" => {
+            if g.first <= usize::from(parent_is_section) {
+                return Err("Already first.".to_owned());
+            }
+            let steps = (0..g.count)
+                .map(|k| Step::Move {
+                    id: session.id(members[k]),
+                    parent: pid,
+                    index: g.first + k - 1,
+                })
+                .collect();
+            return Ok(Plan {
+                steps,
+                note: format!("{who} moves up"),
+            });
+        }
+        "down" => {
+            if g.first + g.count >= g.kids.len() {
+                return Err("Already last.".to_owned());
+            }
+            let steps = (0..g.count)
+                .rev()
+                .map(|k| Step::Move {
+                    id: session.id(members[k]),
+                    parent: pid,
+                    index: g.first + k + 1,
+                })
+                .collect();
+            return Ok(Plan {
+                steps,
+                note: format!("{who} moves down"),
+            });
+        }
+        "delete" => {
+            let steps = members
+                .iter()
+                .rev()
+                .map(|&m| Step::Delete { id: session.id(m) })
+                .collect();
+            return Ok(Plan {
+                steps,
+                note: format!("deletes {who}"),
+            });
+        }
+        "out" => match tree.node(g.parent).kind {
+            Kind::Section { .. } => {
+                if g.first != 1 || !all_blocks() {
+                    return Err("Only a section's first blocks can leave it.".to_owned());
+                }
+                let title = title_text(session, g.parent);
+                return Ok(Plan {
+                    steps: vec![Step::Shift {
+                        section: pid,
+                        by: g.count as isize,
+                    }],
+                    note: format!("{who} leaves '{title}'"),
+                });
+            }
+            Kind::BlockQuote | Kind::ListItem => {
+                if g.first + g.count != g.kids.len() {
+                    return Err("Only the last blocks can leave.".to_owned());
+                }
+                let outer = tree.parent(g.parent).ok_or("Nothing outside it.")?;
+                if !matches!(
+                    tree.node(outer).kind,
+                    Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+                ) {
+                    return Err("There is no block level outside this.".to_owned());
+                }
+                let at = tree
+                    .node(outer)
+                    .children
+                    .iter()
+                    .position(|&c| c == g.parent)
+                    .ok_or("Nothing outside it.")?;
+                let steps = (0..g.count)
+                    .map(|k| Step::Move {
+                        id: session.id(members[k]),
+                        parent: session.id(outer),
+                        index: at + 1 + k,
+                    })
+                    .collect();
+                return Ok(Plan {
+                    steps,
+                    note: format!("{who} moves out"),
+                });
+            }
+            _ => return Err("Nothing outside this.".to_owned()),
+        },
+        "in" => {
+            if let Some(&next) = g.kids.get(g.first + g.count)
+                && is_section(session, next)
+                && all_blocks()
+            {
+                return Ok(Plan {
+                    steps: vec![Step::Shift {
+                        section: session.id(next),
+                        by: -(g.count as isize),
+                    }],
+                    note: format!("{who} joins '{}'", title_text(session, next)),
+                });
+            }
+            let Some(&before) = g.first.checked_sub(1).and_then(|i| g.kids.get(i)) else {
+                return Err("Nothing above to go into.".to_owned());
+            };
+            let into = match tree.node(before).kind {
+                Kind::BlockQuote => before,
+                Kind::BulletList | Kind::OrderedList => *tree
+                    .node(before)
+                    .children
+                    .last()
+                    .ok_or("That list is empty.")?,
+                _ => {
+                    return Err(
+                        "Only a heading, quote or list below can take blocks in.".to_owned()
+                    );
+                }
+            };
+            let end = tree.node(into).children.len();
+            (0..g.count)
+                .map(|k| Step::Move {
+                    id: session.id(members[k]),
+                    parent: session.id(into),
+                    index: end + k,
+                })
+                .collect()
+        }
+        other => return Err(format!("unknown action {other:?}")),
+    };
+    Ok(Plan {
+        steps,
+        note: format!("{who} goes into the block above"),
+    })
+}
+
+fn apply<E: Embed>(session: &mut Session<E>, steps: &[Step]) -> Result<(), String> {
+    for step in steps {
+        match step {
+            Step::Move { id, parent, index } => session.move_block(*id, *parent, *index),
+            Step::Shift { section, by } => session.shift_heading(*section, *by),
+            Step::Delete { id } => session.delete(*id),
+        }
+        .map_err(|e| why(&e))?;
+    }
+    Ok(())
+}
+
+/// What an operation did: the blocks to leave selected, and a note.
+struct Outcome {
+    select: Vec<String>,
+    note: String,
+}
+
+fn tokens(form: &Form) -> Vec<String> {
+    get(form, "ids")
+        .split(',')
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Run one action on the selection in the form, directly on `session`.
+fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome, String> {
     let op = get(form, "op");
-    let id = find(session, &get(form, "id")).ok_or("That block no longer exists.")?;
+    let selected = tokens(form);
+    if matches!(op.as_str(), "up" | "down" | "out" | "in" | "delete") {
+        let plan = plan(session, &selected, &op)?;
+        apply(session, &plan.steps)?;
+        let select = if op == "delete" { Vec::new() } else { selected };
+        return Ok(Outcome {
+            select,
+            note: plan.note,
+        });
+    }
+    // The rest act on one block.
+    let [one] = selected.as_slice() else {
+        return Err("Select just one block for this.".to_owned());
+    };
+    let id = find(session, one).ok_or("That block no longer exists.")?;
     let node = session.node(id).ok_or("That block no longer exists.")?;
     let number = |key: &str| -> Result<isize, String> {
         get(form, key)
             .parse()
             .map_err(|_| format!("{key} needs a number"))
     };
-    let siblings = |session: &Session<E>| -> Result<(Id, Vec<NodeId>, usize), String> {
+    let after = |session: &Session<E>| -> Result<(Id, usize), String> {
         let parent = session
             .tree()
             .parent(node)
             .ok_or("The document itself has no siblings.")?;
-        let kids = session.tree().node(parent).children.clone();
-        let at = kids.iter().position(|&k| k == node).unwrap_or(0);
-        Ok((session.id(parent), kids, at))
+        let at = session
+            .tree()
+            .node(parent)
+            .children
+            .iter()
+            .position(|&k| k == node)
+            .unwrap_or(0);
+        Ok((session.id(parent), at))
     };
-    let select = |id: Id| Some(token(id));
-    match op.as_str() {
-        "delete" => session.delete(id).map(|()| None),
-        "up" | "down" => {
-            let (parent, kids, at) = siblings(session)?;
-            let to = if op == "up" {
-                at.checked_sub(1).ok_or("Already first.")?
-            } else {
-                if at + 1 >= kids.len() {
-                    return Err("Already last.".to_owned());
-                }
-                at + 1
-            };
-            session.move_block(id, parent, to).map(|()| select(id))
-        }
+    let one_block = |id: Id| vec![token(id)];
+    let select = match op.as_str() {
         "merge" => {
-            let (_, kids, at) = siblings(session)?;
-            let next = kids
+            let (parent, at) = after(session)?;
+            let parent = session.node(parent).ok_or("No parent.")?;
+            let next = *session
+                .tree()
+                .node(parent)
+                .children
                 .get(at + 1)
                 .ok_or("There is no block after this one.")?;
-            let next = session.id(*next);
-            session.merge(id, next).map(|()| select(id))
+            let next = session.id(next);
+            session.merge(id, next).map(|()| one_block(id))
         }
         "split" => {
             let at = usize::try_from(number("at")?).map_err(|_| "at must be positive")?;
-            session.split(id, at).map(select)
+            session.split(id, at).map(one_block)
         }
         "retype" => {
-            let to = get(form, "to");
-            let to = match to.strip_prefix("heading:") {
+            let to = match get(form, "to").strip_prefix("heading:") {
                 Some(level) => Retype::Heading {
                     level: level.parse().map_err(|_| "bad level")?,
                 },
                 None => Retype::Paragraph,
             };
-            session.retype(id, to).map(select)
+            session.retype(id, to).map(one_block)
         }
-        "shift" => session
-            .shift_heading(id, number("by")?)
-            .map(|()| select(id)),
         "insert_after" => {
-            let (parent, _, at) = siblings(session)?;
+            let (parent, at) = after(session)?;
             session
                 .insert_source(parent, at + 1, &get(form, "text"))
-                .map(|ids| ids.first().and_then(|&i| select(i)))
+                .map(|ids| ids.into_iter().map(token).collect())
         }
-        "replace" => session.replace(id, &get(form, "text")).map(|()| select(id)),
-        other => return Err(format!("unknown operation {other:?}")),
+        "replace" => session
+            .replace(id, &get(form, "text"))
+            .map(|()| one_block(id)),
+        other => return Err(format!("unknown action {other:?}")),
     }
-    .map_err(|e| why(&e))
+    .map_err(|e| why(&e))?;
+    Ok(Outcome {
+        select,
+        note: String::new(),
+    })
 }
 
-/// Which operations would work on the block `token_text` names, found by
-/// trying each on a scratch copy of the document.
-fn can<E: Embed + Clone>(embedder: &E, session: &Session<E>, token_text: &str) -> String {
-    let Some(id) = find(session, token_text) else {
-        return "{}".to_owned();
+/// Run an action. A group action is first run on a scratch copy of the
+/// document, so it either happens completely or not at all.
+fn run<E: Embed + Clone>(
+    embedder: &E,
+    session: &mut Session<E>,
+    form: &Form,
+) -> Result<Outcome, String> {
+    if matches!(
+        get(form, "op").as_str(),
+        "up" | "down" | "out" | "in" | "delete"
+    ) {
+        let (mut scratch, scratch_form) = scratch_of(embedder, session, form)?;
+        run_plain(&mut scratch, &scratch_form)?;
+    }
+    run_plain(session, form)
+}
+
+/// A copy of the document, and the form with its block tokens translated to
+/// the copy's.
+fn scratch_of<E: Embed + Clone>(
+    embedder: &E,
+    session: &Session<E>,
+    form: &Form,
+) -> Result<(Session<E>, Form), String> {
+    let scratch = Session::open(embedder.clone(), session.flush().to_owned());
+    let live = session.tree().preorder();
+    let copy = scratch.tree().preorder();
+    let translate = |t: &str| -> Option<String> {
+        let node = find(session, t).and_then(|id| session.node(id))?;
+        let at = live.iter().position(|&n| n == node)?;
+        Some(token(scratch.id(*copy.get(at)?)))
     };
-    let Some(node) = session.node(id) else {
-        return "{}".to_owned();
-    };
-    let Some(at) = session.tree().preorder().iter().position(|&n| n == node) else {
-        return "{}".to_owned();
-    };
-    let source = session.flush().to_owned();
-    let works = |pairs: &[(&str, &str)]| -> bool {
-        let mut scratch = Session::open(embedder.clone(), source.clone());
-        let scratch_id = scratch.id(scratch.tree().preorder()[at]);
-        let mut form: Form = vec![("id".to_owned(), token(scratch_id))];
+    let mut out = Form::new();
+    for (key, value) in form {
+        if key == "ids" {
+            let moved: Option<Vec<String>> = value
+                .split(',')
+                .filter(|t| !t.is_empty())
+                .map(&translate)
+                .collect();
+            out.push((
+                key.clone(),
+                moved.ok_or("That block no longer exists.")?.join(","),
+            ));
+        } else {
+            out.push((key.clone(), value.clone()));
+        }
+    }
+    Ok((scratch, out))
+}
+
+/// Which actions would work on the selection, and what each would do or why
+/// it can't, found by trying each on a scratch copy of the document.
+fn can<E: Embed + Clone>(embedder: &E, session: &Session<E>, ids: &str) -> String {
+    let base: Form = vec![("ids".to_owned(), ids.to_owned())];
+    let try_op = |pairs: &[(&str, &str)]| -> String {
+        let mut form = base.clone();
         form.extend(
             pairs
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
         );
-        run(&mut scratch, &form).is_ok()
+        let outcome = scratch_of(embedder, session, &form).and_then(|(mut scratch, form)| {
+            let note = match get(&form, "op").as_str() {
+                op @ ("up" | "down" | "out" | "in" | "delete") => {
+                    plan(&scratch, &tokens(&form), op)?.note
+                }
+                _ => String::new(),
+            };
+            run_plain(&mut scratch, &form).map(|_| note)
+        });
+        match outcome {
+            Ok(note) => format!("{{\"ok\":true,\"note\":{}}}", quote(&note)),
+            Err(reason) => format!("{{\"ok\":false,\"note\":{}}}", quote(&reason)),
+        }
     };
-    let list: Vec<(&str, bool)> = vec![
-        ("delete", works(&[("op", "delete")])),
-        ("up", works(&[("op", "up")])),
-        ("down", works(&[("op", "down")])),
-        ("merge", works(&[("op", "merge")])),
-        ("shift_up", works(&[("op", "shift"), ("by", "-1")])),
-        ("shift_down", works(&[("op", "shift"), ("by", "1")])),
-        ("paragraph", works(&[("op", "retype"), ("to", "paragraph")])),
-        ("h1", works(&[("op", "retype"), ("to", "heading:1")])),
-        ("h2", works(&[("op", "retype"), ("to", "heading:2")])),
-        ("h3", works(&[("op", "retype"), ("to", "heading:3")])),
+    let list = [
+        ("up", try_op(&[("op", "up")])),
+        ("down", try_op(&[("op", "down")])),
+        ("out", try_op(&[("op", "out")])),
+        ("in", try_op(&[("op", "in")])),
+        ("delete", try_op(&[("op", "delete")])),
+        ("merge", try_op(&[("op", "merge")])),
+        (
+            "paragraph",
+            try_op(&[("op", "retype"), ("to", "paragraph")]),
+        ),
+        ("h1", try_op(&[("op", "retype"), ("to", "heading:1")])),
+        ("h2", try_op(&[("op", "retype"), ("to", "heading:2")])),
+        ("h3", try_op(&[("op", "retype"), ("to", "heading:3")])),
     ];
     let body: Vec<String> = list
         .iter()
-        .map(|(name, ok)| format!("{}:{ok}", quote(name)))
+        .map(|(name, json)| format!("{}:{json}", quote(name)))
         .collect();
     format!("{{{}}}", body.join(","))
 }
