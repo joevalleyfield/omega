@@ -1,0 +1,15 @@
+[package]
+name = "block-view-spike"
+description = "Throwaway block view: a page over a session. See tasks/open/261018-block-view-skeleton.md."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+omega-core.workspace = true
+omega-md.workspace = true
+omega-rst.workspace = true
+
+[lints]
+workspace = true

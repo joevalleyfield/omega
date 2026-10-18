@@ -52,7 +52,7 @@ writes.
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
-| Block view | Drafted below as **proposed**. Not built. |
+| Block view | Drafted below as **proposed**. A throwaway skeleton in `spikes/block-view` calls every operation from a web page (`261018-block-view-skeleton`). |
 | Styles, loss codes | Specified below; not implemented. |
 
 ## Vocabulary
@@ -729,7 +729,9 @@ section doesn't cover.
   version control, from a per-session log of operations, or from both?
 - **V4. Why a refusal.** Refusals carry little today (`Inexpressible`). Should
   they have stable codes like the loss codes (`md/...`, `rst/...`) so the view
-  can say why?
+  can say why? The first skeleton (`261018-block-view-skeleton`) showed the
+  need: a cut through a link and a list placed next to a list gave the same
+  message.
 - **V5. What can I do here?** The only way to find out is to try each
   operation, and each try reads the whole document again. Operations check
   before they write, so a dry run that says "would work" or "would be refused"
@@ -739,6 +741,14 @@ section doesn't cover.
   something with structure, one at a time, widens what the view can do.
 - **V7. The first surface.** Terminal, web or Godot isn't chosen. The first
   spike should pick one only to try the above.
+- **V8. Text a view can show and edit.** The session gives a block's source
+  text, markers included (`## `, an rST underline), and `split` takes a byte
+  offset into it. A view needs a plain-text form of a block's text, and a way to
+  turn a cursor position in it into the offset `split` takes.
+- **V9. Which Markdown flavor.** The flavor decides what a block is: in the
+  default flavor a pipe table is a paragraph, in others a locked block. The
+  view should show the flavor the session opened with and let the user choose
+  it.
 
 ## Scope of v0
 

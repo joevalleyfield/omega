@@ -1,7 +1,7 @@
 # Ω Workboard
 
 > **Status:** Inception — design and prior-art evaluation
-> **Last Sync:** 2026-10-16
+> **Last Sync:** 2026-10-18
 
 ## 0. Focus Queue
 
@@ -13,6 +13,7 @@
 - **[`261014-block-view-readme`]** A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown...
 - **[`261015-operation-spelling-style`]** A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ...
 - **[`261016-section-moves`]** A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w...
+- **[`261018-block-view-skeleton`]** A spike crate (`spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as a nested tree. From the page: select a b...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -28,6 +29,7 @@
   - `261014-block-view-readme`: A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown... (depends on `261014-structured-operations`; related `261014-structured-operations`, `261015-operation-spelling-style`, `261011-spatial-world-view`)
   - `261015-operation-spelling-style`: A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ... (depends on `261014-structured-operations`; blocked by `stage 1 styles`; related `261011-style-scope-policy`, `261014-block-view-readme`)
   - `261016-section-moves`: A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w... (depends on `261014-structured-operations`; related `261014-block-view-readme`, `261015-operation-spelling-style`)
+  - `261018-block-view-skeleton`: A spike crate (`spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as a nested tree. From the page: select a b... (depends on `261014-structured-operations`; related `261014-block-view-readme`, `261016-section-moves`, `261011-spatial-world-view`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox

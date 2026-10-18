@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Block view (spike)</title>
+<style>
+  :root { --bg:#fbfaf7; --fg:#201f1c; --muted:#6d6a62; --line:#d9d5ca; --card:#fff;
+          --sel:#e7f0ff; --selline:#3b6fd4; --bad:#a3261d; --ok:#2b6b3a; --accent:#3b6fd4; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1b1a18; --fg:#ece9e1; --muted:#9b978c; --line:#3a3833; --card:#242320;
+            --sel:#22304a; --selline:#7aa2f0; --bad:#ff8b80; --ok:#7fd091; --accent:#7aa2f0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui, sans-serif; }
+  header { padding:10px 16px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
+  header b { font-size:16px; } header span { color:var(--muted); }
+  main { display:grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap:16px; padding:16px; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  .tree .block { border:1px solid var(--line); border-radius:6px; background:var(--card); margin:6px 0; }
+  .tree .block.sel { background:var(--sel); border-color:var(--selline); }
+  .tree .row { padding:6px 10px; cursor:pointer; display:flex; gap:8px; align-items:baseline; }
+  .tree .kind { font-size:12px; color:var(--muted); min-width:72px; text-transform:uppercase; letter-spacing:.03em; }
+  .tree .text { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .tree .block.opaque .text { font-family:ui-monospace, monospace; font-size:13px; color:var(--muted); }
+  .tree .kids { margin:0 8px 8px 18px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:12px; margin-bottom:12px; }
+  .panel h3 { margin:0 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  button { font:inherit; padding:4px 10px; border:1px solid var(--line); border-radius:5px; background:var(--bg); color:var(--fg); cursor:pointer; margin:0 4px 6px 0; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  button:not(:disabled):hover { border-color:var(--accent); }
+  textarea { width:100%; min-height:90px; font:13px ui-monospace, monospace; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:6px; }
+  pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font:12.5px/1.45 ui-monospace, monospace; max-height:46vh; overflow:auto; }
+  #status { min-height:1.4em; margin:0 0 10px; }
+  #status.bad { color:var(--bad); } #status.ok { color:var(--ok); }
+  .none { color:var(--muted); }
+</style>
+</head>
+<body>
+<header><b>Block view</b><span id="file"></span><span>spike: throwaway</span></header>
+<main>
+  <section>
+    <p id="status"></p>
+    <div id="tree" class="tree"></div>
+  </section>
+  <section>
+    <div class="panel" id="tools"><h3>Selected block</h3><p class="none">Click a block.</p></div>
+    <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button></h3><pre id="text"></pre></div>
+  </section>
+</main>
+<script>
+let state = null, sel = null, can = {};
+const $ = id => document.getElementById(id);
+
+async function post(path, params) {
+  const r = await fetch(path, { method: 'POST', body: new URLSearchParams(params) });
+  return r.json();
+}
+function say(msg, ok) { const s = $('status'); s.textContent = msg; s.className = ok ? 'ok' : 'bad'; }
+
+function find(node, id) {
+  if (node.id === id) return node;
+  for (const c of node.children) { const f = find(c, id); if (f) return f; }
+  return null;
+}
+
+function draw(node) {
+  const el = document.createElement('div');
+  if (node.kind === 'document') {
+    for (const c of node.children) el.appendChild(draw(c));
+    return el;
+  }
+  el.className = 'block' + (node.id === sel ? ' sel' : '') + (node.opaque ? ' opaque' : '');
+  const row = document.createElement('div');
+  row.className = 'row';
+  const kind = document.createElement('span');
+  kind.className = 'kind';
+  kind.textContent = node.kind === 'section' ? 'section ' + node.level : node.kind;
+  const text = document.createElement('span');
+  text.className = 'text';
+  text.textContent = node.text;
+  row.append(kind, text);
+  row.onclick = e => { e.stopPropagation(); select(node.id); };
+  el.appendChild(row);
+  if (node.children.length) {
+    const kids = document.createElement('div');
+    kids.className = 'kids';
+    for (const c of node.children) kids.appendChild(draw(c));
+    el.appendChild(kids);
+  }
+  return el;
+}
+
+function render() {
+  $('file').textContent = state.file + ' (' + state.format + ')';
+  const tree = $('tree');
+  tree.replaceChildren(draw(state.tree));
+  $('text').textContent = state.text;
+  if (sel && !find(state.tree, sel)) sel = null;
+  tools();
+}
+
+function button(label, key, fn) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.disabled = key ? !can[key] : false;
+  b.onclick = fn;
+  return b;
+}
+
+function tools() {
+  const p = $('tools');
+  p.replaceChildren();
+  const h = document.createElement('h3'); h.textContent = 'Selected block'; p.appendChild(h);
+  const node = sel && find(state.tree, sel);
+  if (!node) { const n = document.createElement('p'); n.className = 'none'; n.textContent = 'Click a block.'; p.appendChild(n); return; }
+  const op = (params) => async () => {
+    const j = await post('/op', { id: sel, ...params });
+    state = j.state;
+    if (j.select) sel = j.select;
+    say(j.ok ? 'Done.' : j.message, j.ok);
+    render(); probe();
+  };
+  p.append(
+    button('Delete', 'delete', op({ op: 'delete' })),
+    button('Up', 'up', op({ op: 'up' })),
+    button('Down', 'down', op({ op: 'down' })),
+    button('Merge with next', 'merge', op({ op: 'merge' })),
+    document.createElement('br'),
+    button('Heading 1', 'h1', op({ op: 'retype', to: 'heading:1' })),
+    button('Heading 2', 'h2', op({ op: 'retype', to: 'heading:2' })),
+    button('Heading 3', 'h3', op({ op: 'retype', to: 'heading:3' })),
+    button('Paragraph', 'paragraph', op({ op: 'retype', to: 'paragraph' })),
+    document.createElement('br'),
+    button('Heading up a block', 'shift_up', op({ op: 'shift', by: '-1' })),
+    button('Heading down a block', 'shift_down', op({ op: 'shift', by: '1' })),
+    document.createElement('br'),
+    button('Split at…', null, () => {
+      const at = prompt('Split at which byte of the block\'s text? (see the file text on the right)');
+      if (at !== null) op({ op: 'split', at })();
+    }),
+    button('Add paragraph after…', null, () => {
+      const text = prompt('Text of the new paragraph');
+      if (text) op({ op: 'insert_after', text })();
+    })
+  );
+  if (node.children.length === 0 && node.kind !== 'document') {
+    const t = document.createElement('textarea');
+    t.value = node.text;
+    p.append(document.createElement('br'), t, document.createElement('br'),
+      button('Replace text', null, () => op({ op: 'replace', text: t.value })()));
+  }
+}
+
+async function probe() {
+  if (!sel) { can = {}; tools(); return; }
+  const wanted = sel;
+  const r = await fetch('/can?id=' + encodeURIComponent(sel));
+  const j = await r.json();
+  if (wanted === sel) { can = j; tools(); }
+}
+
+function select(id) { sel = id; can = {}; render(); probe(); }
+
+$('save').onclick = async () => {
+  const j = await post('/save', {});
+  say(j.ok ? 'Saved to ' + state.file : j.message, j.ok);
+};
+
+(async () => { state = await (await fetch('/state')).json(); render(); })();
+</script>
+</body>
+</html>
