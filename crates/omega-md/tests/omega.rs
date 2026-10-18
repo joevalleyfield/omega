@@ -1094,3 +1094,70 @@ fn section_moves_hold_on_every_document() {
         "only {moved} of {asked} section moves happened"
     );
 }
+
+#[test]
+fn a_section_goes_out_above_its_parent_and_in_past_the_blocks() {
+    let text = "# Omega\n\nIntro paragraph.\n\n## The idea\n\nIdea body.\n\n### Deeper\n\nDeeper body.\n\n## The property\n\nProperty body.\n";
+    let section = |session: &Session<Panache>, title: &str| {
+        session
+            .tree()
+            .preorder()
+            .into_iter()
+            .map(|n| session.id(n))
+            .find(|&id| session.text(id).is_ok_and(|t| t.starts_with(title)))
+            .unwrap()
+    };
+    let mut session = Session::open(Panache::default(), text.to_owned());
+    let idea = section(&session, "## The idea");
+    let deeper = section(&session, "### Deeper");
+    // Out: a peer just above its parent, and its subsection moves up with it.
+    session.section_out(idea).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# The idea\n\nIdea body.\n\n## Deeper\n\nDeeper body.\n\n# Omega\n\nIntro paragraph.\n\n## The property\n\nProperty body.\n"
+    );
+    assert!(session.node(idea).is_some() && session.node(deeper).is_some());
+    // In: first subsection of the section below, after its blocks. This
+    // undoes the out exactly.
+    session.section_in(idea).unwrap();
+    assert_eq!(session.flush(), text);
+    // Nothing above the top, nothing below to go into: refused, unchanged.
+    let omega = section(&session, "# Omega");
+    assert!(session.section_out(omega).is_err());
+    let property = section(&session, "## The property");
+    assert!(session.section_in(property).is_err());
+    assert_eq!(session.flush(), text);
+}
+
+/// Sections go out above their parent and in to the section after them, or the
+/// move is refused: the same IDs exist afterwards, and only heading levels and
+/// position change.
+#[test]
+fn section_out_and_in_hold_on_every_document() {
+    use omega_core::laws;
+    let (mut asked, mut moved) = (0, 0);
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let tree = probe.tree();
+        let sections: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Section { .. }))
+            .collect();
+        let step = (sections.len() / 8).max(1);
+        for &n in sections.iter().step_by(step) {
+            for out in [true, false] {
+                let mut session = Session::open(Panache::default(), text.clone());
+                let ok = laws::section_move(&mut session, probe.id(n), out)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                asked += 1;
+                moved += usize::from(ok);
+            }
+        }
+    }
+    eprintln!("section out/in {moved}/{asked}");
+    assert!(
+        moved * 10 >= asked * 3,
+        "only {moved} of {asked} section moves happened"
+    );
+}

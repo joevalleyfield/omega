@@ -1001,3 +1001,59 @@ fn section_moves_hold_on_every_corpus_file() {
         "only {moved} of {asked} section moves happened"
     );
 }
+
+#[test]
+fn a_section_goes_out_and_in_with_the_documents_own_underlines() {
+    let text = "Omega\n=====\n\nIntro.\n\nThe idea\n--------\n\nIdea body.\n\nThe property\n------------\n\nProperty body.\n";
+    let find = |session: &Session<Rst>, title: &str| {
+        session
+            .tree()
+            .preorder()
+            .into_iter()
+            .map(|n| session.id(n))
+            .find(|&id| session.text(id).is_ok_and(|t| t.starts_with(title)))
+            .unwrap()
+    };
+    let mut session = Session::open(Rst, text.to_owned());
+    let idea = find(&session, "The idea");
+    session.section_out(idea).unwrap();
+    assert_eq!(
+        session.flush(),
+        "The idea\n========\n\nIdea body.\n\nOmega\n=====\n\nIntro.\n\nThe property\n------------\n\nProperty body.\n"
+    );
+    session.section_in(idea).unwrap();
+    assert_eq!(session.flush(), text);
+}
+
+/// Sections go out above their parent and in to the section after them, or the
+/// move is refused: the same IDs exist afterwards, and only heading levels and
+/// position change.
+#[test]
+fn section_out_and_in_hold_on_every_corpus_file() {
+    use omega_core::laws;
+    let (mut asked, mut moved) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        let sections: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Section { .. }))
+            .collect();
+        let step = (sections.len() / 8).max(1);
+        for &n in sections.iter().step_by(step) {
+            for out in [true, false] {
+                let mut session = Session::open(Rst, text.clone());
+                let ok = laws::section_move(&mut session, probe.id(n), out)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                asked += 1;
+                moved += usize::from(ok);
+            }
+        }
+    }
+    eprintln!("section out/in {moved}/{asked}");
+    assert!(
+        moved * 10 >= asked * 3,
+        "only {moved} of {asked} section moves happened"
+    );
+}

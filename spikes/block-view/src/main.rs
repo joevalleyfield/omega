@@ -323,6 +323,8 @@ fn why(e: &WriteError) -> String {
 enum Step {
     Move { id: Id, parent: Id, index: usize },
     Shift { section: Id, by: isize },
+    SectionOut { id: Id },
+    SectionIn { id: Id },
     Delete { id: Id },
 }
 
@@ -396,6 +398,55 @@ fn describe<E: Embed>(session: &Session<E>, members: &[NodeId]) -> String {
     }
 }
 
+/// The next thing after a run of blocks in reading order, if it is a section
+/// heading: the next sibling, or, when the run ends its section, whatever
+/// follows that section (and so on up through sections).
+fn next_heading<E: Embed>(session: &Session<E>, g: &Group) -> Option<NodeId> {
+    let tree = session.tree();
+    let (mut parent, mut after) = (g.parent, g.first + g.count);
+    loop {
+        if let Some(&next) = tree.node(parent).children.get(after) {
+            return is_section(session, next).then_some(next);
+        }
+        if !is_section(session, parent) {
+            return None;
+        }
+        let up = tree.parent(parent)?;
+        if !matches!(tree.node(up).kind, Kind::Document | Kind::Section { .. }) {
+            return None;
+        }
+        after = tree.node(up).children.iter().position(|&c| c == parent)? + 1;
+        parent = up;
+    }
+}
+
+/// The section a section's first blocks end up in when they leave it: the
+/// last section inside the previous sibling section, or the parent.
+fn landing<E: Embed>(session: &Session<E>, section: NodeId) -> String {
+    let tree = session.tree();
+    let Some(parent) = tree.parent(section) else {
+        return "the document".to_owned();
+    };
+    let kids = &tree.node(parent).children;
+    let at = kids.iter().position(|&c| c == section).unwrap_or(0);
+    let mut cur = match at.checked_sub(1).map(|i| kids[i]) {
+        Some(prev) if is_section(session, prev) => prev,
+        _ => parent,
+    };
+    while let Some(&last) = tree.node(cur).children.last() {
+        if is_section(session, last) {
+            cur = last;
+        } else {
+            break;
+        }
+    }
+    if is_section(session, cur) {
+        format!("'{}'", title_text(session, cur))
+    } else {
+        "the document".to_owned()
+    }
+}
+
 /// What the action `op` (up, down, out, in, delete) does to the selection, as
 /// session operations. Moving a section moves everything in it. Depth changes
 /// (`out`, `in`) never reorder the text: a block leaves or joins a section by
@@ -414,6 +465,12 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
             if g.first <= usize::from(parent_is_section) {
                 return Err("Already first.".to_owned());
             }
+            if !all_blocks() && !is_section(session, g.kids[g.first - 1]) {
+                return Err(
+                    "A section comes after its parent's blocks, so it can't go above them."
+                        .to_owned(),
+                );
+            }
             let steps = (0..g.count)
                 .map(|k| Step::Move {
                     id: session.id(members[k]),
@@ -429,6 +486,12 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
         "down" => {
             if g.first + g.count >= g.kids.len() {
                 return Err("Already last.".to_owned());
+            }
+            if all_blocks() && is_section(session, g.kids[g.first + g.count]) {
+                return Err(
+                    "A block can't pass a section on its own. 'In' puts it inside the section below."
+                        .to_owned(),
+                );
             }
             let steps = (0..g.count)
                 .rev()
@@ -454,6 +517,44 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
                 note: format!("deletes {who}"),
             });
         }
+        "out" if members.iter().all(|&m| is_section(session, m)) => {
+            if !parent_is_section {
+                return Err("There is no section outside this to go above.".to_owned());
+            }
+            let title = title_text(session, g.parent);
+            let steps = members
+                .iter()
+                .map(|&m| Step::SectionOut { id: session.id(m) })
+                .collect();
+            return Ok(Plan {
+                steps,
+                note: format!("{who} goes out, to just above '{title}'"),
+            });
+        }
+        "in" if members.iter().all(|&m| is_section(session, m)) => {
+            let Some(&next) = g
+                .kids
+                .get(g.first + g.count)
+                .filter(|&&n| is_section(session, n))
+            else {
+                return Err("There is no section below to go into.".to_owned());
+            };
+            let steps = members
+                .iter()
+                .rev()
+                .map(|&m| Step::SectionIn { id: session.id(m) })
+                .collect();
+            return Ok(Plan {
+                steps,
+                note: format!(
+                    "{who} goes into '{}', after its blocks",
+                    title_text(session, next)
+                ),
+            });
+        }
+        "out" | "in" if !all_blocks() => {
+            return Err("Select only sections, or only other blocks.".to_owned());
+        }
         "out" => match tree.node(g.parent).kind {
             Kind::Section { .. } => {
                 if g.first != 1 || !all_blocks() {
@@ -465,7 +566,10 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
                         section: pid,
                         by: g.count as isize,
                     }],
-                    note: format!("{who} leaves '{title}'"),
+                    note: format!(
+                        "{who} leaves '{title}' and ends up in {}",
+                        landing(session, g.parent)
+                    ),
                 });
             }
             Kind::BlockQuote | Kind::ListItem => {
@@ -500,9 +604,8 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
             _ => return Err("Nothing outside this.".to_owned()),
         },
         "in" => {
-            if let Some(&next) = g.kids.get(g.first + g.count)
-                && is_section(session, next)
-                && all_blocks()
+            if all_blocks()
+                && let Some(next) = next_heading(session, &g)
             {
                 return Ok(Plan {
                     steps: vec![Step::Shift {
@@ -550,6 +653,8 @@ fn apply<E: Embed>(session: &mut Session<E>, steps: &[Step]) -> Result<(), Strin
         match step {
             Step::Move { id, parent, index } => session.move_block(*id, *parent, *index),
             Step::Shift { section, by } => session.shift_heading(*section, *by),
+            Step::SectionOut { id } => session.section_out(*id),
+            Step::SectionIn { id } => session.section_in(*id),
             Step::Delete { id } => session.delete(*id),
         }
         .map_err(|e| why(&e))?;

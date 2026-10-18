@@ -607,6 +607,19 @@ move along two separate axes, and the view keeps them separate:
   select the contents (a run of neighbouring blocks) and act on them as a group.
 - A **group** is a run of neighbouring sibling blocks selected together. The
   actions apply to the whole group, completely or not at all.
+- **Out and in for a section** (decided, user, 2026-10-18). *Out* makes a
+  section a peer just above its parent, so a level-2 section under a level-1
+  parent becomes level 1 and sits above that parent. *In* makes it the first
+  subsection of the section just below it, after that section's blocks, so it
+  goes right past the intro paragraph. They undo each other when the section
+  was its parent's first subsection. Every heading in the moved subtree changes
+  level by the same amount.
+- **Compound moves** (proposed). Some moves need both axes at once. Moving a
+  block down past a section, for example, also means going into it. They
+  shouldn't be forbidden or crowd the plain controls. The view shows the plain
+  moves first. When one isn't available it says which compound move would do
+  it, and the compound moves are found step by step as someone tries them.
+  Nothing of this is built yet, except that a disabled "Down" names "In".
 
 ### What it shows
 
@@ -642,6 +655,7 @@ or a list item.
 | `split(id, at)` | cuts a paragraph in two | the second half's ID. The first half keeps the original's. |
 | `merge(first, second)` | joins two neighbouring paragraphs with a soft line break | nothing. The second paragraph's ID is gone. |
 | `retype(id, Heading { level })` or `retype(id, Paragraph)` | makes a paragraph the heading of a new section (the blocks after it, up to the next heading of its level or higher, go inside), or removes a section's heading and leaves its contents where they were | the new block's ID. The old one is gone. |
+| `section_out(id)`, `section_in(id)` | take a section out above its parent, or put it into the section after it (see above), re-writing every heading in it for its new level | nothing. Every ID stays. |
 | `shift_heading(id, by)` | moves a section's heading up or down past `by` neighbouring blocks, so the section holds different blocks. It stops at any other heading. | nothing. Every ID stays. The view doesn't offer this on its own: its Out and In use it. |
 | `replace(id, text)` | writes new text over one block, for editing a leaf | nothing |
 
@@ -666,8 +680,10 @@ Observed, cases the operations refuse:
 - in rST, a new heading level ahead of the first use of a shallower one;
 - moving the only block out of a list item, when the empty item left behind
   would read as something else;
-- moving a section to a place where its heading would have to change level, or
-  among the blocks of its new parent;
+- moving a section (with `move_block`) anywhere its headings would have to
+  change level, or among the blocks of its new parent. `section_out` and
+  `section_in` do the level changes. In rST they are refused when the new level
+  has no underline style the document can introduce there;
 - changing anything inside an opaque node.
 
 `tasks/open/261015-operation-spelling-style.md` says which of these are
@@ -716,12 +732,11 @@ section doesn't cover.
 
 *Questioned.*
 
-- **V1. Changing a section's level.** Partly built. A section can move whole
-  within its parent, or to a parent at the same level, because its headings
-  don't change. Moving it anywhere that needs a different level, or making a
-  section out of or into a section's neighbour, needs the headings of the whole
-  subtree rewritten. Where it lands is a choice among a few relations to its
-  new neighbours:
+- **V1. Other changes of a section's level.** Built: moving a section whole
+  within its parent or to a parent at the same level, and out and in as above.
+  Still open: moving a section to any chosen parent, and making a section out of
+  neighbours by wrapping them. Where a section lands is a choice among a few
+  relations to its new neighbours:
   - a sibling, between two sections of the same parent;
   - a child of another section, among that section's subsections or at the
     end (a section's blocks come before its subsections, so it can't sit
@@ -732,10 +747,9 @@ section doesn't cover.
     its level or higher.
 
   The level follows from the relation, so the caller states the relation and
-  not a level. In rST, deeper headings can need an underline style the document
-  can't introduce at that point, and then the move is refused. The operation
-  should report where the section landed, what it now holds and which headings
-  changed level, so a dry run (V5) can show it before anything is written.
+  not a level. The operation should report where the section landed, what it
+  now holds and which headings changed level, so a dry run (V5) can show it
+  before anything is written.
 - **V2. Other kind changes.** Bullet list to ordered list, list to quote and
   quote to list can be done as `delete` plus `insert_node`, but that loses the
   IDs of what's inside. Is a separate `retype` worth it to keep them?

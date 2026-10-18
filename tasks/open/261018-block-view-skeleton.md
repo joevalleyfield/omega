@@ -73,6 +73,9 @@ What that changed, and what it showed:
 10. **Buttons that can't work say why.** The tooltip of a greyed button holds the reason ("Only a section's first blocks can leave it."), and an enabled one says what it will do ("'gamma' and 1 more leaves 'Sub'"). That answers the surprise better than the labels did.
 11. **Block labels needed the title text without its markers.** The page now builds it from the title's text runs, so rST overlines and underlines no longer show.
 
+12. **Section out and in, as the user described them (2026-10-18).** *Out* makes a section a peer just above its parent, with every heading in it moving up a level. *In* makes it the first subsection of the section just below it, after that section's blocks. Run on the one-pager, "The idea" went out to a level-1 section above "Ω: a lossless…" and in again, and the file was identical to the original. Built as `Session::section_out` and `section_in` (`261016-section-moves`).
+13. **A block can't move down past a section without also going into it.** The user noticed this on the intro paragraph. The page now says so on the disabled "Down" and points to "In". The user's proposal: compound moves like this should be found step by step, with plain moves first and advanced ones revealed as someone needs them. Recorded in the README as proposed; not built.
+
 Spike details, not findings: a one-request-at-a-time server hung on idle browser connections, so each request is read on its own thread; and the launcher's sandboxed process never bound its port, so the servers were started from the shell and the browser pane attached by URL.
 
 ## Next Actions

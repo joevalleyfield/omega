@@ -868,3 +868,147 @@ pub fn shift_heading<E: Embed>(
     }
     Ok(true)
 }
+
+/// Kinds with a section's level taken out: moving a section changes the
+/// levels of the headings in it, and nothing else about their kind.
+fn named_without_levels<E: Embed>(session: &Session<E>) -> Vec<(Id, Kind)> {
+    named(session)
+        .into_iter()
+        .map(|(id, kind)| match kind {
+            Kind::Section { .. } => (id, Kind::Section { level: 0 }),
+            other => (id, other),
+        })
+        .collect()
+}
+
+/// **Section out and in**: taking the section `id` out of its parent
+/// (`out`), or putting it into the section after it, either is refused
+/// (`Ok(false)`, nothing changes) or succeeds (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed gives, and no node is created, destroyed
+///   or renamed (the levels of headings change, nothing else),
+/// - the section sits where it should: out, directly above its old parent in
+///   that parent's parent; in, as the first subsection of the section that
+///   followed it,
+/// - every heading in the moved subtree changed level by the same amount, and
+///   no other heading changed.
+pub fn section_move<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named_without_levels(session);
+    let node = session
+        .node(id)
+        .ok_or_else(|| "Section move: unknown ID".to_owned())?;
+    let parent = session.tree().parent(node);
+    let siblings: Vec<Id> = parent
+        .map(|p| {
+            session
+                .tree()
+                .node(p)
+                .children
+                .iter()
+                .map(|&c| session.id(c))
+                .collect()
+        })
+        .unwrap_or_default();
+    let at = siblings.iter().position(|&s| s == id).unwrap_or(0);
+    let old_parent = parent.map(|p| session.id(p));
+    let old_grandparent = parent
+        .and_then(|p| session.tree().parent(p))
+        .map(|g| session.id(g));
+    let next = siblings.get(at + 1).copied();
+    let levels = |session: &Session<E>| -> Vec<(Id, usize)> {
+        session
+            .tree()
+            .preorder()
+            .into_iter()
+            .filter_map(|n| match session.tree().node(n).kind {
+                Kind::Section { level } => Some((session.id(n), level)),
+                _ => None,
+            })
+            .collect()
+    };
+    let level_before = levels(session);
+    let inside: Vec<Id> = {
+        let mut ids = vec![id];
+        ids.extend(below(session, id));
+        ids
+    };
+    let what = format!("Section {} {id:?}", if out { "out" } else { "in" });
+
+    let result = if out {
+        session.section_out(id)
+    } else {
+        session.section_in(id)
+    };
+    match result {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused move changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(()) => {}
+    }
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let (mut a, mut b) = (old, named_without_levels(session));
+    a.sort_by_key(|(i, _)| *i);
+    b.sort_by_key(|(i, _)| *i);
+    if a != b {
+        return Err(format!("{what}: nodes were created, destroyed or renamed"));
+    }
+    let moved = session
+        .node(id)
+        .ok_or_else(|| format!("{what}: the section is gone"))?;
+    let new_parent = session.tree().parent(moved).map(|p| session.id(p));
+    if out {
+        let g = session.node(old_grandparent.ok_or_else(|| format!("{what}: no grandparent"))?);
+        let g = g.ok_or_else(|| format!("{what}: the grandparent is gone"))?;
+        let kids = &session.tree().node(g).children;
+        let me = kids.iter().position(|&k| session.id(k) == id);
+        let next_is_old_parent =
+            me.and_then(|m| kids.get(m + 1)).map(|&k| session.id(k)) == old_parent;
+        if new_parent != old_grandparent || !next_is_old_parent {
+            return Err(format!("{what}: not directly above its old parent"));
+        }
+    } else {
+        let target = next.ok_or_else(|| format!("{what}: nothing followed it"))?;
+        let t = session
+            .node(target)
+            .ok_or_else(|| format!("{what}: the new parent is gone"))?;
+        let held = &session.tree().node(t).children;
+        let first_section = held
+            .iter()
+            .position(|&c| matches!(session.tree().node(c).kind, Kind::Section { .. }));
+        let at_front = first_section.is_some_and(|i| session.id(held[i]) == id);
+        if new_parent != Some(target) || !at_front {
+            return Err(format!(
+                "{what}: not the first subsection of the next section"
+            ));
+        }
+    }
+    // The headings in it moved by one amount; no others moved.
+    let after = levels(session);
+    let level_of = |v: &[(Id, usize)], i: Id| v.iter().find(|(x, _)| *x == i).map(|(_, l)| *l);
+    let delta = level_of(&after, id)
+        .zip(level_of(&level_before, id))
+        .map(|(n, o)| n as isize - o as isize);
+    for (i, was) in &level_before {
+        let now = level_of(&after, *i);
+        let want = if inside.contains(i) {
+            delta.map(|d| (*was as isize + d) as usize)
+        } else {
+            Some(*was)
+        };
+        if now != want {
+            return Err(format!("{what}: a heading changed level it shouldn't have"));
+        }
+    }
+    Ok(true)
+}
