@@ -704,6 +704,29 @@ Observed, cases the operations refuse:
 `tasks/open/261015-operation-spelling-style.md` says which of these are
 permanent.
 
+### Editing text in place
+
+*Proposed, tried in the skeleton.* Text is edited where it is shown, in two
+places that are the same text: a leaf block's text in the block view, and the
+whole file text beside it. There is no separate edit box.
+
+- A leaf block (a paragraph, a code block) is editable in the tree. The edit is
+  sent as `replace(id, text)` after a pause in typing, and when focus leaves the
+  block (a click elsewhere, Tab, or the arrow key at the block's first or last
+  character). A block you aren't in has nothing waiting to be sent, so only the
+  block being edited can be behind the session.
+- The file text is editable too: the same pause or leaving it sends the whole
+  text as `replace` on the document. Blocks that survive keep their IDs.
+- The selected block's source is marked in the file text, and a caret in the file
+  text selects the block it is in, so it is visible which text a block is.
+- The block view sends a block's text trimmed and the server puts back the blank
+  lines around it, so an edit doesn't change the spacing between blocks.
+- An edit that changes what the block is (a blank line makes two paragraphs, a
+  `# ` makes a heading) just happens: the caret goes to the block that now holds
+  its place in the file text. Escape throws away what hasn't been sent.
+- Each pause is one undo step (V3's whole-document undo), which is more steps
+  than a person thinks of as one edit: not yet grouped.
+
 ### Drag and drop
 
 *Proposed, tried in the skeleton.* Dragging is the control that moves along

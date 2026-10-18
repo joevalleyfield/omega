@@ -361,7 +361,17 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
             .trim()
             .to_owned(),
     };
-    let text: String = text.chars().take(400).collect();
+    // A section title is cut for display; a leaf's text is whole, since the
+    // page edits it in place.
+    let text: String = if container {
+        text.chars().take(400).collect()
+    } else {
+        text
+    };
+    // Where the block sits in the file text, in the page's own units (UTF-16).
+    let source = session.flush();
+    let utf16 = |byte: usize| source[..byte.min(source.len())].encode_utf16().count();
+    let extent = node.extent();
     let children: Vec<String> = if container {
         node.children
             .iter()
@@ -372,12 +382,14 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
         Vec::new()
     };
     format!(
-        "{{\"id\":{},\"kind\":{},\"level\":{level},\"container\":{},\"offset\":{},\"opaque\":{},\"text\":{},\"children\":[{}]}}",
+        "{{\"id\":{},\"kind\":{},\"level\":{level},\"container\":{},\"offset\":{},\"opaque\":{},\"from\":{},\"to\":{},\"text\":{},\"children\":[{}]}}",
         quote(&token(id)),
         quote(&name),
         container,
         usize::from(matches!(node.kind, Kind::Section { .. })),
         matches!(node.kind, Kind::Opaque { .. }),
+        utf16(extent.start),
+        utf16(extent.end),
         quote(&text),
         children.join(",")
     )
@@ -1130,7 +1142,10 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             "insert_source(the container of #{me}, just after it, {:?})",
             get(form, "text")
         ),
-        "replace" => format!("replace(#{me}, {:?})", get(form, "text")),
+        "replace" => format!(
+            "replace(#{me}, {} characters)",
+            get(form, "text").chars().count()
+        ),
         _ => String::new(),
     };
     let select = match op.as_str() {
@@ -1165,9 +1180,21 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
                 .insert_source(parent, at + 1, &get(form, "text"))
                 .map(|ids| ids.into_iter().map(token).collect())
         }
-        "replace" => session
-            .replace(id, &get(form, "text"))
-            .map(|()| one_block(id)),
+        "replace" => {
+            // The page shows a block trimmed; the blank lines around it are
+            // part of its span, so a block edit keeps them. The whole document
+            // is written as given.
+            let text = get(form, "text");
+            let text = match session.text(id) {
+                Ok(old) if session.tree().parent(node).is_some() => {
+                    let lead = &old[..old.len() - old.trim_start().len()];
+                    let tail = &old[old.trim_end().len()..];
+                    format!("{lead}{}{tail}", text.trim())
+                }
+                _ => text,
+            };
+            session.replace(id, &text).map(|()| one_block(id))
+        }
         other => return Err(format!("unknown action {other:?}")),
     }
     .map_err(|e| why(&e))?;

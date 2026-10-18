@@ -30,6 +30,15 @@
   button:disabled { opacity:.4; cursor:not-allowed; }
   button:not(:disabled):hover { border-color:var(--accent); }
   textarea { width:100%; min-height:90px; font:13px ui-monospace, monospace; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:6px; }
+  .filetext { position:relative; height:46vh; }
+  .ft { position:absolute; inset:0; margin:0; padding:8px; width:100%; min-height:0; box-sizing:border-box; border:1px solid var(--line); border-radius:5px; font:12.5px/1.45 ui-monospace, monospace; white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:scroll; scrollbar-gutter:stable; resize:none; }
+  #back { color:transparent; overflow:hidden; background:var(--bg); pointer-events:none; }
+  #back mark { background:color-mix(in srgb, var(--accent) 30%, transparent); color:transparent; border-radius:2px; }
+  #text { background:transparent; color:var(--fg); }
+  .refused { outline:2px solid var(--bad); }
+  .tree .text.editable { cursor:text; outline:none; min-width:2ch; }
+  .tree .text.editable:focus { background:color-mix(in srgb, var(--accent) 10%, transparent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); border-radius:3px; }
+  .tree .text.editable.refused { box-shadow:0 0 0 2px var(--bad); }
   pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font:12.5px/1.45 ui-monospace, monospace; max-height:46vh; overflow:auto; }
   #status { min-height:1.4em; margin:0 0 10px; }
   #status.bad { color:var(--bad); } #status.ok { color:var(--ok); }
@@ -46,6 +55,8 @@
   pre.cmd { max-height:none; color:var(--muted); font-size:12px; }
   #log .entry { border-top:1px solid var(--line); padding:6px 0; font-size:12px; }
   #log .entry b { font-weight:600; } #log .entry.refused b { color:var(--bad); }
+  #log pre.diff { margin:4px 0 0; padding:4px 6px; border-left:3px solid var(--line); }
+  #log .add { color:var(--ok); } #log .del { color:var(--bad); }
   #log pre { max-height:none; margin:2px 0 0; font-size:12px; }
   .legend { font-size:12px; color:var(--muted); }
   .legend i { display:inline-block; width:14px; height:10px; vertical-align:middle; margin:0 4px 0 10px; border-radius:2px; }
@@ -61,8 +72,9 @@
   </section>
   <section>
     <div class="panel" id="tools"><h3>Selected block</h3><p class="none">Click a block.</p></div>
-    <div class="panel"><h3>Commands</h3><pre id="preview" class="cmd">Hover a drop zone to see the session calls a drop there would make. What each action ran is listed here.</pre><div id="log"></div></div>
-    <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button></h3><pre id="text"></pre></div>
+    <div class="panel"><h3>Commands</h3><pre id="preview" class="cmd">Hover a drop zone to see the session calls a drop there would make.</pre></div>
+    <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button></h3><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea></div></div>
+    <div class="panel"><h3>What ran</h3><div id="log"><p class="none">Each action's session calls are listed here, with what changed in the text.</p></div></div>
   </section>
 </main>
 <script>
@@ -88,8 +100,36 @@ function preview(z) {
 }
 
 const runLog = [];
-function logRun(title, ok, commands) {
-  runLog.unshift({ title, ok, commands });
+// What changed between two texts, as little as shows it: the changed stretch
+// with a little context, marked - and +, with the line it starts on.
+function textDiff(a, b) {
+  if (a === b) return null;
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  const line = a.slice(0, p).split('\n').length;
+  // Context: up to 30 characters, not past the ends of the lines around the change.
+  let before = a.slice(Math.max(0, p - 30), p);
+  const cutBefore = p - 30 > 0 && !before.includes('\n') ? '…' : '';
+  before = before.slice(before.lastIndexOf('\n') + 1);
+  let after = a.slice(a.length - s, a.length - s + 30);
+  const cutAfter = a.length - s + 30 < a.length && !after.includes('\n') ? '…' : '';
+  after = after.split('\n')[0];
+  const show = (mark, body) => {
+    const lines = (cutBefore + before + body + after + cutAfter).split('\n');
+    const shown = lines.length > 8 ? [...lines.slice(0, 4), '… ' + (lines.length - 7) + ' more lines …', ...lines.slice(-3)] : lines;
+    return shown.map(l => [mark, mark + ' ' + l]);
+  };
+  const out = [['at', '@@ line ' + line + ' @@']];
+  const del = a.slice(p, a.length - s), add = b.slice(p, b.length - s);
+  if (del) out.push(...show('-', del));
+  if (add) out.push(...show('+', add));
+  return out;
+}
+
+function logRun(title, ok, commands, diff) {
+  runLog.unshift({ title, ok, commands, diff });
   runLog.length = Math.min(runLog.length, 8);
   const el = $('log');
   el.replaceChildren(...runLog.map(r => {
@@ -101,6 +141,17 @@ function logRun(title, ok, commands) {
     if (r.commands.length) {
       const pre = document.createElement('pre');
       pre.textContent = r.commands.map((c, i) => (i + 1) + '. ' + c).join('\n');
+      d.appendChild(pre);
+    }
+    if (r.diff) {
+      const pre = document.createElement('pre');
+      pre.className = 'diff';
+      for (const [kind, text] of r.diff) {
+        const span = document.createElement('div');
+        span.textContent = text;
+        if (kind === '+') span.className = 'add'; else if (kind === '-') span.className = 'del';
+        pre.appendChild(span);
+      }
       d.appendChild(pre);
     }
     return d;
@@ -154,6 +205,7 @@ function draw(node) {
     text.className = 'text';
     text.textContent = node.text;
     row.append(kind, text);
+    if (!node.container && !node.opaque) makeEditable(text, node, row);
     row.onclick = e => { e.stopPropagation(); pick(node.id, e.shiftKey); };
     el.appendChild(row);
   }
@@ -245,7 +297,7 @@ function nearest(ok, here, test) {
 }
 
 document.addEventListener('keydown', async e => {
-  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.isContentEditable || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
   const k = e.key;
   if (!drag) {
     if (k === 'm') { e.preventDefault(); startMove(); }
@@ -301,11 +353,218 @@ async function probeZones(d) {
   say(ok + ' places it can go, ' + bad + ' refused. Hover a place to see what it would do or why not.', true);
 }
 
+// The file text pane and the blocks are two views of one text. A block being
+// edited is the only thing that can be out of sync with the session: it is sent
+// after a pause in typing and when focus leaves it.
+let editChain = Promise.resolve();
+
+function syncText() {
+  const ta = $('text');
+  if (document.activeElement !== ta && ta.value !== state.text) ta.value = state.text;
+  paintSpan(document.activeElement !== ta);
+}
+
+// Mark the selected blocks' source in the file text (a mirror behind the
+// textarea carries the mark), and scroll to it if asked.
+function paintSpan(scroll) {
+  const ta = $('text'), back = $('back'), v = ta.value;
+  const nodes = sel.map(i => byId.get(i)).filter(Boolean);
+  back.replaceChildren();
+  if (!nodes.length || v !== state.text) { back.textContent = v + '\n'; back.scrollTop = ta.scrollTop; return; }
+  const from = Math.min(...nodes.map(n => n.from)), to = Math.max(...nodes.map(n => n.to));
+  const mark = document.createElement('mark');
+  mark.textContent = v.slice(from, to);
+  back.append(document.createTextNode(v.slice(0, from)), mark, document.createTextNode(v.slice(to) + '\n'));
+  if (scroll) ta.scrollTop = Math.max(0, mark.offsetTop - ta.clientHeight / 3);
+  back.scrollTop = ta.scrollTop;
+}
+
+function applySel(fromFile) {
+  can = {};
+  document.querySelectorAll('.block').forEach(b => b.classList.toggle('sel', sel.includes(b.dataset.id)));
+  tools(); probe(); paintSpan(!fromFile);
+}
+
+function caretOffset(el) {
+  const s = getSelection();
+  if (!s.rangeCount || !el.contains(s.anchorNode)) return 0;
+  const r = document.createRange();
+  r.selectNodeContents(el); r.setEnd(s.anchorNode, s.anchorOffset);
+  return r.toString().length;
+}
+function setCaret(el, off) {
+  const s = getSelection(), r = document.createRange();
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let n, left = off;
+  while ((n = w.nextNode())) {
+    if (left <= n.length) { r.setStart(n, left); r.collapse(true); s.removeAllRanges(); s.addRange(r); return; }
+    left -= n.length;
+  }
+  r.selectNodeContents(el); r.collapse(false); s.removeAllRanges(); s.addRange(r);
+}
+
+function reindex() { byId.clear(); parentOf.clear(); index(state.tree, null); $('undo').disabled = !(state.undo > 0); }
+
+// A leaf block's text is edited where it sits.
+function makeEditable(el, node, row) {
+  try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
+  el.spellcheck = false;
+  el.classList.add('editable');
+  el.addEventListener('focus', () => {
+    row.draggable = false;
+    if (!(sel.length === 1 && sel[0] === node.id)) { sel = [node.id]; applySel(false); }
+  });
+  el.addEventListener('input', () => {
+    el.dataset.dirty = '1'; el.classList.remove('refused');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => commitBlock(el, false), 700);
+  });
+  el.addEventListener('blur', () => { row.draggable = true; clearTimeout(el._t); commitBlock(el, true); });
+  el.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.preventDefault(); clearTimeout(el._t);
+      el.dataset.dirty = ''; el.textContent = byId.get(node.id)?.text ?? node.text; el.classList.remove('refused');
+      el.blur(); return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); commitBlock(el, false); return; }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && getSelection().isCollapsed) {
+      const down = e.key === 'ArrowDown', at = caretOffset(el);
+      if (down ? at !== el.textContent.length : at !== 0) return;
+      const all = [...document.querySelectorAll('.tree .text.editable')];
+      const next = all[all.indexOf(el) + (down ? 1 : -1)];
+      if (next) { e.preventDefault(); next.focus(); setCaret(next, down ? 0 : next.textContent.length); }
+    }
+  });
+}
+
+function commitBlock(el, leaving) {
+  clearTimeout(el._t);
+  if (el.dataset.dirty !== '1') return editChain;
+  editChain = editChain.then(() => doCommitBlock(el, leaving)).catch(e => say(String(e), false));
+  return editChain;
+}
+
+async function doCommitBlock(el, leaving) {
+  const block = el.closest('.block');
+  if (el.dataset.dirty !== '1' || !block) return;
+  const id = block.dataset.id, text = el.textContent;
+  el.dataset.dirty = '';
+  if (text === byId.get(id)?.text) return;
+  const was = state.text;
+  const j = await post('/op', { ids: id, op: 'replace', text });
+  state = j.state;
+  logRun(j.ok ? 'edited a block' : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
+  if (!j.ok) {
+    say(j.message, false);
+    if (leaving) { reindex(); render(); say('Put back what it was: ' + j.message, false); }
+    else { el.classList.add('refused'); el.dataset.dirty = '1'; reindex(); }
+    return;
+  }
+  say('Saved.', true);
+  // Only follow the block if it is still the selection (its ID changes when
+  // the new text makes it a different kind of block).
+  if (sel.length === 1 && sel[0] === id) sel = j.select;
+  if (el.dataset.dirty === '1') { reindex(); syncText(); return; }   // typed more meanwhile: the next commit redraws
+  rerenderKeepingFocus(id);
+}
+
+// Redraw the tree, and put the caret back where it was (in whichever block
+// text had it: an edit often commits just after focus moved to the next one).
+function rerenderKeepingFocus(editedId) {
+  const a = document.activeElement;
+  const live = a && a.classList && a.classList.contains('editable') ? a : null;
+  const liveId = live && live.closest('.block') ? live.closest('.block').dataset.id : null;
+  const at = live ? caretOffset(live) : 0;
+  // Where the caret is in the file text, by the block as it was.
+  const abs = liveId && byId.has(liveId) ? byId.get(liveId).from + at : -1;
+  render();
+  if (!liveId) return;
+  let again = document.querySelector('.block[data-id="' + CSS.escape(liveId) + '"] .text.editable');
+  let off = at;
+  if (!again && abs >= 0) {
+    // The block was replaced by others (its text now makes more than one): find
+    // the block that holds the caret's place in the file text.
+    let best = null;
+    (function walk(n) { for (const c of n.children) { if (c.from <= abs && abs <= c.to) { best = c; walk(c); } } })(state.tree);
+    if (best && !best.container && !best.opaque) {
+      again = document.querySelector('.block[data-id="' + CSS.escape(best.id) + '"] .text.editable');
+      off = abs - best.from;
+      if (again && !(sel.length === 1 && sel[0] === best.id)) { sel = [best.id]; applySel(false); }
+    }
+  }
+  if (again) { again.focus(); setCaret(again, Math.min(off, again.textContent.length)); }
+}
+
+// The file text is edited directly too: the whole text goes to the document.
+function commitFile(leaving) {
+  const ta = $('text');
+  clearTimeout(ta._t);
+  if (ta.dataset.dirty !== '1') return editChain;
+  editChain = editChain.then(() => doCommitFile(leaving)).catch(e => say(String(e), false));
+  return editChain;
+}
+
+async function doCommitFile(leaving) {
+  const ta = $('text');
+  if (ta.dataset.dirty !== '1') return;
+  const text = ta.value;
+  ta.dataset.dirty = '';
+  if (text === state.text) { paintSpan(false); return; }
+  const was = state.text;
+  const j = await post('/op', { ids: state.tree.id, op: 'replace', text });
+  state = j.state;
+  logRun(j.ok ? 'edited the file text' : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
+  if (!j.ok) {
+    say(j.message, false);
+    if (leaving) { reindex(); render(); } else { ta.classList.add('refused'); ta.dataset.dirty = '1'; reindex(); }
+    return;
+  }
+  say('Saved.', true);
+  if (ta.dataset.dirty === '1') { reindex(); return; }
+  render();
+  selectAtCaret();
+}
+
+$('text').addEventListener('input', () => {
+  const ta = $('text');
+  ta.dataset.dirty = '1'; ta.classList.remove('refused');
+  paintSpan(false);
+  clearTimeout(ta._t);
+  ta._t = setTimeout(() => commitFile(false), 700);
+});
+$('text').addEventListener('blur', () => commitFile(true));
+$('text').addEventListener('scroll', () => { $('back').scrollTop = $('text').scrollTop; });
+// A caret in the file text selects the block it is in.
+function selectAtCaret() {
+  const ta = $('text');
+  if (ta.dataset.dirty === '1' || ta.value !== state.text) return;
+  const at = ta.selectionStart;
+  let best = null;
+  (function walk(n) {
+    for (const c of n.children) {
+      if (c.from <= at && at < c.to) { best = c; walk(c); }
+    }
+  })(state.tree);
+  if (best && !(sel.length === 1 && sel[0] === best.id)) { sel = [best.id]; applySel(true); }
+}
+$('text').addEventListener('click', selectAtCaret);
+$('text').addEventListener('keyup', e => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) selectAtCaret();
+});
+
+// Anything that acts on the document waits for an edit in progress.
+async function settle() {
+  const a = document.activeElement;
+  if (a && a.classList && a.classList.contains('editable')) await commitBlock(a, false);
+  else if (a === $('text')) await commitFile(false);
+  await editChain;
+}
+
 function render() {
   byId.clear(); parentOf.clear(); index(state.tree, null);
   $('file').textContent = state.file + ' (' + state.format + ')';
   $('tree').replaceChildren(draw(state.tree));
-  $('text').textContent = state.text;
+  syncText();
   $('undo').disabled = !(state.undo > 0);
   sel = sel.filter(id => byId.has(id));
   tools();
@@ -326,7 +585,7 @@ function pick(id, extend) {
   } else {
     sel = [id];
   }
-  can = {}; render(); probe();
+  applySel(false);
 }
 
 function button(label, key, fn, hint) {
@@ -352,6 +611,7 @@ function group(title, ...buttons) {
 }
 
 async function act(params) {
+  await settle();
   const j = await post('/op', params);
   state = j.state;
   if (j.ok) sel = j.select;
@@ -361,6 +621,7 @@ async function act(params) {
 }
 
 $('undo').onclick = async () => {
+  await settle();
   const j = await post('/undo', {});
   state = j.state;
   if (j.ok) sel = j.select;
@@ -377,7 +638,7 @@ function tools() {
   p.appendChild(h);
   if (!sel.length) {
     const n = document.createElement('p'); n.className = 'none';
-    n.textContent = 'Click a block. Shift-click another to select the blocks between. Then press m to move it with the arrow keys (u undoes).';
+    n.textContent = 'Click a block to select it, or its text to edit it there. Shift-click another block to select the ones between. Press m to move with the arrow keys (u undoes).';
     p.appendChild(n); return;
   }
   const op = (params) => () => act({ ids: sel.join(','), ...params });
@@ -416,11 +677,6 @@ function tools() {
           const text = prompt('Text of the new paragraph');
           if (text) op({ op: 'insert_after', text })();
         }, 'Add a paragraph after this block.')));
-    if (one.children.length === 0) {
-      const t = document.createElement('textarea');
-      t.value = one.text;
-      p.append(t, button('Replace text', null, () => op({ op: 'replace', text: t.value })(), 'Write this text over the block.'));
-    }
   }
   const hint = document.createElement('p');
   hint.id = 'hint'; hint.className = 'none'; hint.textContent = ' ';
