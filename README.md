@@ -694,9 +694,9 @@ Observed, cases the operations refuse:
   change level, or among the blocks of its new parent. `section_out` and
   `section_in` do the level changes. In rST they are refused when the new level
   has no underline style the document can introduce there;
-- a move that would leave a numbered list out of order where the format needs
-  the numbers in order (rST), or change a numbered list's starting number:
-  numbered lists are not renumbered yet;
+- a numbered list whose markers aren't digits (letters, roman numerals): moves
+  and deletes can't renumber those, so they are refused where the result would
+  be out of order;
 - changing anything inside an opaque node.
 
 `tasks/open/261015-operation-spelling-style.md` says which of these are
@@ -822,9 +822,9 @@ section doesn't cover.
   session have group operations, or a transaction around several?
 - **V11. List items and conversions.** Built: items move, reorder and move
   between lists, and blocks and items convert by where they land. Still open:
-  renumbering numbered lists (a move can leave the numbers out of order, which
-  rST refuses, or change the starting number); nesting and un-nesting items as
-  Out and In; and whether an item dropped into a section should become one
+  nesting and un-nesting items as Out and In; numbered lists whose markers are
+  letters or roman numerals (digits are renumbered, from the list's first number,
+  on moves and deletes); and whether an item dropped into a section should become one
   block, or all the blocks it held (today: all of them, in order).
 - **V12. Enclosing.** Wrapping selected blocks in a new container. Built for a
   quote, one item, and a list with an item per block (`enclose`), and for a

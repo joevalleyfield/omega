@@ -63,6 +63,9 @@ pub enum Retype {
     Paragraph,
 }
 
+/// New digits for existing items' markers, and the number a new item takes.
+type Renumbering = (Vec<(Range<usize>, String)>, Option<u64>);
+
 /// What [`Session::enclose`] wraps blocks in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Enclose {
@@ -257,11 +260,24 @@ impl<E: Embed> Session<E> {
             .filter(|(i, _)| !(at..at + len).contains(i))
             .map(|(_, (row, node))| (row.clone(), Some(*node)))
             .collect();
-        let texts = self
-            .removals(&extent, last_of_several)
-            .iter()
-            .map(|edit| splice(&self.source, edit, ""))
-            .collect();
+        // Items left in a numbered list close the gap.
+        let marks = if self.tree.node(parent).kind == Kind::OrderedList {
+            let order: Vec<Option<NodeId>> = siblings
+                .iter()
+                .filter(|&&k| k != target)
+                .map(|&k| Some(k))
+                .collect();
+            self.renumbering(parent, &order)
+                .map(|(edits, _)| edits)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let texts = self.relocated(
+            &self.removals(&extent, last_of_several),
+            &[(0, String::new())],
+            &marks,
+        );
         self.realize(id, texts, expected).map(|_| ())
     }
 
@@ -499,9 +515,40 @@ impl<E: Embed> Session<E> {
         // to the gap between it and what follows, not to the section.
         let is_section = matches!(self.tree.node(target).kind, Kind::Section { .. });
         let plain = if is_section { plain.trim_end() } else { &plain };
+        // Numbered lists stay numbered in order from their first number: the
+        // items after the change get new digits, and an item that arrives takes
+        // its place in the count.
+        let mut marks: Vec<(Range<usize>, String)> = Vec::new();
+        let mut number = None;
+        if dest_list && self.tree.node(p).kind == Kind::OrderedList {
+            let mut order: Vec<Option<NodeId>> = kids.iter().map(|&k| Some(k)).collect();
+            order.insert(index - self.first_block(p), None);
+            if let Some((edits, new)) = self.renumbering(p, &order) {
+                marks.extend(edits);
+                number = new;
+            }
+        }
+        if is_list(old_parent)
+            && old_parent != p
+            && !lone_in_list
+            && self.tree.node(old_parent).kind == Kind::OrderedList
+        {
+            let order: Vec<Option<NodeId>> = self
+                .tree
+                .node(old_parent)
+                .children
+                .iter()
+                .filter(|&&k| k != target)
+                .map(|&k| Some(k))
+                .collect();
+            if let Some((edits, _)) = self.renumbering(old_parent, &order) {
+                marks.extend(edits);
+            }
+        }
         let src = if dest_list {
             let ordered = self.tree.node(p).kind == Kind::OrderedList;
-            ensure_newline(&wrap_item(plain, &self.list_marker(&kids, index, ordered)))
+            let marker = self.list_marker(&kids, index, ordered, number);
+            ensure_newline(&wrap_item(plain, &marker))
         } else {
             ensure_newline(plain)
         };
@@ -515,6 +562,7 @@ impl<E: Embed> Session<E> {
         let texts = self.relocated(
             &gone,
             &self.insertions(&kids, index, &src, &cont, dest_list),
+            &marks,
         );
         self.realize(id, texts, expected).map(|_| ())
     }
@@ -531,7 +579,13 @@ impl<E: Embed> Session<E> {
 
     /// The marker for a new item at `index` among `kids` (a list's items):
     /// the list's own marker, and for a numbered list the next number.
-    fn list_marker(&self, kids: &[NodeId], index: usize, ordered: bool) -> String {
+    fn list_marker(
+        &self,
+        kids: &[NodeId],
+        index: usize,
+        ordered: bool,
+        number: Option<u64>,
+    ) -> String {
         let marker_of = |item: NodeId| -> String {
             let start = self.tree.node(item).extent().start;
             let first = self.tree.node(item).children.first();
@@ -548,19 +602,22 @@ impl<E: Embed> Session<E> {
         // "3. " is a number, a delimiter, and the spacing after it.
         let digits: String = marker.chars().take_while(char::is_ascii_digit).collect();
         let rest = &marker[digits.len()..];
-        let number = index
-            .checked_sub(1)
-            .and_then(|i| kids.get(i))
-            .map(|&k| marker_of(k))
-            .and_then(|m| {
-                m.chars()
-                    .take_while(char::is_ascii_digit)
-                    .collect::<String>()
-                    .parse::<u64>()
-                    .ok()
+        let number = number
+            .or_else(|| {
+                index
+                    .checked_sub(1)
+                    .and_then(|i| kids.get(i))
+                    .map(|&k| marker_of(k))
+                    .and_then(|m| {
+                        m.chars()
+                            .take_while(char::is_ascii_digit)
+                            .collect::<String>()
+                            .parse::<u64>()
+                            .ok()
+                    })
+                    .map(|n| n + 1)
+                    .or_else(|| digits.parse().ok())
             })
-            .map(|n| n + 1)
-            .or_else(|| digits.parse().ok())
             .unwrap_or(1);
         format!("{number}{rest}")
     }
@@ -568,31 +625,78 @@ impl<E: Embed> Session<E> {
     /// Candidate texts for taking out one range and putting text in at
     /// another place: every removal range paired with every insertion, except
     /// where the insertion would land inside the removed range.
-    fn relocated(&self, removals: &[Range<usize>], puts: &[(usize, String)]) -> Vec<String> {
+    fn relocated(
+        &self,
+        removals: &[Range<usize>],
+        puts: &[(usize, String)],
+        marks: &[(Range<usize>, String)],
+    ) -> Vec<String> {
         let mut texts = Vec::new();
         for gone in removals {
             for (pos, put) in puts {
                 if *pos > gone.start && *pos < gone.end {
                     continue;
                 }
-                texts.push(if *pos <= gone.start {
-                    format!(
-                        "{}{put}{}{}",
-                        &self.source[..*pos],
-                        &self.source[*pos..gone.start],
-                        &self.source[gone.end..]
-                    )
-                } else {
-                    format!(
-                        "{}{}{put}{}",
-                        &self.source[..gone.start],
-                        &self.source[gone.end..*pos],
-                        &self.source[*pos..]
-                    )
-                });
+                // Every edit refers to the text as it is now, so apply them
+                // from the end; at one position the removal goes first.
+                let mut edits: Vec<(Range<usize>, &str)> =
+                    vec![(gone.clone(), ""), (*pos..*pos, put.as_str())];
+                edits.extend(
+                    marks
+                        .iter()
+                        .filter(|(r, _)| r.end <= gone.start || r.start >= gone.end)
+                        .map(|(r, t)| (r.clone(), t.as_str())),
+                );
+                edits.sort_by(|a, b| b.0.start.cmp(&a.0.start).then(b.0.end.cmp(&a.0.end)));
+                let mut text = self.source.clone();
+                for (range, with) in edits {
+                    text.replace_range(range, with);
+                }
+                texts.push(text);
             }
         }
         texts
+    }
+
+    /// New digits for the markers of a numbered list whose items, in the
+    /// order they will have, are `order` (`None` marks an item that doesn't
+    /// exist yet). The count runs from the list's first number. Returns the
+    /// edits for the existing items that need one, and the number the new item
+    /// takes. `None` if some marker has no digits (letters, roman numerals).
+    fn renumbering(&self, list: NodeId, order: &[Option<NodeId>]) -> Option<Renumbering> {
+        let start: u64 = self.tree.node(list).attrs.get("start")?.parse().ok()?;
+        let (mut edits, mut new) = (Vec::new(), None);
+        for (at, item) in order.iter().enumerate() {
+            let number = start + at as u64;
+            match item {
+                None => new = Some(number),
+                Some(item) => {
+                    let digits = self.marker_digits(*item)?;
+                    if self.source[digits.clone()] != number.to_string() {
+                        edits.push((digits, number.to_string()));
+                    }
+                }
+            }
+        }
+        Some((edits, new))
+    }
+
+    /// The digits of a numbered item's marker, in the source.
+    fn marker_digits(&self, item: NodeId) -> Option<Range<usize>> {
+        let start = self.tree.node(item).extent().start;
+        let end = self
+            .tree
+            .node(item)
+            .children
+            .first()
+            .map(|&c| self.tree.node(c).extent().start)?;
+        let marker = self.source.get(start..end.max(start))?;
+        let from = marker.find(|c: char| c.is_ascii_digit())?;
+        let len = marker[from..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .count();
+        Some(start + from..start + from + len)
     }
 
     /// Wrap neighbouring blocks (`ids`, in document order, consecutive
@@ -945,7 +1049,11 @@ impl<E: Embed> Session<E> {
 
         let mut gone = vec![extent.clone()];
         gone.extend(self.removals(&extent, false));
-        let texts = self.relocated(&gone, &self.insertions(&[anchor], index, &moved, "", false));
+        let texts = self.relocated(
+            &gone,
+            &self.insertions(&[anchor], index, &moved, "", false),
+            &[],
+        );
         self.realize(id, texts, expected).map(|_| ())
     }
 
@@ -1014,7 +1122,7 @@ impl<E: Embed> Session<E> {
         } else {
             self.insertions(&[nearest], 1, &src, "", false)
         };
-        let texts = self.relocated(&self.removals(&heading_text, false), &puts);
+        let texts = self.relocated(&self.removals(&heading_text, false), &puts, &[]);
         self.realize(id, texts, expected).map(|_| ())
     }
 

@@ -1426,3 +1426,58 @@ fn enclose_section_wraps_the_last_blocks() {
     assert!(s.enclose_section(&ids[..1], "Wrapped").is_err());
     assert_eq!(s.flush(), "# T\n\none\n\ntwo\n");
 }
+
+/// Numbered lists stay numbered in order from their first number when items
+/// arrive, leave or reorder.
+#[test]
+fn moves_renumber_numbered_lists() {
+    let text = "# T\n\nintro\n\n3. a\n4. b\n5. c\n\nafter\n";
+    let first = |s: &Session<Panache>, kind: Kind, start: &str| {
+        s.id(s
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| {
+                s.tree().node(n).kind == kind && s.text(s.id(n)).is_ok_and(|x| x.starts_with(start))
+            })
+            .unwrap())
+    };
+    let list_of = |s: &Session<Panache>| {
+        let item = s.node(first(s, Kind::ListItem, "3. a")).unwrap();
+        s.id(s.tree().parent(item).unwrap())
+    };
+    // A paragraph arrives in the middle.
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let (para, list) = (first(&s, Kind::Paragraph, "after"), list_of(&s));
+    s.move_block(para, list, 1).unwrap();
+    assert_eq!(s.flush(), "# T\n\nintro\n\n3. a\n4. after\n5. b\n6. c\n");
+    // The first item goes to the end of its own list.
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let (a, list) = (first(&s, Kind::ListItem, "3. a"), list_of(&s));
+    s.move_block(a, list, 2).unwrap();
+    assert_eq!(s.flush(), "# T\n\nintro\n\n3. b\n4. c\n5. a\n\nafter\n");
+    // The first item leaves the list: the rest keep the starting number.
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let a = first(&s, Kind::ListItem, "3. a");
+    let section = s.id(s.tree().preorder()[1]);
+    s.move_block(a, section, 1).unwrap();
+    assert_eq!(s.flush(), "# T\n\na\n\nintro\n\n3. b\n4. c\n\nafter\n");
+}
+
+/// Deleting an item closes the gap in a numbered list.
+#[test]
+fn deleting_an_item_renumbers_the_rest() {
+    let mut s = Session::open(Panache::default(), "# T\n\n3. a\n4. b\n5. c\n".to_owned());
+    let b = s
+        .tree()
+        .preorder()
+        .into_iter()
+        .find(|&n| {
+            s.tree().node(n).kind == Kind::ListItem
+                && s.text(s.id(n)).is_ok_and(|t| t.starts_with("4. b"))
+        })
+        .map(|n| s.id(n))
+        .unwrap();
+    s.delete(b).unwrap();
+    assert_eq!(s.flush(), "# T\n\n3. a\n4. c\n");
+}

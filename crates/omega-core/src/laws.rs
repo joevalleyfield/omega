@@ -167,6 +167,7 @@ pub fn delete<E: Embed>(session: &mut Session<E>, id: Id) -> Result<bool, String
     let before = session.flush().to_owned();
     let outline = session.tree().outline();
     let seen = survey(session);
+    let counted = counted_lists(session);
     let target = session
         .node(id)
         .ok_or_else(|| "Delete: unknown ID".to_owned())?;
@@ -197,6 +198,7 @@ pub fn delete<E: Embed>(session: &mut Session<E>, id: Id) -> Result<bool, String
     }
 
     coherent(session, &what)?;
+    still_counted(session, &counted, &what)?;
     if session.flush().len() >= before.len() {
         return Err(format!("{what}: the text did not shrink"));
     }
@@ -1013,6 +1015,77 @@ pub fn section_move<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Re
     Ok(true)
 }
 
+/// The numbers an ordered list's markers show, if every one has digits.
+fn marker_numbers<E: Embed>(session: &Session<E>, list: Id) -> Option<Vec<u64>> {
+    let node = session.node(list)?;
+    let tree = session.tree();
+    if tree.node(node).kind != Kind::OrderedList {
+        return None;
+    }
+    tree.node(node)
+        .children
+        .iter()
+        .map(|&item| {
+            let start = tree.node(item).extent().start;
+            let end = tree
+                .node(item)
+                .children
+                .first()
+                .map(|&c| tree.node(c).extent().start)?;
+            let marker = session.flush().get(start..end.max(start))?;
+            let digits: String = marker
+                .chars()
+                .skip_while(|c| !c.is_ascii_digit())
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+        .collect()
+}
+
+/// The lists that count up by one from their first number, by ID.
+fn counted_lists<E: Embed>(session: &Session<E>) -> Vec<(Id, u64)> {
+    session
+        .tree()
+        .preorder()
+        .into_iter()
+        .map(|n| session.id(n))
+        .filter_map(|id| {
+            let numbers = marker_numbers(session, id)?;
+            let first = *numbers.first()?;
+            numbers
+                .iter()
+                .enumerate()
+                .all(|(i, &n)| n == first + i as u64)
+                .then_some((id, first))
+        })
+        .collect()
+}
+
+/// Numbered lists that counted up by one still do, from the same number.
+fn still_counted<E: Embed>(
+    session: &Session<E>,
+    counted: &[(Id, u64)],
+    what: &str,
+) -> Result<(), String> {
+    for (list, first) in counted {
+        if session.node(*list).is_none() {
+            continue;
+        }
+        let numbers = marker_numbers(session, *list).unwrap_or_default();
+        if !numbers
+            .iter()
+            .enumerate()
+            .all(|(i, &n)| n == first + i as u64)
+        {
+            return Err(format!(
+                "{what}: a numbered list lost its count: {numbers:?} from {first}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// **Move with conversion**: moving the block `id` names to child `index` of
 /// `parent`, where the move turns a block into an item, an item into blocks,
 /// or an item into an item, either is refused (`Ok(false)`, nothing changes)
@@ -1034,6 +1107,7 @@ pub fn move_convert<E: Embed>(
     let before = session.flush().to_owned();
     let outline = session.tree().outline();
     let old = named(session);
+    let counted = counted_lists(session);
     let node = session
         .node(id)
         .ok_or_else(|| "Move: unknown ID".to_owned())?;
@@ -1070,6 +1144,7 @@ pub fn move_convert<E: Embed>(
     if session.tree().outline() != fresh.outline() {
         return Err(format!("{what}: the tree is not what a fresh embed gives"));
     }
+    still_counted(session, &counted, &what)?;
     let now = named(session);
     let gone: Vec<&(Id, Kind)> = old
         .iter()
