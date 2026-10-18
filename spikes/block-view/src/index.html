@@ -34,11 +34,22 @@
   #status { min-height:1.4em; margin:0 0 10px; }
   #status.bad { color:var(--bad); } #status.ok { color:var(--ok); }
   .none { color:var(--muted); }
+  /* Drop zones: a thin slot in every gap, live only while dragging. */
+  .zone { position:relative; height:0; }
+  .zone::before { content:''; position:absolute; left:0; right:0; top:-9px; height:18px; display:none; border-radius:4px; }
+  body.dragging .zone::before { display:block; background:color-mix(in srgb, var(--muted) 18%, transparent); }
+  body.dragging .zone.ok::before { background:color-mix(in srgb, var(--ok) 45%, transparent); }
+  body.dragging .zone.bad::before { background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--bad) 35%, transparent) 0 6px, transparent 6px 12px); }
+  body.dragging .zone.here::before { background:color-mix(in srgb, var(--accent) 30%, transparent); }
+  body.dragging .zone.hot::before { outline:2px solid var(--fg); }
+  .row[draggable=true] { cursor:grab; }
+  .legend { font-size:12px; color:var(--muted); }
+  .legend i { display:inline-block; width:14px; height:10px; vertical-align:middle; margin:0 4px 0 10px; border-radius:2px; }
   .group { margin:0 0 8px; } .gtitle { display:inline-block; min-width:84px; font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
 </style>
 </head>
 <body>
-<header><b>Block view</b><span id="file"></span><span>spike: throwaway</span></header>
+<header><b>Block view</b><span id="file"></span><span>spike: throwaway</span><button id="undo" disabled>Undo</button><span class="legend">drag a block: <i style="background:color-mix(in srgb, var(--ok) 45%, transparent)"></i>allowed <i style="background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--bad) 35%, transparent) 0 6px, transparent 6px 12px)"></i>refused <i style="background:color-mix(in srgb, var(--accent) 30%, transparent)"></i>where it was</span></header>
 <main>
   <section>
     <p id="status"></p>
@@ -64,31 +75,123 @@ function index(node, parent) {
   for (const c of node.children) index(c, node);
 }
 
+function zone(parent, index) {
+  const z = document.createElement('div');
+  z.className = 'zone';
+  z.dataset.parent = parent.id;
+  z.dataset.index = index;
+  z.ondragover = e => {
+    if (!drag) return;
+    // A zone not yet checked is checked now; a drop is allowed meanwhile and
+    // decided when it lands.
+    if (!z.dataset.state) probeOne(z, drag);
+    if (!z.classList.contains('bad') && !z.classList.contains('here')) {
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    }
+    z.classList.add('hot');
+    if (z.dataset.note) say(z.dataset.note, z.classList.contains('ok') || z.classList.contains('here'));
+  };
+  z.ondragleave = () => z.classList.remove('hot');
+  z.ondrop = async e => {
+    e.preventDefault();
+    const d = drag;
+    if (!d) return;
+    if (z.dataset.state !== 'done') await probeOne(z, d);
+    if (!z.classList.contains('ok')) { say(z.dataset.note || 'Not allowed there.', false); endDrag(); return; }
+    endDrag();
+    await act({ ids: d.ids.join(','), op: 'drop', parent: z.dataset.parent, index: z.dataset.index });
+  };
+  return z;
+}
+
 function draw(node) {
   const el = document.createElement('div');
-  if (node.kind === 'document') {
-    for (const c of node.children) el.appendChild(draw(c));
-    return el;
+  const wrap = node.kind === 'document';
+  if (!wrap) {
+    el.className = 'block' + (sel.includes(node.id) ? ' sel' : '') + (node.opaque ? ' opaque' : '');
+    el.dataset.id = node.id;
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.draggable = true;
+    row.ondragstart = e => startDrag(node.id, e);
+    row.ondragend = endDrag;
+    const kind = document.createElement('span');
+    kind.className = 'kind';
+    kind.textContent = node.kind === 'section' ? 'section ' + node.level : node.kind;
+    const text = document.createElement('span');
+    text.className = 'text';
+    text.textContent = node.text;
+    row.append(kind, text);
+    row.onclick = e => { e.stopPropagation(); pick(node.id, e.shiftKey); };
+    el.appendChild(row);
   }
-  el.className = 'block' + (sel.includes(node.id) ? ' sel' : '') + (node.opaque ? ' opaque' : '');
-  const row = document.createElement('div');
-  row.className = 'row';
-  const kind = document.createElement('span');
-  kind.className = 'kind';
-  kind.textContent = node.kind === 'section' ? 'section ' + node.level : node.kind;
-  const text = document.createElement('span');
-  text.className = 'text';
-  text.textContent = node.text;
-  row.append(kind, text);
-  row.onclick = e => { e.stopPropagation(); pick(node.id, e.shiftKey); };
-  el.appendChild(row);
-  if (node.children.length) {
-    const kids = document.createElement('div');
-    kids.className = 'kids';
-    for (const c of node.children) kids.appendChild(draw(c));
-    el.appendChild(kids);
+  if (node.container) {
+    const kids = wrap ? el : document.createElement('div');
+    if (!wrap) kids.className = 'kids';
+    kids.appendChild(zone(node, node.offset));
+    node.children.forEach((c, i) => {
+      kids.appendChild(draw(c));
+      kids.appendChild(zone(node, node.offset + i + 1));
+    });
+    if (!wrap) el.appendChild(kids);
   }
   return el;
+}
+
+// Dragging: the selection (or the block grabbed) is dropped into one of the
+// zones. Every zone is checked by the server on a scratch copy, nearest first,
+// and painted as the answers come in.
+let drag = null, dragToken = 0;
+
+function startDrag(id, e) {
+  if (!sel.includes(id)) {
+    sel = [id];
+    document.querySelectorAll('.block').forEach(b => b.classList.toggle('sel', b.dataset.id === id));
+  }
+  e.dataTransfer.setData('text/plain', sel.join(','));
+  e.dataTransfer.effectAllowed = 'move';
+  drag = { ids: sel.slice(), token: ++dragToken };
+  document.body.classList.add('dragging');
+  say('Checking where it can go…', true);
+  probeZones(drag);
+}
+
+function endDrag() {
+  drag = null; dragToken++;
+  document.body.classList.remove('dragging');
+  document.querySelectorAll('.zone').forEach(z => { z.classList.remove('ok', 'bad', 'here', 'hot'); delete z.dataset.state; delete z.dataset.note; z.title = ''; });
+}
+
+// Ask the server whether the dragged blocks can go in this zone, and mark it.
+async function probeOne(z, d) {
+  if (z.dataset.state === 'done') return;
+  if (z.dataset.state === 'probing') { while (z.dataset.state === 'probing') await new Promise(r => setTimeout(r, 20)); return; }
+  z.dataset.state = 'probing';
+  const q = new URLSearchParams({ ids: d.ids.join(','), parent: z.dataset.parent, index: z.dataset.index });
+  const j = await (await fetch('/probe?' + q)).json();
+  z.dataset.state = 'done';
+  if (d.token !== dragToken && !document.body.classList.contains('dragging')) { /* drag ended while asking; still record */ }
+  z.dataset.note = j.note;
+  z.title = j.note;
+  z.classList.add(j.ok ? 'ok' : j.here ? 'here' : 'bad');
+  if (z.classList.contains('hot')) say(j.note, j.ok || j.here);
+  return j;
+}
+
+async function probeZones(d) {
+  const zones = [...document.querySelectorAll('.zone')];
+  const rows = [...document.querySelectorAll('.block')];
+  const all = [...document.querySelectorAll('.block, .zone')];
+  const at = el => all.indexOf(el);
+  const source = at(rows.find(b => b.dataset.id === d.ids[0]));
+  zones.sort((a, b) => Math.abs(at(a) - source) - Math.abs(at(b) - source));
+  for (const z of zones) {
+    if (d.token !== dragToken) return;
+    await probeOne(z, d);
+  }
+  const ok = zones.filter(z => z.classList.contains('ok')).length;
+  const bad = zones.filter(z => z.classList.contains('bad')).length;
+  say(ok + ' places it can go, ' + bad + ' refused. Hover a place to see what it would do or why not.', true);
 }
 
 function render() {
@@ -96,6 +199,7 @@ function render() {
   $('file').textContent = state.file + ' (' + state.format + ')';
   $('tree').replaceChildren(draw(state.tree));
   $('text').textContent = state.text;
+  $('undo').disabled = !(state.undo > 0);
   sel = sel.filter(id => byId.has(id));
   tools();
 }
@@ -140,6 +244,21 @@ function group(title, ...buttons) {
   return g;
 }
 
+async function act(params) {
+  const j = await post('/op', params);
+  state = j.state;
+  if (j.ok) sel = j.select;
+  say(j.ok ? (j.message ? 'Done: ' + j.message + '.' : 'Done.') : j.message, j.ok);
+  render(); probe();
+}
+
+$('undo').onclick = async () => {
+  const j = await post('/undo', {});
+  state = j.state;
+  say(j.message, j.ok);
+  render(); probe();
+};
+
 function tools() {
   const p = $('tools');
   p.replaceChildren();
@@ -151,13 +270,7 @@ function tools() {
     n.textContent = 'Click a block. Shift-click another to select the blocks between.';
     p.appendChild(n); return;
   }
-  const op = (params) => async () => {
-    const j = await post('/op', { ids: sel.join(','), ...params });
-    state = j.state;
-    if (j.ok) sel = j.select;
-    say(j.ok ? (j.message ? 'Done: ' + j.message + '.' : 'Done.') : j.message, j.ok);
-    render(); probe();
-  };
+  const op = (params) => () => act({ ids: sel.join(','), ...params });
   const one = sel.length === 1 ? byId.get(sel[0]) : null;
   p.append(
     group('Order', button('Up', 'up', op({ op: 'up' })), button('Down', 'down', op({ op: 'down' }))),

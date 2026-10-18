@@ -689,6 +689,24 @@ Observed, cases the operations refuse:
 `tasks/open/261015-operation-spelling-style.md` says which of these are
 permanent.
 
+### Drag and drop
+
+*Proposed, tried in the skeleton.* Dragging is the control that moves along
+both axes at once, and it is where the destination is explicit.
+
+- The dragged thing is the selection (a block, a group, or a section with
+  everything in it). While dragging, every gap among the children of every
+  container is a drop zone.
+- Each zone is shown as **allowed**, **refused** or **where it was**, and says
+  what dropping there does ("into 'Sub', first, before 'gamma'") or why it can't
+  ("blocks come before a section's subsections, so they can't go after one").
+  The session checks each zone by trying the drop on a scratch copy, so a
+  zone is allowed only if the drop would succeed.
+- Zones near the dragged block are checked first and painted as the answers
+  arrive. A zone the pointer reaches before it is checked is checked at once.
+- A drop that would change a section's level is refused with that reason. Out
+  and In are the way to change a section's level for now (V1).
+
 ### What it keeps
 
 - **Only IDs** (proposed, from L9). Which block is selected, what is folded and
@@ -755,7 +773,10 @@ section doesn't cover.
   IDs of what's inside. Is a separate `retype` worth it to keep them?
 - **V3. Undo.** Each operation is all-or-nothing, but a session keeps no
   history, and one drag may be several operations. Should undo come from
-  version control, from a per-session log of operations, or from both?
+  version control, from a per-session log of operations, or from both? The
+  skeleton keeps the text before each change and restores it with a
+  whole-document `replace`, which gave back an identical file; whether untouched
+  blocks keep their IDs across an undo is not measured.
 - **V4. Why a refusal.** Refusals carry little today (`Inexpressible`). Should
   they have stable codes like the loss codes (`md/...`, `rst/...`) so the view
   can say why? The first skeleton (`261018-block-view-skeleton`) showed the

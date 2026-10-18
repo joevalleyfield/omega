@@ -69,8 +69,18 @@ fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, for
             });
         }
     });
+    // The document's text before each change, newest last, for Undo.
+    let mut history: Vec<String> = Vec::new();
     for (stream, request) in rx {
-        handle(stream, request, &embedder, &mut session, path, format);
+        handle(
+            stream,
+            request,
+            &embedder,
+            &mut session,
+            &mut history,
+            path,
+            format,
+        );
     }
 }
 
@@ -79,6 +89,7 @@ fn handle<E: Embed + Clone>(
     (method, target, body): (String, String, String),
     embedder: &E,
     session: &mut Session<E>,
+    history: &mut Vec<String>,
     path: &str,
     format: &str,
 ) {
@@ -87,19 +98,42 @@ fn handle<E: Embed + Clone>(
     let form = parse_form(&body);
     let (status, kind, out) = match (method.as_str(), route) {
         ("GET", "/") => ("200 OK", "text/html; charset=utf-8", PAGE.to_owned()),
-        ("GET", "/state") => ("200 OK", JSON, state(session, path, format)),
+        ("GET", "/state") => ("200 OK", JSON, state(session, path, format, history.len())),
+        ("GET", "/probe") => ("200 OK", JSON, probe_drop(embedder, session, &query)),
         ("GET", "/can") => ("200 OK", JSON, can(embedder, session, &get(&query, "ids"))),
         ("POST", "/op") => {
+            let before = session.flush().to_owned();
             let (ok, message, select) = match run(embedder, session, &form) {
                 Ok(outcome) => (true, outcome.note, outcome.select),
                 Err(message) => (false, message, Vec::new()),
             };
+            if ok && session.flush() != before {
+                history.push(before);
+            }
             let select: Vec<String> = select.iter().map(|t| quote(t)).collect();
             let out = format!(
                 "{{\"ok\":{ok},\"message\":{},\"select\":[{}],\"state\":{}}}",
                 quote(&message),
                 select.join(","),
-                state(session, path, format)
+                state(session, path, format, history.len())
+            );
+            ("200 OK", JSON, out)
+        }
+        ("POST", "/undo") => {
+            let (ok, message) = match history.pop() {
+                Some(previous) => {
+                    let root = session.id(session.tree().root());
+                    match session.replace(root, &previous) {
+                        Ok(()) => (true, "Undone.".to_owned()),
+                        Err(e) => (false, why(&e)),
+                    }
+                }
+                None => (false, "Nothing to undo.".to_owned()),
+            };
+            let out = format!(
+                "{{\"ok\":{ok},\"message\":{},\"select\":[],\"state\":{}}}",
+                quote(&message),
+                state(session, path, format, history.len())
             );
             ("200 OK", JSON, out)
         }
@@ -229,9 +263,9 @@ fn find<E: Embed>(session: &Session<E>, token_text: &str) -> Option<Id> {
         .find(|&id| token(id) == token_text)
 }
 
-fn state<E: Embed>(session: &Session<E>, path: &str, format: &str) -> String {
+fn state<E: Embed>(session: &Session<E>, path: &str, format: &str, undo: usize) -> String {
     format!(
-        "{{\"file\":{},\"format\":{},\"text\":{},\"tree\":{}}}",
+        "{{\"file\":{},\"format\":{},\"undo\":{undo},\"text\":{},\"tree\":{}}}",
         quote(path),
         quote(format),
         quote(session.flush()),
@@ -296,9 +330,11 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
         Vec::new()
     };
     format!(
-        "{{\"id\":{},\"kind\":{},\"level\":{level},\"opaque\":{},\"text\":{},\"children\":[{}]}}",
+        "{{\"id\":{},\"kind\":{},\"level\":{level},\"container\":{},\"offset\":{},\"opaque\":{},\"text\":{},\"children\":[{}]}}",
         quote(&token(id)),
         quote(&name),
+        container,
+        usize::from(matches!(node.kind, Kind::Section { .. })),
         matches!(node.kind, Kind::Opaque { .. }),
         quote(&text),
         children.join(",")
@@ -648,16 +684,178 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
     })
 }
 
+/// The reason a drop on the spot the block came from gets.
+const HERE: &str = "This is where it already is.";
+
+/// Dropping the selection into the container `parent_token` names, at `gap`
+/// (a position among that container's children, a section's title counting as
+/// child 0): moving each selected block there, in an order that keeps their own
+/// order.
+fn plan_drop<E: Embed>(
+    session: &Session<E>,
+    tokens: &[String],
+    parent_token: &str,
+    gap: usize,
+) -> Result<Plan, String> {
+    let g = group(session, tokens)?;
+    let tree = session.tree();
+    let into = find(session, parent_token)
+        .and_then(|id| session.node(id))
+        .ok_or("That container no longer exists.")?;
+    if matches!(tree.node(into).kind, Kind::BulletList | Kind::OrderedList) {
+        return Err("A list holds only items. Drop into one of its items.".to_owned());
+    }
+    if !matches!(
+        tree.node(into).kind,
+        Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+    ) {
+        return Err("Blocks can't go inside that.".to_owned());
+    }
+    let members = &g.kids[g.first..g.first + g.count];
+    let mut up = Some(into);
+    while let Some(n) = up {
+        if members.contains(&n) {
+            return Err("A block can't go inside itself.".to_owned());
+        }
+        up = tree.parent(n);
+    }
+    let kids = &tree.node(into).children;
+    let offset = usize::from(is_section(session, into));
+    if gap > kids.len() || gap < offset {
+        return Err("Nothing goes above a section's heading.".to_owned());
+    }
+    if matches!(tree.node(into).kind, Kind::BlockQuote | Kind::ListItem)
+        && members.iter().any(|&m| is_section(session, m))
+    {
+        return Err("A section can't go inside a quote or a list item.".to_owned());
+    }
+    if matches!(tree.node(into).kind, Kind::ListItem) && gap == 0 {
+        return Err(
+            "A list item's first block shares the marker's line, so nothing goes before it."
+                .to_owned(),
+        );
+    }
+    // What the formats allow in a section: its blocks, then its subsections.
+    let holds_sections = matches!(tree.node(into).kind, Kind::Document | Kind::Section { .. });
+    let others = |range: std::ops::Range<usize>| -> Vec<NodeId> {
+        kids[range]
+            .iter()
+            .copied()
+            .filter(|n| !members.contains(n))
+            .collect()
+    };
+    if holds_sections {
+        let moving_block = members.iter().any(|&m| !is_section(session, m));
+        let moving_section = members.iter().any(|&m| is_section(session, m));
+        if moving_block && others(0..gap).iter().any(|&n| is_section(session, n)) {
+            return Err(
+                "Blocks come before a section's subsections, so they can't go after one."
+                    .to_owned(),
+            );
+        }
+        if moving_section
+            && others(gap..kids.len())
+                .iter()
+                .any(|&n| tree.node(n).kind != Kind::Title && !is_section(session, n))
+        {
+            return Err(
+                "A section can't go in front of blocks: they would become part of it.".to_owned(),
+            );
+        }
+    }
+    let pid = session.id(into);
+    let id_of = |k: usize| session.id(members[k]);
+    let steps: Vec<Step> = if into == g.parent {
+        let (p, k) = (g.first, g.count);
+        if gap >= p && gap <= p + k {
+            return Err(HERE.to_owned());
+        }
+        (0..k)
+            .map(|j| Step::Move {
+                id: id_of(j),
+                parent: pid,
+                index: if gap > p + k { gap - 1 } else { gap + j },
+            })
+            .collect()
+    } else {
+        (0..g.count)
+            .map(|j| Step::Move {
+                id: id_of(j),
+                parent: pid,
+                index: gap + j,
+            })
+            .collect()
+    };
+    // In words: where it lands.
+    let blocks: Vec<NodeId> = kids
+        .iter()
+        .copied()
+        .filter(|&c| tree.node(c).kind != Kind::Title)
+        .collect();
+    let at = gap - offset;
+    let name = match tree.node(into).kind {
+        Kind::Document => "the document".to_owned(),
+        Kind::Section { .. } => format!("'{}'", title_text(session, into)),
+        Kind::BlockQuote => "the quote".to_owned(),
+        _ => "the list item".to_owned(),
+    };
+    let who = describe(session, members);
+    let near = |n: NodeId| describe(session, &[n]);
+    let place = match (
+        at.checked_sub(1).and_then(|i| blocks.get(i)),
+        blocks.get(at),
+    ) {
+        (None, None) => format!("into {name} (it has no blocks)"),
+        (None, Some(&a)) => format!("into {name}, first, before {}", near(a)),
+        (Some(&b), None) => format!("into {name}, last, after {}", near(b)),
+        (Some(&b), Some(&a)) => format!("into {name}, between {} and {}", near(b), near(a)),
+    };
+    Ok(Plan {
+        steps,
+        note: format!("{who} goes {place}"),
+    })
+}
+
+/// Whether the selection can be dropped at the spot in the query, tried on a
+/// scratch copy: `{"ok":…,"here":…,"note":…}`.
+fn probe_drop<E: Embed + Clone>(embedder: &E, session: &Session<E>, query: &Form) -> String {
+    let form: Form = vec![
+        ("ids".to_owned(), get(query, "ids")),
+        ("parent".to_owned(), get(query, "parent")),
+    ];
+    let result = scratch_of(embedder, session, &form).and_then(|(mut scratch, f)| {
+        let gap: usize = get(query, "index").parse().map_err(|_| "bad position")?;
+        let plan = plan_drop(&scratch, &tokens(&f), &get(&f, "parent"), gap)?;
+        apply(&mut scratch, &plan.steps)?;
+        Ok(plan.note)
+    });
+    match result {
+        Ok(note) => format!("{{\"ok\":true,\"here\":false,\"note\":{}}}", quote(&note)),
+        Err(reason) => format!(
+            "{{\"ok\":false,\"here\":{},\"note\":{}}}",
+            reason == HERE,
+            quote(&reason)
+        ),
+    }
+}
+
 fn apply<E: Embed>(session: &mut Session<E>, steps: &[Step]) -> Result<(), String> {
     for step in steps {
-        match step {
+        let result = match step {
             Step::Move { id, parent, index } => session.move_block(*id, *parent, *index),
             Step::Shift { section, by } => session.shift_heading(*section, *by),
             Step::SectionOut { id } => session.section_out(*id),
             Step::SectionIn { id } => session.section_in(*id),
             Step::Delete { id } => session.delete(*id),
+        };
+        if let Err(e) = result {
+            let moving_section = matches!(step, Step::Move { id, .. }
+                if session.node(*id).is_some_and(|n| is_section(session, n)));
+            return Err(match e {
+                WriteError::Inexpressible(_) if moving_section => "Refused: a section keeps its level when it is dropped, so this place would need a different heading, or it is among the blocks of its new parent.".to_owned(),
+                other => why(&other),
+            });
         }
-        .map_err(|e| why(&e))?;
     }
     Ok(())
 }
@@ -680,6 +878,15 @@ fn tokens(form: &Form) -> Vec<String> {
 fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome, String> {
     let op = get(form, "op");
     let selected = tokens(form);
+    if op == "drop" {
+        let gap: usize = get(form, "index").parse().map_err(|_| "bad position")?;
+        let plan = plan_drop(session, &selected, &get(form, "parent"), gap)?;
+        apply(session, &plan.steps)?;
+        return Ok(Outcome {
+            select: selected,
+            note: plan.note,
+        });
+    }
     if matches!(op.as_str(), "up" | "down" | "out" | "in" | "delete") {
         let plan = plan(session, &selected, &op)?;
         apply(session, &plan.steps)?;
@@ -768,7 +975,7 @@ fn run<E: Embed + Clone>(
 ) -> Result<Outcome, String> {
     if matches!(
         get(form, "op").as_str(),
-        "up" | "down" | "out" | "in" | "delete"
+        "up" | "down" | "out" | "in" | "delete" | "drop"
     ) {
         let (mut scratch, scratch_form) = scratch_of(embedder, session, form)?;
         run_plain(&mut scratch, &scratch_form)?;
@@ -802,6 +1009,11 @@ fn scratch_of<E: Embed + Clone>(
             out.push((
                 key.clone(),
                 moved.ok_or("That block no longer exists.")?.join(","),
+            ));
+        } else if key == "parent" {
+            out.push((
+                key.clone(),
+                translate(value).ok_or("That container no longer exists.")?,
             ));
         } else {
             out.push((key.clone(), value.clone()));
