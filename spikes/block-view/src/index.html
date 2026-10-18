@@ -43,6 +43,10 @@
   body.dragging .zone.here::before { background:color-mix(in srgb, var(--accent) 30%, transparent); }
   body.dragging .zone.hot::before { outline:2px solid var(--fg); }
   .row[draggable=true] { cursor:grab; }
+  pre.cmd { max-height:none; color:var(--muted); font-size:12px; }
+  #log .entry { border-top:1px solid var(--line); padding:6px 0; font-size:12px; }
+  #log .entry b { font-weight:600; } #log .entry.refused b { color:var(--bad); }
+  #log pre { max-height:none; margin:2px 0 0; font-size:12px; }
   .legend { font-size:12px; color:var(--muted); }
   .legend i { display:inline-block; width:14px; height:10px; vertical-align:middle; margin:0 4px 0 10px; border-radius:2px; }
   .group { margin:0 0 8px; } .gtitle { display:inline-block; min-width:84px; font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
@@ -57,6 +61,7 @@
   </section>
   <section>
     <div class="panel" id="tools"><h3>Selected block</h3><p class="none">Click a block.</p></div>
+    <div class="panel"><h3>Commands</h3><pre id="preview" class="cmd">Hover a drop zone to see the session calls a drop there would make. What each action ran is listed here.</pre><div id="log"></div></div>
     <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button></h3><pre id="text"></pre></div>
   </section>
 </main>
@@ -75,6 +80,33 @@ function index(node, parent) {
   for (const c of node.children) index(c, node);
 }
 
+function preview(z) {
+  const cmds = JSON.parse(z.dataset.commands || '[]');
+  $('preview').textContent = cmds.length
+    ? 'If dropped here:\n' + cmds.map((c, i) => (i + 1) + '. ' + c).join('\n')
+    : (z.classList.contains('ok') ? '' : 'Nothing would run: ' + (z.dataset.note || ''));
+}
+
+const runLog = [];
+function logRun(title, ok, commands) {
+  runLog.unshift({ title, ok, commands });
+  runLog.length = Math.min(runLog.length, 8);
+  const el = $('log');
+  el.replaceChildren(...runLog.map(r => {
+    const d = document.createElement('div');
+    d.className = 'entry' + (r.ok ? '' : ' refused');
+    const b = document.createElement('b');
+    b.textContent = r.ok ? r.title : 'Refused: ' + r.title;
+    d.appendChild(b);
+    if (r.commands.length) {
+      const pre = document.createElement('pre');
+      pre.textContent = r.commands.map((c, i) => (i + 1) + '. ' + c).join('\n');
+      d.appendChild(pre);
+    }
+    return d;
+  }));
+}
+
 function zone(parent, index) {
   const z = document.createElement('div');
   z.className = 'zone';
@@ -89,7 +121,7 @@ function zone(parent, index) {
       e.preventDefault(); e.dataTransfer.dropEffect = 'move';
     }
     z.classList.add('hot');
-    if (z.dataset.note) say(z.dataset.note, z.classList.contains('ok') || z.classList.contains('here'));
+    if (z.dataset.note) { say(z.dataset.note, z.classList.contains('ok') || z.classList.contains('here')); preview(z); }
   };
   z.ondragleave = () => z.classList.remove('hot');
   z.ondrop = async e => {
@@ -172,9 +204,10 @@ async function probeOne(z, d) {
   z.dataset.state = 'done';
   if (d.token !== dragToken && !document.body.classList.contains('dragging')) { /* drag ended while asking; still record */ }
   z.dataset.note = j.note;
+  z.dataset.commands = JSON.stringify(j.commands || []);
   z.title = j.note;
   z.classList.add(j.ok ? 'ok' : j.here ? 'here' : 'bad');
-  if (z.classList.contains('hot')) say(j.note, j.ok || j.here);
+  if (z.classList.contains('hot')) { say(j.note, j.ok || j.here); preview(z); }
   return j;
 }
 
@@ -248,6 +281,7 @@ async function act(params) {
   const j = await post('/op', params);
   state = j.state;
   if (j.ok) sel = j.select;
+  logRun(j.ok ? (j.message || params.op) : j.message, j.ok, j.commands || []);
   say(j.ok ? (j.message ? 'Done: ' + j.message + '.' : 'Done.') : j.message, j.ok);
   render(); probe();
 }
@@ -255,6 +289,8 @@ async function act(params) {
 $('undo').onclick = async () => {
   const j = await post('/undo', {});
   state = j.state;
+  if (j.ok) sel = j.select;
+  logRun(j.message, j.ok, j.commands || []);
   say(j.message, j.ok);
   render(); probe();
 };

@@ -684,6 +684,9 @@ Observed, cases the operations refuse:
   change level, or among the blocks of its new parent. `section_out` and
   `section_in` do the level changes. In rST they are refused when the new level
   has no underline style the document can introduce there;
+- moving a list item: reordering items, moving one to another list, or nesting
+  and un-nesting items (a block can go into an item, but items themselves don't
+  move yet);
 - changing anything inside an opaque node.
 
 `tasks/open/261015-operation-spelling-style.md` says which of these are
@@ -704,6 +707,9 @@ both axes at once, and it is where the destination is explicit.
   zone is allowed only if the drop would succeed.
 - Zones near the dragged block are checked first and painted as the answers
   arrive. A zone the pointer reaches before it is checked is checked at once.
+- Hovering a zone also shows the session calls a drop there would make, and the
+  page keeps a log of what each action ran. In the skeleton a drop is one
+  `move_block` per block, in order, and nothing else.
 - A drop that would change a section's level is refused with that reason. Out
   and In are the way to change a section's level for now (V1).
 
@@ -804,6 +810,11 @@ section doesn't cover.
   happens completely or not at all. That works, but each operation re-reads
   the whole document, and an undo would have to know the group. Should the
   session have group operations, or a transaction around several?
+- **V11. Moving list items.** `delete` takes a list item, but `move_block`
+  doesn't: a list is not a container that holds blocks, only items. Reordering
+  items, moving an item to another list, and nesting or un-nesting items are
+  the obvious gestures in an outline, and a list item's depth is the same
+  out-and-in axis as a section's.
 
 ## Scope of v0
 

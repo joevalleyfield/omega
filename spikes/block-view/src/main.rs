@@ -70,7 +70,7 @@ fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, for
         }
     });
     // The document's text before each change, newest last, for Undo.
-    let mut history: Vec<String> = Vec::new();
+    let mut history: Vec<(String, Vec<usize>)> = Vec::new();
     for (stream, request) in rx {
         handle(
             stream,
@@ -89,7 +89,7 @@ fn handle<E: Embed + Clone>(
     (method, target, body): (String, String, String),
     embedder: &E,
     session: &mut Session<E>,
-    history: &mut Vec<String>,
+    history: &mut Vec<(String, Vec<usize>)>,
     path: &str,
     format: &str,
 ) {
@@ -103,37 +103,57 @@ fn handle<E: Embed + Clone>(
         ("GET", "/can") => ("200 OK", JSON, can(embedder, session, &get(&query, "ids"))),
         ("POST", "/op") => {
             let before = session.flush().to_owned();
-            let (ok, message, select) = match run(embedder, session, &form) {
-                Ok(outcome) => (true, outcome.note, outcome.select),
-                Err(message) => (false, message, Vec::new()),
+            // Where the selection sits in the document, to restore on undo.
+            let positions = positions_of(session, &tokens(&form));
+            let (ok, message, select, commands) = match run(embedder, session, &form) {
+                Ok(outcome) => (true, outcome.note, outcome.select, outcome.commands),
+                Err(message) => (false, message, Vec::new(), Vec::new()),
             };
             if ok && session.flush() != before {
-                history.push(before);
+                history.push((before, positions));
             }
-            let select: Vec<String> = select.iter().map(|t| quote(t)).collect();
-            let out = format!(
-                "{{\"ok\":{ok},\"message\":{},\"select\":[{}],\"state\":{}}}",
-                quote(&message),
-                select.join(","),
-                state(session, path, format, history.len())
+            let out = reply(
+                ok,
+                &message,
+                &select,
+                &commands,
+                state(session, path, format, history.len()),
             );
             ("200 OK", JSON, out)
         }
         ("POST", "/undo") => {
+            let mut select = Vec::new();
             let (ok, message) = match history.pop() {
-                Some(previous) => {
+                Some((previous, positions)) => {
                     let root = session.id(session.tree().root());
                     match session.replace(root, &previous) {
-                        Ok(()) => (true, "Undone.".to_owned()),
+                        Ok(()) => {
+                            // The same text gives the same tree, so the old
+                            // positions name the blocks that were selected.
+                            let order = session.tree().preorder();
+                            select = positions
+                                .iter()
+                                .filter_map(|&i| order.get(i))
+                                .map(|&n| token(session.id(n)))
+                                .collect();
+                            (true, "Undone.".to_owned())
+                        }
                         Err(e) => (false, why(&e)),
                     }
                 }
                 None => (false, "Nothing to undo.".to_owned()),
             };
-            let out = format!(
-                "{{\"ok\":{ok},\"message\":{},\"select\":[],\"state\":{}}}",
-                quote(&message),
-                state(session, path, format, history.len())
+            let commands = if ok {
+                vec!["replace(document, the text from before the last change)".to_owned()]
+            } else {
+                Vec::new()
+            };
+            let out = reply(
+                ok,
+                &message,
+                &select,
+                &commands,
+                state(session, path, format, history.len()),
             );
             ("200 OK", JSON, out)
         }
@@ -159,6 +179,28 @@ fn handle<E: Embed + Clone>(
 }
 
 const JSON: &str = "application/json";
+
+/// The JSON for the result of an action.
+fn reply(ok: bool, message: &str, select: &[String], commands: &[String], state: String) -> String {
+    let list = |items: &[String]| items.iter().map(|t| quote(t)).collect::<Vec<_>>().join(",");
+    format!(
+        "{{\"ok\":{ok},\"message\":{},\"select\":[{}],\"commands\":[{}],\"state\":{state}}}",
+        quote(message),
+        list(select),
+        list(commands)
+    )
+}
+
+/// Where each block named sits in the document's order, for finding it again
+/// in a document with the same text.
+fn positions_of<E: Embed>(session: &Session<E>, tokens: &[String]) -> Vec<usize> {
+    let order = session.tree().preorder();
+    tokens
+        .iter()
+        .filter_map(|t| find(session, t).and_then(|id| session.node(id)))
+        .filter_map(|n| order.iter().position(|&o| o == n))
+        .collect()
+}
 
 fn read_request(stream: &TcpStream) -> Option<(String, String, String)> {
     let mut reader = BufReader::new(stream);
@@ -362,6 +404,23 @@ enum Step {
     SectionOut { id: Id },
     SectionIn { id: Id },
     Delete { id: Id },
+}
+
+impl Step {
+    /// The session call this step makes, with blocks by their handle (`#12`).
+    fn render(&self) -> String {
+        match self {
+            Step::Move { id, parent, index } => format!(
+                "move_block(#{}, into #{}, index {index})",
+                token(*id),
+                token(*parent)
+            ),
+            Step::Shift { section, by } => format!("shift_heading(#{}, by {by})", token(*section)),
+            Step::SectionOut { id } => format!("section_out(#{})", token(*id)),
+            Step::SectionIn { id } => format!("section_in(#{})", token(*id)),
+            Step::Delete { id } => format!("delete(#{})", token(*id)),
+        }
+    }
 }
 
 /// What a group action will do, and the session operations that do it.
@@ -817,22 +876,33 @@ fn plan_drop<E: Embed>(
 }
 
 /// Whether the selection can be dropped at the spot in the query, tried on a
-/// scratch copy: `{"ok":…,"here":…,"note":…}`.
+/// scratch copy: `{"ok":…,"here":…,"note":…,"commands":[…]}`. The commands are
+/// the ones the drop would run, named with the live document's handles.
 fn probe_drop<E: Embed + Clone>(embedder: &E, session: &Session<E>, query: &Form) -> String {
     let form: Form = vec![
         ("ids".to_owned(), get(query, "ids")),
         ("parent".to_owned(), get(query, "parent")),
     ];
-    let result = scratch_of(embedder, session, &form).and_then(|(mut scratch, f)| {
+    let result = (|| -> Result<(String, Vec<String>), String> {
         let gap: usize = get(query, "index").parse().map_err(|_| "bad position")?;
-        let plan = plan_drop(&scratch, &tokens(&f), &get(&f, "parent"), gap)?;
-        apply(&mut scratch, &plan.steps)?;
-        Ok(plan.note)
-    });
+        let live = plan_drop(session, &tokens(&form), &get(&form, "parent"), gap)?;
+        let (mut scratch, f) = scratch_of(embedder, session, &form)?;
+        let trial = plan_drop(&scratch, &tokens(&f), &get(&f, "parent"), gap)?;
+        apply(&mut scratch, &trial.steps)?;
+        Ok((live.note, live.steps.iter().map(Step::render).collect()))
+    })();
     match result {
-        Ok(note) => format!("{{\"ok\":true,\"here\":false,\"note\":{}}}", quote(&note)),
+        Ok((note, commands)) => format!(
+            "{{\"ok\":true,\"here\":false,\"note\":{},\"commands\":[{}]}}",
+            quote(&note),
+            commands
+                .iter()
+                .map(|c| quote(c))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
         Err(reason) => format!(
-            "{{\"ok\":false,\"here\":{},\"note\":{}}}",
+            "{{\"ok\":false,\"here\":{},\"note\":{},\"commands\":[]}}",
             reason == HERE,
             quote(&reason)
         ),
@@ -864,6 +934,8 @@ fn apply<E: Embed>(session: &mut Session<E>, steps: &[Step]) -> Result<(), Strin
 struct Outcome {
     select: Vec<String>,
     note: String,
+    /// The session calls that were made, in order.
+    commands: Vec<String>,
 }
 
 fn tokens(form: &Form) -> Vec<String> {
@@ -885,6 +957,7 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
         return Ok(Outcome {
             select: selected,
             note: plan.note,
+            commands: plan.steps.iter().map(Step::render).collect(),
         });
     }
     if matches!(op.as_str(), "up" | "down" | "out" | "in" | "delete") {
@@ -894,6 +967,7 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
         return Ok(Outcome {
             select,
             note: plan.note,
+            commands: plan.steps.iter().map(Step::render).collect(),
         });
     }
     // The rest act on one block.
@@ -922,6 +996,18 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
         Ok((session.id(parent), at))
     };
     let one_block = |id: Id| vec![token(id)];
+    let me = token(id);
+    let command = match op.as_str() {
+        "merge" => format!("merge(#{me}, the next paragraph)"),
+        "split" => format!("split(#{me}, at {})", get(form, "at")),
+        "retype" => format!("retype(#{me}, {})", get(form, "to")),
+        "insert_after" => format!(
+            "insert_source(the container of #{me}, just after it, {:?})",
+            get(form, "text")
+        ),
+        "replace" => format!("replace(#{me}, {:?})", get(form, "text")),
+        _ => String::new(),
+    };
     let select = match op.as_str() {
         "merge" => {
             let (parent, at) = after(session)?;
@@ -963,6 +1049,7 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
     Ok(Outcome {
         select,
         note: String::new(),
+        commands: vec![command],
     })
 }
 
