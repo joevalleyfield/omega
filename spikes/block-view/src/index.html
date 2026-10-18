@@ -394,6 +394,10 @@ function tools() {
   p.append(group('Enclose',
     button('As quote', 'quote', op({ op: 'enclose', with: 'quote' }), 'Wrap the selected blocks in one block quote.'),
     button('As item', 'item', op({ op: 'enclose', with: 'item' }), 'Wrap the selected blocks in one list item (in a new list).'),
+    button('As section…', 'section', () => {
+      const title = prompt('Heading for the new section');
+      if (title) op({ op: 'enclose', with: 'section', title })();
+    }, 'Put the selected blocks under a new heading. They must be the last blocks of their section.'),
     button('As list', 'list', op({ op: 'enclose', with: 'list' }), 'Make each selected block an item of one new list.')));
   if (one) {
     p.append(

@@ -1348,3 +1348,81 @@ fn enclosing_holds_on_every_document() {
         "only {done} of {asked} enclosures happened"
     );
 }
+
+/// Putting the last blocks of a section under a new heading holds the law on
+/// every document, or is refused.
+#[test]
+fn enclosing_as_a_section_holds_on_every_document() {
+    use omega_core::laws;
+    let (mut asked, mut done) = (0, 0);
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let tree = probe.tree();
+        let mut runs: Vec<Vec<omega_core::NodeId>> = Vec::new();
+        for n in tree.preorder() {
+            let kids = &tree.node(n).children;
+            let start = usize::from(matches!(tree.node(n).kind, Kind::Section { .. }));
+            // The trailing run of plain blocks, whole and in part.
+            let blocks = kids
+                .iter()
+                .skip(start)
+                .take_while(|&&k| !matches!(tree.node(k).kind, Kind::Section { .. }))
+                .count();
+            for len in 1..=blocks.min(3) {
+                runs.push(kids[start + blocks - len..start + blocks].to_vec());
+            }
+            if blocks > 0 && runs.len() < 400 {
+                runs.push(kids[start..start + blocks].to_vec());
+            }
+        }
+        let step = (runs.len() / 12).max(1);
+        for run in runs.into_iter().step_by(step) {
+            let mut session = Session::open(Panache::default(), text.clone());
+            let ids: Vec<_> = run.iter().map(|&n| probe.id(n)).collect();
+            let ok = laws::enclose_section(&mut session, &ids, "Wrapped")
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            asked += 1;
+            done += usize::from(ok);
+        }
+    }
+    eprintln!("section enclosures {done}/{asked}");
+    assert!(
+        done * 10 >= asked,
+        "only {done} of {asked} section enclosures happened"
+    );
+}
+
+/// The last blocks of a section go under a new heading, at the level of the
+/// subsections that follow or one deeper; blocks with more blocks after them
+/// can't (the section would take those too).
+#[test]
+fn enclose_section_wraps_the_last_blocks() {
+    let paras = |s: &Session<Panache>| -> Vec<_> {
+        s.tree()
+            .preorder()
+            .into_iter()
+            .filter(|&n| s.tree().node(n).kind == Kind::Paragraph)
+            .map(|n| s.id(n))
+            .collect()
+    };
+    let mut s = Session::open(Panache::default(), "# T\n\none\n\ntwo\n".to_owned());
+    let ids = paras(&s);
+    s.enclose_section(&ids[1..], "Wrapped").unwrap();
+    assert_eq!(s.flush(), "# T\n\none\n\n## Wrapped\n\ntwo\n");
+    // Before subsections, at their level.
+    let mut s = Session::open(
+        Panache::default(),
+        "# T\n\none\n\ntwo\n\n## Sub\n\nx\n".to_owned(),
+    );
+    let ids = paras(&s);
+    s.enclose_section(&ids[..2], "Wrapped").unwrap();
+    assert_eq!(
+        s.flush(),
+        "# T\n\n## Wrapped\n\none\n\ntwo\n\n## Sub\n\nx\n"
+    );
+    // Not the first of two plain blocks.
+    let mut s = Session::open(Panache::default(), "# T\n\none\n\ntwo\n".to_owned());
+    let ids = paras(&s);
+    assert!(s.enclose_section(&ids[..1], "Wrapped").is_err());
+    assert_eq!(s.flush(), "# T\n\none\n\ntwo\n");
+}

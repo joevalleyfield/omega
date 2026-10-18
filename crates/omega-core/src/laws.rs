@@ -1231,3 +1231,95 @@ pub fn enclose<E: Embed>(
     }
     Ok(true)
 }
+
+/// **Enclose as section**: putting the neighbouring blocks `ids` under a new
+/// heading `title` either is refused (`Ok(false)`, nothing changes) or
+/// succeeds (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed gives,
+/// - every existing node keeps its ID and kind, and exactly a section, its
+///   title and the title's text are new,
+/// - the returned section sits where the blocks were, and its content is
+///   exactly those blocks, in order (nothing else was pulled in).
+pub fn enclose_section<E: Embed>(
+    session: &mut Session<E>,
+    ids: &[Id],
+    title: &str,
+) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named(session);
+    let what = format!("Enclose {ids:?} as section {title:?}");
+    let place = ids
+        .first()
+        .and_then(|&i| session.node(i))
+        .and_then(|n| session.tree().parent(n).map(|p| (p, n)))
+        .and_then(|(p, n)| {
+            let at = session
+                .tree()
+                .node(p)
+                .children
+                .iter()
+                .position(|&c| c == n)?;
+            Some((session.id(p), at))
+        });
+
+    let section = match session.enclose_section(ids, title) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused enclose changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(id) => id,
+    };
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    for (i, kind) in &old {
+        let n = session
+            .node(*i)
+            .ok_or_else(|| format!("{what}: {kind:?} was destroyed"))?;
+        if session.tree().node(n).kind != *kind {
+            return Err(format!("{what}: {kind:?} changed kind"));
+        }
+    }
+    let made = named(session)
+        .into_iter()
+        .filter(|(i, _)| !old.iter().any(|(o, _)| o == i))
+        .count();
+    if made != 3 {
+        return Err(format!("{what}: {made} new nodes, expected 3"));
+    }
+    let s = session
+        .node(section)
+        .ok_or_else(|| format!("{what}: the section has no node"))?;
+    if !matches!(session.tree().node(s).kind, Kind::Section { .. }) {
+        return Err(format!("{what}: the new node is not a section"));
+    }
+    let (parent, at) = place.ok_or_else(|| format!("{what}: no place"))?;
+    let p = session
+        .node(parent)
+        .ok_or_else(|| format!("{what}: the container is gone"))?;
+    if session.tree().node(p).children.get(at) != Some(&s) {
+        return Err(format!("{what}: the section is not where the blocks were"));
+    }
+    let content: Vec<Id> = session
+        .tree()
+        .node(s)
+        .children
+        .iter()
+        .skip(1)
+        .map(|&c| session.id(c))
+        .collect();
+    if content != ids {
+        return Err(format!(
+            "{what}: the section holds {content:?}, not the blocks"
+        ));
+    }
+    Ok(true)
+}

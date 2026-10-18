@@ -987,29 +987,63 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
         });
     }
     if op == "enclose" {
-        let with = match get(form, "with").as_str() {
-            "quote" => Enclose::Quote,
-            "item" => Enclose::Item,
-            _ => Enclose::List,
-        };
         let g = group(session, &selected)?;
         let ids: Vec<Id> = g.kids[g.first..g.first + g.count]
             .iter()
             .map(|&m| session.id(m))
             .collect();
-        let command = format!(
-            "enclose({}, {})",
-            ids.iter()
-                .map(|&i| format!("#{}", token(i)))
-                .collect::<Vec<_>>()
-                .join(", "),
-            get(form, "with")
-        );
-        let outer = session.enclose(&ids, with).map_err(|e| why(&e))?;
+        let list = ids
+            .iter()
+            .map(|&i| format!("#{}", token(i)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let with = get(form, "with");
+        if with == "section" {
+            let flow = matches!(
+                session.tree().node(g.parent).kind,
+                Kind::Document | Kind::Section { .. }
+            );
+            if !flow {
+                return Err(
+                    "Only blocks directly in a section or the document can go under a heading."
+                        .to_owned(),
+                );
+            }
+            if g.kids[g.first..g.first + g.count]
+                .iter()
+                .any(|&m| is_section(session, m))
+            {
+                return Err("A section can't be put under a new heading by this action. Select plain blocks.".to_owned());
+            }
+            if g.kids
+                .get(g.first + g.count)
+                .is_some_and(|&n| !is_section(session, n))
+            {
+                return Err("A section runs to the next heading, so it would take the blocks after these too. Select through the last block of the section.".to_owned());
+            }
+            let title = get(form, "title");
+            let title = if title.is_empty() {
+                "New section".to_owned()
+            } else {
+                title
+            };
+            let outer = session.enclose_section(&ids, &title).map_err(|e| why(&e))?;
+            return Ok(Outcome {
+                select: vec![token(outer)],
+                note: String::new(),
+                commands: vec![format!("enclose_section({list}, {title:?})")],
+            });
+        }
+        let kind = match with.as_str() {
+            "quote" => Enclose::Quote,
+            "item" => Enclose::Item,
+            _ => Enclose::List,
+        };
+        let outer = session.enclose(&ids, kind).map_err(|e| why(&e))?;
         return Ok(Outcome {
             select: vec![token(outer)],
             note: String::new(),
-            commands: vec![command],
+            commands: vec![format!("enclose({list}, {with})")],
         });
     }
     // The rest act on one block.
@@ -1186,6 +1220,7 @@ fn can<E: Embed + Clone>(embedder: &E, session: &Session<E>, ids: &str) -> Strin
         ("quote", try_op(&[("op", "enclose"), ("with", "quote")])),
         ("item", try_op(&[("op", "enclose"), ("with", "item")])),
         ("list", try_op(&[("op", "enclose"), ("with", "list")])),
+        ("section", try_op(&[("op", "enclose"), ("with", "section")])),
         (
             "paragraph",
             try_op(&[("op", "retype"), ("to", "paragraph")]),

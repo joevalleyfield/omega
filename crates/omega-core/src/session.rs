@@ -602,33 +602,8 @@ impl<E: Embed> Session<E> {
     /// item can't hold a heading's content), and neither can a list item
     /// (it is already in a list). The result is checked like a move.
     pub fn enclose(&mut self, ids: &[Id], with: Enclose) -> Result<Id, WriteError> {
-        let (&first_id, &last_id) = ids
-            .first()
-            .zip(ids.last())
-            .ok_or(WriteError::NotABlock(Id(0)))?;
-        let nodes: Vec<NodeId> = ids
-            .iter()
-            .map(|&i| self.node(i).ok_or(WriteError::UnknownId(i)))
-            .collect::<Result<_, _>>()?;
-        let parent = self
-            .tree
-            .parent(nodes[0])
-            .ok_or(WriteError::NotABlock(first_id))?;
-        for (&i, &n) in ids.iter().zip(&nodes) {
-            let kind = &self.tree.node(n).kind;
-            if !self.is_block(n)
-                || self.tree.parent(n) != Some(parent)
-                || matches!(kind, Kind::Section { .. } | Kind::ListItem)
-            {
-                return Err(WriteError::NotABlock(i));
-            }
-        }
-        let kids = &self.tree.node(parent).children;
-        let from = kids.iter().position(|&k| k == nodes[0]);
-        if from.is_none_or(|f| kids.get(f..f + nodes.len()) != Some(&nodes[..])) {
-            return Err(WriteError::BadIndex(last_id));
-        }
-
+        let (nodes, _) = self.run_to_enclose(ids)?;
+        let first_id = ids[0];
         let rows = self.rows();
         let at = row_of(&rows, nodes[0]);
         let last_at = row_of(&rows, nodes[nodes.len() - 1]);
@@ -729,6 +704,104 @@ impl<E: Embed> Session<E> {
             .collect();
         let new = self.realize(first_id, texts, expected)?;
         // The first new row is the outermost container.
+        new.first()
+            .map(|&(_, id)| id)
+            .ok_or(WriteError::Inexpressible(first_id))
+    }
+
+    /// The nodes `ids` name and their shared parent, if they are neighbouring
+    /// blocks (in order) that can be wrapped.
+    fn run_to_enclose(&self, ids: &[Id]) -> Result<(Vec<NodeId>, NodeId), WriteError> {
+        let (&first_id, &last_id) = ids
+            .first()
+            .zip(ids.last())
+            .ok_or(WriteError::NotABlock(Id(0)))?;
+        let nodes: Vec<NodeId> = ids
+            .iter()
+            .map(|&i| self.node(i).ok_or(WriteError::UnknownId(i)))
+            .collect::<Result<_, _>>()?;
+        let parent = self
+            .tree
+            .parent(nodes[0])
+            .ok_or(WriteError::NotABlock(first_id))?;
+        for (&i, &n) in ids.iter().zip(&nodes) {
+            let kind = &self.tree.node(n).kind;
+            if !self.is_block(n)
+                || self.tree.parent(n) != Some(parent)
+                || matches!(kind, Kind::Section { .. } | Kind::ListItem)
+            {
+                return Err(WriteError::NotABlock(i));
+            }
+        }
+        let kids = &self.tree.node(parent).children;
+        let from = kids.iter().position(|&k| k == nodes[0]);
+        if from.is_none_or(|f| kids.get(f..f + nodes.len()) != Some(&nodes[..])) {
+            return Err(WriteError::BadIndex(last_id));
+        }
+        Ok((nodes, parent))
+    }
+
+    /// Put the neighbouring blocks `ids` under a new heading with the text
+    /// `title`, and return the new section's ID. A section runs to the next
+    /// heading of its level or higher, so the blocks must be the last blocks
+    /// of their section (or of the document): nothing but subsections may
+    /// follow them, or the blocks after would be pulled in too. The new
+    /// heading's level is that of the subsections that follow, or one deeper
+    /// than the section the blocks are in. Every block keeps its ID. The
+    /// result is checked like a move; a title the format reads as anything but
+    /// plain text is refused.
+    pub fn enclose_section(&mut self, ids: &[Id], title: &str) -> Result<Id, WriteError> {
+        let (nodes, parent) = self.run_to_enclose(ids)?;
+        let (first_id, last_id) = (ids[0], ids[ids.len() - 1]);
+        let title = title.trim();
+        if title.is_empty() || title.contains('\n') {
+            return Err(WriteError::Inexpressible(first_id));
+        }
+        let kids = &self.tree.node(parent).children;
+        let after = kids
+            .iter()
+            .position(|&k| k == nodes[nodes.len() - 1])
+            .map(|i| i + 1);
+        let next = after.and_then(|i| kids.get(i)).copied();
+        let level = match (self.tree.node(parent).kind.clone(), next) {
+            (Kind::Document | Kind::Section { .. }, Some(n)) => match self.tree.node(n).kind {
+                Kind::Section { level } => level,
+                _ => return Err(WriteError::Inexpressible(last_id)),
+            },
+            (Kind::Document, None) => 1,
+            (Kind::Section { level }, None) => level + 1,
+            _ => return Err(WriteError::NotAContainer(Id(0))),
+        };
+        let texts: Vec<String> = self
+            .embedder
+            .heading_spellings(&self.tree, &self.source, level, title)
+            .into_iter()
+            .flat_map(|spelled| [format!("{spelled}\n"), spelled])
+            .map(|put| {
+                let at = self.tree.node(nodes[0]).extent().start;
+                format!("{}{put}{}", &self.source[..at], &self.source[at..])
+            })
+            .collect();
+        let rows = self.rows();
+        let mut items = outline_items(&rows);
+        let at = items
+            .iter()
+            .position(|item| item.rows()[0].1 == Some(nodes[0]))
+            .ok_or(WriteError::Inexpressible(first_id))?;
+        let text_attrs = BTreeMap::from([("value".to_owned(), title.to_owned())]);
+        items.insert(
+            at,
+            Item::Heading(
+                level,
+                vec![
+                    ((0, Kind::Section { level }, BTreeMap::new()), None),
+                    ((1, Kind::Title, BTreeMap::new()), None),
+                    ((2, Kind::Text, text_attrs), None),
+                ],
+            ),
+        );
+        let expected = renest(&rows[0], items);
+        let new = self.realize(first_id, texts, expected)?;
         new.first()
             .map(|&(_, id)| id)
             .ok_or(WriteError::Inexpressible(first_id))
