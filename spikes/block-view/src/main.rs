@@ -404,6 +404,8 @@ enum Step {
     SectionOut { id: Id },
     SectionIn { id: Id },
     Delete { id: Id },
+    Nest { id: Id },
+    Unnest { id: Id },
 }
 
 impl Step {
@@ -419,6 +421,8 @@ impl Step {
             Step::SectionOut { id } => format!("section_out(#{})", token(*id)),
             Step::SectionIn { id } => format!("section_in(#{})", token(*id)),
             Step::Delete { id } => format!("delete(#{})", token(*id)),
+            Step::Nest { id } => format!("nest_item(#{})", token(*id)),
+            Step::Unnest { id } => format!("unnest_item(#{})", token(*id)),
         }
     }
 }
@@ -554,6 +558,10 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
     let members = &g.kids[g.first..g.first + g.count];
     let who = describe(session, members);
     let parent_is_section = is_section(session, g.parent);
+    let parent_is_list = matches!(
+        tree.node(g.parent).kind,
+        Kind::BulletList | Kind::OrderedList
+    );
     let all_blocks = || members.iter().all(|&m| !is_section(session, m));
     let steps = match op {
         "up" => {
@@ -649,6 +657,45 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
         }
         "out" | "in" if !all_blocks() => {
             return Err("Select only sections, or only other blocks.".to_owned());
+        }
+        "in" if parent_is_list => {
+            if g.first == 0 {
+                return Err("The first item has no item above it to go into.".to_owned());
+            }
+            let steps = members
+                .iter()
+                .map(|&m| Step::Nest { id: session.id(m) })
+                .collect();
+            return Ok(Plan {
+                steps,
+                note: format!("{who} nests under the item above"),
+            });
+        }
+        "out" if parent_is_list => {
+            let holder = tree
+                .parent(g.parent)
+                .filter(|&h| tree.node(h).kind == Kind::ListItem);
+            let Some(holder) = holder else {
+                return Err(
+                    "This list isn't inside another item, so there is nothing to go out to."
+                        .to_owned(),
+                );
+            };
+            if g.first + g.count != g.kids.len() {
+                return Err("Only the last items of a nested list can go out; the items after them would have to change parent.".to_owned());
+            }
+            if tree.node(holder).children.last() != Some(&g.parent) {
+                return Err("The nested list isn't the last thing in its item, so an item coming out would jump over what follows.".to_owned());
+            }
+            let steps = members
+                .iter()
+                .rev()
+                .map(|&m| Step::Unnest { id: session.id(m) })
+                .collect();
+            return Ok(Plan {
+                steps,
+                note: format!("{who} comes out to follow the item it was in"),
+            });
         }
         "out" => match tree.node(g.parent).kind {
             Kind::Section { .. } => {
@@ -933,6 +980,8 @@ fn apply<E: Embed>(session: &mut Session<E>, steps: &[Step]) -> Result<(), Strin
             Step::SectionOut { id } => session.section_out(*id),
             Step::SectionIn { id } => session.section_in(*id),
             Step::Delete { id } => session.delete(*id),
+            Step::Nest { id } => session.nest_item(*id),
+            Step::Unnest { id } => session.unnest_item(*id),
         };
         if let Err(e) = result {
             let moving_section = matches!(step, Step::Move { id, .. }

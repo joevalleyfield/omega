@@ -1346,3 +1346,68 @@ fn deleting_an_item_renumbers_the_rest() {
     s.delete(b).unwrap();
     assert_eq!(s.flush(), "Title\n=====\n\n3. a\n4. c\n");
 }
+
+/// Items nest into the item before them and come back out, or the change is
+/// refused: nothing is lost and reading order stays.
+#[test]
+fn nesting_items_holds_on_every_document() {
+    use omega_core::laws;
+    let (mut asked, mut done, mut stuck) = (0, 0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let items: Vec<_> = probe
+            .tree()
+            .preorder()
+            .into_iter()
+            .filter(|&n| probe.tree().node(n).kind == Kind::ListItem)
+            .collect();
+        let step = (items.len() / 40).max(1);
+        for &item in items.iter().step_by(step) {
+            for out in [false, true] {
+                let mut session = Session::open(Rst, text.clone());
+                let ok = laws::nest_item(&mut session, probe.id(item), out)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                asked += 1;
+                done += usize::from(ok);
+                // A change that happened can be taken back (not always to the same
+                // blank lines between items, so only the structure is compared).
+                if ok && !out {
+                    let again = laws::nest_item(&mut session, probe.id(item), true)
+                        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    stuck += usize::from(!again);
+                }
+            }
+        }
+    }
+    eprintln!("nesting {done}/{asked}, {stuck} nested items could not come back out");
+    // Lazy continuation lines are the known reason an item can't be taken out again.
+    assert!(
+        stuck * 10 <= done,
+        "{stuck} of {done} nested items could not come back out"
+    );
+    assert!(
+        done * 20 >= asked,
+        "only {done} of {asked} nesting changes happened"
+    );
+}
+
+/// Nesting an item and un-nesting it again gives back the same text.
+#[test]
+fn nesting_and_unnesting_items_are_inverses() {
+    let text = "Title\n=====\n\n- a\n- b\n- c\n";
+    let mut s = Session::open(Rst, text.to_owned());
+    let b = s
+        .tree()
+        .preorder()
+        .into_iter()
+        .find(|&n| {
+            s.tree().node(n).kind == Kind::ListItem
+                && s.text(s.id(n)).is_ok_and(|x| x.starts_with("- b"))
+        })
+        .map(|n| s.id(n))
+        .unwrap();
+    s.nest_item(b).unwrap();
+    assert_eq!(s.flush(), "Title\n=====\n\n- a\n\n  - b\n- c\n");
+    s.unnest_item(b).unwrap();
+    assert_eq!(s.flush(), text);
+}

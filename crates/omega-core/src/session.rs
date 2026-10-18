@@ -553,8 +553,11 @@ impl<E: Embed> Session<E> {
             ensure_newline(plain)
         };
         let cont = self.continuation(&kids);
-        let last_of_several = self.tree.node(old_parent).children.len() > 1
-            && self.tree.node(old_parent).children.last() == Some(&target);
+        // A lone item takes its list with it, and the blank line that set the
+        // list apart goes too (so nesting and un-nesting are exact inverses).
+        let last_of_several = lone_in_list
+            || (self.tree.node(old_parent).children.len() > 1
+                && self.tree.node(old_parent).children.last() == Some(&target));
         let mut gone = self.removals(&extent, last_of_several);
         if is_section {
             gone.insert(0, extent.clone());
@@ -590,7 +593,8 @@ impl<E: Embed> Session<E> {
             let start = self.tree.node(item).extent().start;
             let first = self.tree.node(item).children.first();
             let end = first.map_or(start, |&c| self.tree.node(c).extent().start);
-            self.source[start..end.max(start)].to_owned()
+            // Without the indentation a span may start with.
+            self.source[start..end.max(start)].trim_start().to_owned()
         };
         let Some(&reference) = kids.first() else {
             return "- ".to_owned();
@@ -697,6 +701,135 @@ impl<E: Embed> Session<E> {
             .take_while(char::is_ascii_digit)
             .count();
         Some(start + from..start + from + len)
+    }
+
+    /// Make the list item `id` a child of the item before it: it goes into
+    /// that item's last list (as its last item), or into a new list at the end
+    /// of that item. Reading order doesn't change, and every node keeps its ID
+    /// (a new list node appears when the item before had none). The first item
+    /// of a list has nothing to go into: [`WriteError::BadIndex`].
+    /// [`Session::unnest_item`] undoes this.
+    pub fn nest_item(&mut self, id: Id) -> Result<(), WriteError> {
+        let extent = self.single_span(id)?;
+        let target = self.nodes[&id];
+        let list = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
+        if self.tree.node(target).kind != Kind::ListItem
+            || !matches!(
+                self.tree.node(list).kind,
+                Kind::BulletList | Kind::OrderedList
+            )
+        {
+            return Err(WriteError::NotABlock(id));
+        }
+        let siblings = self.tree.node(list).children.clone();
+        let at = siblings.iter().position(|&k| k == target).unwrap_or(0);
+        let Some(prev) = at.checked_sub(1).map(|i| siblings[i]) else {
+            return Err(WriteError::BadIndex(id));
+        };
+        // An item that already ends in a list takes this one as its last item.
+        if let Some(&sub) = self.tree.node(prev).children.last()
+            && matches!(
+                self.tree.node(sub).kind,
+                Kind::BulletList | Kind::OrderedList
+            )
+        {
+            let end = self.tree.node(sub).children.len();
+            let sub = self.id(sub);
+            return self.move_block(id, sub, end);
+        }
+
+        let rows = self.rows();
+        let (at_row, len) = (
+            row_of(&rows, target),
+            subtree_len(&rows, row_of(&rows, target)),
+        );
+        let was = rows[at_row].0.0;
+        let rest: Vec<(Row, NodeId)> = rows
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !(at_row..at_row + len).contains(i))
+            .map(|(_, r)| r.clone())
+            .collect();
+        let pr = row_of(&rest, prev);
+        let into = pr + subtree_len(&rest, pr);
+        let depth = rest[pr].0.0 + 1;
+        let (_, kind, attrs) = rows[row_of(&rows, list)].0.clone();
+        let mut attrs = attrs;
+        if kind == Kind::OrderedList {
+            let digits = self
+                .marker_digits(target)
+                .ok_or(WriteError::Inexpressible(id))?;
+            attrs.insert("start".to_owned(), self.source[digits].to_owned());
+        }
+        let mut moved: Vec<(Row, Option<NodeId>)> = vec![((depth, kind, attrs), None)];
+        moved.extend(
+            rows[at_row..at_row + len]
+                .iter()
+                .map(|((d, k, a), n)| ((d + depth + 1 - was, k.clone(), a.clone()), Some(*n))),
+        );
+        let mut expected: Vec<(Row, Option<NodeId>)> = rest
+            .iter()
+            .map(|(row, n)| (row.clone(), Some(*n)))
+            .collect();
+        expected.splice(into..into, moved);
+
+        let plain = self.dedented(target).ok_or(WriteError::Inexpressible(id))?;
+        let src = ensure_newline(&plain);
+        let held = self.tree.node(prev).children.clone();
+        let cont = self.continuation(&held);
+        let mut marks = Vec::new();
+        if self.tree.node(list).kind == Kind::OrderedList {
+            let order: Vec<Option<NodeId>> = siblings
+                .iter()
+                .filter(|&&k| k != target)
+                .map(|&k| Some(k))
+                .collect();
+            if let Some((edits, _)) = self.renumbering(list, &order) {
+                marks = edits;
+            }
+        }
+        let last_of_several = siblings.last() == Some(&target);
+        let texts = self.relocated(
+            &self.removals(&extent, last_of_several),
+            &self.insertions(&held, held.len(), &src, &cont, true),
+            &marks,
+        );
+        self.realize(id, texts, expected).map(|_| ())
+    }
+
+    /// Make the list item `id` a sibling of the item it is nested in, right
+    /// after it. Only the last item of a nested list can go (the items after
+    /// it would have to change parent, which reorders the document), and only
+    /// when that list ends the item it is in. [`Session::nest_item`] undoes
+    /// this.
+    pub fn unnest_item(&mut self, id: Id) -> Result<(), WriteError> {
+        let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
+        let sub = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
+        let holder = self.tree.parent(sub).ok_or(WriteError::NotABlock(id))?;
+        let outer = self.tree.parent(holder).ok_or(WriteError::NotABlock(id))?;
+        let is_list =
+            |n: NodeId| matches!(self.tree.node(n).kind, Kind::BulletList | Kind::OrderedList);
+        if self.tree.node(target).kind != Kind::ListItem
+            || !is_list(sub)
+            || self.tree.node(holder).kind != Kind::ListItem
+            || !is_list(outer)
+        {
+            return Err(WriteError::NotABlock(id));
+        }
+        if self.tree.node(sub).children.last() != Some(&target)
+            || self.tree.node(holder).children.last() != Some(&sub)
+        {
+            return Err(WriteError::Inexpressible(id));
+        }
+        let at = self
+            .tree
+            .node(outer)
+            .children
+            .iter()
+            .position(|&k| k == holder)
+            .unwrap_or(0);
+        let outer = self.id(outer);
+        self.move_block(id, outer, at + 1)
     }
 
     /// Wrap neighbouring blocks (`ids`, in document order, consecutive

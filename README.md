@@ -51,7 +51,7 @@ writes.
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (62 files) and the project's own documents. |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
-| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
+| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Block view | Drafted below as **proposed**. A throwaway skeleton in `spikes/block-view` calls every operation from a web page (`261018-block-view-skeleton`). |
 | Styles, loss codes | Specified below; not implemented. |
 
@@ -662,6 +662,8 @@ or a list item.
 | `move_block(id, container, index)` | moves a block, adjusting its line prefixes for the new container (`> `, a list item's indent). A section moves whole, with its subsections, and keeps its level. A block moved into a list becomes an item, and an item moved anywhere else becomes plain blocks. | nothing. The block and its contents keep their IDs. |
 | `enclose(ids, with)` | wraps neighbouring blocks in a new container: `Quote` (one quote around all), `Item` (one list with one item holding all), or `List` (one list, an item for each). Sections and list items can't be wrapped. rST spells a quote as indentation. | the wrapper's ID. The wrapped blocks keep theirs. |
 | `enclose_section(ids, title)` | puts neighbouring blocks under a new heading with that text. The blocks must be the last blocks of their section or the document (a section runs to the next heading, so blocks after them would be pulled in). The new level is that of the subsections that follow, or one deeper than the section they are in. | the new section's ID. The blocks keep theirs. |
+| `nest_item(id)` | makes a list item a child of the item before it: the last item of that item's last list, or the first of a new list at its end. Reading order stays. | nothing. Every node keeps its ID (a new list node appears when the item before had no list). |
+| `unnest_item(id)` | makes a nested item a sibling of the item it is in, right after it. Only the last item of a nested list can go, and only when that list ends its item; otherwise items would have to change parent and the order would change. | nothing. Every node keeps its ID (an emptied list goes). |
 | `split(id, at)` | cuts a paragraph in two | the second half's ID. The first half keeps the original's. |
 | `merge(first, second)` | joins two neighbouring paragraphs with a soft line break | nothing. The second paragraph's ID is gone. |
 | `retype(id, Heading { level })` or `retype(id, Paragraph)` | makes a paragraph the heading of a new section (the blocks after it, up to the next heading of its level or higher, go inside), or removes a section's heading and leaves its contents where they were | the new block's ID. The old one is gone. |
@@ -821,11 +823,16 @@ section doesn't cover.
   the whole document, and an undo would have to know the group. Should the
   session have group operations, or a transaction around several?
 - **V11. List items and conversions.** Built: items move, reorder and move
-  between lists, and blocks and items convert by where they land. Still open:
-  nesting and un-nesting items as Out and In; numbered lists whose markers are
-  letters or roman numerals (digits are renumbered, from the list's first number,
-  on moves and deletes); and whether an item dropped into a section should become one
-  block, or all the blocks it held (today: all of them, in order).
+  between lists, blocks and items convert by where they land, numbered lists are
+  renumbered from their first number, and items nest and un-nest (`nest_item`,
+  `unnest_item`, shown as In and Out on a selected item). Still open: Out on a
+  middle item of a nested list (today refused; the items after it would have to
+  become its children, which can't be undone by In), numbered lists whose
+  markers are letters or roman numerals, taking an item back out of a document
+  that uses lazy continuation lines (nesting works, un-nesting is refused), blank
+  lines between items (nest then un-nest may change a loose list's spacing), and
+  whether an item dropped into a section should become one block, or all the
+  blocks it held (today: all of them, in order).
 - **V12. Enclosing.** Wrapping selected blocks in a new container. Built for a
   quote, one item, and a list with an item per block (`enclose`), and for a
   section (`enclose_section`). A quote or list is a prefix on each line, tried

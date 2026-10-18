@@ -1398,3 +1398,122 @@ pub fn enclose_section<E: Embed>(
     }
     Ok(true)
 }
+
+/// **Nest and unnest an item**: `Session::nest_item` (or, with `out`,
+/// `Session::unnest_item`) on the item `id` either is refused (`Ok(false)`,
+/// nothing changes) or succeeds (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed gives, and numbered lists still count,
+/// - every node keeps its ID and kind, in the same reading order, except that
+///   one list may be created (nesting into an item with no list) or one
+///   emptied list may vanish (un-nesting a lone item),
+/// - the item sits where it was sent: as the last item of a list that ends
+///   the item before it (nest), or as the sibling just after the item it was
+///   in (unnest).
+pub fn nest_item<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named(session);
+    let counted = counted_lists(session);
+    let what = format!("{} {id:?}", if out { "Unnest" } else { "Nest" });
+    let tree = session.tree();
+    let item = session
+        .node(id)
+        .ok_or_else(|| format!("{what}: unknown ID"))?;
+    // The item it is in, or the item before it, as it is now.
+    let anchor = if out {
+        tree.parent(item)
+            .and_then(|l| tree.parent(l))
+            .map(|h| session.id(h))
+    } else {
+        tree.parent(item).and_then(|l| {
+            let kids = &tree.node(l).children;
+            let at = kids.iter().position(|&k| k == item)?;
+            at.checked_sub(1).map(|i| session.id(kids[i]))
+        })
+    };
+
+    let result = if out {
+        session.unnest_item(id)
+    } else {
+        session.nest_item(id)
+    };
+    match result {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused change altered the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(()) => {}
+    }
+
+    coherent(session, &what)?;
+    still_counted(session, &counted, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let now = named(session);
+    let kept: Vec<&(Id, Kind)> = old
+        .iter()
+        .filter(|(i, _)| session.node(*i).is_some())
+        .collect();
+    let gone = old.len() - kept.len();
+    let created: Vec<&(Id, Kind)> = now
+        .iter()
+        .filter(|(i, _)| !old.iter().any(|(o, _)| o == i))
+        .collect();
+    let is_list = |k: &Kind| matches!(k, Kind::BulletList | Kind::OrderedList);
+    if gone > 1
+        || old
+            .iter()
+            .any(|(i, k)| session.node(*i).is_none() && !is_list(k))
+        || created.len() > 1
+        || created.iter().any(|(_, k)| !is_list(k))
+    {
+        return Err(format!("{what}: nodes were created or destroyed"));
+    }
+    let survivors: Vec<Id> = now
+        .iter()
+        .map(|(i, _)| *i)
+        .filter(|i| old.iter().any(|(o, _)| o == i))
+        .collect();
+    if survivors != kept.iter().map(|(i, _)| *i).collect::<Vec<_>>() {
+        return Err(format!("{what}: the reading order changed"));
+    }
+    if kept.iter().any(|(i, k)| {
+        session
+            .node(*i)
+            .is_some_and(|n| session.tree().node(n).kind != *k)
+    }) {
+        return Err(format!("{what}: a node changed kind"));
+    }
+    // Where the item landed.
+    let item = session
+        .node(id)
+        .ok_or_else(|| format!("{what}: the item is gone"))?;
+    let anchor = anchor
+        .and_then(|a| session.node(a))
+        .ok_or_else(|| format!("{what}: no anchor"))?;
+    let tree = session.tree();
+    let list = tree
+        .parent(item)
+        .ok_or_else(|| format!("{what}: no list"))?;
+    let landed = if out {
+        let kids = &tree.node(list).children;
+        tree.parent(anchor) == Some(list)
+            && kids
+                .iter()
+                .position(|&k| k == anchor)
+                .map(|i| kids.get(i + 1))
+                == Some(Some(&item))
+    } else {
+        tree.parent(list) == Some(anchor) && tree.node(list).children.last() == Some(&item)
+    };
+    if !landed {
+        return Err(format!("{what}: the item is not where it was sent"));
+    }
+    Ok(true)
+}
