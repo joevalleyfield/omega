@@ -614,6 +614,14 @@ move along two separate axes, and the view keeps them separate:
   goes right past the intro paragraph. They undo each other when the section
   was its parent's first subsection. Every heading in the moved subtree changes
   level by the same amount.
+- **Conversion by destination** (decided, user, 2026-10-18; built). Where a
+  block lands decides what it becomes. A block dropped into a list becomes an
+  item there; an item dropped into a list stays an item and takes that list's
+  marker; an item dropped into a section, quote or list item becomes the
+  blocks it held. The move is the same single operation in every case, and the
+  view says what the drop will turn the block into. The one thing a format
+  can't hold is an item with no list around it, so nothing is ever left in that
+  state: a block dropped into a list is a list item from the moment it lands.
 - **Compound moves** (proposed). Some moves need both axes at once. Moving a
   block down past a section, for example, also means going into it. They
   shouldn't be forbidden or crowd the plain controls. The view shows the plain
@@ -651,7 +659,7 @@ or a list item.
 | `delete(id)` | removes a block and the blank lines around it | nothing. The block and everything in it lose their IDs. |
 | `insert_source(container, index, text)` | adds blocks you have already written in the document's format | the new blocks' IDs |
 | `insert_node(container, index, spec, projector)` | adds a block you describe (kind, attributes, children), written in the document's format | the new block's ID |
-| `move_block(id, container, index)` | moves a block, adjusting its line prefixes for the new container (`> `, a list item's indent). A section moves whole, with its subsections, and keeps its level. | nothing. The block and its contents keep their IDs. |
+| `move_block(id, container, index)` | moves a block, adjusting its line prefixes for the new container (`> `, a list item's indent). A section moves whole, with its subsections, and keeps its level. A block moved into a list becomes an item, and an item moved anywhere else becomes plain blocks. | nothing. The block and its contents keep their IDs. |
 | `split(id, at)` | cuts a paragraph in two | the second half's ID. The first half keeps the original's. |
 | `merge(first, second)` | joins two neighbouring paragraphs with a soft line break | nothing. The second paragraph's ID is gone. |
 | `retype(id, Heading { level })` or `retype(id, Paragraph)` | makes a paragraph the heading of a new section (the blocks after it, up to the next heading of its level or higher, go inside), or removes a section's heading and leaves its contents where they were | the new block's ID. The old one is gone. |
@@ -684,9 +692,9 @@ Observed, cases the operations refuse:
   change level, or among the blocks of its new parent. `section_out` and
   `section_in` do the level changes. In rST they are refused when the new level
   has no underline style the document can introduce there;
-- moving a list item: reordering items, moving one to another list, or nesting
-  and un-nesting items (a block can go into an item, but items themselves don't
-  move yet);
+- a move that would leave a numbered list out of order where the format needs
+  the numbers in order (rST), or change a numbered list's starting number:
+  numbered lists are not renumbered yet;
 - changing anything inside an opaque node.
 
 `tasks/open/261015-operation-spelling-style.md` says which of these are
@@ -810,11 +818,18 @@ section doesn't cover.
   happens completely or not at all. That works, but each operation re-reads
   the whole document, and an undo would have to know the group. Should the
   session have group operations, or a transaction around several?
-- **V11. Moving list items.** `delete` takes a list item, but `move_block`
-  doesn't: a list is not a container that holds blocks, only items. Reordering
-  items, moving an item to another list, and nesting or un-nesting items are
-  the obvious gestures in an outline, and a list item's depth is the same
-  out-and-in axis as a section's.
+- **V11. List items and conversions.** Built: items move, reorder and move
+  between lists, and blocks and items convert by where they land. Still open:
+  renumbering numbered lists (a move can leave the numbers out of order, which
+  rST refuses, or change the starting number); nesting and un-nesting items as
+  Out and In; and whether an item dropped into a section should become one
+  block, or all the blocks it held (today: all of them, in order).
+- **V12. Enclosing.** Wrapping selected blocks in a new container: as a list
+  (each block becomes an item), as one item, as a quote, as a section. A list or
+  a quote is a prefix on each line, tried by candidate and checked like every
+  other write. A section is only expressible when the selection runs to where
+  the new section would end anyway (V1). The inverse, dissolving a container and
+  keeping what it held, makes it reversible. Not built.
 
 ## Scope of v0
 

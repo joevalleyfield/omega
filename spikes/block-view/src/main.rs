@@ -761,16 +761,19 @@ fn plan_drop<E: Embed>(
     let into = find(session, parent_token)
         .and_then(|id| session.node(id))
         .ok_or("That container no longer exists.")?;
-    if matches!(tree.node(into).kind, Kind::BulletList | Kind::OrderedList) {
-        return Err("A list holds only items. Drop into one of its items.".to_owned());
-    }
-    if !matches!(
-        tree.node(into).kind,
-        Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
-    ) {
+    let into_list = matches!(tree.node(into).kind, Kind::BulletList | Kind::OrderedList);
+    if !into_list
+        && !matches!(
+            tree.node(into).kind,
+            Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+        )
+    {
         return Err("Blocks can't go inside that.".to_owned());
     }
     let members = &g.kids[g.first..g.first + g.count];
+    if into_list && members.iter().any(|&m| is_section(session, m)) {
+        return Err("A section can't become a list item.".to_owned());
+    }
     let mut up = Some(into);
     while let Some(n) = up {
         if members.contains(&n) {
@@ -856,7 +859,8 @@ fn plan_drop<E: Embed>(
         Kind::Document => "the document".to_owned(),
         Kind::Section { .. } => format!("'{}'", title_text(session, into)),
         Kind::BlockQuote => "the quote".to_owned(),
-        _ => "the list item".to_owned(),
+        Kind::ListItem => "the list item".to_owned(),
+        _ => "the list".to_owned(),
     };
     let who = describe(session, members);
     let near = |n: NodeId| describe(session, &[n]);
@@ -869,9 +873,21 @@ fn plan_drop<E: Embed>(
         (Some(&b), None) => format!("into {name}, last, after {}", near(b)),
         (Some(&b), Some(&a)) => format!("into {name}, between {} and {}", near(b), near(a)),
     };
+    // Where it lands decides what it becomes.
+    let items = members
+        .iter()
+        .filter(|&&m| tree.node(m).kind == Kind::ListItem)
+        .count();
+    let becomes = if into_list && items < members.len() {
+        " and becomes an item"
+    } else if !into_list && items > 0 {
+        " and becomes plain blocks"
+    } else {
+        ""
+    };
     Ok(Plan {
         steps,
-        note: format!("{who} goes {place}"),
+        note: format!("{who} goes {place}{becomes}"),
     })
 }
 

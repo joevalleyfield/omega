@@ -1012,3 +1012,123 @@ pub fn section_move<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Re
     }
     Ok(true)
 }
+
+/// **Move with conversion**: moving the block `id` names to child `index` of
+/// `parent`, where the move turns a block into an item, an item into blocks,
+/// or an item into an item, either is refused (`Ok(false)`, nothing changes)
+/// or succeeds (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed gives,
+/// - every node keeps its ID and kind, except the item that dissolves and a
+///   list it leaves empty, and at most one new node (the item that wraps a
+///   block) appears,
+/// - what moved is where it was sent: a block as the content of an item that is
+///   child `index` of the list; an item as child `index` of the list; the
+///   blocks of a dissolved item as children of `parent` from `index` on.
+pub fn move_convert<E: Embed>(
+    session: &mut Session<E>,
+    id: Id,
+    parent: Id,
+    index: usize,
+) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named(session);
+    let node = session
+        .node(id)
+        .ok_or_else(|| "Move: unknown ID".to_owned())?;
+    let was_item = session.tree().node(node).kind == Kind::ListItem;
+    let held: Vec<Id> = session
+        .tree()
+        .node(node)
+        .children
+        .iter()
+        .map(|&c| session.id(c))
+        .collect();
+    let old_parent = session.tree().parent(node).map(|p| session.id(p));
+    let into_list = session.node(parent).is_some_and(|p| {
+        matches!(
+            session.tree().node(p).kind,
+            Kind::BulletList | Kind::OrderedList
+        )
+    });
+    let what = format!("Move {id:?} to {index} of {parent:?}");
+
+    match session.move_block(id, parent, index) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused move changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(()) => {}
+    }
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let now = named(session);
+    let gone: Vec<&(Id, Kind)> = old
+        .iter()
+        .filter(|(i, _)| session.node(*i).is_none())
+        .collect();
+    let allowed = |(i, kind): &(Id, Kind)| {
+        (was_item && !into_list && *i == id)
+            || (*kind == Kind::BulletList || *kind == Kind::OrderedList) && Some(*i) == old_parent
+    };
+    if let Some(lost) = gone.iter().find(|g| !allowed(g)) {
+        return Err(format!("{what}: {:?} was destroyed", lost.1));
+    }
+    let created: Vec<&(Id, Kind)> = now
+        .iter()
+        .filter(|(i, _)| !old.iter().any(|(o, _)| o == i))
+        .collect();
+    if created.len() > usize::from(!was_item && into_list)
+        || created.iter().any(|(_, k)| *k != Kind::ListItem)
+    {
+        return Err(format!("{what}: unexpected new nodes {created:?}"));
+    }
+    for (i, kind) in &old {
+        if let Some(n) = session.node(*i)
+            && session.tree().node(n).kind != *kind
+        {
+            return Err(format!("{what}: {kind:?} changed kind"));
+        }
+    }
+    // Where it landed.
+    let p = session
+        .node(parent)
+        .ok_or_else(|| format!("{what}: the destination is gone"))?;
+    let kids: Vec<Id> = session
+        .tree()
+        .node(p)
+        .children
+        .iter()
+        .map(|&c| session.id(c))
+        .collect();
+    let landed = match (was_item, into_list) {
+        (_, true) if was_item => kids.get(index) == Some(&id),
+        (_, true) => {
+            let item = kids.get(index).and_then(|&i| session.node(i));
+            item.is_some_and(|it| {
+                session.tree().node(it).kind == Kind::ListItem
+                    && session
+                        .tree()
+                        .node(it)
+                        .children
+                        .first()
+                        .map(|&c| session.id(c))
+                        == Some(id)
+            })
+        }
+        (true, false) => kids.get(index..index + held.len()) == Some(held.as_slice()),
+        (false, false) => kids.get(index) == Some(&id),
+    };
+    if !landed {
+        return Err(format!("{what}: it is not where it was sent"));
+    }
+    Ok(true)
+}

@@ -1161,3 +1161,120 @@ fn section_out_and_in_hold_on_every_document() {
         "only {moved} of {asked} section moves happened"
     );
 }
+
+/// Where a block lands decides what it becomes: a block dropped into a list is
+/// an item there, and an item dropped anywhere else is the blocks it held.
+#[test]
+fn a_move_converts_between_blocks_and_items_by_destination() {
+    let text = "# T\n\nintro\n\n- a\n- b\n- c\n\nafter para\n";
+    let first = |s: &Session<Panache>, kind: Kind, start: &str| {
+        s.id(s
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| {
+                s.tree().node(n).kind == kind && s.text(s.id(n)).is_ok_and(|x| x.starts_with(start))
+            })
+            .unwrap())
+    };
+    let bullets = |s: &Session<Panache>| {
+        let item = s.node(first(s, Kind::ListItem, "- a")).unwrap();
+        s.id(s.tree().parent(item).unwrap())
+    };
+    // A paragraph into the list becomes an item, between the others.
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let (para, list) = (first(&s, Kind::Paragraph, "after para"), bullets(&s));
+    s.move_block(para, list, 1).unwrap();
+    assert_eq!(s.flush(), "# T\n\nintro\n\n- a\n- after para\n- b\n- c\n");
+    // An item dropped into the section is a plain paragraph.
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let (b, section) = (
+        first(&s, Kind::ListItem, "- b"),
+        s.id(s.tree().preorder()[1]),
+    );
+    s.move_block(b, section, 1).unwrap();
+    assert_eq!(s.flush(), "# T\n\nb\n\nintro\n\n- a\n- c\n\nafter para\n");
+    // Items reorder within their list.
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let (a, list) = (first(&s, Kind::ListItem, "- a"), bullets(&s));
+    s.move_block(a, list, 2).unwrap();
+    assert_eq!(s.flush(), "# T\n\nintro\n\n- b\n- c\n- a\n\nafter para\n");
+    // The last item out of a list takes the list with it; a section can't
+    // become an item.
+    let mut s = Session::open(Panache::default(), "# T\n\n- only\n\ntail\n".to_owned());
+    let (only, section) = (
+        first(&s, Kind::ListItem, "- only"),
+        s.id(s.tree().preorder()[1]),
+    );
+    s.move_block(only, section, 2).unwrap();
+    assert_eq!(s.flush(), "# T\n\ntail\n\nonly\n");
+}
+
+/// Blocks and items change into each other as they move between containers and
+/// lists, or the move is refused: nothing is lost but an item that dissolves.
+#[test]
+fn moves_that_convert_hold_on_every_document() {
+    use omega_core::laws;
+    let (mut asked, mut moved) = (0, 0);
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let tree = probe.tree();
+        let order = tree.preorder();
+        let lists: Vec<_> = order
+            .iter()
+            .copied()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::BulletList | Kind::OrderedList))
+            .collect();
+        let items: Vec<_> = order
+            .iter()
+            .copied()
+            .filter(|&n| tree.node(n).kind == Kind::ListItem)
+            .collect();
+        let paragraphs: Vec<_> = order
+            .iter()
+            .copied()
+            .filter(|&n| tree.node(n).kind == Kind::Paragraph)
+            .collect();
+        let sections: Vec<_> = order
+            .iter()
+            .copied()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Document | Kind::Section { .. }))
+            .collect();
+        let sample = |v: &[omega_core::NodeId]| -> Vec<omega_core::NodeId> {
+            let step = (v.len() / 4).max(1);
+            v.iter().copied().step_by(step).take(4).collect()
+        };
+        let mut attempts: Vec<(omega_core::NodeId, omega_core::NodeId, usize)> = Vec::new();
+        // A block into a list (as an item at the start, in the middle, at the end).
+        for &para in &sample(&paragraphs) {
+            for &list in sample(&lists).iter().take(2) {
+                let n = tree.node(list).children.len();
+                for at in [0, n / 2, n] {
+                    attempts.push((para, list, at));
+                }
+            }
+        }
+        // An item into a list, and an item into a section or the document.
+        for &item in &sample(&items) {
+            for &list in sample(&lists).iter().take(2) {
+                attempts.push((item, list, 0));
+            }
+            for &sec in sample(&sections).iter().take(2) {
+                let first = usize::from(matches!(tree.node(sec).kind, Kind::Section { .. }));
+                attempts.push((item, sec, first));
+            }
+        }
+        for (what, into, at) in attempts {
+            let mut session = Session::open(Panache::default(), text.clone());
+            let ok = laws::move_convert(&mut session, probe.id(what), probe.id(into), at)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            asked += 1;
+            moved += usize::from(ok);
+        }
+    }
+    eprintln!("converting moves {moved}/{asked}");
+    assert!(
+        moved * 10 >= asked,
+        "only {moved} of {asked} converting moves happened"
+    );
+}

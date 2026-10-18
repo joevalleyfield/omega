@@ -1057,3 +1057,104 @@ fn section_out_and_in_hold_on_every_corpus_file() {
         "only {moved} of {asked} section moves happened"
     );
 }
+
+#[test]
+fn a_move_converts_between_blocks_and_items_by_destination() {
+    let text = "Title\n=====\n\nintro\n\n- a\n- b\n- c\n\nafter para\n";
+    let first = |s: &Session<Rst>, kind: Kind, start: &str| {
+        s.id(s
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| {
+                s.tree().node(n).kind == kind && s.text(s.id(n)).is_ok_and(|x| x.starts_with(start))
+            })
+            .unwrap())
+    };
+    let mut s = Session::open(Rst, text.to_owned());
+    let item = s.node(first(&s, Kind::ListItem, "- a")).unwrap();
+    let list = s.id(s.tree().parent(item).unwrap());
+    let para = first(&s, Kind::Paragraph, "after para");
+    s.move_block(para, list, 1).unwrap();
+    assert_eq!(
+        s.flush(),
+        "Title\n=====\n\nintro\n\n- a\n- after para\n- b\n- c\n"
+    );
+    let mut s = Session::open(Rst, text.to_owned());
+    let b = first(&s, Kind::ListItem, "- b");
+    let section = s.id(s.tree().preorder()[1]);
+    s.move_block(b, section, 1).unwrap();
+    assert_eq!(
+        s.flush(),
+        "Title\n=====\n\nb\n\nintro\n\n- a\n- c\n\nafter para\n"
+    );
+}
+
+/// Blocks and items change into each other as they move between containers and
+/// lists, or the move is refused: nothing is lost but an item that dissolves.
+#[test]
+fn moves_that_convert_hold_on_every_corpus_file() {
+    use omega_core::laws;
+    let (mut asked, mut moved) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        let order = tree.preorder();
+        let lists: Vec<_> = order
+            .iter()
+            .copied()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::BulletList | Kind::OrderedList))
+            .collect();
+        let items: Vec<_> = order
+            .iter()
+            .copied()
+            .filter(|&n| tree.node(n).kind == Kind::ListItem)
+            .collect();
+        let paragraphs: Vec<_> = order
+            .iter()
+            .copied()
+            .filter(|&n| tree.node(n).kind == Kind::Paragraph)
+            .collect();
+        let sections: Vec<_> = order
+            .iter()
+            .copied()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Document | Kind::Section { .. }))
+            .collect();
+        let sample = |v: &[omega_core::NodeId]| -> Vec<omega_core::NodeId> {
+            let step = (v.len() / 4).max(1);
+            v.iter().copied().step_by(step).take(4).collect()
+        };
+        let mut attempts: Vec<(omega_core::NodeId, omega_core::NodeId, usize)> = Vec::new();
+        // A block into a list (as an item at the start, in the middle, at the end).
+        for &para in &sample(&paragraphs) {
+            for &list in sample(&lists).iter().take(2) {
+                let n = tree.node(list).children.len();
+                for at in [0, n / 2, n] {
+                    attempts.push((para, list, at));
+                }
+            }
+        }
+        // An item into a list, and an item into a section or the document.
+        for &item in &sample(&items) {
+            for &list in sample(&lists).iter().take(2) {
+                attempts.push((item, list, 0));
+            }
+            for &sec in sample(&sections).iter().take(2) {
+                let first = usize::from(matches!(tree.node(sec).kind, Kind::Section { .. }));
+                attempts.push((item, sec, first));
+            }
+        }
+        for (what, into, at) in attempts {
+            let mut session = Session::open(Rst, text.clone());
+            let ok = laws::move_convert(&mut session, probe.id(what), probe.id(into), at)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            asked += 1;
+            moved += usize::from(ok);
+        }
+    }
+    eprintln!("converting moves {moved}/{asked}");
+    assert!(
+        moved * 10 >= asked,
+        "only {moved} of {asked} converting moves happened"
+    );
+}

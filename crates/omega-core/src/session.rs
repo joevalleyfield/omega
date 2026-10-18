@@ -305,7 +305,7 @@ impl<E: Embed> Session<E> {
         expected.splice(at..at, added);
         let cont = self.continuation(&kids);
         let texts = self
-            .insertions(&kids, index, &src, &cont)
+            .insertions(&kids, index, &src, &cont, false)
             .into_iter()
             .map(|(pos, text)| splice(&self.source, &(pos..pos), &text))
             .collect();
@@ -354,10 +354,17 @@ impl<E: Embed> Session<E> {
         }
     }
 
-    /// Move the block `id` names to be child `index` of the document or of
-    /// the section `parent`, counting children as they will be after the
-    /// block has left its old place. The block and everything inside it keep
-    /// their IDs.
+    /// Move the block `id` names to be child `index` of `parent`, counting
+    /// children as they will be after the block has left its old place. The
+    /// block and everything inside it keep their IDs.
+    ///
+    /// Where it lands decides what it becomes. A block moved into a list
+    /// becomes an item there (a new item, with the list's marker); a list item
+    /// moved into a list stays an item (and takes that list's marker); an item
+    /// moved anywhere else becomes the blocks it held, and its ID is gone.
+    /// Moving a list's only item takes the emptied list with it. Numbered lists
+    /// are not renumbered, so a move that would leave the numbers out of order
+    /// is refused where the format requires them in order.
     ///
     /// Both the old and the new container must be the document, a section, a
     /// block quote or a list item. The block's lines get the new container's
@@ -373,11 +380,25 @@ impl<E: Embed> Session<E> {
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
         let old_parent = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
-        if !self.is_block(target) || !self.is_container(old_parent) {
+        let is_list =
+            |n: NodeId| matches!(self.tree.node(n).kind, Kind::BulletList | Kind::OrderedList);
+        let item = self.tree.node(target).kind == Kind::ListItem;
+        if !self.is_block(target)
+            || !(self.is_container(old_parent) || (item && is_list(old_parent)))
+        {
             return Err(WriteError::NotABlock(id));
         }
         let p = self.node(parent).ok_or(WriteError::UnknownId(parent))?;
-        let all = self.container_children(parent, p)?;
+        let dest_list = is_list(p);
+        if !(self.is_container(p) || dest_list) {
+            return Err(WriteError::NotAContainer(parent));
+        }
+        // A list holds items. What lands in one becomes an item, and an item
+        // that lands anywhere else dissolves into the blocks it held.
+        if dest_list && matches!(self.tree.node(target).kind, Kind::Section { .. }) {
+            return Err(WriteError::Inexpressible(id));
+        }
+        let all = self.tree.node(p).children.clone();
         let mut up = Some(p);
         while let Some(n) = up {
             if n == target {
@@ -385,7 +406,14 @@ impl<E: Embed> Session<E> {
             }
             up = self.tree.parent(n);
         }
-        let kids: Vec<NodeId> = all.into_iter().filter(|&k| k != target).collect();
+        // Moving a list's only item takes the (then empty) list away with it.
+        let lone_in_list = is_list(old_parent)
+            && self.tree.node(old_parent).children.len() == 1
+            && p != old_parent;
+        let kids: Vec<NodeId> = all
+            .into_iter()
+            .filter(|&k| k != target && !(lone_in_list && k == old_parent))
+            .collect();
         if index < self.first_block(p) || index > kids.len() {
             return Err(WriteError::BadIndex(parent));
         }
@@ -393,22 +421,43 @@ impl<E: Embed> Session<E> {
         let rows = self.rows();
         let at = row_of(&rows, target);
         let len = subtree_len(&rows, at);
+        let shift = |rest: &[(Row, NodeId)], pr: usize| rest[pr].0.0 + 1;
+        // The rows that move: the block as it was, wrapped in a new item, or
+        // (an item going to a block container) just what the item held.
         let mut moved: Vec<(Row, Option<NodeId>)> = rows[at..at + len]
             .iter()
             .map(|(row, node)| (row.clone(), Some(*node)))
             .collect();
+        let was = moved[0].0.0;
         let rest: Vec<(Row, NodeId)> = rows
             .iter()
             .enumerate()
-            .filter(|(i, _)| !(at..at + len).contains(i))
+            .filter(|(i, _)| {
+                !(at..at + len).contains(i) && !(lone_in_list && *i == at.saturating_sub(1))
+            })
             .map(|(_, r)| r.clone())
             .collect();
         let pr = row_of(&rest, p);
         let into = insertion_row(&rest, pr, index);
-        let shift = rest[pr].0.0 + 1;
-        let was = moved[0].0.0;
-        for (row, _) in &mut moved {
-            row.0 = row.0 + shift - was;
+        let depth = shift(&rest, pr);
+        match (item, dest_list) {
+            (false, true) => {
+                for (row, _) in &mut moved {
+                    row.0 = row.0 + depth + 1 - was;
+                }
+                moved.insert(0, ((depth, Kind::ListItem, BTreeMap::new()), None));
+            }
+            (true, false) => {
+                moved.remove(0);
+                for (row, _) in &mut moved {
+                    row.0 = row.0 + depth - (was + 1);
+                }
+            }
+            _ => {
+                for (row, _) in &mut moved {
+                    row.0 = row.0 + depth - was;
+                }
+            }
         }
         let mut expected: Vec<(Row, Option<NodeId>)> = rest
             .iter()
@@ -422,17 +471,29 @@ impl<E: Embed> Session<E> {
         {
             return Ok(()); // already there
         }
-
-        let Some(plain) = self.dedented(target) else {
-            return Err(WriteError::Inexpressible(id));
-        };
         if kids.is_empty() {
             return Err(WriteError::Inexpressible(id));
         }
+
+        // The text that goes in: the block's text with its container's prefix
+        // off; for an item, its content without its marker; wrapped in the
+        // destination list's marker when it lands in a list.
+        let plain = if item {
+            self.unwrapped(target)
+        } else {
+            self.dedented(target)
+        }
+        .ok_or(WriteError::Inexpressible(id))?;
         // A section's span includes the blank lines after it, which belong
         // to the gap between it and what follows, not to the section.
         let is_section = matches!(self.tree.node(target).kind, Kind::Section { .. });
-        let src = ensure_newline(if is_section { plain.trim_end() } else { &plain });
+        let plain = if is_section { plain.trim_end() } else { &plain };
+        let src = if dest_list {
+            let ordered = self.tree.node(p).kind == Kind::OrderedList;
+            ensure_newline(&wrap_item(plain, &self.list_marker(&kids, index, ordered)))
+        } else {
+            ensure_newline(plain)
+        };
         let cont = self.continuation(&kids);
         let last_of_several = self.tree.node(old_parent).children.len() > 1
             && self.tree.node(old_parent).children.last() == Some(&target);
@@ -440,8 +501,57 @@ impl<E: Embed> Session<E> {
         if is_section {
             gone.insert(0, extent.clone());
         }
-        let texts = self.relocated(&gone, &self.insertions(&kids, index, &src, &cont));
+        let texts = self.relocated(
+            &gone,
+            &self.insertions(&kids, index, &src, &cont, dest_list),
+        );
         self.realize(id, texts, expected).map(|_| ())
+    }
+
+    /// An item's content as plain blocks: from its first block to its end,
+    /// with the marker's indentation and the container's prefix taken off.
+    fn unwrapped(&self, item: NodeId) -> Option<String> {
+        let first = *self.tree.node(item).children.first()?;
+        let cont = self.cont_of(first);
+        let end = self.tree.node(item).extent().end;
+        self.dedent_range(self.tree.node(first).extent().start, end, &cont)
+            .map(|d| d.plain)
+    }
+
+    /// The marker for a new item at `index` among `kids` (a list's items):
+    /// the list's own marker, and for a numbered list the next number.
+    fn list_marker(&self, kids: &[NodeId], index: usize, ordered: bool) -> String {
+        let marker_of = |item: NodeId| -> String {
+            let start = self.tree.node(item).extent().start;
+            let first = self.tree.node(item).children.first();
+            let end = first.map_or(start, |&c| self.tree.node(c).extent().start);
+            self.source[start..end.max(start)].to_owned()
+        };
+        let Some(&reference) = kids.first() else {
+            return "- ".to_owned();
+        };
+        let marker = marker_of(reference);
+        if !ordered {
+            return marker;
+        }
+        // "3. " is a number, a delimiter, and the spacing after it.
+        let digits: String = marker.chars().take_while(char::is_ascii_digit).collect();
+        let rest = &marker[digits.len()..];
+        let number = index
+            .checked_sub(1)
+            .and_then(|i| kids.get(i))
+            .map(|&k| marker_of(k))
+            .and_then(|m| {
+                m.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+                    .parse::<u64>()
+                    .ok()
+            })
+            .map(|n| n + 1)
+            .or_else(|| digits.parse().ok())
+            .unwrap_or(1);
+        format!("{number}{rest}")
     }
 
     /// Candidate texts for taking out one range and putting text in at
@@ -612,7 +722,7 @@ impl<E: Embed> Session<E> {
 
         let mut gone = vec![extent.clone()];
         gone.extend(self.removals(&extent, false));
-        let texts = self.relocated(&gone, &self.insertions(&[anchor], index, &moved, ""));
+        let texts = self.relocated(&gone, &self.insertions(&[anchor], index, &moved, "", false));
         self.realize(id, texts, expected).map(|_| ())
     }
 
@@ -677,9 +787,9 @@ impl<E: Embed> Session<E> {
 
         let src = ensure_newline(&self.source[heading_text.clone()]);
         let puts = if by < 0 {
-            self.insertions(&[nearest], 0, &src, "")
+            self.insertions(&[nearest], 0, &src, "", false)
         } else {
-            self.insertions(&[nearest], 1, &src, "")
+            self.insertions(&[nearest], 1, &src, "", false)
         };
         let texts = self.relocated(&self.removals(&heading_text, false), &puts);
         self.realize(id, texts, expected).map(|_| ())
@@ -1066,11 +1176,18 @@ impl<E: Embed> Session<E> {
     fn dedent_lines(&self, node: NodeId) -> Option<Dedent> {
         let cont = self.cont_of(node);
         let extent = self.tree.node(node).extent();
+        self.dedent_range(extent.start, extent.end, &cont)
+    }
+
+    /// The text from `start` (past any indentation) to `end`, with `cont` taken
+    /// off every line after the first.
+    fn dedent_range(&self, start: usize, end: usize, cont: &str) -> Option<Dedent> {
         let bytes = self.source.as_bytes();
-        let mut visible = extent.start;
-        while visible < extent.end && matches!(bytes[visible], b' ' | b'\t') {
+        let mut visible = start;
+        while visible < end && matches!(bytes[visible], b' ' | b'\t') {
             visible += 1;
         }
+        let extent = start..end;
         let mut plain = String::new();
         let mut lines = Vec::new();
         let mut at = visible;
@@ -1083,7 +1200,7 @@ impl<E: Embed> Session<E> {
                 0
             } else if body.trim().is_empty() || body.trim_end() == cont.trim_end() {
                 body.len()
-            } else if line.starts_with(cont.as_str()) {
+            } else if line.starts_with(cont) {
                 cont.len()
             } else {
                 return None;
@@ -1114,6 +1231,7 @@ impl<E: Embed> Session<E> {
         index: usize,
         src: &str,
         cont: &str,
+        tight: bool,
     ) -> Vec<(usize, String)> {
         let bytes = self.source.as_bytes();
         let body = indent(src, cont);
@@ -1142,12 +1260,22 @@ impl<E: Embed> Session<E> {
             } else {
                 ""
             };
-            let mut out = vec![
-                (at, format!("{lead}{body}{gap}")),
-                (at, format!("{lead}{body}")),
-                (at, format!("{body}{gap}")),
-                (at, body.clone()),
-            ];
+            // Items of a list sit on consecutive lines, not blank-line apart.
+            let mut out = if tight {
+                vec![
+                    (at, body.clone()),
+                    (at, format!("{body}{gap}")),
+                    (at, format!("{lead}{body}")),
+                    (at, format!("{lead}{body}{gap}")),
+                ]
+            } else {
+                vec![
+                    (at, format!("{lead}{body}{gap}")),
+                    (at, format!("{lead}{body}")),
+                    (at, format!("{body}{gap}")),
+                    (at, body.clone()),
+                ]
+            };
             out.dedup();
             return out;
         }
@@ -1183,11 +1311,11 @@ impl<E: Embed> Session<E> {
             ""
         };
         let spaced = (end, format!("{lead}{gap}{body}"));
-        let tight = (end, format!("{lead}{body}"));
-        if end == 0 {
-            vec![tight, spaced]
+        let close = (end, format!("{lead}{body}"));
+        if end == 0 || tight {
+            vec![close, spaced]
         } else {
-            vec![spaced, tight]
+            vec![spaced, close]
         }
     }
 
@@ -1639,6 +1767,23 @@ fn indent(src: &str, cont: &str) -> String {
         } else {
             cont
         });
+        out.push_str(line);
+    }
+    out
+}
+
+/// `plain` as a list item: `marker` on the first line, and the lines after
+/// it indented to line up with the text.
+fn wrap_item(plain: &str, marker: &str) -> String {
+    let width = " ".repeat(marker.chars().count());
+    let mut out = String::new();
+    for (i, line) in plain.split_inclusive('\n').enumerate() {
+        let body = line.trim_end_matches(['\n', '\r']);
+        if i == 0 {
+            out.push_str(marker);
+        } else if !body.is_empty() {
+            out.push_str(&width);
+        }
         out.push_str(line);
     }
     out
