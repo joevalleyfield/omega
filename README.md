@@ -51,7 +51,7 @@ writes.
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (62 files) and the project's own documents. |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
-| Structured writes | `replace`, `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
+| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Block view | Drafted below as **proposed**. A throwaway skeleton in `spikes/block-view` calls every operation from a web page (`261018-block-view-skeleton`). |
 | Styles, loss codes | Specified below; not implemented. |
 
@@ -660,6 +660,7 @@ or a list item.
 | `insert_source(container, index, text)` | adds blocks you have already written in the document's format | the new blocks' IDs |
 | `insert_node(container, index, spec, projector)` | adds a block you describe (kind, attributes, children), written in the document's format | the new block's ID |
 | `move_block(id, container, index)` | moves a block, adjusting its line prefixes for the new container (`> `, a list item's indent). A section moves whole, with its subsections, and keeps its level. A block moved into a list becomes an item, and an item moved anywhere else becomes plain blocks. | nothing. The block and its contents keep their IDs. |
+| `enclose(ids, with)` | wraps neighbouring blocks in a new container: `Quote` (one quote around all), `Item` (one list with one item holding all), or `List` (one list, an item for each). Sections and list items can't be wrapped. rST spells a quote as indentation. | the wrapper's ID. The wrapped blocks keep theirs. |
 | `split(id, at)` | cuts a paragraph in two | the second half's ID. The first half keeps the original's. |
 | `merge(first, second)` | joins two neighbouring paragraphs with a soft line break | nothing. The second paragraph's ID is gone. |
 | `retype(id, Heading { level })` or `retype(id, Paragraph)` | makes a paragraph the heading of a new section (the blocks after it, up to the next heading of its level or higher, go inside), or removes a section's heading and leaves its contents where they were | the new block's ID. The old one is gone. |
@@ -824,12 +825,17 @@ section doesn't cover.
   rST refuses, or change the starting number); nesting and un-nesting items as
   Out and In; and whether an item dropped into a section should become one
   block, or all the blocks it held (today: all of them, in order).
-- **V12. Enclosing.** Wrapping selected blocks in a new container: as a list
-  (each block becomes an item), as one item, as a quote, as a section. A list or
-  a quote is a prefix on each line, tried by candidate and checked like every
-  other write. A section is only expressible when the selection runs to where
-  the new section would end anyway (V1). The inverse, dissolving a container and
-  keeping what it held, makes it reversible. Not built.
+- **V12. Enclosing.** Wrapping selected blocks in a new container. Built for a
+  quote, one item, and a list with an item per block (`enclose`). A quote or list
+  is a prefix on each line, tried by candidate and checked like every other write;
+  an item always comes with its list, so no half-formed "bare item" exists.
+  Still open: as a section, which is only expressible when the selection runs to
+  where the new section would end anyway (V1); and the inverse, dissolving a
+  container and keeping what it held, which would make enclose reversible
+  without Undo. The law (`laws::enclose`) accepts about a quarter of attempted
+  enclosures on the corpora (Markdown 656 of 2817, rST 208 of 606): the rest are
+  runs that include a section or an item, or text a lazy continuation line or an
+  unspellable context makes inexpressible. *Observed.*
 
 ## Scope of v0
 

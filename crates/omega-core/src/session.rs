@@ -63,6 +63,17 @@ pub enum Retype {
     Paragraph,
 }
 
+/// What [`Session::enclose`] wraps blocks in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enclose {
+    /// One block quote around all of them.
+    Quote,
+    /// One bullet list with a single item that holds all of them.
+    Item,
+    /// One bullet list with an item for each block.
+    List,
+}
+
 /// A node's name for the length of a session. IDs survive writes that
 /// don't touch their node; they never name a different node, and they mean
 /// nothing to another session.
@@ -582,6 +593,145 @@ impl<E: Embed> Session<E> {
             }
         }
         texts
+    }
+
+    /// Wrap neighbouring blocks (`ids`, in document order, consecutive
+    /// children of one container) in a new container, and return the new
+    /// container's ID. Every wrapped block keeps its ID, and its text is
+    /// otherwise unchanged. A section can't be wrapped (a quote or a list
+    /// item can't hold a heading's content), and neither can a list item
+    /// (it is already in a list). The result is checked like a move.
+    pub fn enclose(&mut self, ids: &[Id], with: Enclose) -> Result<Id, WriteError> {
+        let (&first_id, &last_id) = ids
+            .first()
+            .zip(ids.last())
+            .ok_or(WriteError::NotABlock(Id(0)))?;
+        let nodes: Vec<NodeId> = ids
+            .iter()
+            .map(|&i| self.node(i).ok_or(WriteError::UnknownId(i)))
+            .collect::<Result<_, _>>()?;
+        let parent = self
+            .tree
+            .parent(nodes[0])
+            .ok_or(WriteError::NotABlock(first_id))?;
+        for (&i, &n) in ids.iter().zip(&nodes) {
+            let kind = &self.tree.node(n).kind;
+            if !self.is_block(n)
+                || self.tree.parent(n) != Some(parent)
+                || matches!(kind, Kind::Section { .. } | Kind::ListItem)
+            {
+                return Err(WriteError::NotABlock(i));
+            }
+        }
+        let kids = &self.tree.node(parent).children;
+        let from = kids.iter().position(|&k| k == nodes[0]);
+        if from.is_none_or(|f| kids.get(f..f + nodes.len()) != Some(&nodes[..])) {
+            return Err(WriteError::BadIndex(last_id));
+        }
+
+        let rows = self.rows();
+        let at = row_of(&rows, nodes[0]);
+        let last_at = row_of(&rows, nodes[nodes.len() - 1]);
+        let end_row = last_at + subtree_len(&rows, last_at);
+        let depth = rows[at].0.0;
+        let mut expected: Vec<(Row, Option<NodeId>)> = rows[..at]
+            .iter()
+            .map(|(row, n)| (row.clone(), Some(*n)))
+            .collect();
+        let bare = |kind: Kind, depth: usize| ((depth, kind, BTreeMap::new()), None);
+        let push = |expected: &mut Vec<_>, range: std::ops::Range<usize>, by: usize| {
+            for (row, n) in &rows[range] {
+                let mut row = row.clone();
+                row.0 += by;
+                expected.push((row, Some(*n)));
+            }
+        };
+        match with {
+            Enclose::Quote => {
+                expected.push(bare(Kind::BlockQuote, depth));
+                push(&mut expected, at..end_row, 1);
+            }
+            Enclose::Item => {
+                expected.push(bare(Kind::BulletList, depth));
+                expected.push(bare(Kind::ListItem, depth + 1));
+                push(&mut expected, at..end_row, 2);
+            }
+            Enclose::List => {
+                expected.push(bare(Kind::BulletList, depth));
+                let mut row = at;
+                for &n in &nodes {
+                    let len = subtree_len(&rows, row_of(&rows, n));
+                    expected.push(bare(Kind::ListItem, depth + 1));
+                    push(&mut expected, row..row + len, 2);
+                    row += len;
+                }
+            }
+        }
+        expected.extend(
+            rows[end_row..]
+                .iter()
+                .map(|(row, n)| (row.clone(), Some(*n))),
+        );
+
+        // The source range the blocks occupy, without the blank lines after.
+        let bytes = self.source.as_bytes();
+        let cont = self.cont_of(nodes[0]);
+        let start = self.tree.node(nodes[0]).extent().start;
+        let mut end = self.tree.node(nodes[nodes.len() - 1]).extent().end;
+        while end > start && bytes[end - 1] == b'\n' {
+            let line = line_start(bytes, end - 1);
+            if line > start && is_blank(&bytes[line..end - 1]) {
+                end = line;
+            } else {
+                break;
+            }
+        }
+        let whole = self
+            .dedent_range(start, end, &cont)
+            .ok_or(WriteError::Inexpressible(first_id))?;
+        let singly: Vec<String> = nodes
+            .iter()
+            .map(|&n| self.dedented(n).map(|t| ensure_newline(t.trim_end())))
+            .collect::<Option<_>>()
+            .ok_or(WriteError::Inexpressible(first_id))?;
+        let quoted = |text: &str| -> String {
+            text.split_inclusive('\n')
+                .map(|line| {
+                    if line.trim().is_empty() {
+                        format!(">{line}")
+                    } else {
+                        format!("> {line}")
+                    }
+                })
+                .collect()
+        };
+        let plain = ensure_newline(&whole.plain);
+        let bodies: Vec<String> = match with {
+            // Indentation is how rST spells a quote; Markdown reads it as code
+            // and the check refuses that candidate.
+            Enclose::Quote => vec![quoted(&plain), indent(&plain, "    ")],
+            Enclose::Item => vec![ensure_newline(&wrap_item(&plain, "- "))],
+            Enclose::List => {
+                let items: Vec<String> = singly.iter().map(|t| wrap_item(t, "- ")).collect();
+                vec![items.concat(), items.join("\n")]
+            }
+        };
+        let texts: Vec<String> = bodies
+            .iter()
+            .map(|body| {
+                format!(
+                    "{}{}{}",
+                    &self.source[..whole.visible],
+                    indent_after_first(body, &cont),
+                    &self.source[end..]
+                )
+            })
+            .collect();
+        let new = self.realize(first_id, texts, expected)?;
+        // The first new row is the outermost container.
+        new.first()
+            .map(|&(_, id)| id)
+            .ok_or(WriteError::Inexpressible(first_id))
     }
 
     /// Take the section `id` names out of the section it is in. It becomes a

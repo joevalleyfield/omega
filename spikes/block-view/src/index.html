@@ -317,6 +317,10 @@ function tools() {
       }, 'Select everything inside this block, to move it without the block itself.'),
       button('Delete', 'delete', op({ op: 'delete' }))),
   );
+  p.append(group('Enclose',
+    button('As quote', 'quote', op({ op: 'enclose', with: 'quote' }), 'Wrap the selected blocks in one block quote.'),
+    button('As item', 'item', op({ op: 'enclose', with: 'item' }), 'Wrap the selected blocks in one list item (in a new list).'),
+    button('As list', 'list', op({ op: 'enclose', with: 'list' }), 'Make each selected block an item of one new list.')));
   if (one) {
     p.append(
       group('Kind',

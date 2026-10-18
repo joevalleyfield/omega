@@ -1158,3 +1158,69 @@ fn moves_that_convert_hold_on_every_corpus_file() {
         "only {moved} of {asked} converting moves happened"
     );
 }
+
+/// Neighbouring blocks are wrapped in a quote (indentation), an item or a list.
+#[test]
+fn enclose_wraps_neighbouring_blocks() {
+    use omega_core::Enclose;
+    let text = "Title\n=====\n\none\n\ntwo\n\nthree\n";
+    for (with, want) in [
+        (
+            Enclose::Quote,
+            "Title\n=====\n\none\n\n    two\n\n    three\n",
+        ),
+        (Enclose::Item, "Title\n=====\n\none\n\n- two\n\n  three\n"),
+        (Enclose::List, "Title\n=====\n\none\n\n- two\n- three\n"),
+    ] {
+        let mut s = Session::open(Rst, text.to_owned());
+        let ids: Vec<_> = s
+            .tree()
+            .preorder()
+            .into_iter()
+            .filter(|&n| s.tree().node(n).kind == Kind::Paragraph)
+            .map(|n| s.id(n))
+            .collect();
+        s.enclose(&ids[1..], with).unwrap();
+        assert_eq!(s.flush(), want, "{with:?}");
+    }
+}
+
+/// Enclosing runs of blocks holds the law on every corpus file, or is refused.
+#[test]
+fn enclosing_holds_on_every_corpus_file() {
+    use omega_core::{Enclose, laws};
+    let (mut asked, mut done) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        let mut runs: Vec<Vec<omega_core::NodeId>> = Vec::new();
+        for n in tree.preorder() {
+            let kids = &tree.node(n).children;
+            let start = usize::from(matches!(tree.node(n).kind, Kind::Section { .. }));
+            for len in [1, 2, 3] {
+                if kids.len() >= start + len && runs.len() < 400 {
+                    runs.push(kids[start..start + len].to_vec());
+                    if kids.len() > start + len {
+                        runs.push(kids[kids.len() - len..].to_vec());
+                    }
+                }
+            }
+        }
+        let step = (runs.len() / 12).max(1);
+        for run in runs.into_iter().step_by(step) {
+            for with in [Enclose::Quote, Enclose::Item, Enclose::List] {
+                let mut session = Session::open(Rst, text.clone());
+                let ids: Vec<_> = run.iter().map(|&n| probe.id(n)).collect();
+                let ok = laws::enclose(&mut session, &ids, with)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                asked += 1;
+                done += usize::from(ok);
+            }
+        }
+    }
+    eprintln!("enclosures {done}/{asked}");
+    assert!(
+        done * 10 >= asked,
+        "only {done} of {asked} enclosures happened"
+    );
+}

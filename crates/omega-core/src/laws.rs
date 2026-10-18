@@ -10,7 +10,7 @@
 
 use std::ops::Range;
 
-use crate::session::{Embed, Id, Session, WriteError};
+use crate::session::{Embed, Enclose, Id, Session, WriteError};
 use crate::tree::Kind;
 
 /// What a check needs to remember about a node before a write.
@@ -1129,6 +1129,105 @@ pub fn move_convert<E: Embed>(
     };
     if !landed {
         return Err(format!("{what}: it is not where it was sent"));
+    }
+    Ok(true)
+}
+
+/// **Enclose**: wrapping the neighbouring blocks `ids` in a quote, an item
+/// or a list either is refused (`Ok(false)`, nothing changes) or succeeds
+/// (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed gives,
+/// - every existing node keeps its ID and kind, and exactly the wrapper
+///   nodes are new (a quote; a list and an item; a list and an item for each
+///   block),
+/// - the returned ID is the outermost wrapper, in the place the blocks were,
+///   and each block sits inside it, in order.
+pub fn enclose<E: Embed>(
+    session: &mut Session<E>,
+    ids: &[Id],
+    with: Enclose,
+) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named(session);
+    let what = format!("Enclose {ids:?} as {with:?}");
+    let place = ids
+        .first()
+        .and_then(|&i| session.node(i))
+        .and_then(|n| session.tree().parent(n))
+        .and_then(|p| {
+            let at = session
+                .tree()
+                .node(p)
+                .children
+                .iter()
+                .position(|&c| Some(c) == session.node(ids[0]))?;
+            Some((session.id(p), at))
+        });
+
+    let outer = match session.enclose(ids, with) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused enclose changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(id) => id,
+    };
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    for (i, kind) in &old {
+        let n = session
+            .node(*i)
+            .ok_or_else(|| format!("{what}: {kind:?} was destroyed"))?;
+        if session.tree().node(n).kind != *kind {
+            return Err(format!("{what}: {kind:?} changed kind"));
+        }
+    }
+    let made = named(session)
+        .into_iter()
+        .filter(|(i, _)| !old.iter().any(|(o, _)| o == i))
+        .count();
+    let wanted = match with {
+        Enclose::Quote => 1,
+        Enclose::Item => 2,
+        Enclose::List => 1 + ids.len(),
+    };
+    if made != wanted {
+        return Err(format!("{what}: {made} new nodes, expected {wanted}"));
+    }
+    let o = session
+        .node(outer)
+        .ok_or_else(|| format!("{what}: the wrapper has no node"))?;
+    let (parent, at) = place.ok_or_else(|| format!("{what}: no place"))?;
+    let p = session
+        .node(parent)
+        .ok_or_else(|| format!("{what}: the container is gone"))?;
+    if session.tree().node(p).children.get(at) != Some(&o) {
+        return Err(format!("{what}: the wrapper is not where the blocks were"));
+    }
+    // Each block is a descendant of the wrapper, in order.
+    let inside: Vec<Id> = {
+        let mut order = vec![];
+        let mut stack = vec![o];
+        while let Some(n) = stack.pop() {
+            order.push(session.id(n));
+            stack.extend(session.tree().node(n).children.iter().rev());
+        }
+        order
+    };
+    let positions: Vec<Option<usize>> = ids
+        .iter()
+        .map(|i| inside.iter().position(|x| x == i))
+        .collect();
+    if positions.iter().any(Option::is_none) || !positions.windows(2).all(|w| w[0] < w[1]) {
+        return Err(format!("{what}: the blocks are not inside, in order"));
     }
     Ok(true)
 }

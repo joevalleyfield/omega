@@ -9,7 +9,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 
-use omega_core::{Embed, Id, Kind, NodeId, Retype, Session, WriteError};
+use omega_core::{Embed, Enclose, Id, Kind, NodeId, Retype, Session, WriteError};
 use omega_md::Panache;
 use omega_rst::Rst;
 
@@ -986,6 +986,32 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             commands: plan.steps.iter().map(Step::render).collect(),
         });
     }
+    if op == "enclose" {
+        let with = match get(form, "with").as_str() {
+            "quote" => Enclose::Quote,
+            "item" => Enclose::Item,
+            _ => Enclose::List,
+        };
+        let g = group(session, &selected)?;
+        let ids: Vec<Id> = g.kids[g.first..g.first + g.count]
+            .iter()
+            .map(|&m| session.id(m))
+            .collect();
+        let command = format!(
+            "enclose({}, {})",
+            ids.iter()
+                .map(|&i| format!("#{}", token(i)))
+                .collect::<Vec<_>>()
+                .join(", "),
+            get(form, "with")
+        );
+        let outer = session.enclose(&ids, with).map_err(|e| why(&e))?;
+        return Ok(Outcome {
+            select: vec![token(outer)],
+            note: String::new(),
+            commands: vec![command],
+        });
+    }
     // The rest act on one block.
     let [one] = selected.as_slice() else {
         return Err("Select just one block for this.".to_owned());
@@ -1157,6 +1183,9 @@ fn can<E: Embed + Clone>(embedder: &E, session: &Session<E>, ids: &str) -> Strin
         ("in", try_op(&[("op", "in")])),
         ("delete", try_op(&[("op", "delete")])),
         ("merge", try_op(&[("op", "merge")])),
+        ("quote", try_op(&[("op", "enclose"), ("with", "quote")])),
+        ("item", try_op(&[("op", "enclose"), ("with", "item")])),
+        ("list", try_op(&[("op", "enclose"), ("with", "list")])),
         (
             "paragraph",
             try_op(&[("op", "retype"), ("to", "paragraph")]),

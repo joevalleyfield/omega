@@ -17,6 +17,6 @@ mod session;
 mod spec;
 mod tree;
 
-pub use session::{Embed, Id, Project, Retype, Session, WriteError};
+pub use session::{Embed, Enclose, Id, Project, Retype, Session, WriteError};
 pub use spec::Spec;
 pub use tree::{Kind, Node, NodeId, Tree};

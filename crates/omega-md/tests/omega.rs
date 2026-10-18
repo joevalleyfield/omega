@@ -1278,3 +1278,73 @@ fn moves_that_convert_hold_on_every_document() {
         "only {moved} of {asked} converting moves happened"
     );
 }
+
+/// Neighbouring blocks are wrapped in a quote, an item or a list, and keep
+/// their IDs.
+#[test]
+fn enclose_wraps_neighbouring_blocks() {
+    use omega_core::Enclose;
+    let text = "# T\n\none\n\ntwo\n\nthree\n";
+    let paras = |s: &Session<Panache>| -> Vec<_> {
+        s.tree()
+            .preorder()
+            .into_iter()
+            .filter(|&n| s.tree().node(n).kind == Kind::Paragraph)
+            .map(|n| s.id(n))
+            .collect()
+    };
+    for (with, want) in [
+        (Enclose::Quote, "# T\n\none\n\n> two\n>\n> three\n"),
+        (Enclose::Item, "# T\n\none\n\n- two\n\n  three\n"),
+        (Enclose::List, "# T\n\none\n\n- two\n- three\n"),
+    ] {
+        let mut s = Session::open(Panache::default(), text.to_owned());
+        let ids = paras(&s);
+        s.enclose(&ids[1..], with).unwrap();
+        assert_eq!(s.flush(), want, "{with:?}");
+    }
+    // A heading's section can't be wrapped.
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let section = s.id(s.tree().preorder()[1]);
+    assert!(s.enclose(&[section], Enclose::Quote).is_err());
+}
+
+/// Enclosing runs of blocks holds the law on every document, or is refused.
+#[test]
+fn enclosing_holds_on_every_document() {
+    use omega_core::{Enclose, laws};
+    let (mut asked, mut done) = (0, 0);
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let tree = probe.tree();
+        let mut runs: Vec<Vec<omega_core::NodeId>> = Vec::new();
+        for n in tree.preorder() {
+            let kids = &tree.node(n).children;
+            let start = usize::from(matches!(tree.node(n).kind, Kind::Section { .. }));
+            for len in [1, 2, 3] {
+                if kids.len() >= start + len && runs.len() < 400 {
+                    runs.push(kids[start..start + len].to_vec());
+                    if kids.len() > start + len {
+                        runs.push(kids[kids.len() - len..].to_vec());
+                    }
+                }
+            }
+        }
+        let step = (runs.len() / 12).max(1);
+        for run in runs.into_iter().step_by(step) {
+            for with in [Enclose::Quote, Enclose::Item, Enclose::List] {
+                let mut session = Session::open(Panache::default(), text.clone());
+                let ids: Vec<_> = run.iter().map(|&n| probe.id(n)).collect();
+                let ok = laws::enclose(&mut session, &ids, with)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                asked += 1;
+                done += usize::from(ok);
+            }
+        }
+    }
+    eprintln!("enclosures {done}/{asked}");
+    assert!(
+        done * 10 >= asked,
+        "only {done} of {asked} enclosures happened"
+    );
+}
