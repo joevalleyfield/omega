@@ -189,10 +189,84 @@ function startDrag(id, e) {
 }
 
 function endDrag() {
-  drag = null; dragToken++;
+  drag = null; dragToken++; cursor = null;
   document.body.classList.remove('dragging');
   document.querySelectorAll('.zone').forEach(z => { z.classList.remove('ok', 'bad', 'here', 'hot'); delete z.dataset.state; delete z.dataset.note; z.title = ''; });
 }
+
+// Keyboard move: `m` picks the selection up, the arrow keys (or j k h l) step a
+// cursor between the places it can go, Enter drops, Escape puts it down.
+// Up and down step to the neighbouring allowed place; out and in step to the
+// nearest allowed place that is shallower or deeper.
+let cursor = null;
+const depthOf = z => { let d = 0; for (let e = z.parentElement; e; e = e.parentElement) if (e.classList.contains('kids')) d++; return d; };
+const allowed = z => z.classList.contains('ok') || z.classList.contains('here');
+
+function setCursor(z) {
+  document.querySelectorAll('.zone.hot').forEach(h => h.classList.remove('hot'));
+  cursor = z;
+  z.classList.add('hot');
+  z.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  say(z.dataset.note || 'Checking…', allowed(z));
+  preview(z);
+}
+
+async function startMove() {
+  if (!sel.length) { say('Select a block first.', false); return; }
+  if (drag) return;
+  drag = { ids: sel.slice(), token: ++dragToken };
+  const d = drag;
+  document.body.classList.add('dragging');
+  say('Checking where it can go…', true);
+  const own = document.querySelector('.block[data-id="' + CSS.escape(sel[0]) + '"]');
+  const start = own && own.previousElementSibling;
+  if (start && start.classList.contains('zone')) { await probeOne(start, d); if (drag === d) setCursor(start); }
+  await probeZones(d);
+  if (drag === d) say('Arrows step between the places it can go; Enter drops it, Escape puts it down.', true);
+}
+
+function stepCursor(key) {
+  const zones = [...document.querySelectorAll('.zone')];
+  const here = zones.indexOf(cursor);
+  if (here < 0) return;
+  const ok = zones.map((z, i) => ({ z, i })).filter(({ z }) => allowed(z) && z !== cursor);
+  const want = ({
+    down: ok.filter(o => o.i > here)[0],
+    up: ok.filter(o => o.i < here).pop(),
+    out: nearest(ok, here, o => depthOf(o.z) < depthOf(cursor)),
+    in: nearest(ok, here, o => depthOf(o.z) > depthOf(cursor)),
+  })[key];
+  if (want) setCursor(want.z); else say('No further place in that direction.', false);
+}
+function nearest(ok, here, test) {
+  const c = ok.filter(test);
+  c.sort((a, b) => Math.abs(a.i - here) - Math.abs(b.i - here) || b.i - a.i);
+  return c[0];
+}
+
+document.addEventListener('keydown', async e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+  const k = e.key;
+  if (!drag) {
+    if (k === 'm') { e.preventDefault(); startMove(); }
+    else if (k === 'u') { e.preventDefault(); if (!$('undo').disabled) $('undo').click(); }
+    else if (k === 'Escape' && sel.length) { sel = []; can = {}; render(); }
+    return;
+  }
+  if (!cursor) { if (k === 'Escape') endDrag(); return; }
+  const dir = { ArrowDown: 'down', j: 'down', ArrowUp: 'up', k: 'up', ArrowLeft: 'out', h: 'out', ArrowRight: 'in', l: 'in' }[k];
+  if (dir) { e.preventDefault(); stepCursor(dir); }
+  else if (k === 'Escape') { e.preventDefault(); endDrag(); say('Put down where it was.', true); }
+  else if (k === 'Enter') {
+    e.preventDefault();
+    const z = cursor, d = drag;
+    if (z.classList.contains('here')) { say(z.dataset.note || 'It is already there.', false); return; }
+    if (z.dataset.state !== 'done') await probeOne(z, d);
+    if (!z.classList.contains('ok')) { say(z.dataset.note || 'Not allowed there.', false); return; }
+    endDrag();
+    await act({ ids: d.ids.join(','), op: 'drop', parent: z.dataset.parent, index: z.dataset.index });
+  }
+});
 
 // Ask the server whether the dragged blocks can go in this zone, and mark it.
 async function probeOne(z, d) {
@@ -303,7 +377,7 @@ function tools() {
   p.appendChild(h);
   if (!sel.length) {
     const n = document.createElement('p'); n.className = 'none';
-    n.textContent = 'Click a block. Shift-click another to select the blocks between.';
+    n.textContent = 'Click a block. Shift-click another to select the blocks between. Then press m to move it with the arrow keys (u undoes).';
     p.appendChild(n); return;
   }
   const op = (params) => () => act({ ids: sel.join(','), ...params });
