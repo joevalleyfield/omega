@@ -660,7 +660,8 @@ function tools() {
       const title = prompt('Heading for the new section');
       if (title) op({ op: 'enclose', with: 'section', title })();
     }, 'Put the selected blocks under a new heading. They must be the last blocks of their section.'),
-    button('As list', 'list', op({ op: 'enclose', with: 'list' }), 'Make each selected block an item of one new list.')));
+    button('As list', 'list', op({ op: 'enclose', with: 'list' }), 'Make each selected block an item of one new list.'),
+    button('Dissolve', 'dissolve', op({ op: 'dissolve' }), 'Unwrap this quote, list or section; what it holds stays.')));
   if (one) {
     p.append(
       group('Kind',

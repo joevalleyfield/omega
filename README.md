@@ -51,7 +51,7 @@ writes.
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (62 files) and the project's own documents. |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
-| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
+| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Block view | Drafted below as **proposed**. A throwaway skeleton in `spikes/block-view` calls every operation from a web page (`261018-block-view-skeleton`). |
 | Styles, loss codes | Specified below; not implemented. |
 
@@ -662,6 +662,7 @@ or a list item.
 | `move_block(id, container, index)` | moves a block, adjusting its line prefixes for the new container (`> `, a list item's indent). A section moves whole, with its subsections, and keeps its level. A block moved into a list becomes an item, and an item moved anywhere else becomes plain blocks. | nothing. The block and its contents keep their IDs. |
 | `enclose(ids, with)` | wraps neighbouring blocks in a new container: `Quote` (one quote around all), `Item` (one list with one item holding all), or `List` (one list, an item for each). Sections and list items can't be wrapped. rST spells a quote as indentation. | the wrapper's ID. The wrapped blocks keep theirs. |
 | `enclose_section(ids, title)` | puts neighbouring blocks under a new heading with that text. The blocks must be the last blocks of their section or the document (a section runs to the next heading, so blocks after them would be pulled in). The new level is that of the subsections that follow, or one deeper than the section they are in. | the new section's ID. The blocks keep theirs. |
+| `dissolve(id)` | unwraps a quote, a list or a section and keeps what it held where it was: a quote's blocks lose the `> `, each item of a list becomes its blocks, a section's heading goes and its blocks and subsections stay. It undoes `enclose` and `enclose_section`. A section can only dissolve if its blocks still read as its parent's, so no section may come before it among its parent's subsections. | the container (for a list its items, for a section its title) is gone. Everything else keeps its ID. |
 | `nest_item(id)` | makes a list item a child of the item before it: the last item of that item's last list, or the first of a new list at its end. Reading order stays. | nothing. Every node keeps its ID (a new list node appears when the item before had no list). |
 | `unnest_item(id)` | makes a nested item a sibling of the item it is in, right after it. Only the last item of a nested list can go, and only when that list ends its item; otherwise items would have to change parent and the order would change. | nothing. Every node keeps its ID (an emptied list goes). |
 | `split(id, at)` | cuts a paragraph in two | the second half's ID. The first half keeps the original's. |
@@ -869,12 +870,14 @@ section doesn't cover.
   list, so no half-formed "bare item" exists. A section needs the selection to
   run to where the new section would end anyway, so it is refused unless the
   blocks are the last ones of their section (the V1 reasoning, applied to
-  wrapping). Still open: the inverse, dissolving a container and keeping what it
-  held, which would make enclose reversible without Undo. The laws accept about
-  a quarter of attempted enclosures on the corpora (Markdown 656 of 2817, rST
+  wrapping). The inverse is `dissolve`, so enclose is reversible without Undo
+  (enclose then dissolve gives the text back, on clean text). The laws accept
+  about a quarter of attempted enclosures on the corpora (Markdown 656 of 2817, rST
   208 of 606; as a section 143 of 983 and 48 of 190): the rest are runs that
   include a section or an item, or sit in a quote or item, or that a lazy
-  continuation line makes inexpressible. *Observed.*
+  continuation line makes inexpressible. `laws::dissolve` accepts 457 of 1146
+  attempts in Markdown and 61 of 140 in rST (a section that isn't its parent's
+  first subsection is refused). *Observed.*
 
 ## Scope of v0
 

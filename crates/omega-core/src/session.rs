@@ -899,6 +899,133 @@ impl<E: Embed> Session<E> {
         self.move_block(id, outer, at + 1)
     }
 
+    /// Unwrap a container and keep what it held, where it was: a block quote
+    /// (its blocks stay, without the `> `), a list (each item's blocks stay,
+    /// without the markers) or a section (its heading goes; its blocks and
+    /// subsections stay). Every other node keeps its ID. It undoes
+    /// [`Session::enclose`] and [`Session::enclose_section`].
+    ///
+    /// A section's blocks and subsections become the parent's, so a section can
+    /// only be dissolved where they would still read as the parent's: its
+    /// heading's removal makes what follows belong to the heading before it, so
+    /// only a parent's first subsection works (the result is checked, and
+    /// [`WriteError::Inexpressible`] otherwise). Other kinds of node:
+    /// [`WriteError::NotABlock`].
+    pub fn dissolve(&mut self, id: Id) -> Result<(), WriteError> {
+        let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
+        let kind = self.tree.node(target).kind.clone();
+        if !self.is_block(target) {
+            return Err(WriteError::NotABlock(id));
+        }
+        let (shift, is_list, is_section) = match kind {
+            Kind::BlockQuote => (1, false, false),
+            Kind::BulletList | Kind::OrderedList => (2, true, false),
+            Kind::Section { .. } => (1, false, true),
+            _ => return Err(WriteError::NotABlock(id)),
+        };
+        let extent = self.single_span(id)?;
+        let children = self.tree.node(target).children.clone();
+        let parent = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
+
+        let rows = self.rows();
+        let at = row_of(&rows, target);
+        let len = subtree_len(&rows, at);
+        let title_len = if is_section {
+            subtree_len(&rows, at + 1)
+        } else {
+            0
+        };
+        let mut expected: Vec<(Row, Option<NodeId>)> = rows[..at]
+            .iter()
+            .map(|(row, n)| (row.clone(), Some(*n)))
+            .collect();
+        let mut i = at + 1;
+        while i < at + len {
+            let (row, node) = &rows[i];
+            if is_list && self.tree.parent(*node) == Some(target) {
+                i += 1; // an item: its blocks stay, the item goes
+                continue;
+            }
+            if is_section && i == at + 1 {
+                i += title_len; // the title goes with its heading
+                continue;
+            }
+            let mut row = row.clone();
+            row.0 -= shift;
+            expected.push((row, Some(*node)));
+            i += 1;
+        }
+        expected.extend(
+            rows[at + len..]
+                .iter()
+                .map(|(row, n)| (row.clone(), Some(*n))),
+        );
+
+        let bytes = self.source.as_bytes();
+        let mut visible = extent.start;
+        while matches!(bytes.get(visible), Some(b' ' | b'\t')) {
+            visible += 1;
+        }
+        let outer = self.cont_of(target);
+        let texts: Vec<String> = if is_section {
+            let after = children
+                .get(1)
+                .map_or(extent.end, |&c| self.tree.node(c).extent().start);
+            vec![splice(&self.source, &(extent.start..after), "")]
+        } else if is_list {
+            let mut parts = Vec::new();
+            for &item in &children {
+                parts.push(self.unwrapped(item).ok_or(WriteError::Inexpressible(id))?);
+            }
+            let tail = parts
+                .last()
+                .map(|l| l[l.trim_end().len()..].to_owned())
+                .unwrap_or_default();
+            let trimmed: Vec<&str> = parts.iter().map(|p| p.trim_end()).collect();
+            [("\n\n"), ("\n")]
+                .iter()
+                .map(|gap| {
+                    let body = ensure_newline(&format!("{}{tail}", trimmed.join(gap)));
+                    splice(
+                        &self.source,
+                        &(visible..extent.end),
+                        &indent_after_first(&body, &outer),
+                    )
+                })
+                .collect()
+        } else {
+            let first = *children.first().ok_or(WriteError::Inexpressible(id))?;
+            let inner = self.cont_of(first);
+            // What is in front of the quote's lines outside the quote. A quote
+            // with a marker (`> `) has it in `outer` already; an unmarked one
+            // (rST's indentation) has its blocks' prefix equal to the line's
+            // own, so what is outside comes from the container around it.
+            let outer = if outer == inner {
+                match self.tree.node(parent).kind {
+                    Kind::Document | Kind::Section { .. } => String::new(),
+                    Kind::ListItem => self.item_cont(parent),
+                    _ => return Err(WriteError::Inexpressible(id)),
+                }
+            } else {
+                outer
+            };
+            let from = line_start(bytes, extent.start) + outer.len();
+            if from > extent.end {
+                return Err(WriteError::Inexpressible(id));
+            }
+            let plain = self
+                .dedent_range(self.tree.node(first).extent().start, extent.end, &inner)
+                .ok_or(WriteError::Inexpressible(id))?
+                .plain;
+            vec![splice(
+                &self.source,
+                &(from..extent.end),
+                &indent_after_first(&plain, &outer),
+            )]
+        };
+        self.realize(id, texts, expected).map(|_| ())
+    }
+
     /// Wrap neighbouring blocks (`ids`, in document order, consecutive
     /// children of one container) in a new container, and return the new
     /// container's ID. Every wrapped block keeps its ID, and its text is

@@ -1517,3 +1517,118 @@ pub fn nest_item<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Resul
     }
     Ok(true)
 }
+
+/// **Dissolve**: unwrapping the quote, list or section `id` names either is
+/// refused (`Ok(false)`, nothing changes) or succeeds (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed gives,
+/// - nothing is created, and what is destroyed is the container alone (for a
+///   list also its items, for a section also its title): every other node
+///   keeps its ID and kind, in the same reading order,
+/// - what the container held is now in its parent, in order, where the
+///   container was.
+pub fn dissolve<E: Embed>(session: &mut Session<E>, id: Id) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named(session);
+    let what = format!("Dissolve {id:?}");
+    let target = session
+        .node(id)
+        .ok_or_else(|| format!("{what}: unknown ID"))?;
+    let tree = session.tree();
+    let kind = tree.node(target).kind.clone();
+    let parent = tree.parent(target).map(|p| session.id(p));
+    let at = tree
+        .parent(target)
+        .and_then(|p| tree.node(p).children.iter().position(|&c| c == target));
+    // What goes, and what should land in the parent in the container's place.
+    let mut goes = vec![id];
+    let mut held: Vec<Id> = Vec::new();
+    match kind {
+        Kind::BulletList | Kind::OrderedList => {
+            for &item in &tree.node(target).children {
+                goes.push(session.id(item));
+                held.extend(tree.node(item).children.iter().map(|&c| session.id(c)));
+            }
+        }
+        Kind::Section { .. } => {
+            let kids = &tree.node(target).children;
+            if let Some(&title) = kids.first() {
+                let mut stack = vec![title];
+                while let Some(n) = stack.pop() {
+                    goes.push(session.id(n));
+                    stack.extend(tree.node(n).children.iter());
+                }
+            }
+            held.extend(kids.iter().skip(1).map(|&c| session.id(c)));
+        }
+        _ => held.extend(tree.node(target).children.iter().map(|&c| session.id(c))),
+    }
+
+    match session.dissolve(id) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused dissolve changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(()) => {}
+    }
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let now = named(session);
+    if let Some((_, k)) = now.iter().find(|(i, _)| !old.iter().any(|(o, _)| o == i)) {
+        return Err(format!("{what}: a {k:?} was created"));
+    }
+    for (i, k) in &old {
+        match session.node(*i) {
+            None if goes.contains(i) => {}
+            None => return Err(format!("{what}: {k:?} was destroyed")),
+            Some(n) if goes.contains(i) => {
+                return Err(format!(
+                    "{what}: {:?} should have gone",
+                    session.tree().node(n).kind
+                ));
+            }
+            Some(n) if session.tree().node(n).kind != *k => {
+                return Err(format!("{what}: {k:?} changed kind"));
+            }
+            Some(_) => {}
+        }
+    }
+    let survivors: Vec<Id> = now
+        .iter()
+        .map(|(i, _)| *i)
+        .filter(|i| !goes.contains(i))
+        .collect();
+    let expected_order: Vec<Id> = old
+        .iter()
+        .map(|(i, _)| *i)
+        .filter(|i| !goes.contains(i))
+        .collect();
+    if survivors != expected_order {
+        return Err(format!("{what}: the reading order changed"));
+    }
+    let (Some(parent), Some(at)) = (parent, at) else {
+        return Err(format!("{what}: no place"));
+    };
+    let p = session
+        .node(parent)
+        .ok_or_else(|| format!("{what}: the parent is gone"))?;
+    let kids: Vec<Id> = session
+        .tree()
+        .node(p)
+        .children
+        .iter()
+        .map(|&c| session.id(c))
+        .collect();
+    if kids.get(at..at + held.len()) != Some(held.as_slice()) {
+        return Err(format!("{what}: what it held is not where it was"));
+    }
+    Ok(true)
+}

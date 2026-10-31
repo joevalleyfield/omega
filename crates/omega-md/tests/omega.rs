@@ -1598,3 +1598,124 @@ fn items_with_lazy_lines_and_checkboxes_nest_and_unnest() {
     s.unnest_item(b).unwrap();
     assert_eq!(s.flush(), "- a\n- b\n  continued\n- c\n");
 }
+
+/// Unwrapping a quote, list or section holds the law on every document, or is
+/// refused.
+#[test]
+fn dissolving_holds_on_every_document() {
+    use omega_core::laws;
+    let (mut asked, mut done) = (0, 0);
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let tree = probe.tree();
+        let containers: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| {
+                matches!(
+                    tree.node(n).kind,
+                    Kind::BlockQuote | Kind::BulletList | Kind::OrderedList | Kind::Section { .. }
+                )
+            })
+            .collect();
+        let step = (containers.len() / 40).max(1);
+        for &n in containers.iter().step_by(step) {
+            let mut session = Session::open(Panache::default(), text.clone());
+            let ok = laws::dissolve(&mut session, probe.id(n))
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            asked += 1;
+            done += usize::from(ok);
+        }
+    }
+    eprintln!("dissolves {done}/{asked}");
+    assert!(
+        done * 10 >= asked,
+        "only {done} of {asked} dissolves happened"
+    );
+}
+
+/// Dissolving unwraps a quote, a list or a section and keeps what it held;
+/// enclosing then dissolving gives the text back.
+#[test]
+fn dissolve_unwraps_and_undoes_enclose() {
+    use omega_core::Enclose;
+    let of_kind = |s: &Session<Panache>, f: &dyn Fn(&Kind) -> bool| {
+        s.id(s
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| f(&s.tree().node(n).kind))
+            .unwrap())
+    };
+    let quote = |k: &Kind| *k == Kind::BlockQuote;
+    let list = |k: &Kind| matches!(k, Kind::BulletList | Kind::OrderedList);
+    // A quote.
+    let mut s = Session::open(
+        Panache::default(),
+        "# T\n\none\n\n> two\n>\n> three\n\nfour\n".to_owned(),
+    );
+    let q = of_kind(&s, &quote);
+    s.dissolve(q).unwrap();
+    assert_eq!(s.flush(), "# T\n\none\n\ntwo\n\nthree\n\nfour\n");
+    // A list: each item's blocks stay, separated.
+    let mut s = Session::open(
+        Panache::default(),
+        "# T\n\n- a\n- b\n\n  more\n- c\n\nafter\n".to_owned(),
+    );
+    let l = of_kind(&s, &list);
+    s.dissolve(l).unwrap();
+    assert_eq!(s.flush(), "# T\n\na\n\nb\n\nmore\n\nc\n\nafter\n");
+    // A quote inside a list item keeps the item's indent.
+    let mut s = Session::open(
+        Panache::default(),
+        "- a\n\n  > b\n  > c\n\n- d\n".to_owned(),
+    );
+    let q = of_kind(&s, &quote);
+    s.dissolve(q).unwrap();
+    assert_eq!(s.flush(), "- a\n\n  b\n  c\n\n- d\n");
+    // A section: its first subsection can; a later one can't (its blocks would
+    // join the section before it).
+    let mut s = Session::open(
+        Panache::default(),
+        "# T\n\nlead\n\n## A\n\nin a\n\n## B\n\nin b\n".to_owned(),
+    );
+    let secs: Vec<_> = s
+        .tree()
+        .preorder()
+        .into_iter()
+        .filter(|&n| matches!(s.tree().node(n).kind, Kind::Section { level: 2 }))
+        .map(|n| s.id(n))
+        .collect();
+    assert!(s.dissolve(secs[1]).is_err());
+    assert_eq!(s.flush(), "# T\n\nlead\n\n## A\n\nin a\n\n## B\n\nin b\n");
+    s.dissolve(secs[0]).unwrap();
+    assert_eq!(s.flush(), "# T\n\nlead\n\nin a\n\n## B\n\nin b\n");
+    // Enclose then dissolve is the identity, on clean text.
+    for with in [Enclose::Quote, Enclose::List, Enclose::Item] {
+        let text = "# T\n\none\n\ntwo\n\nthree\n";
+        let mut s = Session::open(Panache::default(), text.to_owned());
+        let ids: Vec<_> = s
+            .tree()
+            .preorder()
+            .into_iter()
+            .filter(|&n| s.tree().node(n).kind == Kind::Paragraph)
+            .map(|n| s.id(n))
+            .collect();
+        let wrapper = s.enclose(&ids[1..], with).unwrap();
+        s.dissolve(wrapper).unwrap();
+        assert_eq!(s.flush(), text, "{with:?}");
+    }
+    let text = "# T\n\none\n\ntwo\n";
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let two = s
+        .tree()
+        .preorder()
+        .into_iter()
+        .filter(|&n| s.tree().node(n).kind == Kind::Paragraph)
+        .map(|n| s.id(n))
+        .nth(1)
+        .unwrap();
+    let section = s.enclose_section(&[two], "Wrapped").unwrap();
+    s.dissolve(section).unwrap();
+    assert_eq!(s.flush(), text);
+}

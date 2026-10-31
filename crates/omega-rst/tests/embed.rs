@@ -1411,3 +1411,68 @@ fn nesting_and_unnesting_items_are_inverses() {
     s.unnest_item(b).unwrap();
     assert_eq!(s.flush(), text);
 }
+
+/// Unwrapping a quote, list or section holds the law on every document, or is
+/// refused.
+#[test]
+fn dissolving_holds_on_every_document() {
+    use omega_core::laws;
+    let (mut asked, mut done) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        let containers: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| {
+                matches!(
+                    tree.node(n).kind,
+                    Kind::BlockQuote | Kind::BulletList | Kind::OrderedList | Kind::Section { .. }
+                )
+            })
+            .collect();
+        let step = (containers.len() / 40).max(1);
+        for &n in containers.iter().step_by(step) {
+            let mut session = Session::open(Rst, text.clone());
+            let ok = laws::dissolve(&mut session, probe.id(n))
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            asked += 1;
+            done += usize::from(ok);
+        }
+    }
+    eprintln!("dissolves {done}/{asked}");
+    assert!(
+        done * 10 >= asked,
+        "only {done} of {asked} dissolves happened"
+    );
+}
+
+/// Dissolving unwraps a list or a quote, and undoes enclose.
+#[test]
+fn dissolve_unwraps_and_undoes_enclose() {
+    use omega_core::Enclose;
+    let text = "Title\n=====\n\none\n\ntwo\n\nthree\n";
+    for with in [Enclose::Quote, Enclose::List, Enclose::Item] {
+        let mut s = Session::open(Rst, text.to_owned());
+        let ids: Vec<_> = s
+            .tree()
+            .preorder()
+            .into_iter()
+            .filter(|&n| s.tree().node(n).kind == Kind::Paragraph)
+            .map(|n| s.id(n))
+            .collect();
+        let wrapper = s.enclose(&ids[1..], with).unwrap();
+        s.dissolve(wrapper).unwrap();
+        assert_eq!(s.flush(), text, "{with:?}");
+    }
+    let mut s = Session::open(Rst, "Title\n=====\n\n- a\n- b\n\nafter\n".to_owned());
+    let list = s
+        .tree()
+        .preorder()
+        .into_iter()
+        .find(|&n| s.tree().node(n).kind == Kind::BulletList)
+        .map(|n| s.id(n))
+        .unwrap();
+    s.dissolve(list).unwrap();
+    assert_eq!(s.flush(), "Title\n=====\n\na\n\nb\n\nafter\n");
+}

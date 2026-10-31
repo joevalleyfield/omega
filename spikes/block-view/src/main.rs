@@ -1163,6 +1163,53 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             commands: vec![format!("enclose({list}, {with})")],
         });
     }
+    if op == "dissolve" {
+        let [one] = selected.as_slice() else {
+            return Err("Select one quote, list or section to dissolve.".to_owned());
+        };
+        let id = find(session, one).ok_or("That block no longer exists.")?;
+        let node = session.node(id).ok_or("That block no longer exists.")?;
+        let tree = session.tree();
+        if !matches!(
+            tree.node(node).kind,
+            Kind::BlockQuote | Kind::BulletList | Kind::OrderedList | Kind::Section { .. }
+        ) {
+            return Err("Only a quote, a list or a section can be dissolved.".to_owned());
+        }
+        if is_section(session, node)
+            && let Some(parent) = tree.parent(node)
+        {
+            let kids = &tree.node(parent).children;
+            let at = kids.iter().position(|&k| k == node).unwrap_or(0);
+            if kids[..at].iter().any(|&k| is_section(session, k)) {
+                return Err("This section's blocks would end up inside the section before it. Only a section's first subsection can be dissolved.".to_owned());
+            }
+        }
+        // What it held stays: select it afterwards.
+        let held: Vec<String> = tree
+            .node(node)
+            .children
+            .iter()
+            .filter(|&&c| tree.node(c).kind != Kind::Title)
+            .flat_map(|&c| {
+                if tree.node(c).kind == Kind::ListItem {
+                    tree.node(c).children.clone()
+                } else {
+                    vec![c]
+                }
+            })
+            .map(|c| token(session.id(c)))
+            .collect();
+        session.dissolve(id).map_err(|e| why(&e))?;
+        return Ok(Outcome {
+            select: held
+                .into_iter()
+                .filter(|t| find(session, t).is_some())
+                .collect(),
+            note: String::new(),
+            commands: vec![format!("dissolve(#{})", token(id))],
+        });
+    }
     if op == "text" {
         let command = write_text(session, &get(form, "text")).map_err(|e| why(&e))?;
         return Ok(Outcome {
@@ -1360,6 +1407,7 @@ fn can<E: Embed + Clone>(embedder: &E, session: &Session<E>, ids: &str) -> Strin
         ("quote", try_op(&[("op", "enclose"), ("with", "quote")])),
         ("item", try_op(&[("op", "enclose"), ("with", "item")])),
         ("list", try_op(&[("op", "enclose"), ("with", "list")])),
+        ("dissolve", try_op(&[("op", "dissolve")])),
         ("section", try_op(&[("op", "enclose"), ("with", "section")])),
         (
             "paragraph",
