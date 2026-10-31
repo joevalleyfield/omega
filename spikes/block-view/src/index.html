@@ -511,7 +511,7 @@ async function doCommitFile(leaving) {
   ta.dataset.dirty = '';
   if (text === state.text) { paintSpan(false); return; }
   const was = state.text;
-  const j = await post('/op', { ids: state.tree.id, op: 'replace', text });
+  const j = await post('/op', { ids: state.tree.id, op: 'text', text });
   state = j.state;
   logRun(j.ok ? 'edited the file text' : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
   if (!j.ok) {
@@ -622,10 +622,11 @@ async function act(params) {
 
 $('undo').onclick = async () => {
   await settle();
+  const was = state.text;
   const j = await post('/undo', {});
   state = j.state;
   if (j.ok) sel = j.select;
-  logRun(j.message, j.ok, j.commands || []);
+  logRun(j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
   say(j.message, j.ok);
   render(); probe();
 };

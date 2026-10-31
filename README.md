@@ -715,8 +715,12 @@ whole file text beside it. There is no separate edit box.
   block (a click elsewhere, Tab, or the arrow key at the block's first or last
   character). A block you aren't in has nothing waiting to be sent, so only the
   block being edited can be behind the session.
-- The file text is editable too: the same pause or leaving it sends the whole
-  text as `replace` on the document. Blocks that survive keep their IDs.
+- The file text is editable too, on the same triggers. The operation is as small
+  as the edit: the server finds the smallest paragraph, code block or rule that
+  holds the whole change and sends `replace` on that block (the change's own
+  size shows in the log), and only when no single one does (a heading line, an
+  edit across blocks, a block being split or joined) does it replace the
+  document. Undo is written the same way. Blocks that survive keep their IDs.
 - The selected block's source is marked in the file text, and a caret in the file
   text selects the block it is in, so it is visible which text a block is.
 - The block view sends a block's text trimmed and the server puts back the blank

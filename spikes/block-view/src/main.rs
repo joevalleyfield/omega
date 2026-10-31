@@ -123,11 +123,12 @@ fn handle<E: Embed + Clone>(
         }
         ("POST", "/undo") => {
             let mut select = Vec::new();
+            let mut undo_call = String::new();
             let (ok, message) = match history.pop() {
                 Some((previous, positions)) => {
-                    let root = session.id(session.tree().root());
-                    match session.replace(root, &previous) {
-                        Ok(()) => {
+                    match write_text(session, &previous) {
+                        Ok(call) => {
+                            undo_call = call;
                             // The same text gives the same tree, so the old
                             // positions name the blocks that were selected.
                             let order = session.tree().preorder();
@@ -143,11 +144,7 @@ fn handle<E: Embed + Clone>(
                 }
                 None => (false, "Nothing to undo.".to_owned()),
             };
-            let commands = if ok {
-                vec!["replace(document, the text from before the last change)".to_owned()]
-            } else {
-                Vec::new()
-            };
+            let commands = if ok { vec![undo_call] } else { Vec::new() };
             let out = reply(
                 ok,
                 &message,
@@ -1024,6 +1021,65 @@ fn tokens(form: &Form) -> Vec<String> {
 }
 
 /// Run one action on the selection in the form, directly on `session`.
+/// Make the document's text `new`, by replacing the smallest paragraph, code
+/// block or rule that holds the whole change (so the operation is as small as
+/// the edit), or the document if no single one does. Returns the call made.
+fn write_text<E: Embed>(session: &mut Session<E>, new: &str) -> Result<String, WriteError> {
+    let old = session.flush().to_owned();
+    if old == new {
+        return Ok("nothing changed".to_owned());
+    }
+    let mut p = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !(old.is_char_boundary(p) && new.is_char_boundary(p)) {
+        p -= 1;
+    }
+    let room = old.len().min(new.len()) - p;
+    let mut s = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !(old.is_char_boundary(old.len() - s) && new.is_char_boundary(new.len() - s)) {
+        s -= 1;
+    }
+    let old_end = old.len() - s;
+    let tree = session.tree();
+    let holder = tree.preorder().into_iter().find(|&n| {
+        let e = tree.node(n).extent();
+        matches!(
+            tree.node(n).kind,
+            Kind::Paragraph | Kind::CodeBlock | Kind::ThematicBreak
+        ) && e.start <= p
+            && old_end <= e.end
+            && (old_end > p || p < e.end)
+    });
+    if let Some(n) = holder {
+        let e = tree.node(n).extent();
+        let id = session.id(n);
+        let end = (e.end + new.len()) - old.len();
+        let piece = new[e.start..end].to_owned();
+        if session.replace(id, &piece).is_ok() {
+            return Ok(format!(
+                "replace(#{}, {} characters)",
+                token(id),
+                piece.chars().count()
+            ));
+        }
+    }
+    let root = session.id(session.tree().root());
+    session.replace(root, new)?;
+    Ok(format!(
+        "replace(document, {} characters)",
+        new.chars().count()
+    ))
+}
+
 fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome, String> {
     let op = get(form, "op");
     let selected = tokens(form);
@@ -1105,6 +1161,14 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             select: vec![token(outer)],
             note: String::new(),
             commands: vec![format!("enclose({list}, {with})")],
+        });
+    }
+    if op == "text" {
+        let command = write_text(session, &get(form, "text")).map_err(|e| why(&e))?;
+        return Ok(Outcome {
+            select: selected,
+            note: String::new(),
+            commands: vec![command],
         });
     }
     // The rest act on one block.
