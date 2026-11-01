@@ -357,6 +357,9 @@ async function probeZones(d) {
 // edited is the only thing that can be out of sync with the session: it is sent
 // after a pause in typing and when focus leaves it.
 let editChain = Promise.resolve();
+// Edits made while the caret stays in one block (or in the file text) are one
+// undo step: each focus starts a group, and the server joins a group's edits.
+let groups = 0;
 
 function syncText() {
   const ta = $('text');
@@ -420,6 +423,7 @@ function makeEditable(el, node, row) {
   el.spellcheck = false;
   el.classList.add('editable');
   el.addEventListener('focus', () => {
+    el.dataset.group = 'g' + (++groups);
     row.draggable = false;
     if (!(sel.length === 1 && sel[0] === node.id)) { sel = [node.id]; applySel(false); }
   });
@@ -461,7 +465,7 @@ async function doCommitBlock(el, leaving) {
   if (text === byId.get(id)?.text) return;
   const was = state.text;
   const isTitle = byId.get(id)?.kind === 'section';
-  const j = await post('/op', { ids: id, op: isTitle ? 'title' : 'replace', text });
+  const j = await post('/op', { ids: id, op: isTitle ? 'title' : 'replace', text, group: el.dataset.group || '' });
   state = j.state;
   logRun(j.ok ? (isTitle ? 'edited a heading' : 'edited a block') : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
   if (!j.ok) {
@@ -485,6 +489,7 @@ function rerenderKeepingFocus(editedId) {
   const live = a && a.classList && a.classList.contains('editable') ? a : null;
   const liveId = live && live.closest('.block') ? live.closest('.block').dataset.id : null;
   const at = live ? caretOffset(live) : 0;
+  const group = live ? live.dataset.group : null;   // the redraw is not a new focus
   // Where the caret is in the file text, by the block as it was.
   const abs = liveId && byId.has(liveId) ? byId.get(liveId).from + at : -1;
   render();
@@ -502,7 +507,10 @@ function rerenderKeepingFocus(editedId) {
       if (again && !(sel.length === 1 && sel[0] === best.id)) { sel = [best.id]; applySel(false); }
     }
   }
-  if (again) { again.focus(); setCaret(again, Math.min(off, again.textContent.length)); }
+  if (again) {
+    again.focus(); setCaret(again, Math.min(off, again.textContent.length));
+    if (group) again.dataset.group = group;
+  }
 }
 
 // The file text is edited directly too: the whole text goes to the document.
@@ -521,7 +529,7 @@ async function doCommitFile(leaving) {
   ta.dataset.dirty = '';
   if (text === state.text) { paintSpan(false); return; }
   const was = state.text;
-  const j = await post('/op', { ids: state.tree.id, op: 'text', text });
+  const j = await post('/op', { ids: state.tree.id, op: 'text', text, group: ta.dataset.group || '' });
   state = j.state;
   logRun(j.ok ? 'edited the file text' : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
   if (!j.ok) {
@@ -542,6 +550,7 @@ $('text').addEventListener('input', () => {
   clearTimeout(ta._t);
   ta._t = setTimeout(() => commitFile(false), 700);
 });
+$('text').addEventListener('focus', () => { $('text').dataset.group = 'g' + (++groups); });
 $('text').addEventListener('blur', () => commitFile(true));
 $('text').addEventListener('scroll', () => { $('back').scrollTop = $('text').scrollTop; });
 // A caret in the file text selects the block it is in.
@@ -688,10 +697,18 @@ function tools() {
           const second = document.querySelector('.block[data-id="' + CSS.escape(sel[0] || '') + '"] .text.editable');
           if (second) { second.focus(); setCaret(second, 0); }
         }, 'Cut this paragraph in two at the caret.'),
-        button('Add paragraph after…', null, () => {
-          const text = prompt('Text of the new paragraph');
-          if (text) op({ op: 'insert_after', text })();
-        }, 'Add a paragraph after this block.')));
+        button('Add paragraph after', null, async () => {
+          // A paragraph needs some text to exist: it is added with a placeholder,
+          // selected, so typing replaces it.
+          await act({ ids: sel.join(','), op: 'insert_after', text: 'New paragraph' });
+          const el = document.querySelector('.block[data-id="' + CSS.escape(sel[0] || '') + '"] .text.editable');
+          if (el) {
+            el.focus();
+            const r = document.createRange();
+            r.selectNodeContents(el);
+            const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+          }
+        }, 'Add a paragraph after this block, ready to type over.')));
   }
   const hint = document.createElement('p');
   hint.id = 'hint'; hint.className = 'none'; hint.textContent = ' ';

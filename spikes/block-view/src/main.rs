@@ -70,7 +70,7 @@ fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, for
         }
     });
     // The document's text before each change, newest last, for Undo.
-    let mut history: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut history: Vec<(String, Vec<usize>, String)> = Vec::new();
     for (stream, request) in rx {
         handle(
             stream,
@@ -89,7 +89,7 @@ fn handle<E: Embed + Clone>(
     (method, target, body): (String, String, String),
     embedder: &E,
     session: &mut Session<E>,
-    history: &mut Vec<(String, Vec<usize>)>,
+    history: &mut Vec<(String, Vec<usize>, String)>,
     path: &str,
     format: &str,
 ) {
@@ -109,8 +109,12 @@ fn handle<E: Embed + Clone>(
                 Ok(outcome) => (true, outcome.note, outcome.select, outcome.commands),
                 Err(message) => (false, message, Vec::new(), Vec::new()),
             };
-            if ok && session.flush() != before {
-                history.push((before, positions));
+            // Edits made while the caret stays in one place share a group, and
+            // make one undo step: the text from before the first of them.
+            let group = get(&form, "group");
+            let continues = !group.is_empty() && history.last().is_some_and(|h| h.2 == group);
+            if ok && session.flush() != before && !continues {
+                history.push((before, positions, group));
             }
             let out = reply(
                 ok,
@@ -125,7 +129,7 @@ fn handle<E: Embed + Clone>(
             let mut select = Vec::new();
             let mut undo_call = String::new();
             let (ok, message) = match history.pop() {
-                Some((previous, positions)) => {
+                Some((previous, positions, _)) => {
                     match write_text(session, &previous) {
                         Ok(call) => {
                             undo_call = call;

@@ -732,8 +732,10 @@ whole file text beside it. There is no separate edit box.
 - An edit that changes what the block is (a blank line makes two paragraphs, a
   `# ` makes a heading) just happens: the caret goes to the block that now holds
   its place in the file text. Escape throws away what hasn't been sent.
-- Each pause is one undo step (V3's whole-document undo), which is more steps
-  than a person thinks of as one edit: not yet grouped.
+- Edits made while the caret stays in one block (or in the file text) are one
+  undo step (V3), however many pauses there were. Add paragraph puts a
+  placeholder paragraph after the block, with its text selected so typing
+  replaces it.
 
 ### Drag and drop
 
@@ -825,16 +827,25 @@ section doesn't cover.
   version control, from a per-session log of operations, or from both? The
   skeleton keeps the text before each change and restores it with a
   whole-document `replace`, which gave back an identical file; whether untouched
-  blocks keep their IDs across an undo is not measured.
+  blocks keep their IDs across an undo is not measured. Edits made while the
+  caret stays in one block (or in the file text) are one step, however many
+  pauses the typing had; a different block, or any other action, is a new one.
+  Undo uses the same smallest-block write as an edit, so its call and diff are as
+  small as the change. *Observed in the skeleton.*
 - **V4. Why a refusal.** Refusals carry little today (`Inexpressible`). Should
   they have stable codes like the loss codes (`md/...`, `rst/...`) so the view
   can say why? The first skeleton (`261018-block-view-skeleton`) showed the
   need: a cut through a link and a list placed next to a list gave the same
-  message.
+  message. The skeleton gives the structural reasons exactly (a list holds only
+  items, a section keeps its level, a section's blocks would end up in the one
+  before it) without codes. *Observed in the skeleton.*
 - **V5. What can I do here?** The only way to find out is to try each
   operation, and each try reads the whole document again. Operations check
   before they write, so a dry run that says "would work" or "would be refused"
-  would be cheap to add. Should it be an operation?
+  would be cheap to add. Should it be an operation? The skeleton does it on a
+  scratch copy of the session (`/can`, `/probe`), which is what greys out a
+  button and marks every drop zone, and it is fast enough on documents of this
+  size (a few milliseconds a try). *Observed in the skeleton.*
 - **V6. Tables, definition lists and directives.** These are opaque in v0, so
   the view can't edit inside them. Turning a construct from opaque into
   something with structure, one at a time, widens what the view can do.
@@ -843,7 +854,11 @@ section doesn't cover.
 - **V8. Text a view can show and edit.** The session gives a block's source
   text, markers included (`## `, an rST underline), and `split` takes a byte
   offset into it. A view needs a plain-text form of a block's text, and a way to
-  turn a cursor position in it into the offset `split` takes.
+  turn a cursor position in it into the offset `split` takes. The skeleton shows
+  a leaf block's source trimmed and converts the caret (in UTF-16 units) to the
+  byte offset, so Split works at the caret; a heading's text is the title
+  without its markers. Inline markup is shown as written, not rendered.
+  *Observed in the skeleton.*
 - **V9. Which Markdown flavor.** The flavor decides what a block is: in the
   default flavor a pipe table is a paragraph, in others a locked block. The
   view should show the flavor the session opened with and let the user choose
