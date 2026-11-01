@@ -1021,8 +1021,76 @@ fn tokens(form: &Form) -> Vec<String> {
 }
 
 /// Run one action on the selection in the form, directly on `session`.
+/// The document's text with the heading of `section` rewritten to say `text`:
+/// the heading's own markers stay, and an underline (or overline) is made as
+/// long as the title if it was shorter, which setext and rST headings need.
+fn retitled<E: Embed>(session: &Session<E>, section: NodeId, text: &str) -> Result<String, String> {
+    let tree = session.tree();
+    let Some(&title) = tree
+        .node(section)
+        .children
+        .first()
+        .filter(|&&t| tree.node(t).kind == Kind::Title)
+    else {
+        return Err("Only a section's title can be edited this way.".to_owned());
+    };
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return Err("A heading needs some text.".to_owned());
+    }
+    let runs = &tree.node(title).children;
+    let (Some(&first), Some(&last)) = (runs.first(), runs.last()) else {
+        return Err("This heading has no text to edit.".to_owned());
+    };
+    let whole = tree.node(title).extent();
+    let inline = tree.node(first).extent().start..tree.node(last).extent().end;
+    let src = session.flush();
+    let width = text.chars().count();
+    // A line of one repeated punctuation character is an over- or underline.
+    let ruled = |line: &str| {
+        let mut chars = line.chars();
+        match chars.next() {
+            Some(c) if !c.is_alphanumeric() && !c.is_whitespace() => {
+                (chars.all(|d| d == c)).then_some((c, line.chars().count()))
+            }
+            _ => None,
+        }
+    };
+    let fix = |lines: Vec<&str>, from: usize| -> String {
+        lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| match ruled(l) {
+                Some((c, n)) if i >= from && n < width => c.to_string().repeat(width),
+                _ => (*l).to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // Whole lines before the title's line (an overline), and after it.
+    let head = &src[whole.start..inline.start];
+    let (over, lead) = head.rsplit_once('\n').map_or(("", head), |(o, l)| (o, l));
+    let over = if head.contains('\n') {
+        format!("{}\n", fix(over.split('\n').collect(), 0))
+    } else {
+        String::new()
+    };
+    let after = &src[inline.end..whole.end];
+    let (rest, below) = after.split_once('\n').map_or((after, ""), |(r, b)| (r, b));
+    let below = if after.contains('\n') {
+        format!("\n{}", fix(below.split('\n').collect(), 0))
+    } else {
+        String::new()
+    };
+    Ok(format!(
+        "{}{over}{lead}{text}{rest}{below}{}",
+        &src[..whole.start],
+        &src[whole.end..]
+    ))
+}
+
 /// Make the document's text `new`, by replacing the smallest paragraph, code
-/// block or rule that holds the whole change (so the operation is as small as
+/// block, rule or section title that holds the whole change (so the operation is as small as
 /// the edit), or the document if no single one does. Returns the call made.
 fn write_text<E: Embed>(session: &mut Session<E>, new: &str) -> Result<String, WriteError> {
     let old = session.flush().to_owned();
@@ -1054,7 +1122,7 @@ fn write_text<E: Embed>(session: &mut Session<E>, new: &str) -> Result<String, W
         let e = tree.node(n).extent();
         matches!(
             tree.node(n).kind,
-            Kind::Paragraph | Kind::CodeBlock | Kind::ThematicBreak
+            Kind::Paragraph | Kind::CodeBlock | Kind::ThematicBreak | Kind::Title
         ) && e.start <= p
             && old_end <= e.end
             && (old_end > p || p < e.end)
@@ -1210,6 +1278,20 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             commands: vec![format!("dissolve(#{})", token(id))],
         });
     }
+    if op == "title" {
+        let [one] = selected.as_slice() else {
+            return Err("Select one section.".to_owned());
+        };
+        let id = find(session, one).ok_or("That block no longer exists.")?;
+        let node = session.node(id).ok_or("That block no longer exists.")?;
+        let new = retitled(session, node, &get(form, "text"))?;
+        let command = write_text(session, &new).map_err(|e| why(&e))?;
+        return Ok(Outcome {
+            select: selected,
+            note: String::new(),
+            commands: vec![command],
+        });
+    }
     if op == "text" {
         let command = write_text(session, &get(form, "text")).map_err(|e| why(&e))?;
         return Ok(Outcome {
@@ -1247,7 +1329,14 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
     let me = token(id);
     let command = match op.as_str() {
         "merge" => format!("merge(#{me}, the next paragraph)"),
-        "split" => format!("split(#{me}, at {})", get(form, "at")),
+        "split" => format!(
+            "split(#{me}, at {})",
+            if form.iter().any(|(k, _)| k == "caret") {
+                format!("the caret, character {}", get(form, "caret"))
+            } else {
+                format!("byte {}", get(form, "at"))
+            }
+        ),
         "retype" => format!("retype(#{me}, {})", get(form, "to")),
         "insert_after" => format!(
             "insert_source(the container of #{me}, just after it, {:?})",
@@ -1273,7 +1362,26 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             session.merge(id, next).map(|()| one_block(id))
         }
         "split" => {
-            let at = usize::try_from(number("at")?).map_err(|_| "at must be positive")?;
+            let at = if form.iter().any(|(k, _)| k == "caret") {
+                // The page's caret is in UTF-16 units of the text it shows (the
+                // block's text without surrounding whitespace); the session
+                // wants a byte offset into the whole text.
+                let caret = usize::try_from(number("caret")?).map_err(|_| "bad caret")?;
+                let whole = session.text(id).map_err(|e| why(&e))?;
+                let lead = whole.len() - whole.trim_start().len();
+                let mut units = 0;
+                let mut bytes = 0;
+                for c in whole.trim().chars() {
+                    if units >= caret {
+                        break;
+                    }
+                    units += c.len_utf16();
+                    bytes += c.len_utf8();
+                }
+                lead + bytes
+            } else {
+                usize::try_from(number("at")?).map_err(|_| "at must be positive")?
+            };
             session.split(id, at).map(one_block)
         }
         "retype" => {

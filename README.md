@@ -717,11 +717,14 @@ whole file text beside it. There is no separate edit box.
   character). A block you aren't in has nothing waiting to be sent, so only the
   block being edited can be behind the session.
 - The file text is editable too, on the same triggers. The operation is as small
-  as the edit: the server finds the smallest paragraph, code block or rule that
-  holds the whole change and sends `replace` on that block (the change's own
-  size shows in the log), and only when no single one does (a heading line, an
-  edit across blocks, a block being split or joined) does it replace the
-  document. Undo is written the same way. Blocks that survive keep their IDs.
+  as the edit: the server finds the smallest paragraph, code block, rule or section title that
+  holds the whole change (or a section's title, for a heading line) and sends
+  `replace` on that, so the change's own size shows in the log; only when no
+  single one holds it (an edit across blocks) does it replace the document. Undo is written the same way. Blocks that survive keep their IDs.
+- A section's title is edited in place too (the heading's own markers stay, and a
+  setext or rST underline or overline is made as long as the title needs). Split
+  cuts a paragraph at the caret, and the caret goes to the start of the second
+  half.
 - The selected block's source is marked in the file text, and a caret in the file
   text selects the block it is in, so it is visible which text a block is.
 - The block view sends a block's text trimmed and the server puts back the blank

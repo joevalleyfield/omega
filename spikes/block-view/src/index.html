@@ -205,7 +205,7 @@ function draw(node) {
     text.className = 'text';
     text.textContent = node.text;
     row.append(kind, text);
-    if (!node.container && !node.opaque) makeEditable(text, node, row);
+    if ((!node.container && !node.opaque) || node.kind === 'section') makeEditable(text, node, row);
     row.onclick = e => { e.stopPropagation(); pick(node.id, e.shiftKey); };
     el.appendChild(row);
   }
@@ -385,6 +385,15 @@ function applySel(fromFile) {
   tools(); probe(); paintSpan(!fromFile);
 }
 
+// Where the caret last was in a block's text (a button click moves focus away).
+let caret = null;
+document.addEventListener('selectionchange', () => {
+  const s = getSelection();
+  const el = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement);
+  const text = el && el.closest && el.closest('.text.editable');
+  if (text && text.closest('.block')) caret = { id: text.closest('.block').dataset.id, off: caretOffset(text) };
+});
+
 function caretOffset(el) {
   const s = getSelection();
   if (!s.rangeCount || !el.contains(s.anchorNode)) return 0;
@@ -451,9 +460,10 @@ async function doCommitBlock(el, leaving) {
   el.dataset.dirty = '';
   if (text === byId.get(id)?.text) return;
   const was = state.text;
-  const j = await post('/op', { ids: id, op: 'replace', text });
+  const isTitle = byId.get(id)?.kind === 'section';
+  const j = await post('/op', { ids: id, op: isTitle ? 'title' : 'replace', text });
   state = j.state;
-  logRun(j.ok ? 'edited a block' : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
+  logRun(j.ok ? (isTitle ? 'edited a heading' : 'edited a block') : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
   if (!j.ok) {
     say(j.message, false);
     if (leaving) { reindex(); render(); say('Put back what it was: ' + j.message, false); }
@@ -671,10 +681,13 @@ function tools() {
         button('Paragraph', 'paragraph', op({ op: 'retype', to: 'paragraph' }))),
       group('Text',
         button('Merge with next', 'merge', op({ op: 'merge' })),
-        button('Split at…', null, () => {
-          const at = prompt('Split at which byte of the block\'s text? (see the file text on the right)');
-          if (at !== null) op({ op: 'split', at })();
-        }, 'Cut a paragraph in two at a byte offset.'),
+        button('Split at caret', null, async () => {
+          // The caret was last in this block's text (clicking a button moves focus away).
+          if (!caret || caret.id !== sel[0]) { say('Put the caret in the block\'s text where it should be cut, then press Split.', false); return; }
+          await act({ ids: sel[0], op: 'split', caret: caret.off });
+          const second = document.querySelector('.block[data-id="' + CSS.escape(sel[0] || '') + '"] .text.editable');
+          if (second) { second.focus(); setCaret(second, 0); }
+        }, 'Cut this paragraph in two at the caret.'),
         button('Add paragraph after…', null, () => {
           const text = prompt('Text of the new paragraph');
           if (text) op({ op: 'insert_after', text })();
