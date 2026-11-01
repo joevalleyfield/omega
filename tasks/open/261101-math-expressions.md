@@ -1,0 +1,71 @@
+Filed as: 261101-math-expressions
+FKA:
+AKA: structured math; expression AST; reader-chosen notation; semantic choice nodes
+Legacy index:
+
+keywords: model, investigation, inception, research, escape-hatch, opaque, canonical
+
+Parent: `261011-omega-requirements`
+Depends on:
+Blocks:
+Blocked by:
+Related: `261018-block-view-skeleton`; `261015-operation-spelling-style`; `261011-style-scope-policy`
+
+# Math expressions as structured nodes
+
+Lift math (inline and display) from opaque spans to an expression tree whose notation is a projection choice, so the same content can be shown in whichever spelling a reader recognizes. Requirements parent: design truth first, in the README, then narrower follow-ons.
+
+Everything below is *proposed* unless labelled otherwise. It came out of a conversation (2026-10-31/11-01), not a decision.
+
+## Current Reality
+- observed: `$..$`, `$$..$$`, rST `:math:` and `.. math::` are opaque in v0 (README V6). They round-trip exactly and nothing more.
+- decided (user, 2026-11-01): opaque is the floor, not the destination. Everything that gives semantic utility moves toward a real expression AST (an escape hatch is not the goal).
+- decided (user): canonical spellings must decode as well as they encode. Do not give up on decoding fancy spellings (Unicode `∑`, `x²`) a priori.
+- decided (user): whether a bare expression, or any bare block, is inferred into a real node is a pinned spelling/config choice with costs the user accepts.
+
+## Desired Reality
+- An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition).
+- Notation (LaTeX, Unicode, MathML-ish, plain text) is a style-like selector. `project` under another selector re-spells; nothing is lost.
+- A reader-chosen presentation: a read-only projection that writes nothing back; edits go through named operations on the node.
+- An unresolved semantic choice is a first-class object, not a failure.
+
+## Gap Analysis
+No expression model, no per-notation grammar, no oracle, no notion of a semantic choice node.
+
+## Known Facts / Assumptions / Unknowns
+- proposed: **the ladder.** opaque, then tokens, then AST. A construct climbs only when the notation's grammar defines the parse; the remainder stays an opaque leaf inside the expression and a stable diagnostic (`math/...`) names the failed decode.
+- proposed: **AST is semantics, spelling is trivia.** Which notation, delimiters and token choices are retained until released, so `embed` stays injective and `project ∘ embed = id`.
+- proposed: **each notation is an encode/decode pair.** Beyond the text fixed point (canonical `x`: `project(embed(x)) = x`), the AST law `decode ∘ encode = id` over every AST the notation expresses. An encoder owes the decoder whatever makes an operand's extent recoverable (precedence rule, thin space, or parentheses it emits). Ambiguity is a property of non-canonical text only.
+- proposed: **inference is a pinned setting** (lift bare expressions, or only delimited ones), named costs on both sides (false positives in prose versus lost semantic utility), analogous to the Markdown flavor (V9).
+- proposed: **semantic choices are objects.** A spelling maps to a short closed menu of candidate meanings (`∘`: function composition, relation composition, Hadamard product, ...). The node holds the candidates and a resolution that may be empty, with provenance (declared by the author, inferred by a rule, propagated from context) and revocable. An unresolved node projects only to notations that preserve it; a rewrite that needs a meaning is refused with a stable reason (V4).
+- proposed: **rewrites are named operations, not presentation.** `(f ∘ g)(x)` and `f(g(x))` are equal by definition (same domain condition). Bare `f ∘ g` to `x ↦ f(g(x))` adds a binder, needs a fresh `x`, and is valid only for functions. Presentation may re-spell one node; it never rewrites between non-identical nodes.
+- unknown: is the candidate menu closed, or does it always include "other, declared by name" so a new symbol cannot dead-end?
+- unknown: where declared meanings live (a pinned content-dictionary-like table, cf. OpenMath).
+- unknown: does an expression edit need stable node IDs (probably yes; cf. V2 `retype`)?
+- unknown: how far propagation from context (declared function types elsewhere in the document) should resolve a choice automatically.
+
+## Investigations
+- Inventory the math spellings in the md and rST corpora and the dogfood files.
+- An oracle in the manner of `tools/rst_oracle.py`: docutils converts `math` to MathML, a structural cross-check for decoded ASTs.
+- How the Unicode notation can be made decodable by construction (operand extent of `∑`, `∏`, `∫`, superscript runs).
+
+## Models / Forecasts / Risks
+- Over-lifting reinterprets prose (`a*b`, `x²` in a sentence); mitigated by the pinned setting and by retained spelling.
+- Overloaded symbols (`∘`, `×`, `·`) make a single "right" AST a guess; mitigated by choice nodes.
+- Scope creep into a general CAS. The AST is for presentation and structure, not evaluation.
+
+## Transformations
+Start in the README: a section for expression nodes, the two laws, the choice object, and the new loss/diagnostic codes. No code before that is aligned.
+
+## Evidence
+README section accepted by the user; then, per follow-on, the AST law and the text laws pass over the corpora, with the oracle agreeing on structure.
+
+## Decisions
+See *Current Reality* (user decisions of 2026-11-01).
+
+## Open Fronts
+The unknowns above; V2 (`retype`) and V3 (undo identity) interact with node identity.
+
+## Next Actions
+- Draft the README section as *proposed* and read it back with the user.
+- Inventory the corpora's math spellings.
