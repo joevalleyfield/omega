@@ -1,6 +1,6 @@
 [package]
-name = "block-view-spike"
-description = "Throwaway block view: a page over a session. See tasks/open/261018-block-view-skeleton.md."
+name = "omega-block-view"
+description = "The block view, first surface: a web page over a session. See tasks/open/261018-block-view-skeleton.md."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

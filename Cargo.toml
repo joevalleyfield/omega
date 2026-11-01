@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "spikes/block-view"]
+members = ["crates/*"]
 exclude = ["third_party", ".workspaces"]
 # Spikes are throwaway: add each one here explicitly (e.g. "spikes/panache")
-# when it's created, and remove it when it's deleted or promoted.
+# when it's created, and remove it when it's deleted or promoted into crates/.
 
 [workspace.package]
 version = "0.0.0"

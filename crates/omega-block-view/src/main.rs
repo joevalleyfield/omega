@@ -1,10 +1,9 @@
-//! Throwaway block view: opens a `.md` or `.rst` file in a session and serves
-//! a page that shows its blocks and calls the session's operations.
+//! The block view's first surface: opens a `.md` or `.rst` file in a session
+//! and serves a page that shows its blocks and calls the session's operations.
 //!
-//! `block-view-spike FILE [--port N]`, then open the printed address. Plain
-//! standard library, one request at a time. Not for use beyond trying the
-//! contract in the README ("Block view"); see
-//! `tasks/open/261018-block-view-skeleton.md`.
+//! `omega-block-view FILE [--port N]`, then open the printed address. Plain
+//! standard library, one request at a time. It follows the contract in the
+//! README ("Block view"); see `tasks/open/261018-block-view-skeleton.md`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -29,7 +28,7 @@ fn main() {
         }
     }
     let Some(path) = path else {
-        eprintln!("usage: block-view-spike FILE.md|FILE.rst [--port N]");
+        eprintln!("usage: omega-block-view FILE.md|FILE.rst [--port N]");
         std::process::exit(2);
     };
     let text = match std::fs::read_to_string(&path) {

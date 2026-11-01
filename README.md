@@ -52,7 +52,7 @@ writes.
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
-| Block view | Drafted below as **proposed**. A throwaway skeleton in `spikes/block-view` calls every operation from a web page (`261018-block-view-skeleton`). |
+| Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
 | Styles, loss codes | Specified below; not implemented. |
 
 ## Vocabulary
@@ -577,8 +577,11 @@ mismatches.
 
 ## Block view
 
-*Proposed, 2026-10-15. Not decided until the user accepts it. The operations
-below exist and are tested. The view is not built.*
+*Proposed, 2026-10-15; header revised 2026-11-01. The user has not accepted
+this section. The operations below exist and are tested. A first surface, a web
+page in `crates/omega-block-view`, has exercised them, and several answers below
+are marked as observed there. How the view should look and behave remains
+proposed.*
 
 A block view shows a document as a tree of blocks you can select, move, split,
 join and turn into other kinds of block, like Blockly but for prose. As with

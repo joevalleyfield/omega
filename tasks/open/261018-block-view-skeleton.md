@@ -21,7 +21,7 @@ A thin, throwaway block view that goes end to end: open a file in a session, sho
 - observed: the surface (V7) was unchosen.
 
 ## Desired Reality
-- A spike crate (`spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as a nested tree.
+- A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as a nested tree.
 - From the page: select a block, delete it, move it up or down among its siblings, merge it with the next paragraph, split a paragraph, turn it into a heading or a paragraph, shift a heading, add a paragraph after it, edit a leaf's text, and save the file.
 - A refused operation says so and leaves the document alone.
 - Buttons for operations that would be refused are greyed out, by trying each on a scratch copy (V5).
@@ -33,10 +33,10 @@ A thin, throwaway block view that goes end to end: open a file in a session, sho
 - unknown: how much the dry run (V5) costs on a large document.
 
 ## Models / Forecasts / Risks
-- risk: the skeleton becomes the editor. Mitigation: it lives under `spikes/`, and this task ends by deleting it or promoting what survived.
+- risk: the skeleton becomes the editor. Mitigation, as first written: it lives under `spikes/`, and this task ends by deleting it or promoting what survived. Superseded 2026-11-01: it was promoted whole to `crates/omega-block-view`.
 
 ## Transformations
-- `spikes/block-view`: a server (session, block tree as JSON, one endpoint per operation, a probe endpoint) and one HTML page.
+- `crates/omega-block-view` (moved from `spikes/block-view`, 2026-11-01): a server (session, block tree as JSON, one endpoint per operation, a probe endpoint) and one HTML page.
 - `Cargo.toml`: the spike added to `members`.
 
 ## Evidence
@@ -116,6 +116,7 @@ What that changed, and what it showed:
 Spike details, not findings: a one-request-at-a-time server hung on idle browser connections, so each request is read on its own thread; and the launcher's sandboxed process never bound its port, so the servers were started from the shell and the browser pane attached by URL.
 
 ## Next Actions
-- Decide what to do with the spike: delete it, or keep it under `spikes/` while the contract changes (items 2 to 4 above are README questions: V4, V8 and V9; item 8 is V10).
+- ~~Decide what to do with the spike.~~ Decided (user, 2026-11-01): it is the first implemented surface and is kept, not rewritten. Moved to `crates/omega-block-view` (package renamed from `block-view-spike`). Still to do: tests for the page behaviour that has none (undo grouping, caret across a redraw, Add paragraph) and a written wire contract for the server endpoints.
+- Items 2 to 4 above are README questions: V4, V8 and V9; item 8 is V10.
 - Feed the findings into the README "Block view" section (done for the questions below).
 - `.claude/launch.json` was created to attach the browser pane to the spike's servers. It is local tooling; decide whether to keep it.
