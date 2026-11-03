@@ -1,0 +1,287 @@
+#!/usr/bin/env node
+// Browser-level tests for the block view's page (crates/omega-block-view).
+//
+// Starts the server on a temporary file, drives the page in headless Chrome
+// over the DevTools protocol (Node's own WebSocket, no packages), and checks
+// the behaviour that lives in the page: undo steps while typing, the caret
+// across a redraw, Add paragraph, Escape. Skips (exit 0) when there is no
+// Chrome or Node lacks WebSocket, so a machine without them still passes.
+//
+// usage: node tools/page_test.mjs PATH-TO-omega-block-view
+//        CHROME=/path/to/chrome overrides the browser lookup.
+
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const DOC = '# Title\n\nFirst paragraph.\n\nSecond paragraph.\n';
+const binary = process.argv[2];
+if (!binary || !existsSync(binary)) {
+  console.error('usage: page_test.mjs PATH-TO-omega-block-view');
+  process.exit(2);
+}
+
+function findChrome() {
+  const candidates = [
+    process.env.CHROME,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  ].filter(Boolean);
+  for (const c of candidates) if (existsSync(c)) return c;
+  for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
+    const r = spawnSync('which', [name], { encoding: 'utf8' });
+    if (r.status === 0) return r.stdout.trim();
+  }
+  return null;
+}
+
+const chromePath = findChrome();
+if (!chromePath || typeof WebSocket === 'undefined') {
+  console.log('page tests skipped: no Chrome (set CHROME) or no WebSocket in this Node');
+  process.exit(0);
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function freePort() {
+  return new Promise(resolve => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+// ---- the server under test ----
+
+async function startServer(dir, name, text) {
+  const file = join(dir, name);
+  writeFileSync(file, text);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const port = await freePort();
+    const child = spawn(binary, [file, '--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const line = await new Promise(resolve => {
+      child.stdout.once('data', d => resolve(String(d)));
+      child.once('exit', () => resolve(''));
+    });
+    if (line.startsWith('serving')) return { child, port, file };
+  }
+  throw new Error('the server did not start');
+}
+
+// ---- the browser ----
+
+async function startChrome(dir) {
+  const profile = mkdtempSync(join(dir, 'chrome-'));
+  const child = spawn(chromePath, [
+    '--headless=new', '--remote-debugging-port=0', '--remote-allow-origins=*',
+    `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+    '--disable-gpu', 'about:blank',
+  ], { stdio: 'ignore' });
+  const portFile = join(profile, 'DevToolsActivePort');
+  for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
+  if (!existsSync(portFile)) throw new Error('Chrome did not start');
+  const port = readFileSync(portFile, 'utf8').split('\n')[0];
+  let target;
+  for (let i = 0; i < 50 && !target; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      target = list.find(t => t.type === 'page');
+    } catch { /* not up yet */ }
+    if (!target) await sleep(100);
+  }
+  if (!target) throw new Error('no page target');
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  let next = 0;
+  const pending = new Map();
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) {
+      const { res, rej } = pending.get(m.id);
+      pending.delete(m.id);
+      m.error ? rej(new Error(m.error.message)) : res(m.result);
+    }
+  };
+  const send = (method, params = {}) => new Promise((res, rej) => {
+    const id = ++next;
+    pending.set(id, { res, rej });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  await send('Page.enable');
+  await send('Runtime.enable');
+  // Headless pages are not focused by default; focus events need it.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  return { child, send, profile, ws };
+}
+
+// ---- helpers over the page ----
+
+let page;
+const evaluate = async expression => {
+  const r = await page.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+  return r.result.value;
+};
+const waitFor = async (what, fn, timeout = 6000) => {
+  const until = Date.now() + timeout;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > until) throw new Error('timed out waiting for ' + what);
+    await sleep(50);
+  }
+};
+const serverState = port => fetch(`http://127.0.0.1:${port}/state`).then(r => r.json());
+const type = text => page.send('Input.insertText', { text });
+const key = async (k, code) => {
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: code || k, windowsVirtualKeyCode: k === 'Escape' ? 27 : 0 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: code || k });
+};
+
+// The nth paragraph's editable text (headings are editable too, so count by kind).
+const leaf = n => `[...document.querySelectorAll('.tree .block')]
+  .filter(b => byId.get(b.dataset.id)?.kind === 'paragraph')
+  .map(b => b.querySelector('.text.editable'))[${n}]`;
+// Focus a leaf and put the caret at an offset.
+const focusLeaf = (n, off) => evaluate(`(() => {
+  const el = ${leaf(n)}; el.focus();
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const t = w.nextNode(); const r = document.createRange();
+  r.setStart(t, ${off}); r.collapse(true);
+  const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  return true; })()`);
+const caretInfo = () => evaluate(`(() => {
+  const a = document.activeElement, s = getSelection();
+  if (!a || !a.classList.contains('editable')) return null;
+  const r = document.createRange(); r.selectNodeContents(a); r.setEnd(s.anchorNode, s.anchorOffset);
+  return { id: a.closest('.block').dataset.id, text: a.textContent, offset: r.toString().length,
+           selected: s.toString() };
+})()`);
+const loadPage = async port => {
+  await page.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  await waitFor('the tree', () => evaluate(`document.querySelectorAll('.tree .text.editable').length >= 2`));
+};
+const clickButton = label => evaluate(`(() => {
+  const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)});
+  if (!b) return false; b.click(); return true; })()`);
+
+// ---- the tests ----
+
+const tests = [];
+const test = (name, fn) => tests.push({ name, fn });
+
+test('typing with pauses in one block is one undo step, another block a second', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 'First paragraph.'.length);
+  let typed = '';
+  for (const ch of ['a', 'b', 'c']) {
+    await type(ch);
+    typed += ch;
+    await sleep(900); // past the 700 ms pause that commits
+    await waitFor('the commit', async () => (await serverState(port)).text.includes('paragraph.' + typed));
+  }
+  let s = await serverState(port);
+  assert(s.undo === 1, `three pauses should be one undo step, got ${s.undo}`);
+  await focusLeaf(1, 0);
+  await type('!');
+  await evaluate('document.activeElement.blur()');
+  s = await waitFor('the second commit', async () => { const t = await serverState(port); return t.undo === 2 ? t : null; });
+  assert(s.text === '# Title\n\nFirst paragraph.abc\n\n!Second paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
+  assert(await clickButton('Undo'), 'no Undo button');
+  await waitFor('first undo', async () => (await serverState(port)).undo === 1);
+  assert(await clickButton('Undo'), 'no Undo button the second time');
+  s = await waitFor('second undo', async () => { const t = await serverState(port); return t.undo === 0 ? t : null; });
+  assert(s.text === DOC, `two undos should restore the file, got ${JSON.stringify(s.text)}`);
+});
+
+test('the caret stays where it was after the redraw that follows a commit', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 5);
+  await type('X');
+  await waitFor('the commit and redraw', async () => (await serverState(port)).text.includes('FirstX'));
+  const c = await waitFor('the caret back in the block', async () => {
+    const i = await caretInfo();
+    return i && i.text.startsWith('FirstX') && i.offset === 6 ? i : null;
+  });
+  await type('Y');
+  assert((await caretInfo()).text.startsWith('FirstXY'), 'typing after the redraw should continue at the caret');
+  await waitFor('the second commit', async () => (await serverState(port)).text.includes('FirstXY'));
+  assert(c.id !== undefined, 'the block keeps an id');
+});
+
+test('Escape drops an uncommitted edit', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 5);
+  await type('Z');
+  await key('Escape');
+  await sleep(1000); // longer than the pause that would have committed it
+  const s = await serverState(port);
+  assert(s.text === DOC, `Escape should leave the file alone, got ${JSON.stringify(s.text)}`);
+  assert(s.undo === 0, 'nothing should be on the undo list');
+  assert((await evaluate(`${leaf(0)}.textContent`)) === 'First paragraph.', 'the block shows its old text again');
+});
+
+test('Add paragraph inserts a selected placeholder that typing replaces', async ({ port }) => {
+  await loadPage(port);
+  await evaluate(`(() => { const b = [...document.querySelectorAll('.tree .block')].find(b => b.querySelector('.text')?.textContent === 'First paragraph.'); b.querySelector('.row').click(); })()`);
+  await waitFor('the Add paragraph button', () => clickButton('Add paragraph after'));
+  const c = await waitFor('the placeholder selected', async () => {
+    const i = await caretInfo();
+    return i && i.text === 'New paragraph' && i.selected === 'New paragraph' ? i : null;
+  });
+  assert(c.selected === 'New paragraph', 'the placeholder should be selected');
+  await type('Hello');
+  await waitFor('the typed text to commit', async () => {
+    const s = await serverState(port);
+    return s.text.includes('Hello') && !s.text.includes('New paragraph') ? s : null;
+  });
+  let s = await serverState(port);
+  assert(s.undo === 2, `the insert and the typing are two steps, got ${s.undo}`);
+  assert(s.text === '# Title\n\nFirst paragraph.\n\nHello\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
+  await evaluate('document.activeElement.blur()');
+  assert(await clickButton('Undo'), 'no Undo button');
+  await waitFor('first undo', async () => (await serverState(port)).undo === 1);
+  assert(await clickButton('Undo'), 'no Undo button the second time');
+  s = await waitFor('second undo', async () => { const t = await serverState(port); return t.undo === 0 ? t : null; });
+  assert(s.text === DOC, `undo should remove the paragraph, got ${JSON.stringify(s.text)}`);
+});
+
+function assert(ok, message) { if (!ok) throw new Error(message); }
+
+// ---- run ----
+
+const dir = mkdtempSync(join(tmpdir(), 'omega-page-'));
+let failed = 0;
+let chrome;
+const servers = [];
+try {
+  chrome = await startChrome(dir);
+  page = chrome;
+  for (const { name, fn } of tests) {
+    const server = await startServer(dir, 'doc.md', DOC);
+    servers.push(server);
+    try {
+      await fn(server);
+      console.log('ok   - ' + name);
+    } catch (e) {
+      failed++;
+      console.log('FAIL - ' + name + ': ' + e.message);
+    } finally {
+      server.child.kill();
+    }
+  }
+} finally {
+  for (const s of servers) s.child.kill();
+  if (chrome) {
+    try { chrome.ws.close(); } catch { /* closed */ }
+    const gone = new Promise(r => chrome.child.once('exit', r));
+    chrome.child.kill();
+    await Promise.race([gone, sleep(3000)]);
+  }
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp files */ }
+}
+console.log(failed ? `${failed} page test(s) failed` : `${tests.length} page tests passed`);
+process.exit(failed ? 1 : 0);

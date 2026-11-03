@@ -180,6 +180,13 @@ deviations from docutils are patches in the oracle, each naming its task.
 `tools/gen_inline_tables.py` regenerates omega-rst's inline character
 tables from the oracle's Python and docutils.
 
+Block view: `crates/omega-block-view/tests/wire.rs` drives the server over HTTP
+(the contract is in [docs/block-view-wire.md](docs/block-view-wire.md)), and
+`node tools/page_test.mjs PATH-TO-omega-block-view` drives its page in headless
+Chrome over the DevTools protocol, with no npm packages (`scripts/check.sh` runs
+it, and it skips itself when Node or Chrome is missing; `CHROME=` names a
+browser).
+
 Dependency candidates: `scripts/fetch-third-party.sh` fetches source-level
 candidates into git-ignored `third_party/` at the pins in
 [docs/dependencies.md](docs/dependencies.md). It's for reading and spikes,

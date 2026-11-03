@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Block view (spike)</title>
+<title>Block view</title>
 <style>
   :root { --bg:#fbfaf7; --fg:#201f1c; --muted:#6d6a62; --line:#d9d5ca; --card:#fff;
           --sel:#e7f0ff; --selline:#3b6fd4; --bad:#a3261d; --ok:#2b6b3a; --accent:#3b6fd4; }
@@ -64,7 +64,7 @@
 </style>
 </head>
 <body>
-<header><b>Block view</b><span id="file"></span><span>spike: throwaway</span><button id="undo" disabled>Undo</button><span class="legend">drag a block: <i style="background:color-mix(in srgb, var(--ok) 45%, transparent)"></i>allowed <i style="background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--bad) 35%, transparent) 0 6px, transparent 6px 12px)"></i>refused <i style="background:color-mix(in srgb, var(--accent) 30%, transparent)"></i>where it was</span></header>
+<header><b>Block view</b><span id="file"></span><button id="undo" disabled>Undo</button><span class="legend">drag a block: <i style="background:color-mix(in srgb, var(--ok) 45%, transparent)"></i>allowed <i style="background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--bad) 35%, transparent) 0 6px, transparent 6px 12px)"></i>refused <i style="background:color-mix(in srgb, var(--accent) 30%, transparent)"></i>where it was</span></header>
 <main>
   <section>
     <p id="status"></p>
