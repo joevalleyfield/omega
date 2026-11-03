@@ -131,5 +131,6 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
 
   Validation: 6609 passed, 0 failed. Force-pushed with lease; follow-up comment posted. Both commits were cherry-picked onto `panache-omega`'s `omega`, and omega `scripts/check.sh` passes.
 - 2026-10-13: results: `scripts/check.sh` passes; omega 650 passed, 0 failed, 3 ignored; survey rst→md→rst 17/17 (was 16/17, `standard.rst` dropped off `KNOWN`), md→rst→md 23/49 (rST's declared limits); `roundtrip panache:{commonmark,gfm,pandoc}` 49/49 exact each.
+- 2026-11-07: observed: upstream main moved to v3.17.2 (`5ce0483a`, panache-parser 0.34.2); none of its commits touch the list or blockquote parser files, and all three gaps are still wrong upstream (checked with `panache parse --flavor commonmark`). done: `omega` in `panache-omega` rebased onto it (the old tip is branch `omega-pre-1107`), and the `omega-md` pin bumped from `=0.33.0` to `=0.34.2`. `scripts/check.sh` passes; panache-omega's workspace tests pass.
 
 ## Acceptance Evidence

@@ -13,7 +13,7 @@ omega-roundtrip.workspace = true
 # tasks/open/261013-panache-local-fixes.md, from the `omega` branch of the
 # sibling repository ../panache-omega. Exact version: the README says the API "is still early and
 # may change between releases". See docs/dependencies.md.
-panache-parser = { version = "=0.33.0", path = "../../../panache-omega/crates/panache-parser" }
+panache-parser = { version = "=0.34.2", path = "../../../panache-omega/crates/panache-parser" }
 
 [dev-dependencies]
 proptest = "1.12"
