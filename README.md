@@ -1037,14 +1037,24 @@ stays unsettled.*
   Unsettled: the operation set for expressions (wrap, unwrap, swap operands,
   replace a subtree) beyond what `retype` covers.
 - **M4. How far propagation goes.** The issue is that a declaration elsewhere
-  (`f` and `g` are functions) can settle an unresolved `∘`, but a silent
-  change to meaning is what choice nodes exist to avoid. Propagation is a
+  (`f` and `g` are functions) can settle an unresolved `∘`, and that a silent
+  change of meaning is what choice nodes exist to prevent. Propagation is a
   pinned setting with three values: off, offered (the view proposes the
-  resolution and a person accepts), and automatic. The default is offered. A
-  propagated resolution is recorded with that provenance and can be revoked,
-  and it draws only on declarations in the same document or its tables, never
-  on a guess. Two declarations that disagree leave the node unresolved and
-  raise a diagnostic. Unsettled: whether automatic is worth offering at all.
+  resolution and a person accepts), and automatic. The default is offered.
+  Automatic stays, on one condition: it is never quiet. A propagated
+  resolution records the declaration it came from, a view shows that wherever
+  the node appears, and it can be revoked. Since the author's spelling is
+  untouched, applying a resolution loses nothing. Used this way propagation
+  is also a proofreader, because authors reuse a symbol across sections with
+  different meanings and readers pay for it: a symbol that two declarations
+  pull in different directions, or a declaration reused with a new meaning
+  further on, raises a diagnostic naming both places, and the node stays
+  unresolved. It draws only on declarations in the same document or its
+  tables, never on a guess. How loud a surface is remains the surface's
+  choice (an inlay hint, a line in a terminal), but every automatic
+  resolution is listable and every conflict is reported. Unsettled: how to
+  keep this from becoming noise. The proposal is to group reports by symbol
+  and scope, one entry that expands to the places it applies.
 - **M5. Decode diagnostics and loss codes.** The issue is that a decode which
   leaves an opaque leaf loses nothing, so L7 does not apply, yet a view needs
   to say it happened. These are two classes sharing one form and one

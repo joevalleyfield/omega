@@ -43,7 +43,7 @@ No expression model, no per-notation grammar, no oracle, no notion of a semantic
 - unknown: what a declared-by-name symbol carries (just a name, or also a short definition), and whether Ω ever interprets it. Default: it is opaque meaning, round-tripped and never guessed at.
 - unknown: where declared meanings live (a pinned content-dictionary-like table, cf. OpenMath).
 - unknown: does an expression edit need stable node IDs (probably yes; cf. V2 `retype`)?
-- unknown: how far propagation from context (declared function types elsewhere in the document) should resolve a choice automatically.
+- proposed (user, 2026-11-03, from a discussion with another assistant): automatic propagation is kept, provided it is loud: provenance on every propagated resolution and a diagnostic for conflicting or reused declarations, which makes it a proofreader for careless symbol reuse. Noise is the remaining risk (README M4).
 
 ## Investigations
 - Inventory the math spellings in the md and rST corpora and the dogfood files.
