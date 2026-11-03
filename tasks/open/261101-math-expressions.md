@@ -56,7 +56,7 @@ No expression model, no per-notation grammar, no oracle, no notion of a semantic
 - Scope creep into a general CAS. The AST is for presentation and structure, not evaluation.
 
 ## Transformations
-Start in the README: a section for expression nodes, the two laws, the choice object, and the new loss/diagnostic codes. No code before that is aligned.
+The README section "Math expressions" (drafted 2026-11-03, proposed) carries the model, the notation round trip law (L11, proposed), the choice object and open questions M1 to M6. No code before the user has read and accepted it.
 
 ## Evidence
 README section accepted by the user; then, per follow-on, the AST law and the text laws pass over the corpora, with the oracle agreeing on structure.
@@ -68,5 +68,5 @@ See *Current Reality* (user decisions of 2026-11-01).
 The unknowns above; V2 (`retype`) and V3 (undo identity) interact with node identity.
 
 ## Next Actions
-- Draft the README section as *proposed* and read it back with the user.
+- Read the drafted README section back with the user, then settle M1 to M6 or file follow-ons.
 - Inventory the corpora's math spellings.

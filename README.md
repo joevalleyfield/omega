@@ -32,9 +32,10 @@ An unlabelled sentence is explanation, not a new commitment.
 6. [Escape hatches and the mismatch matrix](#escape-hatches-and-the-mismatch-matrix)
 7. [Loss codes](#loss-codes)
 8. [Block view](#block-view) (proposed)
-9. [Scope of v0](#scope-of-v0)
-10. [Architecture](#architecture)
-11. [Open questions](#open-questions)
+9. [Math expressions](#math-expressions) (proposed)
+10. [Scope of v0](#scope-of-v0)
+11. [Architecture](#architecture)
+12. [Open questions](#open-questions)
 
 ## Status
 
@@ -146,6 +147,7 @@ document, `=` is byte equality on texts and structural equality on Ω.
 | L8 | Opaque over wrong | A construct Ω can't interpret is an opaque node that round-trips exactly; its semantics are never guessed. | adopted as an invariant | opaque constructs pass L2 and L3 unchanged |
 | L9 | Views don't own truth | Views and editors derive from Ω and write back only through named operations. No view keeps state Ω doesn't record. | adopted as an invariant | per view, write-back goes through the operation API |
 | L10 | Front-end agreement | A front end's structure agrees with its format's reference implementation on the corpus, except documented, deliberate deviations. | decided for rST (docutils is right by definition while self-consistent; where it is inconsistent or ambiguous, follow its spirit and record the deviation). For Markdown, **there is no Markdown** (decided): each flavor is its own format, checked against its own reference where one exists (cmark for CommonMark, cmark-gfm for GFM, Pandoc for Pandoc Markdown). CommonMark is useful but not authoritative for the others; Ω owns the cross-flavor compatibility tests. | rST: `tools/rst_oracle.py`. Markdown: per-flavor oracles, not built yet. |
+| L11 | Notation round trip | For a notation `N`, `decode_N(encode_N(t)) = t` for every tree `t` that `N` can express, so canonical output is always readable back. See [Math expressions](#math-expressions). | proposed | property tests over trees generated for the grammar, plus the corpora |
 
 ### Reading L3: views are references
 
@@ -851,7 +853,8 @@ section doesn't cover.
   size (a few milliseconds a try). *Observed in the skeleton.*
 - **V6. Tables, definition lists and directives.** These are opaque in v0, so
   the view can't edit inside them. Turning a construct from opaque into
-  something with structure, one at a time, widens what the view can do.
+  something with structure, one at a time, widens what the view can do. Math is the first candidate; see
+  [Math expressions](#math-expressions).
 - **V7. The first surface.** Terminal, web or Godot isn't chosen. The first
   spike should pick one only to try the above.
 - **V8. Text a view can show and edit.** The session gives a block's source
@@ -899,6 +902,127 @@ section doesn't cover.
   continuation line makes inexpressible. `laws::dissolve` accepts 457 of 1146
   attempts in Markdown and 61 of 140 in rST (a section that isn't its parent's
   first subsection is refused). *Observed.*
+
+## Math expressions
+
+*Proposed, 2026-11-03. The user has not accepted this section, though the
+decisions labelled below are theirs. Design record and open fronts:
+`tasks/open/261101-math-expressions.md`. Nothing here is built.*
+
+Today every piece of math (`$x^2$`, rST `:math:` and `.. math::`) is an
+opaque node (L8): it round-trips exactly and nothing can be done with it. This
+section says what changes if an expression becomes structure that Ω can
+re-spell, show in the notation a reader recognizes, and edit by operations,
+while keeping the exactness the opaque node already has.
+
+**Decided (user, 2026-11-01).**
+- Opaque is where a construct starts, not where it should stay. Whatever gives
+  semantic utility moves toward a real expression tree.
+- A notation's canonical spelling has to decode as well as it encodes. A
+  Unicode `∑` has no braces to group its operand, but text written by the
+  encoder must still be readable by the decoder. Decoding is not abandoned in
+  advance for the fancy characters.
+- Whether a bare expression (or any bare block) is inferred into a real node
+  is a pinned configuration choice, in the manner of a Markdown flavor, with
+  costs on both sides that the user accepts by choosing it.
+- A set of candidate meanings is never closed. *Unchosen* (candidates are
+  known, none picked) and *other* (the author names a meaning outside the
+  table) are different states.
+
+### The model
+
+*Proposed.*
+
+- **An expression node holds a tree** over a small grammar: sums, products,
+  powers, fractions, roots, subscripts and superscripts, function application,
+  composition, relations, and leaves for numbers, symbols and text. The grammar
+  is a floor to extend one construct at a time, as V6 describes for tables.
+- **Steps, one construct at a time.** Opaque, then tokens, then tree. A
+  construct moves up a step when the notation's grammar says how to read it.
+  Whatever the grammar cannot read stays an opaque leaf inside the expression,
+  so a half-understood formula still round-trips, and a decode diagnostic
+  (`math/...`, form as in [Loss codes](#loss-codes)) says what was left.
+- **The tree is meaning, and the spelling is trivia.** Which notation was used,
+  its delimiters, and token choices such as `x^2` against `x²` are concrete
+  syntax. They are kept until released (L4), so L1 and L2 continue to hold.
+- **Each notation is an encoder and a decoder** (L11 below). The encoder owes
+  the decoder whatever makes an operand's extent recoverable: a precedence rule
+  the notation states, a thin space, or parentheses it writes itself.
+  Ambiguity then comes from hand-written text, since canonical text is read
+  back unambiguously.
+- **Inference is a pinned setting.** A style or flavor choice says whether
+  bare expressions in prose are lifted (`x² is large`, `a*b`) or only
+  delimited ones are. Lifting too much reads prose as math; lifting too little
+  leaves math inert. The retained spelling makes either mistake reversible.
+
+### Notation, presentation and rewrites
+
+*Proposed.*
+
+- **Two selectors.** The author's spelling is trivia and keeps `F → F` exact.
+  A reader's presentation is chosen per view, so someone can step through
+  notations until one is familiar. A presentation is a read-only projection
+  (L9): editing while looking at it goes through an operation on the node.
+- **Re-spelling is not rewriting.** Showing one node in another notation
+  is a presentation. Turning one node into a different one is a rewrite, and a
+  rewrite is a named operation the user invokes. For example `(f ∘ g)(x)` and
+  `f(g(x))` are equal by definition, with the same domain condition, so they
+  may be shown for one another. Bare `f ∘ g` is a function and `f(g(x))` with a
+  free `x` is a value; passing between them adds a binder `x ↦ f(g(x))` with a
+  fresh `x`, and is valid when both are functions.
+- **Symbols are overloaded** (`∘` is composition of functions or of relations,
+  or a Hadamard product; `×` and `·` are worse), and the spelling does not say
+  which. So a symbol can be a **choice node**:
+  - *unresolved*: the candidates the notation's table lists, none picked;
+  - *resolved to a candidate*;
+  - *resolved to a declared name*: the author named a meaning the table lacks.
+  A resolution records who made it (declared by the author, inferred by a
+  rule, propagated from context) and can be revoked. An unresolved node can be
+  shown in notations that keep it unresolved, and a rewrite that needs a
+  meaning is refused with a stable reason (V4), which a view can answer with
+  the candidate menu. A declared name is opaque meaning by default: it
+  round-trips and is not interpreted.
+
+### Law
+
+*Proposed.* Added to the table under [Laws](#laws) as L11.
+
+For a notation `N`, every tree `t` that `N` can express satisfies
+`decode_N(encode_N(t)) = t`. Together with L5 (for text canonical under `N`,
+`project(embed(x)) = x`) this makes a notation a pair of functions that agree,
+and it is checked over trees generated for the grammar as well as over the
+corpora.
+
+### Where it touches the formats
+
+*Inferred, to be checked in the inventory the task asks for.*
+
+- Markdown: `$..$` and `$$..$$` in the flavors that define them (Pandoc,
+  GFM-with-math, MyST); none in plain CommonMark, where it is text.
+- rST: the `:math:` role and the `.. math::` directive, both in docutils. A
+  `math` directive containing macros or `\newcommand` stays opaque: that is
+  computation (L8).
+- Oracle: docutils converts `math` to MathML, so a decoded tree can be
+  compared in structure with it, as `tools/rst_oracle.py` does for blocks.
+
+### Open questions
+
+*Questioned.*
+
+- **M1. What a declared name carries.** Only a name, or also a short
+  definition, and whether Ω ever interprets it. Default: it stays opaque.
+- **M2. Where candidate tables live.** Likely pinned and content-addressed,
+  like style configs (L6), so that adding a candidate makes a new table.
+- **M3. Node identity.** An edit to a formula should not churn the IDs of its
+  untouched parts. This meets V2 (`retype`) and V3 (IDs across undo).
+- **M4. How far propagation goes.** If `f` and `g` are declared functions
+  elsewhere in the document, an unresolved `∘` could resolve itself. Whether
+  that is automatic, offered, or off is unsettled.
+- **M5. Decode diagnostics and loss codes.** Do they share a vocabulary? A
+  decode that leaves an opaque leaf loses nothing, so it is not a loss code in
+  the sense of L7, but a view would want to report it the same way.
+- **M6. Operand extent in Unicode.** The rules for `∑`, `∏`, `∫` and runs of
+  superscripts that the encoder follows and the decoder trusts.
 
 ## Scope of v0
 
