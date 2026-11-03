@@ -1010,14 +1010,16 @@ corpora.
 *Proposed. Each item states the issue, then a resolution, and ends with what
 stays unsettled.*
 
-- **M1. What a declared name carries.** The issue is that an author's own
+- **M1. What a declared name carries.** *Decided (user, 2026-11-03), for now.* The issue is that an author's own
   symbol must be representable without Ω claiming to understand it. A declared
   name is a namespaced identifier plus an optional free-text note (a
   definition, a link). Ω compares names for equality and nothing else, so two
   uses of one declared name are known to be the same symbol, and its meaning
-  stays opaque (L8). Unsettled: whether a note may ever be structured enough to
-  check, which is deferred until someone needs it.
-- **M2. Where candidate tables live.** The issue is that a resolution
+  stays opaque (L8). This keeps Ω out of computer algebra for now; it is not a
+  ban. When source-code interpretation arrives, interpreting some symbols may
+  be worth it, and this resolution would be revisited then. Unsettled: whether
+  a note may ever be structured enough to check.
+- **M2. Where candidate tables live.** *Decided (user, 2026-11-03).* The issue is that a resolution
   ("this `∘` is composition of functions") is only meaningful against a table
   that can change. Tables are pinned and content-addressed like style configs
   (L6) and searched project, then user, then built-in. A candidate has a
@@ -1064,7 +1066,7 @@ stays unsettled.*
   `docs/loss-codes.md` gains a column for the class. Docutils deviations (the
   question left open under [Loss codes](#loss-codes)) would be read
   diagnostics too. Unsettled: the names, which wait for the first decoder.
-- **M6. Operand extent in Unicode.** The issue is that `∑ aᵢ bᵢ + c` has no
+- **M6. Operand extent in Unicode.** *Decided (user, 2026-11-03).* The issue is that `∑ aᵢ bᵢ + c` has no
   braces, and not every letter has a superscript form. The notation's table
   states for each prefix operator how far its operand reaches (proposal: a big
   operator takes the following product and stops at `+`, `-` and a relation,

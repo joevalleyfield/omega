@@ -64,6 +64,8 @@ README section accepted by the user; then, per follow-on, the AST law and the te
 ## Decisions
 See *Current Reality* (user decisions of 2026-11-01).
 
+- decided (user, 2026-11-03): README resolutions M2 (pinned, content-addressed candidate tables; a resolution records candidate key and table hash) and M6 (operand extent and fallbacks for Unicode) as written; M1 (declared name is an identifier plus a free-text note, compared by equality only) as written for now. Computer algebra is not ruled out: revisit M1 when source-code interpretation arrives.
+
 ## Open Fronts
 The unknowns above; V2 (`retype`) and V3 (undo identity) interact with node identity.
 
