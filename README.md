@@ -1005,24 +1005,70 @@ corpora.
 - Oracle: docutils converts `math` to MathML, so a decoded tree can be
   compared in structure with it, as `tools/rst_oracle.py` does for blocks.
 
-### Open questions
+### Issues and proposed resolutions
 
-*Questioned.*
+*Proposed. Each item states the issue, then a resolution, and ends with what
+stays unsettled.*
 
-- **M1. What a declared name carries.** Only a name, or also a short
-  definition, and whether Ω ever interprets it. Default: it stays opaque.
-- **M2. Where candidate tables live.** Likely pinned and content-addressed,
-  like style configs (L6), so that adding a candidate makes a new table.
-- **M3. Node identity.** An edit to a formula should not churn the IDs of its
-  untouched parts. This meets V2 (`retype`) and V3 (IDs across undo).
-- **M4. How far propagation goes.** If `f` and `g` are declared functions
-  elsewhere in the document, an unresolved `∘` could resolve itself. Whether
-  that is automatic, offered, or off is unsettled.
-- **M5. Decode diagnostics and loss codes.** Do they share a vocabulary? A
-  decode that leaves an opaque leaf loses nothing, so it is not a loss code in
-  the sense of L7, but a view would want to report it the same way.
-- **M6. Operand extent in Unicode.** The rules for `∑`, `∏`, `∫` and runs of
-  superscripts that the encoder follows and the decoder trusts.
+- **M1. What a declared name carries.** The issue is that an author's own
+  symbol must be representable without Ω claiming to understand it. A declared
+  name is a namespaced identifier plus an optional free-text note (a
+  definition, a link). Ω compares names for equality and nothing else, so two
+  uses of one declared name are known to be the same symbol, and its meaning
+  stays opaque (L8). Unsettled: whether a note may ever be structured enough to
+  check, which is deferred until someone needs it.
+- **M2. Where candidate tables live.** The issue is that a resolution
+  ("this `∘` is composition of functions") is only meaningful against a table
+  that can change. Tables are pinned and content-addressed like style configs
+  (L6) and searched project, then user, then built-in. A candidate has a
+  stable key (`core/composition-function`), and a resolution records the key
+  and the table's hash, so adding a candidate later makes a new table and
+  never alters what an old resolution said. Unsettled: who curates the
+  built-in table, and what its first entries are (the inventory of corpus
+  spellings in the task decides).
+- **M3. Node identity.** The issue is that editing a formula should leave the
+  untouched parts with their IDs, and that V2 asks the same thing of
+  `retype`. Expression nodes get IDs the way blocks do, and each operation
+  states in its expected rows which old IDs survive; the session verifies
+  that and rejects an operation whose result does not match. Replacing a
+  sum by a product is then a `retype` that names its operands as kept, while
+  delete-and-insert would lose them. So the answer to V2 follows from M3: a
+  separate operation is worth having wherever it can declare what survives.
+  Unsettled: the operation set for expressions (wrap, unwrap, swap operands,
+  replace a subtree) beyond what `retype` covers.
+- **M4. How far propagation goes.** The issue is that a declaration elsewhere
+  (`f` and `g` are functions) can settle an unresolved `∘`, but a silent
+  change to meaning is what choice nodes exist to avoid. Propagation is a
+  pinned setting with three values: off, offered (the view proposes the
+  resolution and a person accepts), and automatic. The default is offered. A
+  propagated resolution is recorded with that provenance and can be revoked,
+  and it draws only on declarations in the same document or its tables, never
+  on a guess. Two declarations that disagree leave the node unresolved and
+  raise a diagnostic. Unsettled: whether automatic is worth offering at all.
+- **M5. Decode diagnostics and loss codes.** The issue is that a decode which
+  leaves an opaque leaf loses nothing, so L7 does not apply, yet a view needs
+  to say it happened. These are two classes sharing one form and one
+  registry: *loss codes* are emitted by lossy views (L7), and *read
+  diagnostics* are emitted by `embed` when a front end or notation leaves
+  something unread (`math/latex-fragment-unread`). The registry in
+  `docs/loss-codes.md` gains a column for the class. Docutils deviations (the
+  question left open under [Loss codes](#loss-codes)) would be read
+  diagnostics too. Unsettled: the names, which wait for the first decoder.
+- **M6. Operand extent in Unicode.** The issue is that `∑ aᵢ bᵢ + c` has no
+  braces, and not every letter has a superscript form. The notation's table
+  states for each prefix operator how far its operand reaches (proposal: a big
+  operator takes the following product and stops at `+`, `-` and a relation,
+  the usual convention), and for each script which characters it can spell.
+  The encoder writes parentheses whenever the tree would otherwise decode
+  differently, and when a position cannot be spelled in the notation (a
+  superscript with no Unicode form) it uses another spelling within the same
+  notation (`^(…)`) or, if none exists, the tree is outside what that notation
+  can express: the projection falls back to a notation that can, and says so
+  with a diagnostic. L11 covers only the trees a notation can express. The
+  decoder reads hand-written text with the same table, taking the longest
+  reading that fits and leaving an opaque leaf where none does. Unsettled:
+  the table's first contents, which the Unicode inventory in the task
+  produces.
 
 ## Scope of v0
 
