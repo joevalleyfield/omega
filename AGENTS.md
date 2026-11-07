@@ -184,7 +184,8 @@ runs it). Roles and directives are opaque on both sides; deliberate
 deviations from docutils are patches in the oracle, each naming its task.
 `tools/gen_inline_tables.py` regenerates omega-rst's inline character
 tables from the oracle's Python and docutils. `tools/gen_math_tables.py`
-regenerates omega-math's symbol tables from docutils, and
+regenerates omega-math's symbol tables from docutils (and fails if docutils names
+a command they lack), and
 `tools/math_survey.py` regenerates `docs/math-survey.md`.
 
 Block view: `crates/omega-block-view/tests/wire.rs` drives the server over HTTP

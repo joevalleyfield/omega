@@ -137,7 +137,44 @@ impl Writer {
             Expr::Ident(s) => self.ident(s),
             Expr::Op(class, glyph) => self.op(*class, glyph),
             Expr::Func(name) if symbols::is_function(name) => self.command(name),
-            Expr::Func(_) => no("not a function LaTeX names"),
+            Expr::Func(name)
+                if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic()) =>
+            {
+                self.command("operatorname")?;
+                self.raw("{")?;
+                self.raw(name)?;
+                self.raw("}")?;
+                self.script_open = true;
+                Ok(())
+            }
+            Expr::Func(_) => no("not a name LaTeX can set as an operator"),
+            Expr::Style(name) if symbols::is_style(name) => self.command(name),
+            Expr::Style(_) => no("not a style switch"),
+            Expr::Sized { name, delim } if symbols::is_sized(name) => {
+                self.command(name)?;
+                self.delimiter(delim)
+            }
+            Expr::Sized { .. } => no("not a sized delimiter command"),
+            Expr::Accent { name, body } if symbols::is_accent(name) && name == "not" => {
+                // `\not` negates the one token after it: a group would not do.
+                self.command(name)?;
+                match **body {
+                    Expr::Ident(_) | Expr::Op(..) | Expr::Func(_) => self.expr(body),
+                    _ => no("a negation of more than one token"),
+                }
+            }
+            Expr::Accent { name, body } if symbols::is_accent(name) => {
+                self.command(name)?;
+                self.braced(body)
+            }
+            Expr::Accent { .. } => no("not an accent"),
+            Expr::Alphabet { name, body } if symbols::is_alphabet(name) => {
+                self.command(name)?;
+                self.braced(body)
+            }
+            Expr::Alphabet { .. } => no("not an alphabet"),
+            Expr::Matrix { env, rows } => self.matrix(env, rows),
+            Expr::Space(name) if name == "~" => self.raw("~"),
             Expr::Space(name) if symbols::is_space(name) => self.command(name),
             Expr::Space(_) => no("not a spacing command"),
             Expr::Text(s) => {
@@ -149,11 +186,12 @@ impl Writer {
                 self.raw(s)?;
                 self.raw("}")
             }
-            Expr::Frac { num, den } => {
-                self.command("frac")?;
+            Expr::Frac { name, num, den } if symbols::is_fraction(name) => {
+                self.command(name)?;
                 self.braced(num)?;
                 self.braced(den)
             }
+            Expr::Frac { .. } => no("not a fraction command"),
             Expr::Sqrt { index, body } => {
                 self.command("sqrt")?;
                 if let Some(index) = index {
@@ -172,10 +210,20 @@ impl Writer {
                 }
                 self.braced(body)
             }
-            Expr::Script { base, sub, sup } => {
+            Expr::Script {
+                base,
+                sub,
+                sup,
+                limits,
+            } => {
                 match **base {
                     Expr::Row(_) | Expr::Script { .. } => self.braced(base)?,
                     _ => self.expr(base)?,
+                }
+                match limits.as_deref() {
+                    None => {}
+                    Some(mode @ ("limits" | "nolimits")) => self.command(mode)?,
+                    Some(_) => return no("not a limits modifier"),
                 }
                 if let Some(sub) = sub {
                     self.raw("_")?;
@@ -199,6 +247,33 @@ impl Writer {
         }
     }
 
+    fn matrix(&mut self, env: &str, rows: &[Vec<Expr>]) -> Done {
+        if !symbols::is_environment(env) {
+            return no("not an environment");
+        }
+        let empty = |cells: &[Expr]| matches!(cells, [Expr::Row(parts)] if parts.is_empty());
+        if rows.is_empty()
+            || rows.iter().any(Vec::is_empty)
+            || (rows.len() > 1 && rows.last().is_some_and(|last| empty(last)))
+        {
+            return no("rows that would read back differently");
+        }
+        self.command("begin")?;
+        self.raw(&format!("{{{env}}}"))?;
+        for (r, row) in rows.iter().enumerate() {
+            self.raw(if r == 0 { " " } else { " \\\\ " })?;
+            for (c, cell) in row.iter().enumerate() {
+                if c > 0 {
+                    self.raw(" & ")?;
+                }
+                self.expr(cell)?;
+            }
+        }
+        self.raw(" ")?;
+        self.command("end")?;
+        self.raw(&format!("{{{env}}}"))
+    }
+
     fn ident(&mut self, s: &str) -> Done {
         let mut chars = s.chars();
         let (Some(c), None) = (chars.next(), chars.next()) else {
@@ -218,18 +293,10 @@ impl Writer {
     }
 
     fn op(&mut self, class: Class, glyph: &str) -> Done {
-        if symbols::glyph_class(glyph) != Some(class) {
-            return no("a symbol that reads back in another class");
-        }
-        if let Some(c) = symbols::ascii_for(glyph) {
-            return self.raw(&c.to_string());
-        }
-        if glyph == "." {
-            return self.raw(".");
-        }
-        match symbols::by_glyph(glyph) {
-            Some(sym) => self.command(sym.name),
-            None => no("a symbol with no LaTeX name"),
+        match symbols::spelling(class, glyph) {
+            Some(symbols::Spelling::Char(c)) => self.raw(&c.to_string()),
+            Some(symbols::Spelling::Command(name)) => self.command(name),
+            None => no("a symbol LaTeX has no name for in that class"),
         }
     }
 

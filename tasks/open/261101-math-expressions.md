@@ -69,11 +69,13 @@ See *Current Reality* (user decisions of 2026-11-01).
 
 - observed (2026-11-07): the first notation is built in `crates/omega-math` (`parse`, `decode`, `encode` for LaTeX, tables generated from docutils). The properties hold at a million cases per run: retraction on arbitrary strings, L11 on generated trees, and read-write-read stability. They found that an unread leaf which is an argument-taking command (a bare `\frac`) cannot be written back as opaque, so the encoder refuses it; see README, Math expressions, Built so far. Diagnostic names proposed under M5 are in use.
 
+- observed (2026-11-07): the grammar now covers docutils's whole converter. Properties still hold at a million cases per run. Building it showed that the same Unicode form can carry different classes under different names (`\lvert`, `\rvert`, `\vert`), so a symbol is identified by class and form together, and that docutils's function table lists `operatorname` itself, which is a construct.
+
 ## Open Fronts
 The unknowns above; V2 (`retype`) and V3 (undo identity) interact with node identity.
 
 ## Next Actions
-- Grow the LaTeX grammar one construct at a time: accents, alphabets, matrices, the other fractions, over/under constructs, primes, environments. Each gets pinned readings and joins the generators.
+- ~~Grow the LaTeX grammar to everything docutils defines.~~ Done 2026-11-07: fractions, accents, alphabets, environments, sized delimiters, styles, `\operatorname`, `\not`, `\limits`; the generator fails if docutils names a command the tables lack. Beyond docutils: primes, amsmath environments, `\substack` and the like, added when wanted.
 - The Unicode notation (M6), starting from the survey's TeX classes and script tables.
 - Connect expression nodes to the sessions (M3) and the lossless text of the original as the spelling residual.
 - ~~Inventory the math spellings.~~ Done 2026-11-07 from the specs (`docs/math-survey.md`). Next: the expression grammar, and the first candidate table (M2) and extent table (M6) built from the survey's TeX math classes.

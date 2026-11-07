@@ -1064,21 +1064,33 @@ corpora.*
   arguments of a command (`\frac{1}{2}`), a space only where LaTeX needs one
   or where a script argument would be easy to misread (`\sum_{i=1}^n i`), and
   the conventional name among a symbol's spellings (`\leq`, not `\le`).
-- **The grammar so far:** numbers, letters (Latin and Greek), symbols of every
-  TeX math class, named functions, spacing, `\text`, `\frac`, `\sqrt` with an
-  index, subscripts and superscripts, `\left … \right`, and an opaque leaf for
-  what is not read. The symbol tables are generated from docutils
-  (`tools/gen_math_tables.py`). Not yet: accents, alphabets (`\mathbb`),
-  matrices, `\binom` and the other fraction commands, over/under constructs,
-  primes, `\begin … \end`.
+- **The grammar so far** covers everything docutils's converter defines:
+  numbers, letters (Latin and Greek), symbols of every TeX math class, named
+  functions (including `\operatorname{…}`), spacing and `~`, text (`\text`,
+  `\mbox`, `\textrm`), fraction-like constructs of two arguments (`\frac`,
+  `\binom`, `\overset`, …), roots with an index, accents and over/under
+  constructs (`\hat`, `\overline`, `\underbrace`, `\phantom`, `\boxed`,
+  `\not`), alphabets (`\mathbb`, `\mathrm`, …), scripts with `\limits` and
+  `\nolimits`, `\left … \right` and the sized delimiters (`\bigl`, …),
+  style switches, matrix and similar environments (`pmatrix`, `cases`,
+  `aligned`, …) with their rows and cells, and an opaque leaf for what is not
+  read. The symbol tables are generated from docutils
+  (`tools/gen_math_tables.py`), which stops with an error if docutils ever
+  names a command the tables lack, so coverage cannot drift quietly. A symbol
+  is identified by its class and its Unicode form together, since one form can
+  have several classes (`\lvert`, `\rvert` and `\vert` are all `|`). Not yet:
+  primes, the other environments of amsmath (`align`, `array`, …), and the many
+  commands beyond docutils's subset (`\substack`, `\color`, `\tag`, …).
 - **L11 holds as a property**: a million generated trees per run read back as
   themselves, as does reading arbitrary token soup, writing it, and reading
   that again; retraction holds on arbitrary strings. The encoder refuses a
   tree rather than write one that reads back differently, and 398 of 400
   generated trees can be written.
 - **What the encoder refuses**, found by the properties: a decimal point
-  between two numbers (`3`, `.`, `5` would read as `3.5`); a symbol that would
-  read back in another class; text holding braces, backslashes or comments;
+  between two numbers (`3`, `.`, `5` would read as `3.5`); a symbol with no
+  spelling in its class; text holding braces, backslashes or comments; a
+  negation of more than one token; a matrix whose last row is a single empty
+  cell (a final `\\` leaves no row);
   and an *unread leaf that is a command with a known argument grammar*. A bare
   `\frac` left over from `\frac^` would take whatever follows it as arguments
   when written back, so only an unknown command, an unknown control symbol or
@@ -1087,7 +1099,8 @@ corpora.*
   what the lossless layer is for.
 - **Read diagnostics in use** (names proposed, M5): `math/latex-command-unread`,
   `-character-unread`, `-brace-unbalanced`, `-script-repeated`,
-  `-script-misplaced`, `-argument-missing`, `-fence-unmatched`.
+  `-script-misplaced`, `-argument-missing`, `-fence-unmatched`,
+  `-environment-unmatched`.
 - **Not built:** choice nodes (M2, M4), the Unicode notation (M6), connecting
   expression nodes to the sessions and to the block view (M3), and the
   residual that records which spelling a document used.

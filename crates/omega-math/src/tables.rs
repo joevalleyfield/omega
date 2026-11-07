@@ -98,6 +98,12 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "Arrowvert",
+        glyph: "‖",
+        class: Class::Fence,
+        preferred: false,
+    },
+    Symbol {
         name: "Bbbk",
         glyph: "𝕜",
         class: Class::Alpha,
@@ -833,13 +839,13 @@ pub static SYMBOLS: &[Symbol] = &[
         name: "bigtriangledown",
         glyph: "▽",
         class: Class::Bin,
-        preferred: true,
+        preferred: false,
     },
     Symbol {
         name: "bigtriangleup",
         glyph: "△",
         class: Class::Bin,
-        preferred: true,
+        preferred: false,
     },
     Symbol {
         name: "biguplus",
@@ -1043,6 +1049,12 @@ pub static SYMBOLS: &[Symbol] = &[
         name: "cent",
         glyph: "¢",
         class: Class::Ord,
+        preferred: true,
+    },
+    Symbol {
+        name: "centerdot",
+        glyph: "⬝",
+        class: Class::Bin,
         preferred: true,
     },
     Symbol {
@@ -1338,6 +1350,36 @@ pub static SYMBOLS: &[Symbol] = &[
         glyph: "∔",
         class: Class::Bin,
         preferred: true,
+    },
+    Symbol {
+        name: "dotsb",
+        glyph: "⋯",
+        class: Class::Ord,
+        preferred: false,
+    },
+    Symbol {
+        name: "dotsc",
+        glyph: "…",
+        class: Class::Ord,
+        preferred: true,
+    },
+    Symbol {
+        name: "dotsi",
+        glyph: "⋯",
+        class: Class::Ord,
+        preferred: false,
+    },
+    Symbol {
+        name: "dotsm",
+        glyph: "⋯",
+        class: Class::Ord,
+        preferred: false,
+    },
+    Symbol {
+        name: "dotso",
+        glyph: "…",
+        class: Class::Ord,
+        preferred: false,
     },
     Symbol {
         name: "doublebarwedge",
@@ -1676,6 +1718,12 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "hbar",
+        glyph: "ℏ",
+        class: Class::Alpha,
+        preferred: true,
+    },
+    Symbol {
         name: "heartsuit",
         glyph: "♡",
         class: Class::Ord,
@@ -1697,7 +1745,7 @@ pub static SYMBOLS: &[Symbol] = &[
         name: "hslash",
         glyph: "ℏ",
         class: Class::Ord,
-        preferred: true,
+        preferred: false,
     },
     Symbol {
         name: "iddots",
@@ -1820,6 +1868,12 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "lVert",
+        glyph: "‖",
+        class: Class::Open,
+        preferred: false,
+    },
+    Symbol {
         name: "lambda",
         glyph: "λ",
         class: Class::Alpha,
@@ -1865,7 +1919,7 @@ pub static SYMBOLS: &[Symbol] = &[
         name: "ldots",
         glyph: "…",
         class: Class::Ord,
-        preferred: true,
+        preferred: false,
     },
     Symbol {
         name: "le",
@@ -2234,6 +2288,12 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "lvert",
+        glyph: "|",
+        class: Class::Open,
+        preferred: false,
+    },
+    Symbol {
         name: "male",
         glyph: "♂",
         class: Class::Ord,
@@ -2450,6 +2510,18 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "ngeqq",
+        glyph: "≧̸",
+        class: Class::Rel,
+        preferred: true,
+    },
+    Symbol {
+        name: "ngeqslant",
+        glyph: "⩾̸",
+        class: Class::Rel,
+        preferred: true,
+    },
+    Symbol {
         name: "ngtr",
         glyph: "≯",
         class: Class::Rel,
@@ -2482,6 +2554,18 @@ pub static SYMBOLS: &[Symbol] = &[
     Symbol {
         name: "nleq",
         glyph: "≰",
+        class: Class::Rel,
+        preferred: true,
+    },
+    Symbol {
+        name: "nleqq",
+        glyph: "≦̸",
+        class: Class::Rel,
+        preferred: true,
+    },
+    Symbol {
+        name: "nleqslant",
+        glyph: "⩽̸",
         class: Class::Rel,
         preferred: true,
     },
@@ -2564,6 +2648,18 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "nshortmid",
+        glyph: "∤",
+        class: Class::Rel,
+        preferred: false,
+    },
+    Symbol {
+        name: "nshortparallel",
+        glyph: "∦",
+        class: Class::Rel,
+        preferred: false,
+    },
+    Symbol {
         name: "nsim",
         glyph: "≁",
         class: Class::Rel,
@@ -2582,6 +2678,12 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "nsubseteqq",
+        glyph: "⫅̸",
+        class: Class::Rel,
+        preferred: true,
+    },
+    Symbol {
         name: "nsucc",
         glyph: "⊁",
         class: Class::Rel,
@@ -2596,6 +2698,12 @@ pub static SYMBOLS: &[Symbol] = &[
     Symbol {
         name: "nsupseteq",
         glyph: "⊉",
+        class: Class::Rel,
+        preferred: true,
+    },
+    Symbol {
+        name: "nsupseteqq",
+        glyph: "⫆̸",
         class: Class::Rel,
         preferred: true,
     },
@@ -2864,6 +2972,12 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "rVert",
+        glyph: "‖",
+        class: Class::Close,
+        preferred: false,
+    },
+    Symbol {
         name: "rangle",
         glyph: "⟩",
         class: Class::Close,
@@ -3050,6 +3164,12 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "rvert",
+        glyph: "|",
+        class: Class::Close,
+        preferred: false,
+    },
+    Symbol {
         name: "sagittarius",
         glyph: "♐",
         class: Class::Ord,
@@ -3092,6 +3212,18 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "shortmid",
+        glyph: "∣",
+        class: Class::Rel,
+        preferred: false,
+    },
+    Symbol {
+        name: "shortparallel",
+        glyph: "∥",
+        class: Class::Rel,
+        preferred: false,
+    },
+    Symbol {
         name: "sigma",
         glyph: "σ",
         class: Class::Alpha,
@@ -3116,10 +3248,28 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "smallfrown",
+        glyph: "⌢",
+        class: Class::Rel,
+        preferred: false,
+    },
+    Symbol {
+        name: "smallint",
+        glyph: "∫",
+        class: Class::Big,
+        preferred: false,
+    },
+    Symbol {
         name: "smallsetminus",
         glyph: "∖",
         class: Class::Bin,
         preferred: true,
+    },
+    Symbol {
+        name: "smallsmile",
+        glyph: "⌣",
+        class: Class::Rel,
+        preferred: false,
     },
     Symbol {
         name: "smalltriangledown",
@@ -3422,6 +3572,18 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "thickapprox",
+        glyph: "≈",
+        class: Class::Rel,
+        preferred: false,
+    },
+    Symbol {
+        name: "thicksim",
+        glyph: "∼",
+        class: Class::Rel,
+        preferred: false,
+    },
+    Symbol {
         name: "third",
         glyph: "‴",
         class: Class::Ord,
@@ -3442,6 +3604,18 @@ pub static SYMBOLS: &[Symbol] = &[
     Symbol {
         name: "top",
         glyph: "⊤",
+        class: Class::Ord,
+        preferred: true,
+    },
+    Symbol {
+        name: "triangle",
+        glyph: "△",
+        class: Class::Ord,
+        preferred: true,
+    },
+    Symbol {
+        name: "triangledown",
+        glyph: "▽",
         class: Class::Ord,
         preferred: true,
     },
@@ -3680,6 +3854,12 @@ pub static SYMBOLS: &[Symbol] = &[
         preferred: true,
     },
     Symbol {
+        name: "varnothing",
+        glyph: "⌀",
+        class: Class::Ord,
+        preferred: false,
+    },
+    Symbol {
         name: "varointclockwise",
         glyph: "∲",
         class: Class::Big,
@@ -3702,6 +3882,12 @@ pub static SYMBOLS: &[Symbol] = &[
         glyph: "⨉",
         class: Class::Big,
         preferred: true,
+    },
+    Symbol {
+        name: "varpropto",
+        glyph: "∝",
+        class: Class::Rel,
+        preferred: false,
     },
     Symbol {
         name: "varrho",
@@ -3867,13 +4053,14 @@ pub static SPACES: &[&str] = &[
     "thinspace",
 ];
 
-/// Named functions (`\sin`, `\lim`, ...), without the backslash.
+/// Named functions (`\sin`, `\lim`, `\bmod`, ...), without the backslash.
 pub static FUNCTIONS: &[&str] = &[
     "Pr",
     "arccos",
     "arcsin",
     "arctan",
     "arg",
+    "bmod",
     "cos",
     "cosh",
     "cot",
@@ -3885,22 +4072,109 @@ pub static FUNCTIONS: &[&str] = &[
     "exp",
     "gcd",
     "hom",
+    "inf",
     "injlim",
     "ker",
     "lg",
+    "lim",
     "liminf",
     "limsup",
     "ln",
     "log",
-    "operatorname",
+    "max",
+    "min",
+    "mod",
+    "pmod",
+    "pod",
     "projlim",
     "sec",
     "sin",
     "sinh",
+    "sup",
     "tan",
     "tanh",
     "varinjlim",
     "varliminf",
     "varlimsup",
     "varprojlim",
+];
+
+/// Fraction-like commands taking two arguments (`\frac`, `\binom`, ...).
+pub static FRACTIONS: &[&str] = &[
+    "binom", "cfrac", "dbinom", "dfrac", "frac", "overset", "tbinom", "tfrac", "underset",
+];
+
+/// Accents and over/under constructs taking one argument (`\hat`, `\overline`, ...).
+pub static ACCENTS: &[&str] = &[
+    "acute",
+    "bar",
+    "boxed",
+    "breve",
+    "check",
+    "ddddot",
+    "dddot",
+    "ddot",
+    "dot",
+    "grave",
+    "hat",
+    "mathring",
+    "not",
+    "overbrace",
+    "overleftarrow",
+    "overleftrightarrow",
+    "overline",
+    "overrightarrow",
+    "phantom",
+    "tilde",
+    "underbrace",
+    "underleftarrow",
+    "underleftrightarrow",
+    "underline",
+    "underrightarrow",
+    "vec",
+    "widehat",
+    "widetilde",
+];
+
+/// Alphabet commands taking one argument (`\mathbb`, `\mathrm`, ...).
+pub static ALPHABETS: &[&str] = &[
+    "mathbb",
+    "mathbf",
+    "mathbfit",
+    "mathbfsfit",
+    "mathcal",
+    "mathfrak",
+    "mathit",
+    "mathrm",
+    "mathscr",
+    "mathsf",
+    "mathsfbfit",
+    "mathsfit",
+    "mathtt",
+];
+
+/// Environments holding rows and cells (`pmatrix`, `cases`, ...).
+pub static ENVIRONMENTS: &[&str] = &[
+    "Bmatrix",
+    "Vmatrix",
+    "aligned",
+    "bmatrix",
+    "cases",
+    "matrix",
+    "pmatrix",
+    "smallmatrix",
+    "vmatrix",
+];
+
+/// Style switches taking no argument (`\displaystyle`, ...).
+pub static STYLES: &[&str] = &[
+    "displaystyle",
+    "scriptscriptstyle",
+    "scriptstyle",
+    "textstyle",
+];
+
+/// Sized delimiters taking a delimiter (`\bigl`, `\Bigr`, ...).
+pub static SIZED: &[&str] = &[
+    "Biggl", "Biggr", "Bigl", "Bigr", "biggl", "biggr", "bigl", "bigr",
 ];

@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 337b4fa01636d0409b5462cdb615a782cbcdf400900f539b8bc5ee3a03f8e459 # shrinks to s = "\\frac^"
+cc 03bb16ba57969d679234e4124a122ce2c77132ef17880bf7050350cb028f8325 # shrinks to t = Sqrt { index: None, body: Matrix { env: "Bmatrix", rows: [[Func("operatorname")]] } }

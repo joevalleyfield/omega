@@ -44,6 +44,22 @@ CONVENTIONAL = {
 }
 
 
+# Symbols docutils converts but does not class in its TeX tables (they are only
+# `<mo>` to it), with the class TeX gives them.
+EXTRA = {
+    "Ord": ["varnothing", "triangle", "triangledown", "dotsb", "dotsc", "dotsi", "dotsm", "dotso"],
+    "Alpha": ["hbar"],
+    "Bin": ["centerdot"],
+    "Rel": ["nleqq", "ngeqq", "nleqslant", "ngeqslant", "nsubseteqq", "nsupseteqq",
+            "varpropto", "shortmid", "shortparallel", "nshortmid", "nshortparallel",
+            "smallfrown", "smallsmile", "thicksim", "thickapprox"],
+    "Open": ["lvert", "lVert"],
+    "Close": ["rvert", "rVert"],
+    "Fence": ["Arrowvert"],
+    "Big": ["smallint"],
+}
+
+
 def rust_str(s):
     out = []
     for c in s:
@@ -63,6 +79,13 @@ def main():
     for table, cls in CLASSES:
         for name, glyph in getattr(t2u, table).items():
             rows.setdefault(name, (glyph, cls))
+    docutils_symbols = {}
+    for table in (l2m.operators, l2m.letters, l2m.stretchables, l2m.small_operators,
+                  l2m.thick_operators):
+        docutils_symbols.update({k: v for k, v in table.items() if isinstance(v, str)})
+    for cls, extra in EXTRA.items():
+        for name in extra:
+            rows.setdefault(name, (docutils_symbols[name], cls))
     # The name the encoder writes for a glyph: docutils' own reverse table when
     # it names one of ours, else the shortest then alphabetically first name.
     by_glyph = {}
@@ -105,11 +128,45 @@ def main():
         print(f"    {rust_str(name)},")
     print("];")
     print()
-    print("/// Named functions (`\\sin`, `\\lim`, ...), without the backslash.")
-    print("pub static FUNCTIONS: &[&str] = &[")
-    for name in sorted(l2m.functions):
-        print(f"    {rust_str(name)},")
-    print("];")
+    def names(doc, ident, items):
+        print(f"/// {doc}")
+        print(f"pub static {ident}: &[&str] = &[")
+        for name in sorted(items):
+            print(f"    {rust_str(name)},")
+        print("];")
+        print()
+
+    # `lim`, `sup`, ... are in docutils' operator table, as words.
+    words = {k for k, v in l2m.operators.items() if v.isalpha() and len(v) > 1}
+    # Named functions, with the modulo forms (`\\bmod`, `\\pmod`, ...).
+    names("Named functions (`\\sin`, `\\lim`, `\\bmod`, ...), without the backslash.",
+          "FUNCTIONS",
+          (set(l2m.functions) | set(l2m.modulo_functions) | words) - {"operatorname"})  # a construct
+    names("Fraction-like commands taking two arguments (`\\frac`, `\\binom`, ...).",
+          "FRACTIONS", set(l2m.fractions) | {"overset", "underset"})  # likewise
+    names("Accents and over/under constructs taking one argument (`\\hat`, `\\overline`, ...).",
+          "ACCENTS", set(l2m.accents) | set(l2m.over) | set(l2m.under)
+          | {"phantom", "boxed", "not"})  # handled in docutils' code
+    names("Alphabet commands taking one argument (`\\mathbb`, `\\mathrm`, ...).",
+          "ALPHABETS", l2m.math_alphabets)
+    names("Environments holding rows and cells (`pmatrix`, `cases`, ...).",
+          "ENVIRONMENTS", l2m.matrices)
+    names("Style switches taking no argument (`\\displaystyle`, ...).",
+          "STYLES", l2m.layout_styles)
+    names("Sized delimiters taking a delimiter (`\\bigl`, `\\Bigr`, ...).",
+          "SIZED", set(l2m.bigdelimiters) - {"left", "right"})
+    # Everything docutils converts must be read by the decoder: fail here, not
+    # silently, if docutils has a command these tables miss.
+    covered = set(rows) | set(l2m.functions) | set(l2m.modulo_functions) | words
+    covered |= set(l2m.fractions) | set(l2m.accents) | set(l2m.over) | set(l2m.under)
+    covered |= set(l2m.math_alphabets) | set(l2m.layout_styles) | set(l2m.spaces)
+    covered |= set(l2m.bigdelimiters) | {"sqrt", "text", "operatorname"}
+    named = {k for t in (l2m.operators, l2m.ordinary, l2m.letters, l2m.greek_capitals,
+                         l2m.stretchables, l2m.small_operators, l2m.thick_operators)
+             for k in t}
+    missing = sorted(named - covered)
+    if missing:
+        sys.exit(f"docutils names commands these tables do not cover: {missing}")
 
 
 main()

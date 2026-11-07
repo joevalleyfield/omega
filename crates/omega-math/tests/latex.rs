@@ -2,7 +2,9 @@
 //! as properties. Support is wanted whether or not any document uses a
 //! construct, so the trees are constructed, not taken from a corpus.
 
-use omega_math::tables::{FUNCTIONS, SPACES, SYMBOLS};
+use omega_math::tables::{
+    ACCENTS, ALPHABETS, ENVIRONMENTS, FRACTIONS, FUNCTIONS, SIZED, SPACES, STYLES, SYMBOLS,
+};
 use omega_math::{Class, Expr, decode, encode, parse, read};
 use proptest::prelude::*;
 
@@ -49,6 +51,7 @@ fn scripts_attach_to_the_atom_before_them() {
         base: boxed(ident("x")),
         sub: None,
         sup: Some(boxed(num("2"))),
+        limits: None,
     };
     assert_eq!(read("x^2").expr, x_sq);
     assert_eq!(read("x^{2}").expr, x_sq);
@@ -62,6 +65,7 @@ fn scripts_attach_to_the_atom_before_them() {
             base: boxed(Expr::Row(vec![ident("x"), ident("y")])),
             sub: None,
             sup: Some(boxed(num("2"))),
+            limits: None,
         }
     );
     // With nothing before it, the base is empty.
@@ -71,6 +75,7 @@ fn scripts_attach_to_the_atom_before_them() {
             base: boxed(Expr::Row(vec![])),
             sub: None,
             sup: Some(boxed(num("2"))),
+            limits: None,
         }
     );
 }
@@ -80,6 +85,7 @@ fn commands_with_arguments() {
     assert_eq!(
         read("\\frac12").expr,
         Expr::Frac {
+            name: "frac".into(),
             num: boxed(num("1")),
             den: boxed(num("2"))
         }
@@ -131,6 +137,289 @@ fn what_is_not_read_stays_as_written_with_a_code() {
     assert_eq!(codes("\\alpha + \\frac{1}{2}"), Vec::<&str>::new());
 }
 
+#[test]
+fn the_rest_of_what_docutils_defines() {
+    let b = |e: Expr| Box::new(e);
+    assert_eq!(
+        read("\\binom{n}{k} \\dfrac12").expr,
+        Expr::Row(vec![
+            Expr::Frac {
+                name: "binom".into(),
+                num: b(ident("n")),
+                den: b(ident("k"))
+            },
+            Expr::Frac {
+                name: "dfrac".into(),
+                num: b(num("1")),
+                den: b(num("2"))
+            },
+        ])
+    );
+    assert_eq!(
+        read("\\hat x").expr,
+        Expr::Accent {
+            name: "hat".into(),
+            body: b(ident("x"))
+        }
+    );
+    assert_eq!(
+        read("\\underbrace{x}_n").expr,
+        Expr::Script {
+            base: b(Expr::Accent {
+                name: "underbrace".into(),
+                body: b(ident("x"))
+            }),
+            sub: Some(b(ident("n"))),
+            sup: None,
+            limits: None,
+        }
+    );
+    assert_eq!(
+        read("\\mathbb R").expr,
+        Expr::Alphabet {
+            name: "mathbb".into(),
+            body: b(ident("R"))
+        }
+    );
+    assert_eq!(
+        read("\\displaystyle \\bigl( x \\bigr)").expr,
+        Expr::Row(vec![
+            Expr::Style("displaystyle".into()),
+            Expr::Sized {
+                name: "bigl".into(),
+                delim: "(".into()
+            },
+            ident("x"),
+            Expr::Sized {
+                name: "bigr".into(),
+                delim: ")".into()
+            },
+        ])
+    );
+    // Named operators: the same function however it is spelled.
+    assert_eq!(read("\\operatorname{sin}").expr, read("\\sin").expr);
+    assert_eq!(
+        read("\\operatorname{rank} A").expr,
+        Expr::Row(vec![Expr::Func("rank".into()), ident("A")])
+    );
+    assert_eq!(
+        read("\\pmod n").expr,
+        Expr::Row(vec![Expr::Func("pmod".into()), ident("n")])
+    );
+}
+
+#[test]
+fn what_docutils_handles_in_code() {
+    let b = |e: Expr| Box::new(e);
+    // Text aliases mean the same as \text.
+    assert_eq!(read("\\mbox{a b}").expr, Expr::Text("a b".into()));
+    assert_eq!(read("\\textrm{a b}").expr, read("\\text{a b}").expr);
+    assert_eq!(
+        read("\\not\\equiv").expr,
+        Expr::Accent {
+            name: "not".into(),
+            body: b(op(Class::Rel, "\u{2261}"))
+        }
+    );
+    assert_eq!(
+        read("\\overset{a}{b}").expr,
+        Expr::Frac {
+            name: "overset".into(),
+            num: b(ident("a")),
+            den: b(ident("b"))
+        }
+    );
+    assert_eq!(
+        read("\\boxed{x} \\phantom{y}").expr,
+        Expr::Row(vec![
+            Expr::Accent {
+                name: "boxed".into(),
+                body: b(ident("x"))
+            },
+            Expr::Accent {
+                name: "phantom".into(),
+                body: b(ident("y"))
+            },
+        ])
+    );
+    // `\limits` belongs to the scripts after it, on the operator before it.
+    assert_eq!(
+        read("\\sum\\limits_i^n").expr,
+        Expr::Script {
+            base: b(op(Class::Big, "\u{2211}")),
+            sub: Some(b(ident("i"))),
+            sup: Some(b(ident("n"))),
+            limits: Some("limits".into()),
+        }
+    );
+    assert_eq!(codes("\\sum\\limits"), ["math/latex-command-unread"]);
+    assert_eq!(codes("\\limits_i"), ["math/latex-command-unread"]);
+    // A negation takes one token, and canonical writing keeps it bare.
+    assert_eq!(written(&read("\\not{\\equiv}").expr), "\\not\\equiv");
+    assert!(encode(&read("\\not{ab}").expr).is_err());
+}
+
+#[test]
+fn environments_hold_rows_and_cells() {
+    let cell = |s: &str| ident(s);
+    assert_eq!(
+        read("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}").expr,
+        Expr::Matrix {
+            env: "pmatrix".into(),
+            rows: vec![vec![cell("a"), cell("b")], vec![cell("c"), cell("d")]],
+        }
+    );
+    // A final `\\` leaves no empty row; an empty cell is kept.
+    assert_eq!(
+        read("\\begin{cases} x & y \\\\ \\end{cases}").expr,
+        Expr::Matrix {
+            env: "cases".into(),
+            rows: vec![vec![cell("x"), cell("y")]]
+        }
+    );
+    assert_eq!(
+        read("\\begin{matrix} a & \\\\ & d \\end{matrix}").expr,
+        Expr::Matrix {
+            env: "matrix".into(),
+            rows: vec![
+                vec![cell("a"), Expr::Row(vec![])],
+                vec![Expr::Row(vec![]), cell("d")]
+            ],
+        }
+    );
+    assert_eq!(
+        read("\\begin{matrix}\\end{matrix}").expr,
+        Expr::Matrix {
+            env: "matrix".into(),
+            rows: vec![vec![Expr::Row(vec![])]]
+        }
+    );
+    // The separators of an environment inside a cell belong to it.
+    let outer = read("\\begin{matrix} \\begin{matrix} a & b \\end{matrix} & c \\end{matrix}").expr;
+    let Expr::Matrix { rows, .. } = outer else {
+        panic!("not a matrix")
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].len(), 2);
+}
+
+#[test]
+fn constructs_that_are_not_complete_stay_as_written() {
+    assert_eq!(codes("\\hat"), ["math/latex-argument-missing"]);
+    assert_eq!(codes("\\bigl"), ["math/latex-argument-missing"]);
+    assert_eq!(codes("\\begin{pmatrix} a"), ["math/latex-argument-missing"]);
+    assert_eq!(
+        codes("\\begin{nothing} a \\end{nothing}"),
+        [
+            "math/latex-argument-missing",
+            "math/latex-environment-unmatched"
+        ]
+    );
+    assert_eq!(
+        codes("a \\end{matrix}"),
+        ["math/latex-environment-unmatched"]
+    );
+    assert_eq!(
+        codes("\\operatorname{a b}"),
+        ["math/latex-argument-missing"]
+    );
+    assert_eq!(codes("a & b"), ["math/latex-character-unread"]);
+}
+
+#[test]
+fn symbols_that_share_a_form_keep_their_classes() {
+    let delimiters = read("\\lvert x \\rvert");
+    assert_eq!(
+        delimiters.expr,
+        Expr::Row(vec![
+            op(Class::Open, "|"),
+            ident("x"),
+            op(Class::Close, "|")
+        ])
+    );
+    assert!(delimiters.diags.is_empty());
+    // Written back by class: an ASCII bar is a fence, so these two are not.
+    assert_eq!(written(&delimiters.expr), "\\lvert x\\rvert");
+    assert_eq!(written(&op(Class::Fence, "|")), "|");
+    assert_eq!(
+        read("a~b").expr,
+        Expr::Row(vec![ident("a"), Expr::Space("~".into()), ident("b")])
+    );
+    assert_eq!(read("\\hbar").expr, ident("ℏ"));
+    assert_eq!(
+        read("a \\nleqq b").expr,
+        Expr::Row(vec![ident("a"), op(Class::Rel, "≦\u{338}"), ident("b")])
+    );
+    // The classic operators are functions, whichever table docutils files them in.
+    assert_eq!(
+        read("\\lim_{n}").expr,
+        Expr::Script {
+            base: Box::new(Expr::Func("lim".into())),
+            sub: Some(Box::new(ident("n"))),
+            sup: None,
+            limits: None,
+        }
+    );
+}
+
+#[test]
+fn every_name_in_the_tables_reads_without_a_diagnostic() {
+    for sym in SYMBOLS {
+        let d = read(&format!("\\{}", sym.name));
+        assert!(d.diags.is_empty(), "\\{}: {:?}", sym.name, d.diags);
+        assert!(
+            matches!(d.expr, Expr::Ident(_) | Expr::Op(..)),
+            "\\{}: {:?}",
+            sym.name,
+            d.expr
+        );
+    }
+    for f in FUNCTIONS {
+        assert_eq!(read(&format!("\\{f}")).expr, Expr::Func((*f).to_owned()));
+    }
+    for sp in SPACES {
+        let d = read(&format!("\\{sp}"));
+        assert_eq!(d.expr, Expr::Space((*sp).to_owned()));
+        assert!(d.diags.is_empty());
+    }
+    for st in STYLES {
+        assert_eq!(read(&format!("\\{st}")).expr, Expr::Style((*st).to_owned()));
+    }
+}
+
+#[test]
+fn no_command_name_belongs_to_two_tables() {
+    let mut seen = std::collections::HashMap::new();
+    let tables: [(&str, Vec<&str>); 8] = [
+        ("symbols", SYMBOLS.iter().map(|s| s.name).collect()),
+        ("functions", FUNCTIONS.to_vec()),
+        ("spaces", SPACES.to_vec()),
+        ("fractions", FRACTIONS.to_vec()),
+        ("accents", ACCENTS.to_vec()),
+        ("alphabets", ALPHABETS.to_vec()),
+        ("styles", STYLES.to_vec()),
+        ("sized", SIZED.to_vec()),
+    ];
+    for (table, names) in &tables {
+        for name in names {
+            if let Some(other) = seen.insert(*name, *table) {
+                assert_eq!(other, *table, "{name:?} is in both {other} and {table}");
+            }
+        }
+    }
+    for special in [
+        "sqrt",
+        "text",
+        "left",
+        "right",
+        "begin",
+        "end",
+        "operatorname",
+    ] {
+        assert!(!seen.contains_key(special), "{special} is also in a table");
+    }
+}
+
 // ---- the canonical writing ----
 
 fn written(e: &Expr) -> String {
@@ -155,6 +444,16 @@ fn canonical_writing_is_minimal_and_readable() {
         ("\\alpha2", "\\alpha2"),
         ("\\text{ if }", "\\text{ if }"),
         ("x_i^2", "x_i^2"),
+        ("\\binom12", "\\binom{1}{2}"),
+        ("\\hat x", "\\hat{x}"),
+        ("\\mathbb R", "\\mathbb{R}"),
+        ("\\operatorname{sin} x", "\\sin x"),
+        ("\\operatorname{rank}A", "\\operatorname{rank} A"),
+        ("\\bigl ( x \\bigr )", "\\bigl(x\\bigr)"),
+        (
+            "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}",
+            "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
+        ),
     ] {
         let e = read(text).expr;
         assert_eq!(written(&e), canonical, "writing {text:?}");
@@ -184,22 +483,81 @@ fn cases() -> u32 {
 
 fn tokens() -> impl Strategy<Value = String> {
     let pieces = [
-        "x", "y", "n", "2", "13", ".", "^", "_", "{", "}", "\\frac", "\\sqrt", "[", "]", "\\left",
-        "\\right", "(", ")", "|", "\\alpha", "\\sin", "\\sum", " ", "\n", "+", "-", "=", "\\leq",
-        "\\text", "\\,", "%c\n", "\\foo", "&", "\\{", "\\}", "\\", "é", "\\infty", ",", "!",
+        "x",
+        "y",
+        "n",
+        "2",
+        "13",
+        ".",
+        "^",
+        "_",
+        "{",
+        "}",
+        "\\frac",
+        "\\sqrt",
+        "[",
+        "]",
+        "\\left",
+        "\\right",
+        "(",
+        ")",
+        "|",
+        "\\alpha",
+        "\\sin",
+        "\\sum",
+        " ",
+        "\n",
+        "+",
+        "-",
+        "=",
+        "\\leq",
+        "\\text",
+        "\\,",
+        "\\begin{pmatrix}",
+        "\\begin{cases}",
+        "\\end{pmatrix}",
+        "\\end{cases}",
+        "&",
+        "\\\\",
+        "\\hat",
+        "\\mathbb",
+        "\\binom",
+        "\\bigl",
+        "\\bigr",
+        "\\displaystyle",
+        "\\operatorname",
+        "{pmatrix}",
+        "\\mod",
+        "%c\n",
+        "\\foo",
+        "\\not",
+        "\\limits",
+        "\\nolimits",
+        "\\overset",
+        "\\mbox",
+        "\\boxed",
+        "\\equiv",
+        "&",
+        "\\{",
+        "\\}",
+        "\\",
+        "é",
+        "\\infty",
+        ",",
+        "!",
     ];
-    prop::collection::vec(prop::sample::select(pieces.to_vec()), 0..14).prop_map(|v| v.concat())
+    prop::collection::vec(prop::sample::select(pieces.to_vec()), 0..18).prop_map(|v| v.concat())
 }
 
 fn symbol_ops() -> Vec<Expr> {
     SYMBOLS
         .iter()
-        .filter(|s| s.preferred && s.class != Class::Alpha)
+        .filter(|s| s.class != Class::Alpha)
         .map(|s| Expr::Op(s.class, s.glyph.to_owned()))
         .chain(
             [
-                "+", "\u{2212}", "\u{2217}", "/", "=", "<", ">", ":", "(", "[", ")", "]", "|", ",",
-                ";", "!", ".",
+                "+", "\u{2212}", "\u{2217}", "/", "=", "<", ">", "\u{2236}", "(", "[", ")", "]",
+                "|", ",", ";", "!", ".",
             ]
             .iter()
             .map(|g| {
@@ -208,7 +566,7 @@ fn symbol_ops() -> Vec<Expr> {
                     ")" | "]" => Class::Close,
                     "|" => Class::Fence,
                     "," | ";" => Class::Punct,
-                    "=" | "<" | ">" | ":" => Class::Rel,
+                    "=" | "<" | ">" | "\u{2236}" => Class::Rel,
                     "!" | "." => Class::Ord,
                     _ => Class::Bin,
                 };
@@ -230,10 +588,28 @@ fn leaves() -> impl Strategy<Value = Expr> {
         .collect();
     let spaces: Vec<Expr> = SPACES
         .iter()
+        .chain(&["~"])
         .map(|f| Expr::Space((*f).to_owned()))
         .collect();
+    let styles: Vec<Expr> = STYLES
+        .iter()
+        .map(|f| Expr::Style((*f).to_owned()))
+        .collect();
+    let sized = (
+        prop::sample::select(SIZED.to_vec()),
+        prop::sample::select(vec![
+            "(", ")", "[", "]", "|", "", "{", "\u{27e8}", "\u{2016}",
+        ]),
+    )
+        .prop_map(|(name, delim)| Expr::Sized {
+            name: name.to_owned(),
+            delim: delim.to_owned(),
+        });
     prop_oneof![
         3 => "[0-9]{1,3}".prop_map(Expr::Num),
+        1 => prop::sample::select(styles),
+        1 => sized,
+        1 => "[a-zA-Z]{2,7}".prop_map(Expr::Func),
         1 => "[0-9]{1,2}\\.[0-9]{1,2}".prop_map(Expr::Num),
         4 => "[a-zA-Z]".prop_map(Expr::Ident),
         1 => prop::sample::select(greek).prop_map(|e| e),
@@ -265,22 +641,55 @@ fn trees() -> impl Strategy<Value = Expr> {
         .prop_recursive(4, 32, 4, |inner| {
             prop_oneof![
                 prop::collection::vec(inner.clone(), 0..4).prop_map(Expr::Row),
-                (inner.clone(), inner.clone()).prop_map(|(n, d)| Expr::Frac {
-                    num: Box::new(n),
-                    den: Box::new(d)
+                (
+                    prop::sample::select(FRACTIONS.to_vec()),
+                    inner.clone(),
+                    inner.clone()
+                )
+                    .prop_map(|(name, n, d)| Expr::Frac {
+                        name: name.to_owned(),
+                        num: Box::new(n),
+                        den: Box::new(d)
+                    }),
+                (prop::sample::select(ACCENTS.to_vec()), inner.clone()).prop_map(|(name, b)| {
+                    Expr::Accent {
+                        name: name.to_owned(),
+                        body: Box::new(b),
+                    }
                 }),
+                (prop::sample::select(ALPHABETS.to_vec()), inner.clone()).prop_map(|(name, b)| {
+                    Expr::Alphabet {
+                        name: name.to_owned(),
+                        body: Box::new(b),
+                    }
+                }),
+                (
+                    prop::sample::select(ENVIRONMENTS.to_vec()),
+                    prop::collection::vec(prop::collection::vec(inner.clone(), 1..4), 1..4)
+                )
+                    .prop_map(|(env, rows)| Expr::Matrix {
+                        env: env.to_owned(),
+                        rows
+                    }),
                 (prop::option::of(inner.clone()), inner.clone()).prop_map(|(i, b)| Expr::Sqrt {
                     index: i.map(Box::new),
                     body: Box::new(b)
                 }),
-                // A script has a subscript, a superscript, or both.
-                (inner.clone(), inner.clone(), inner.clone(), 0..3u8).prop_map(|(b, s, p, k)| {
-                    Expr::Script {
+                // A script has a subscript, a superscript, or both, and
+                // sometimes says where a big operator's go.
+                (
+                    inner.clone(),
+                    inner.clone(),
+                    inner.clone(),
+                    0..3u8,
+                    prop::option::of(prop::sample::select(vec!["limits", "nolimits"])),
+                )
+                    .prop_map(|(b, s, p, k, limits)| Expr::Script {
                         base: Box::new(b),
                         sub: (k != 1).then(|| Box::new(s)),
                         sup: (k != 0).then(|| Box::new(p)),
-                    }
-                }),
+                        limits: limits.map(str::to_owned),
+                    }),
                 (delimiters(), inner).prop_map(|((o, c), b)| Expr::Fenced {
                     open: o,
                     close: c,
@@ -295,9 +704,11 @@ fn has_opaque(e: &Expr) -> bool {
     match e {
         Expr::Opaque(_) => true,
         Expr::Row(v) => v.iter().any(has_opaque),
-        Expr::Frac { num, den } => has_opaque(num) || has_opaque(den),
+        Expr::Frac { num, den, .. } => has_opaque(num) || has_opaque(den),
+        Expr::Accent { body, .. } | Expr::Alphabet { body, .. } => has_opaque(body),
+        Expr::Matrix { rows, .. } => rows.iter().flatten().any(has_opaque),
         Expr::Sqrt { index, body } => index.as_deref().is_some_and(has_opaque) || has_opaque(body),
-        Expr::Script { base, sub, sup } => {
+        Expr::Script { base, sub, sup, .. } => {
             has_opaque(base)
                 || sub.as_deref().is_some_and(has_opaque)
                 || sup.as_deref().is_some_and(has_opaque)

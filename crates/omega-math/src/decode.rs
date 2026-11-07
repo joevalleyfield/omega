@@ -69,9 +69,27 @@ impl Decoder {
             let Some(item) = items.get(i) else { break };
             if is_kind(Some(item), Kind::Caret) || is_kind(Some(item), Kind::Underscore) {
                 let base = out.pop().unwrap_or(Expr::Row(Vec::new()));
-                let scripted = self.scripts(base, items, &mut i);
+                let scripted = self.scripts(base, items, &mut i, None);
                 out.push(scripted);
                 continue;
+            }
+            // `\sum\limits_i`: the modifier belongs to the scripts after it.
+            if let Item::Token(t) = item
+                && t.kind == Kind::Word
+                && matches!(t.text.as_str(), "\\limits" | "\\nolimits")
+                && !out.is_empty()
+            {
+                let after = next(items, i + 1);
+                if is_kind(items.get(after), Kind::Caret)
+                    || is_kind(items.get(after), Kind::Underscore)
+                {
+                    let mode = t.text[1..].to_owned();
+                    i += 1;
+                    let base = out.pop().expect("checked non-empty");
+                    let scripted = self.scripts(base, items, &mut i, Some(mode));
+                    out.push(scripted);
+                    continue;
+                }
             }
             match self.atom(items, &mut i, false) {
                 Some(e) => out.push(e),
@@ -82,7 +100,13 @@ impl Decoder {
     }
 
     /// The subscript and superscript that follow `base`, in either order.
-    fn scripts(&mut self, base: Expr, items: &[Item], i: &mut usize) -> Expr {
+    fn scripts(
+        &mut self,
+        base: Expr,
+        items: &[Item],
+        i: &mut usize,
+        limits: Option<String>,
+    ) -> Expr {
         let (mut sub, mut sup) = (None, None);
         loop {
             let j = next(items, *i);
@@ -110,6 +134,7 @@ impl Decoder {
             base: Box::new(base),
             sub,
             sup,
+            limits,
         }
     }
 
@@ -190,6 +215,9 @@ impl Decoder {
         if let Some((class, glyph)) = symbols::ascii_op(c) {
             return Expr::Op(class, glyph.to_owned());
         }
+        if c == '~' {
+            return Expr::Space("~".to_owned());
+        }
         if c.is_ascii() {
             return self.unread("math/latex-character-unread", item, &token.text);
         }
@@ -214,16 +242,47 @@ impl Decoder {
         let name = &token.text[1..];
         let after = *i;
         let expr = match name {
-            "frac" => {
+            _ if symbols::is_fraction(name) => {
                 let num = self.atom(items, i, true);
                 let den = self.atom(items, i, true);
                 num.zip(den).map(|(num, den)| Expr::Frac {
+                    name: name.to_owned(),
                     num: Box::new(num),
                     den: Box::new(den),
                 })
             }
+            _ if symbols::is_accent(name) => self.atom(items, i, true).map(|body| Expr::Accent {
+                name: name.to_owned(),
+                body: Box::new(body),
+            }),
+            _ if symbols::is_alphabet(name) => {
+                self.atom(items, i, true).map(|body| Expr::Alphabet {
+                    name: name.to_owned(),
+                    body: Box::new(body),
+                })
+            }
+            _ if symbols::is_sized(name) => self.delimiter(items, i).map(|delim| Expr::Sized {
+                name: name.to_owned(),
+                delim,
+            }),
+            "operatorname" => match items.get(next(items, *i)) {
+                Some(Item::Group(g)) => {
+                    let text = print(&g.items);
+                    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphabetic()) {
+                        *i = next(items, *i) + 1;
+                        Some(Expr::Func(text))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            },
+            "begin" => self.environment(items, i),
+            "end" => {
+                return self.unread("math/latex-environment-unmatched", item, &token.text);
+            }
             "sqrt" => self.sqrt(items, i),
-            "text" => match items.get(next(items, *i)) {
+            "text" | "mbox" | "textrm" => match items.get(next(items, *i)) {
                 Some(Item::Group(g)) => {
                     *i = next(items, *i) + 1;
                     if g.close.is_none() {
@@ -238,6 +297,7 @@ impl Decoder {
                 return self.unread("math/latex-fence-unmatched", item, &token.text);
             }
             _ if symbols::is_space(name) => return Expr::Space(name.to_owned()),
+            _ if symbols::is_style(name) => return Expr::Style(name.to_owned()),
             _ if symbols::is_function(name) => return Expr::Func(name.to_owned()),
             _ => {
                 return match symbols::by_name(name) {
@@ -255,6 +315,79 @@ impl Decoder {
                 self.unread("math/latex-argument-missing", item, &token.text)
             }
         }
+    }
+
+    /// `\begin{env} … \end{env}`; `*i` is just past `\begin`.
+    fn environment(&mut self, items: &[Item], i: &mut usize) -> Option<Expr> {
+        let j = next(items, *i);
+        let Item::Group(g) = items.get(j)? else {
+            return None;
+        };
+        let env = print(&g.items);
+        if !symbols::is_environment(&env) {
+            return None;
+        }
+        // The `\end` that closes it, past any environments inside.
+        let mut depth = 1;
+        let mut k = j + 1;
+        let end = loop {
+            if let Item::Token(t) = items.get(k)?
+                && t.kind == Kind::Word
+            {
+                match t.text.as_str() {
+                    "\\begin" => depth += 1,
+                    "\\end" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break k;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            k += 1;
+        };
+        let after = next(items, end + 1);
+        let Item::Group(named) = items.get(after)? else {
+            return None;
+        };
+        if print(&named.items) != env {
+            return None;
+        }
+        let rows = self.cells(&items[j + 1..end]);
+        *i = after + 1;
+        Some(Expr::Matrix { env, rows })
+    }
+
+    /// The rows and cells of an environment's body: `&` between cells and
+    /// `\\` between rows, not counting those of environments inside. A final
+    /// `\\` leaves no empty row after it.
+    fn cells(&mut self, body: &[Item]) -> Vec<Vec<Expr>> {
+        let (mut rows, mut row) = (Vec::new(), Vec::new());
+        let (mut start, mut depth) = (0, 0_i32);
+        for (k, item) in body.iter().enumerate() {
+            let Item::Token(t) = item else { continue };
+            match (t.kind, t.text.as_str()) {
+                (Kind::Word, "\\begin") => depth += 1,
+                (Kind::Word, "\\end") => depth -= 1,
+                (Kind::Other, "&") if depth == 0 => {
+                    row.push(self.row(&body[start..k]));
+                    start = k + 1;
+                }
+                (Kind::Symbol, "\\\\") if depth == 0 => {
+                    row.push(self.row(&body[start..k]));
+                    rows.push(std::mem::take(&mut row));
+                    start = k + 1;
+                }
+                _ => {}
+            }
+        }
+        let last_empty = row.is_empty() && body[start..].iter().all(Item::is_trivia);
+        if !(last_empty && !rows.is_empty()) {
+            row.push(self.row(&body[start..]));
+            rows.push(row);
+        }
+        rows
     }
 
     fn sqrt(&mut self, items: &[Item], i: &mut usize) -> Option<Expr> {
