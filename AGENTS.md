@@ -8,8 +8,13 @@ Pandoc's least-common-denominator AST. Every format, editor, linter, and
 visualization is a **projection** of Ω.
 
 The important split is:
-- **Ω** is canonical durable state (semantic union + concrete-syntax trivia + origin)
-- **format files** are views produced by `project_F` and read back by `embed_F`
+- **Ω** is the document itself (semantic union + concrete-syntax trivia + origin).
+  It is held durably by any *complete* view: a file of record in its own format
+  holds all of it, so no separate Ω store is needed
+- **format files** are views produced by `project_F` and read back by `embed_F`;
+  a view is *complete* (rebuilds the document), *partial* (relies on the
+  referent for the rest) or *lossy* (degrades, with a loss code). *Canonical*
+  is kept for a text a style's formatter leaves unchanged
 - **editors and other views** (canonical linted output, a block-structure editor,
   later a spatial world) are views too, writing back only through narrow,
   well-defined operations

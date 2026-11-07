@@ -82,6 +82,17 @@ writes.
   comments, directives, roles and substitutions in rST.
 - **Opaque node**: content Ω carries exactly but doesn't interpret, such as
   an unsupported directive, a substitution, or a LaTeX macro.
+- **Complete, partial and lossy views** (decided, user, 2026-11-07). A view is
+  *complete* when the document can be rebuilt from its text and what the text
+  references: given the view, the document is determined. A file of record in
+  its own format is complete. A view is *partial* when it shows part of the
+  document and relies on the referent for the rest (the stateful reading of
+  L3); nothing is degraded, and the rest is elsewhere. A view is *lossy* when it
+  degrades what it shows, and it reports a loss code. Completeness belongs to a
+  view and a document, so a new construct in the model does not make an
+  existing file partial. These words are kept apart from *canonical*, which
+  means only a text a style's formatter leaves unchanged, and from *carrier*,
+  which means the encoding of a construct a format can't express natively.
 - **Loss code**: a stable name for one kind of degradation in an explicitly
   lossy view.
 
@@ -162,12 +173,18 @@ it updates the document it refers to.
   through any view is a no-op (`rst(f) = rst(f)` changes nothing). It is paired
   with **PutGet**: `project_G(put_G(ω, g)) = g`, so after `rst(f) = g`, reading
   `rst(f)` gives `g`.
-- A view can't see everything the document holds: another format's
-  spelling, and constructs it can't express. A write through it changes only
+- A view can be partial: it can't see everything the document holds, namely
+  another format's spelling, and constructs it can't express. A write through it changes only
   what it can see and keeps the rest from the referent, the way writing a
   bit-field keeps its neighbours. So `F`'s trivia never travels through `G`.
   Escape hatches remain for *semantic* content `G` can't express (AGENTS.md's
-  invariant), not for `F`'s formatting.
+  invariant), not for `F`'s formatting. *Proposed (2026-11-07):* `F`'s
+  formatting is mostly a style selector plus a residual, and a document
+  consistent in its spelling has an empty residual, so the selector (a short
+  string, a back-reference to the source and its style) is all that a `G` text
+  need carry to be complete. A large residual belongs to an incoherent
+  document, and the remedy is a release (running a stylizer), after which
+  nothing is left to carry. How a residual that does remain travels is Q12.
 - Two views of one document alias each other: a write through `rst(f)` shows
   through `md(f)`. That is only coherent with a single referent, so a
   document has one file of record, not one per format.
@@ -181,7 +198,8 @@ be offered later as an opt-in view.
 *Decided (user, 2026-10-12), unless labelled otherwise.*
 
 - **The file of record is the referent.** Ω is rebuilt by embedding the
-  file. There is no sidecar store in v0.
+  file, which is complete: a file in any supported format holds the whole
+  document, with escape hatches for what that format can't express. There is no sidecar store in v0.
 - **A session** is the interval during which Ω holds authority and the file
   is a projection Ω flushes to. It starts by embedding the file and ends by
   flushing and giving authority back to the file.
