@@ -899,9 +899,11 @@ section doesn't cover.
   has items after it takes them along as its children (decided, user,
   2026-11-07); one press of In does not undo that, though Undo does, and so
   does bringing those items out too and nesting the item and then each of them
-  again. Still open: numbered lists whose markers are letters or roman
-  numerals, and whether an item dropped into a
-  section should become one block, or all the blocks it held (today: all of
+  again. Numbered lists count in their own numerals (letters, roman
+  numerals, and `#` left to docutils, as well as digits), because the format
+  says how it spells an enumerator (`Embed::enumerator_spelling`); a list
+  past `z` has no spelling and the change is refused. Still open: whether an
+  item dropped into a section should become one block, or all the blocks it held (today: all of
   them, in order). Lazy continuation lines (a paragraph line in an item or quote
   without the prefix) are accepted when a block moves: the line is carried as it
   is and the checked result decides, so spacing may change (a canonization side

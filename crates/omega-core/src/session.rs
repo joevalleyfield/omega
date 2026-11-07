@@ -36,6 +36,17 @@ pub trait Embed {
     ) -> Vec<String> {
         Vec::new()
     }
+
+    /// How this format writes the enumerator for item number `ordinal` in a
+    /// numbered list of the kind `enumtype` names (`loweralpha`, `upperalpha`,
+    /// `lowerroman`, `upperroman`; `None` is arabic), without punctuation, or
+    /// `None` when it has no spelling there (past `z`, say). The default
+    /// knows arabic numerals only, so a format whose lists use letters or
+    /// numerals overrides it; the session uses it to keep such a list
+    /// counting when items come and go.
+    fn enumerator_spelling(&self, enumtype: Option<&str>, ordinal: u64) -> Option<String> {
+        enumtype.is_none().then(|| ordinal.to_string())
+    }
 }
 
 /// A projector: writes a document in its format, in the format's default
@@ -546,8 +557,9 @@ impl<E: Embed> Session<E> {
             }
         }
         let src = if dest_list {
-            let ordered = self.tree.node(p).kind == Kind::OrderedList;
-            let marker = self.list_marker(&kids, index, ordered, number);
+            let marker = self
+                .list_marker(p, &kids, index, number)
+                .ok_or(WriteError::Inexpressible(id))?;
             ensure_newline(&wrap_item(plain, &marker))
         } else {
             ensure_newline(plain)
@@ -641,15 +653,17 @@ impl<E: Embed> Session<E> {
         Some(start..start + lead + end)
     }
 
-    /// The marker for a new item at `index` among `kids` (a list's items):
-    /// the list's own marker, and for a numbered list the next number.
+    /// The marker for a new item at `index` among `list`'s items `kids`: the
+    /// list's own marker, and for a numbered list the next number in the
+    /// list's own numerals. `None` when a numbered list's next number has no
+    /// spelling.
     fn list_marker(
         &self,
+        list: NodeId,
         kids: &[NodeId],
         index: usize,
-        ordered: bool,
         number: Option<u64>,
-    ) -> String {
+    ) -> Option<String> {
         // The marker alone: no indentation a span may start with, and no
         // task checkbox after it.
         let marker_of = |item: NodeId| -> String {
@@ -664,33 +678,44 @@ impl<E: Embed> Session<E> {
             }
         };
         let Some(&reference) = kids.first() else {
-            return "- ".to_owned();
+            return Some("- ".to_owned());
         };
         let marker = marker_of(reference);
-        if !ordered {
-            return marker;
+        if self.tree.node(list).kind != Kind::OrderedList {
+            return Some(marker);
         }
-        // "3. " is a number, a delimiter, and the spacing after it.
-        let digits: String = marker.chars().take_while(char::is_ascii_digit).collect();
-        let rest = &marker[digits.len()..];
-        let number = number
-            .or_else(|| {
-                index
-                    .checked_sub(1)
-                    .and_then(|i| kids.get(i))
-                    .map(|&k| marker_of(k))
-                    .and_then(|m| {
-                        m.chars()
-                            .take_while(char::is_ascii_digit)
-                            .collect::<String>()
-                            .parse::<u64>()
-                            .ok()
-                    })
-                    .map(|n| n + 1)
-                    .or_else(|| digits.parse().ok())
-            })
-            .unwrap_or(1);
-        format!("{number}{rest}")
+        // "(3) " is an opening parenthesis, a word, and the delimiter and
+        // spacing after it.
+        let open = usize::from(marker.starts_with('('));
+        let len: usize = marker[open..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '#')
+            .map(char::len_utf8)
+            .sum();
+        let word = &marker[open..open + len];
+        let number = number.or_else(|| {
+            let numeric = |m: &str| {
+                let m = m.strip_prefix('(').unwrap_or(m);
+                m.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+                    .parse::<u64>()
+                    .ok()
+            };
+            index
+                .checked_sub(1)
+                .and_then(|i| kids.get(i))
+                .and_then(|&k| numeric(&marker_of(k)))
+                .map(|n| n + 1)
+                .or_else(|| numeric(&marker))
+                .or(Some(1))
+        })?;
+        let word = self.enumerated(list, word, number)?;
+        Some(format!(
+            "{}{word}{}",
+            &marker[..open],
+            &marker[open + len..]
+        ))
     }
 
     /// Candidate texts for taking out one range and putting text in at
@@ -729,11 +754,13 @@ impl<E: Embed> Session<E> {
         texts
     }
 
-    /// New digits for the markers of a numbered list whose items, in the
+    /// New enumerators for the markers of a numbered list whose items, in the
     /// order they will have, are `order` (`None` marks an item that doesn't
-    /// exist yet). The count runs from the list's first number. Returns the
-    /// edits for the existing items that need one, and the number the new item
-    /// takes. `None` if some marker has no digits (letters, roman numerals).
+    /// exist yet). The count runs from the list's first number, written in
+    /// the list's own numerals (digits, letters or roman numerals; `#` is left
+    /// to docutils). Returns the edits for the existing items that need one,
+    /// and the number the new item takes. `None` if some marker can't be
+    /// found or has no spelling for its number (past `z`).
     fn renumbering(&self, list: NodeId, order: &[Option<NodeId>]) -> Option<Renumbering> {
         let start: u64 = self.tree.node(list).attrs.get("start")?.parse().ok()?;
         let (mut edits, mut new) = (Vec::new(), None);
@@ -742,9 +769,11 @@ impl<E: Embed> Session<E> {
             match item {
                 None => new = Some(number),
                 Some(item) => {
-                    let digits = self.marker_digits(*item)?;
-                    if self.source[digits.clone()] != number.to_string() {
-                        edits.push((digits, number.to_string()));
+                    let word = self.marker_word(*item)?;
+                    let current = &self.source[word.clone()];
+                    let wanted = self.enumerated(list, current, number)?;
+                    if current != wanted {
+                        edits.push((word, wanted));
                     }
                 }
             }
@@ -752,22 +781,37 @@ impl<E: Embed> Session<E> {
         Some((edits, new))
     }
 
-    /// The digits of a numbered item's marker, in the source.
-    fn marker_digits(&self, item: NodeId) -> Option<Range<usize>> {
-        let start = self.tree.node(item).extent().start;
-        let end = self
-            .tree
-            .node(item)
-            .children
-            .first()
-            .map(|&c| self.tree.node(c).extent().start)?;
-        let marker = self.source.get(start..end.max(start))?;
-        let from = marker.find(|c: char| c.is_ascii_digit())?;
-        let len = marker[from..]
+    /// The enumerator word of a numbered item's marker, in the source: its
+    /// digits, letters, roman numerals or `#`, without the punctuation around
+    /// them.
+    fn marker_word(&self, item: NodeId) -> Option<Range<usize>> {
+        let span = self.marker_span(item)?;
+        let marker = &self.source[span.clone()];
+        let lead = marker.len() - marker.trim_start_matches([' ', '\t']).len();
+        let open = usize::from(marker[lead..].starts_with('('));
+        let from = lead + open;
+        let len: usize = marker[from..]
             .chars()
-            .take_while(char::is_ascii_digit)
-            .count();
-        Some(start + from..start + from + len)
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '#')
+            .map(char::len_utf8)
+            .sum();
+        (len > 0).then(|| span.start + from..span.start + from + len)
+    }
+
+    /// The word for item number `ordinal` of `list`, written like the word
+    /// `current` that stands in a marker now: digits stay digits, `#` stays
+    /// `#` (docutils counts those itself), and letters or numerals follow the
+    /// list's own kind.
+    fn enumerated(&self, list: NodeId, current: &str, ordinal: u64) -> Option<String> {
+        if current == "#" {
+            return Some(current.to_owned());
+        }
+        if current.bytes().all(|b| b.is_ascii_digit()) {
+            return Some(ordinal.to_string());
+        }
+        let enumtype = self.tree.node(list).attrs.get("enumtype");
+        self.embedder
+            .enumerator_spelling(enumtype.map(String::as_str), ordinal)
     }
 
     /// Make the list item `id` a child of the item before it: it goes into
@@ -822,13 +866,20 @@ impl<E: Embed> Session<E> {
         let depth = rest[pr].0.0 + 1;
         let (_, kind, attrs) = rows[row_of(&rows, list)].0.clone();
         let mut attrs = attrs;
-        if kind == Kind::OrderedList {
-            // The item is the first of a new list, and a new list starts at 1
-            // whatever the item was numbered before.
-            self.marker_digits(target)
+        // The item is the first of a new list, and a new list starts at 1 (or
+        // `a`, or `i`) whatever the item was numbered before.
+        let first = if kind == Kind::OrderedList {
+            let word = self
+                .marker_word(target)
                 .ok_or(WriteError::Inexpressible(id))?;
             attrs.insert("start".to_owned(), "1".to_owned());
-        }
+            Some(
+                self.enumerated(list, &self.source[word], 1)
+                    .ok_or(WriteError::Inexpressible(id))?,
+            )
+        } else {
+            None
+        };
         let mut moved: Vec<(Row, Option<NodeId>)> = vec![((depth, kind, attrs), None)];
         moved.extend(
             rows[at_row..at_row + len]
@@ -842,10 +893,9 @@ impl<E: Embed> Session<E> {
         expected.splice(into..into, moved);
 
         let plain = self.dedented(target).ok_or(WriteError::Inexpressible(id))?;
-        let plain = if self.tree.node(list).kind == Kind::OrderedList {
-            with_first_number(&plain, "1")
-        } else {
-            plain
+        let plain = match &first {
+            Some(word) => with_marker_word(&plain, word),
+            None => plain,
         };
         let src = ensure_newline(&plain);
         let held = self.tree.node(prev).children.clone();
@@ -2513,15 +2563,17 @@ fn indent_after_first(src: &str, cont: &str) -> String {
 }
 
 /// `text`, with a final newline if it lacks one.
-/// `text` with the first run of digits (an ordered item's number) replaced.
-fn with_first_number(text: &str, to: &str) -> String {
-    let Some(from) = text.find(|c: char| c.is_ascii_digit()) else {
-        return text.to_owned();
-    };
-    let len = text[from..]
+/// `text` with the enumerator word of the marker it starts with (an ordered
+/// item's `3`, `c` or `iv`, after any indentation and opening parenthesis)
+/// replaced.
+fn with_marker_word(text: &str, to: &str) -> String {
+    let lead = text.len() - text.trim_start().len();
+    let from = lead + usize::from(text[lead..].starts_with('('));
+    let len: usize = text[from..]
         .chars()
-        .take_while(char::is_ascii_digit)
-        .count();
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '#')
+        .map(char::len_utf8)
+        .sum();
     format!("{}{to}{}", &text[..from], &text[from + len..])
 }
 

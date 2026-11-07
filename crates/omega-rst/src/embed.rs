@@ -59,6 +59,10 @@ impl Embed for Rst {
         "rst"
     }
 
+    fn enumerator_spelling(&self, enumtype: Option<&str>, ordinal: u64) -> Option<String> {
+        crate::block::list::enumerator_text(enumtype, ordinal)
+    }
+
     fn embed(&self, source: &str) -> Tree {
         let cst = crate::parse(source);
         let mut embedder = Embedder {

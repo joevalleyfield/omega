@@ -1347,6 +1347,178 @@ fn deleting_an_item_renumbers_the_rest() {
     assert_eq!(s.flush(), "Title\n=====\n\n3. a\n4. c\n");
 }
 
+/// Lettered and roman lists keep counting in their own numerals when items
+/// leave, arrive or reorder, whether or not any document has one.
+#[test]
+fn lettered_and_roman_lists_keep_counting() {
+    let item = |s: &Session<Rst>, start: &str| {
+        s.id(s
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| {
+                s.tree().node(n).kind == Kind::ListItem
+                    && s.text(s.id(n)).is_ok_and(|x| x.starts_with(start))
+            })
+            .unwrap())
+    };
+    // Deleting the item marked `gone` closes the gap.
+    for (text, gone, then) in [
+        ("a. x\nb. y\nc. z\n", "b.", "a. x\nb. z\n"),
+        ("A. x\nB. y\nC. z\n", "A.", "A. y\nB. z\n"),
+        ("(a) x\n(b) y\n(c) z\n", "(b)", "(a) x\n(b) z\n"),
+        ("a) x\nb) y\nc) z\n", "a)", "a) y\nb) z\n"),
+        ("c. x\nd. y\ne. z\n", "c.", "c. y\nd. z\n"),
+        (
+            "i. x\nii. y\niii. z\niv. w\n",
+            "ii.",
+            "i. x\nii. z\niii. w\n",
+        ),
+        ("I. x\nII. y\nIII. z\n", "III.", "I. x\nII. y\n"),
+        ("(i) x\n(ii) y\n(iii) z\n", "(i)", "(i) y\n(ii) z\n"),
+        ("iv. x\nv. y\nvi. z\n", "iv.", "iv. y\nv. z\n"),
+        // docutils counts these itself.
+        ("#. x\n#. y\n#. z\n", "#.", "#. y\n#. z\n"),
+    ] {
+        let mut s = Session::open(Rst, format!("Title\n=====\n\n{text}"));
+        let id = item(&s, gone);
+        s.delete(id).unwrap();
+        assert_eq!(
+            s.flush(),
+            format!("Title\n=====\n\n{then}"),
+            "deleting {gone} from {text:?}"
+        );
+    }
+    // Reordering renumbers in the list's numerals.
+    let mut s = Session::open(Rst, "Title\n=====\n\nI. x\nII. y\nIII. z\n".to_owned());
+    let (x, list) = (item(&s, "I."), {
+        let n = s.node(item(&s, "I.")).unwrap();
+        s.id(s.tree().parent(n).unwrap())
+    });
+    s.move_block(x, list, 2).unwrap();
+    assert_eq!(s.flush(), "Title\n=====\n\nI. y\nII. z\nIII. x\n");
+    // A block that arrives takes its place in the count.
+    let mut s = Session::open(Rst, "Title\n=====\n\na. x\nb. y\n\nafter\n".to_owned());
+    let list = {
+        let n = s.node(item(&s, "a.")).unwrap();
+        s.id(s.tree().parent(n).unwrap())
+    };
+    let para = s.id(s
+        .tree()
+        .preorder()
+        .into_iter()
+        .find(|&n| s.text(s.id(n)).is_ok_and(|x| x.trim() == "after"))
+        .unwrap());
+    s.move_block(para, list, 1).unwrap();
+    assert_eq!(s.flush(), "Title\n=====\n\na. x\nb. after\nc. y\n");
+    // A new nested list starts at the first numeral, and coming out again
+    // gives back the text.
+    for text in [
+        "a. x\nb. y\nc. z\n",
+        "i. x\nii. y\niii. z\n",
+        "B. x\nC. y\nD. z\n",
+    ] {
+        let full = format!("Title\n=====\n\n{text}");
+        let mut s = Session::open(Rst, full.clone());
+        let second = text.lines().nth(1).unwrap().split_once(' ').unwrap().0;
+        let y = item(&s, second);
+        s.nest_item(y).unwrap();
+        let nested = s.flush().to_owned();
+        let first = match second {
+            "b." => "a.",
+            "ii." => "i.",
+            _ => "A.",
+        };
+        assert!(
+            nested.contains(&format!("{first} y")),
+            "a new list starts at {first}: {nested:?}"
+        );
+        s.unnest_item(y).unwrap();
+        assert_eq!(s.flush(), full);
+    }
+}
+
+/// The laws hold on lists written in every enumerator style, nested and not,
+/// though no document in the corpus may use most of them.
+#[test]
+fn every_enumerator_style_holds_the_laws() {
+    use omega_core::laws;
+    let styles: [(&str, [&str; 4]); 11] = [
+        ("arabic", ["1.", "2.", "3.", "4."]),
+        ("parens", ["(1)", "(2)", "(3)", "(4)"]),
+        ("right paren", ["1)", "2)", "3)", "4)"]),
+        ("lower alpha", ["a.", "b.", "c.", "d."]),
+        ("lower alpha parens", ["(a)", "(b)", "(c)", "(d)"]),
+        ("upper alpha", ["A.", "B.", "C.", "D."]),
+        ("lower roman", ["i.", "ii.", "iii.", "iv."]),
+        ("upper roman", ["I.", "II.", "III.", "IV."]),
+        ("roman parens", ["(i)", "(ii)", "(iii)", "(iv)"]),
+        ("offset start", ["c.", "d.", "e.", "f."]),
+        ("auto", ["#.", "#.", "#.", "#."]),
+    ];
+    let (mut asked, mut done) = (0, 0);
+    let mut per_style: Vec<(&str, usize, usize)> = Vec::new();
+    for (name, m) in &styles {
+        let before = (asked, done);
+        // A flat list, and the same list nested under an item of another style.
+        let flat = format!(
+            "Title\n=====\n\n{} a\n{} b\n{} c\n{} d\n",
+            m[0], m[1], m[2], m[3]
+        );
+        for (outer_name, o) in &styles {
+            let nested = format!(
+                "Title\n=====\n\n{} outer\n\n   {} a\n   {} b\n   {} c\n   {} d\n\n{} next\n",
+                o[0], m[0], m[1], m[2], m[3], o[1]
+            );
+            for (label, text) in [("flat", &flat), ("nested", &nested)] {
+                let probe = Session::open(Rst, text.clone());
+                let items: Vec<_> = probe
+                    .tree()
+                    .preorder()
+                    .into_iter()
+                    .filter(|&n| probe.tree().node(n).kind == Kind::ListItem)
+                    .collect();
+                assert!(
+                    items.len() >= 4,
+                    "{name}/{outer_name} {label}: lists not read as lists: {text:?}"
+                );
+                for &item in &items {
+                    let what =
+                        format!("{name} in {outer_name} ({label}) item {:?}", probe.id(item));
+                    let mut session = Session::open(Rst, text.clone());
+                    done += usize::from(
+                        laws::delete(&mut session, probe.id(item))
+                            .unwrap_or_else(|e| panic!("{what}: delete: {e}")),
+                    );
+                    asked += 1;
+                    for out in [false, true] {
+                        let mut session = Session::open(Rst, text.clone());
+                        done += usize::from(
+                            laws::nest_item(&mut session, probe.id(item), out)
+                                .unwrap_or_else(|e| panic!("{what}: nest(out={out}): {e}")),
+                        );
+                        asked += 1;
+                    }
+                }
+                if label == "flat" {
+                    break; // the outer style does not matter for a flat list
+                }
+            }
+        }
+        per_style.push((name, done - before.1, asked - before.0));
+    }
+    for (name, did, tried) in &per_style {
+        eprintln!("  {name}: {did}/{tried}");
+        // A style that is refused every time would pass the laws vacuously.
+        assert!(
+            did * 3 >= *tried,
+            "{name}: only {did} of {tried} changes happened"
+        );
+    }
+    eprintln!("constructed lists: {done}/{asked} changes accepted");
+    assert!(done * 2 >= asked, "only {done} of {asked} changes happened");
+}
+
 /// Items nest into the item before them and come back out, or the change is
 /// refused: nothing is lost and reading order stays.
 #[test]
