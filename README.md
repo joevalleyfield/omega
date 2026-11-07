@@ -1101,9 +1101,62 @@ corpora.*
   `-character-unread`, `-brace-unbalanced`, `-script-repeated`,
   `-script-misplaced`, `-argument-missing`, `-fence-unmatched`,
   `-environment-unmatched`.
-- **Not built:** choice nodes (M2, M4), the Unicode notation (M6), connecting
-  expression nodes to the sessions and to the block view (M3), and the
-  residual that records which spelling a document used.
+- **The Unicode notation is the second** (`omega_math::unicode`, observed
+  2026-11-07), a `read` and an `encode` over the same expression tree, so one
+  tree has two spellings and `∑ᵢ₌₀ⁿaᵢ+c` reads as the tree that
+  `\sum_{i=0}^n a_i + c` does. Its grammar is in the module's documentation;
+  the decisions that shaped it are these.
+  - *Operand extent is defined for the constructs that have an operand.* A
+    script takes the element before it. `√`, `∛`, `∜` and the right side of the
+    fraction slash `⁄` take one primary with its scripts, or a parenthesized
+    group whose parentheses are consumed; the left side takes the element
+    before it, or the group before it when that ends in `)`. Parentheses
+    anywhere else are symbols, as in LaTeX, so `f(x)` has the same tree in both
+    notations. The encoder writes a group exactly when a bare operand would
+    take less than the tree has, and refuses a tree whose group would not
+    close its own parentheses.
+  - *A big operator has no operand in the tree* (`Σ aᵢ bᵢ + c` is a flat row
+    in both notations), so the extent rule M6 proposes for `∑` has nothing to
+    decide yet: neither notation says what is summed. It would matter once the
+    tree has a node for an applied operator.
+  - *A script run is written in Unicode characters when every character has a
+    form and reading them back gives the same tree*; otherwise `^` or `_` with
+    an operand (`x^q`, `x^(1 2)`). Superscripts and subscripts are generated
+    from Unicode's decompositions (`tools/gen_math_tables.py --unicode`).
+  - *A run of ASCII letters is a function only when it is exactly a function's
+    name*, so `sinx` is four letters and `sin x` is a function and a letter.
+    The encoder separates letters only where a run would otherwise become a
+    function name, and a number from a number before it.
+  - *Spacing, accents and alphabets use the characters Unicode has*: a thin
+    space (U+2009) for `\,` and the other widths that have one, combining
+    marks for accents, and the styled letters (`ℝ`, `𝐱`) for the alphabets that
+    have them. Names without a character (`\qquad`, `\overline`, `\mathrm`,
+    `\mathscr` as an alias of `\mathcal`) are refused.
+  - *Refused, with a reason*: growing delimiters, environments, style
+    switches, sized delimiters, roots with an index other than 3 or 4,
+    fraction commands other than `\frac`, `\limits`, a script on anything but
+    one primary, and a symbol whose class its character does not carry
+    (`|` as an opening delimiter). Per M6 the projection falls back to a
+    notation that can express the tree.
+  - *No separate syntax-tree layer yet.* The LaTeX notation has `parse`
+    because retraction needed a tree of tokens; here the text is the source
+    and `read` is the whole decoder, which is also total (any string reads).
+    Diagnostics in use: `math/unicode-unread`, `-missing-operand`,
+    `-group-unclosed`, `-text-unclosed`, `-orphan-mark`.
+  - The same properties hold at a million cases per run (L11 over generated
+    trees, read-write-read on token soup, reading any string), plus the
+    agreement with LaTeX: whatever the LaTeX decoder makes of generated LaTeX
+    survives a round through the Unicode notation when the encoder can write
+    it. 365 of 400 generated trees can be written.
+  - The properties found that a function name must be a *maximal* run
+    (`xsinsin` was read as a letter followed by `sin` twice over), so the
+    reader checks the character before a run starts. Working out the group
+    rule showed that a numerator which is a bare `)` would be taken for the end
+    of a group, so the encoder refuses it.
+- **Not built:** choice nodes (M2, M4), connecting expression nodes to the
+  sessions and to the block view (M3), the residual that records which
+  spelling a document used, and a fallback that writes a tree in the other
+  notation when this one refuses it.
 
 ### Issues and proposed resolutions
 
@@ -1182,6 +1235,9 @@ stays unsettled.*
   reading that fits and leaving an opaque leaf where none does. Unsettled:
   the table's first contents, which the Unicode inventory in the task
   produces.
+  *Built (2026-11-07), see [Built so far](#built-so-far):* the extent table
+  covers the constructs that have an operand in the tree (roots, fractions,
+  scripts); a big operator's operand awaits a node that holds one.
 
 ## Scope of v0
 

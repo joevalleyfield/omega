@@ -12,6 +12,9 @@
 //!   with [`Unexpressible`] a tree this notation cannot write so that it
 //!   reads back the same (L11 covers the trees it can).
 //!
+//! [`unicode`] is the second notation: the same [`Expr`] written with the
+//! characters themselves, with its own `read` and `encode`.
+//!
 //! The symbol tables are generated from docutils (`tools/gen_math_tables.py`).
 
 pub mod cst;
@@ -20,6 +23,7 @@ mod encode;
 mod expr;
 mod symbols;
 pub mod tables;
+pub mod unicode;
 
 pub use cst::{Cst, parse};
 pub use decode::{Decoded, decode, read};

@@ -71,12 +71,14 @@ See *Current Reality* (user decisions of 2026-11-01).
 
 - observed (2026-11-07): the grammar now covers docutils's whole converter. Properties still hold at a million cases per run. Building it showed that the same Unicode form can carry different classes under different names (`\lvert`, `\rvert`, `\vert`), so a symbol is identified by class and form together, and that docutils's function table lists `operatorname` itself, which is a construct.
 
+- observed (2026-11-07): the Unicode notation is built (`omega_math::unicode`, README, Math expressions, Built so far). Same tree as LaTeX for the same mathematics, so the notation is a spelling choice. The properties hold at a million cases per run (L11, read-write-read, reading any string, agreement with the LaTeX decoder). Finding: the extent rule M6 proposes for `∑` has nothing to attach to, because a big operator has no operand in the tree in either notation; operand extent is real for roots, fractions and scripts, which are built. A node for an applied operator is the open design question this raised; it is recorded, not proposed for adoption.
+
 ## Open Fronts
 The unknowns above; V2 (`retype`) and V3 (undo identity) interact with node identity.
 
 ## Next Actions
 - ~~Grow the LaTeX grammar to everything docutils defines.~~ Done 2026-11-07: fractions, accents, alphabets, environments, sized delimiters, styles, `\operatorname`, `\not`, `\limits`; the generator fails if docutils names a command the tables lack. Beyond docutils: primes, amsmath environments, `\substack` and the like, added when wanted.
-- The Unicode notation (M6), starting from the survey's TeX classes and script tables.
+- ~~The Unicode notation (M6).~~ Done 2026-11-07 for everything with an operand in the tree; see the decision below. Next for it: a fallback that writes a tree in the other notation when this one refuses it, and a node that holds a big operator's operand.
 - Connect expression nodes to the sessions (M3) and the lossless text of the original as the spelling residual.
 - ~~Inventory the math spellings.~~ Done 2026-11-07 from the specs (`docs/math-survey.md`). Next: the expression grammar, and the first candidate table (M2) and extent table (M6) built from the survey's TeX math classes.
 - Inventory the corpora's math spellings.
