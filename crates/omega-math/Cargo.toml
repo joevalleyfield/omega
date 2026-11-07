@@ -1,0 +1,15 @@
+[package]
+name = "omega-math"
+description = "Math expressions for Ω: a lossless LaTeX syntax tree, the expression tree it means, and a canonical encoder."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1.12"
+
+[lints]
+workspace = true

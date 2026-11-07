@@ -1,0 +1,346 @@
+//! What a LaTeX syntax tree means.
+
+use crate::cst::{Cst, Item, Kind, Token, parse};
+use crate::expr::{Class, Diag, Expr};
+use crate::symbols;
+
+/// An expression with what was said about reading it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decoded {
+    pub expr: Expr,
+    pub diags: Vec<Diag>,
+}
+
+/// Parse and decode `source`.
+pub fn read(source: &str) -> Decoded {
+    decode(&parse(source))
+}
+
+/// What the syntax tree means. What the grammar does not read stays an
+/// [`Expr::Opaque`] leaf, with a diagnostic, so nothing is dropped.
+pub fn decode(cst: &Cst) -> Decoded {
+    let mut decoder = Decoder { diags: Vec::new() };
+    let expr = decoder.row(&cst.items);
+    Decoded {
+        expr,
+        diags: decoder.diags,
+    }
+}
+
+/// The index of the next item that is not whitespace or a comment.
+fn next(items: &[Item], mut i: usize) -> usize {
+    while items.get(i).is_some_and(Item::is_trivia) {
+        i += 1;
+    }
+    i
+}
+
+fn is_kind(item: Option<&Item>, kind: Kind) -> bool {
+    matches!(item, Some(Item::Token(t)) if t.kind == kind)
+}
+
+fn print(items: &[Item]) -> String {
+    items.iter().map(ToString::to_string).collect()
+}
+
+struct Decoder {
+    diags: Vec<Diag>,
+}
+
+impl Decoder {
+    fn flag(&mut self, code: &'static str, item: &Item) {
+        self.diags.push(Diag {
+            code,
+            at: item.start()..item.end(),
+        });
+    }
+
+    /// A command or character the grammar does not read, kept as written.
+    fn unread(&mut self, code: &'static str, item: &Item, raw: &str) -> Expr {
+        self.flag(code, item);
+        Expr::Opaque(raw.to_owned())
+    }
+
+    fn row(&mut self, items: &[Item]) -> Expr {
+        let mut out: Vec<Expr> = Vec::new();
+        let mut i = 0;
+        loop {
+            i = next(items, i);
+            let Some(item) = items.get(i) else { break };
+            if is_kind(Some(item), Kind::Caret) || is_kind(Some(item), Kind::Underscore) {
+                let base = out.pop().unwrap_or(Expr::Row(Vec::new()));
+                let scripted = self.scripts(base, items, &mut i);
+                out.push(scripted);
+                continue;
+            }
+            match self.atom(items, &mut i, false) {
+                Some(e) => out.push(e),
+                None => break,
+            }
+        }
+        Expr::row(out)
+    }
+
+    /// The subscript and superscript that follow `base`, in either order.
+    fn scripts(&mut self, base: Expr, items: &[Item], i: &mut usize) -> Expr {
+        let (mut sub, mut sup) = (None, None);
+        loop {
+            let j = next(items, *i);
+            let Some(Item::Token(t)) = items.get(j) else {
+                break;
+            };
+            let slot = match t.kind {
+                Kind::Caret => &mut sup,
+                Kind::Underscore => &mut sub,
+                _ => break,
+            };
+            if slot.is_some() {
+                // `x^2^3`: leave it for the next round, which scripts this one.
+                self.flag("math/latex-script-repeated", &items[j]);
+                break;
+            }
+            *i = j + 1;
+            let arg = self.atom(items, i, true).unwrap_or_else(|| {
+                self.flag("math/latex-argument-missing", &items[j]);
+                Expr::Row(Vec::new())
+            });
+            *slot = Some(Box::new(arg));
+        }
+        Expr::Script {
+            base: Box::new(base),
+            sub,
+            sup,
+        }
+    }
+
+    /// One atom: a letter, number, symbol, group or command with its
+    /// arguments. `single` takes one digit of a number (an argument is one
+    /// token). `None` at the end of the items.
+    fn atom(&mut self, items: &[Item], i: &mut usize, single: bool) -> Option<Expr> {
+        *i = next(items, *i);
+        let item = items.get(*i)?;
+        let token = match item {
+            Item::Group(g) => {
+                *i += 1;
+                if g.close.is_none() {
+                    self.flag("math/latex-brace-unbalanced", item);
+                }
+                return Some(self.row(&g.items));
+            }
+            Item::Token(t) => t,
+        };
+        Some(match token.kind {
+            Kind::Letter => {
+                *i += 1;
+                Expr::Ident(token.text.clone())
+            }
+            Kind::Digit => self.number(items, i, single),
+            Kind::Dot => {
+                *i += 1;
+                Expr::Op(Class::Ord, ".".to_owned())
+            }
+            Kind::Word => {
+                *i += 1;
+                self.command(items, i, token, item)
+            }
+            Kind::Symbol => {
+                *i += 1;
+                self.control_symbol(token, item)
+            }
+            Kind::Other => {
+                *i += 1;
+                self.other(token, item)
+            }
+            Kind::Close => {
+                *i += 1;
+                self.unread("math/latex-brace-unbalanced", item, &token.text)
+            }
+            Kind::Caret | Kind::Underscore => {
+                *i += 1;
+                self.unread("math/latex-script-misplaced", item, &token.text)
+            }
+            Kind::Open | Kind::Space | Kind::Comment => {
+                *i += 1;
+                Expr::Opaque(token.text.clone())
+            }
+        })
+    }
+
+    /// Digits, with a decimal part when a point sits between digits.
+    fn number(&mut self, items: &[Item], i: &mut usize, single: bool) -> Expr {
+        let start = *i;
+        let mut j = start + 1;
+        if !single {
+            while is_kind(items.get(j), Kind::Digit) {
+                j += 1;
+            }
+            if is_kind(items.get(j), Kind::Dot) && is_kind(items.get(j + 1), Kind::Digit) {
+                j += 1;
+                while is_kind(items.get(j), Kind::Digit) {
+                    j += 1;
+                }
+            }
+        }
+        *i = j;
+        Expr::Num(print(&items[start..j]))
+    }
+
+    fn other(&mut self, token: &Token, item: &Item) -> Expr {
+        let c = token.text.chars().next().unwrap_or(' ');
+        if let Some((class, glyph)) = symbols::ascii_op(c) {
+            return Expr::Op(class, glyph.to_owned());
+        }
+        if c.is_ascii() {
+            return self.unread("math/latex-character-unread", item, &token.text);
+        }
+        match symbols::by_glyph(&token.text) {
+            Some(sym) => symbol(sym),
+            None => Expr::Ident(token.text.clone()),
+        }
+    }
+
+    fn control_symbol(&mut self, token: &Token, item: &Item) -> Expr {
+        let name = &token.text[1..];
+        if symbols::is_space(name) {
+            return Expr::Space(name.to_owned());
+        }
+        match symbols::by_name(name) {
+            Some(sym) if !name.is_empty() => symbol(sym),
+            _ => self.unread("math/latex-command-unread", item, &token.text),
+        }
+    }
+
+    fn command(&mut self, items: &[Item], i: &mut usize, token: &Token, item: &Item) -> Expr {
+        let name = &token.text[1..];
+        let after = *i;
+        let expr = match name {
+            "frac" => {
+                let num = self.atom(items, i, true);
+                let den = self.atom(items, i, true);
+                num.zip(den).map(|(num, den)| Expr::Frac {
+                    num: Box::new(num),
+                    den: Box::new(den),
+                })
+            }
+            "sqrt" => self.sqrt(items, i),
+            "text" => match items.get(next(items, *i)) {
+                Some(Item::Group(g)) => {
+                    *i = next(items, *i) + 1;
+                    if g.close.is_none() {
+                        self.flag("math/latex-brace-unbalanced", item);
+                    }
+                    Some(Expr::Text(print(&g.items)))
+                }
+                _ => None,
+            },
+            "left" => self.fenced(items, i),
+            "right" => {
+                return self.unread("math/latex-fence-unmatched", item, &token.text);
+            }
+            _ if symbols::is_space(name) => return Expr::Space(name.to_owned()),
+            _ if symbols::is_function(name) => return Expr::Func(name.to_owned()),
+            _ => {
+                return match symbols::by_name(name) {
+                    Some(sym) => symbol(sym),
+                    None => self.unread("math/latex-command-unread", item, &token.text),
+                };
+            }
+        };
+        match expr {
+            Some(e) => e,
+            None => {
+                // Its arguments were not there: the command alone is the leaf,
+                // and what followed is read as it comes.
+                *i = after;
+                self.unread("math/latex-argument-missing", item, &token.text)
+            }
+        }
+    }
+
+    fn sqrt(&mut self, items: &[Item], i: &mut usize) -> Option<Expr> {
+        let j = next(items, *i);
+        let mut index = None;
+        if matches!(items.get(j), Some(Item::Token(t)) if t.kind == Kind::Other && t.text == "[") {
+            let close = (j + 1..items.len()).find(
+                |&k| matches!(&items[k], Item::Token(t) if t.kind == Kind::Other && t.text == "]"),
+            )?;
+            index = Some(Box::new(self.row(&items[j + 1..close])));
+            *i = close + 1;
+        }
+        let body = self.atom(items, i, true)?;
+        Some(Expr::Sqrt {
+            index,
+            body: Box::new(body),
+        })
+    }
+
+    /// `\left⟨delimiter⟩ … \right⟨delimiter⟩`; `*i` is just past `\left`.
+    fn fenced(&mut self, items: &[Item], i: &mut usize) -> Option<Expr> {
+        let open = self.delimiter(items, i)?;
+        let from = *i;
+        let mut depth = 1;
+        let mut j = from;
+        while let Some(it) = items.get(j) {
+            if let Item::Token(t) = it
+                && t.kind == Kind::Word
+            {
+                match t.text.as_str() {
+                    "\\left" => depth += 1,
+                    "\\right" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            j += 1;
+        }
+        items.get(j)?;
+        let body = self.row(&items[from..j]);
+        *i = j + 1;
+        let close = self.delimiter(items, i)?;
+        Some(Expr::Fenced {
+            open,
+            close,
+            body: Box::new(body),
+        })
+    }
+
+    /// A delimiter after `\left` or `\right`, as its Unicode form (empty for
+    /// the null delimiter `.`). Consumes it when it reads one.
+    fn delimiter(&mut self, items: &[Item], i: &mut usize) -> Option<String> {
+        let j = next(items, *i);
+        let Item::Token(t) = items.get(j)? else {
+            return None;
+        };
+        let glyph = match t.kind {
+            Kind::Dot => String::new(),
+            Kind::Other => {
+                let c = t.text.chars().next()?;
+                if "()[]|/<>".contains(c) {
+                    t.text.clone()
+                } else {
+                    delimiter_symbol(symbols::by_glyph(&t.text))?
+                }
+            }
+            Kind::Word | Kind::Symbol => delimiter_symbol(symbols::by_name(&t.text[1..]))?,
+            _ => return None,
+        };
+        *i = j + 1;
+        Some(glyph)
+    }
+}
+
+fn delimiter_symbol(sym: Option<&crate::tables::Symbol>) -> Option<String> {
+    let sym = sym?;
+    matches!(sym.class, Class::Open | Class::Close | Class::Fence).then(|| sym.glyph.to_owned())
+}
+
+fn symbol(sym: &crate::tables::Symbol) -> Expr {
+    match sym.class {
+        Class::Alpha => Expr::Ident(sym.glyph.to_owned()),
+        class => Expr::Op(class, sym.glyph.to_owned()),
+    }
+}

@@ -158,7 +158,7 @@ document, `=` is byte equality on texts and structural equality on Ω.
 | L8 | Opaque over wrong | A construct Ω can't interpret is an opaque node that round-trips exactly; its semantics are never guessed. | adopted as an invariant | opaque constructs pass L2 and L3 unchanged |
 | L9 | Views don't own truth | Views and editors derive from Ω and write back only through named operations. No view keeps state Ω doesn't record. | adopted as an invariant | per view, write-back goes through the operation API |
 | L10 | Front-end agreement | A front end's structure agrees with its format's reference implementation on the corpus, except documented, deliberate deviations. | decided for rST (docutils is right by definition while self-consistent; where it is inconsistent or ambiguous, follow its spirit and record the deviation). For Markdown, **there is no Markdown** (decided): each flavor is its own format, checked against its own reference where one exists (cmark for CommonMark, cmark-gfm for GFM, Pandoc for Pandoc Markdown). CommonMark is useful but not authoritative for the others; Ω owns the cross-flavor compatibility tests. | rST: `tools/rst_oracle.py`. Markdown: per-flavor oracles, not built yet. |
-| L11 | Notation round trip | For a notation `N`, `decode_N(encode_N(t)) = t` for every tree `t` that `N` can express, so canonical output is always readable back. See [Math expressions](#math-expressions). | proposed | property tests over trees generated for the grammar, plus the corpora |
+| L11 | Notation round trip | For a notation `N`, `decode_N(encode_N(t)) = t` for every tree `t` that `N` can express, so canonical output is always readable back. See [Math expressions](#math-expressions). | proposed | property tests over trees generated for the grammar, plus the corpora; built for LaTeX in `omega-math` |
 
 ### Reading L3: views are references
 
@@ -1052,6 +1052,46 @@ corpora.*
   That is the table behind the rule in M6 that a script run is written in
   Unicode only when every character has a form.
 
+### Built so far
+
+*Observed (2026-11-07). The section above remains proposed; this records what
+`crates/omega-math` does and what building it showed.*
+
+- **LaTeX is the first notation**, read in three layers. `parse` makes a
+  lossless syntax tree (printing it gives back any string, valid math or not),
+  `decode` makes the expression tree, and `encode` writes it in a canonical
+  style: no braces where one token will do (`x^2`), braces always around the
+  arguments of a command (`\frac{1}{2}`), a space only where LaTeX needs one
+  or where a script argument would be easy to misread (`\sum_{i=1}^n i`), and
+  the conventional name among a symbol's spellings (`\leq`, not `\le`).
+- **The grammar so far:** numbers, letters (Latin and Greek), symbols of every
+  TeX math class, named functions, spacing, `\text`, `\frac`, `\sqrt` with an
+  index, subscripts and superscripts, `\left … \right`, and an opaque leaf for
+  what is not read. The symbol tables are generated from docutils
+  (`tools/gen_math_tables.py`). Not yet: accents, alphabets (`\mathbb`),
+  matrices, `\binom` and the other fraction commands, over/under constructs,
+  primes, `\begin … \end`.
+- **L11 holds as a property**: a million generated trees per run read back as
+  themselves, as does reading arbitrary token soup, writing it, and reading
+  that again; retraction holds on arbitrary strings. The encoder refuses a
+  tree rather than write one that reads back differently, and 398 of 400
+  generated trees can be written.
+- **What the encoder refuses**, found by the properties: a decimal point
+  between two numbers (`3`, `.`, `5` would read as `3.5`); a symbol that would
+  read back in another class; text holding braces, backslashes or comments;
+  and an *unread leaf that is a command with a known argument grammar*. A bare
+  `\frac` left over from `\frac^` would take whatever follows it as arguments
+  when written back, so only an unknown command, an unknown control symbol or
+  an unread ASCII character can be written as opaque and read as opaque. A
+  document keeps the other fragments by keeping its original text, which is
+  what the lossless layer is for.
+- **Read diagnostics in use** (names proposed, M5): `math/latex-command-unread`,
+  `-character-unread`, `-brace-unbalanced`, `-script-repeated`,
+  `-script-misplaced`, `-argument-missing`, `-fence-unmatched`.
+- **Not built:** choice nodes (M2, M4), the Unicode notation (M6), connecting
+  expression nodes to the sessions and to the block view (M3), and the
+  residual that records which spelling a document used.
+
 ### Issues and proposed resolutions
 
 *Proposed. Each item states the issue, then a resolution, and ends with what
@@ -1112,7 +1152,8 @@ stays unsettled.*
   something unread (`math/latex-fragment-unread`). The registry in
   `docs/loss-codes.md` gains a column for the class. Docutils deviations (the
   question left open under [Loss codes](#loss-codes)) would be read
-  diagnostics too. Unsettled: the names, which wait for the first decoder.
+  diagnostics too. Unsettled: the names; the LaTeX decoder's are listed under
+  [Built so far](#built-so-far).
 - **M6. Operand extent in Unicode.** *Decided (user, 2026-11-03).* The issue is that `∑ aᵢ bᵢ + c` has no
   braces, and not every letter has a superscript form. The notation's table
   states for each prefix operator how far its operand reaches (proposal: a big
@@ -1152,6 +1193,7 @@ stays unsettled.*
 |---|---|
 | `omega-core` | Ω: stage 0 semantic tree, sessions and IDs; front ends implement its `Embed` |
 | `omega-md` | Markdown front end over `panache-parser` (a fork is expected for a while) |
+| `omega-math` | math expressions: a lossless LaTeX syntax tree, the expression tree it means, and a canonical encoder (not yet connected to the front ends) |
 | `omega-rst` | rST front end: own lossless `rowan` parser; `table::structure`; `outline` / `inline_outline` for the oracle |
 | `omega-roundtrip` | round-trip harness and corpus discovery |
 | `omega-cli` | `omega roundtrip`, `tree`, `sem`, `view`, `outline`, `tables`, `inlines` |

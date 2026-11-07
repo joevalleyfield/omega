@@ -67,10 +67,14 @@ See *Current Reality* (user decisions of 2026-11-01).
 
 - decided (user, 2026-11-03): README resolutions M2 (pinned, content-addressed candidate tables; a resolution records candidate key and table hash) and M6 (operand extent and fallbacks for Unicode) as written; M1 (declared name is an identifier plus a free-text note, compared by equality only) as written for now. Computer algebra is not ruled out: revisit M1 when source-code interpretation arrives.
 
+- observed (2026-11-07): the first notation is built in `crates/omega-math` (`parse`, `decode`, `encode` for LaTeX, tables generated from docutils). The properties hold at a million cases per run: retraction on arbitrary strings, L11 on generated trees, and read-write-read stability. They found that an unread leaf which is an argument-taking command (a bare `\frac`) cannot be written back as opaque, so the encoder refuses it; see README, Math expressions, Built so far. Diagnostic names proposed under M5 are in use.
+
 ## Open Fronts
 The unknowns above; V2 (`retype`) and V3 (undo identity) interact with node identity.
 
 ## Next Actions
-- Read the drafted README section back with the user, then accept or amend the resolutions M1 to M6.
+- Grow the LaTeX grammar one construct at a time: accents, alphabets, matrices, the other fractions, over/under constructs, primes, environments. Each gets pinned readings and joins the generators.
+- The Unicode notation (M6), starting from the survey's TeX classes and script tables.
+- Connect expression nodes to the sessions (M3) and the lossless text of the original as the spelling residual.
 - ~~Inventory the math spellings.~~ Done 2026-11-07 from the specs (`docs/math-survey.md`). Next: the expression grammar, and the first candidate table (M2) and extent table (M6) built from the survey's TeX math classes.
 - Inventory the corpora's math spellings.
