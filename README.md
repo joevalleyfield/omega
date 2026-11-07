@@ -1022,15 +1022,35 @@ corpora.
 
 ### Where it touches the formats
 
-*Inferred, to be checked in the inventory the task asks for.*
+*Observed (2026-11-07), from the survey in
+[docs/math-survey.md](docs/math-survey.md), which `tools/math_survey.py`
+generates from the specs and the reference implementation rather than from the
+corpora.*
 
-- Markdown: `$..$` and `$$..$$` in the flavors that define them (Pandoc,
-  GFM-with-math, MyST); none in plain CommonMark, where it is text.
-- rST: the `:math:` role and the `.. math::` directive, both in docutils. A
-  `math` directive containing macros or `\newcommand` stays opaque: that is
-  computation (L8).
-- Oracle: docutils converts `math` to MathML, so a decoded tree can be
-  compared in structure with it, as `tools/rst_oracle.py` does for blocks.
+- Markdown has no math in CommonMark. The Panache flavors differ: `$…$` and
+  `$$…$$` in Pandoc, Quarto, R Markdown, GFM and MultiMarkdown; also
+  `` $`…`$ `` and a ```` ```math ```` fence in GFM, `\(…\)` and `\[…\]` in
+  R Markdown, and the doubled-backslash forms in MultiMarkdown. MyST has a
+  `{math}` role and directive, as rST does. omega-md offers three of these
+  flavors today (CommonMark, GFM, Pandoc). In Pandoc and GFM it reads math as
+  an opaque `INLINE_MATH` or `DISPLAY_MATH` node (checked on `$…$`, `$$…$$` and
+  a GFM math fence), and in CommonMark as plain text; the other flavors are
+  Panache's and not yet offered.
+- rST: the `:math:` role and the `.. math::` directive, both in docutils and
+  both opaque in omega-rst. A `math` directive containing macros or
+  `\newcommand` stays opaque: that is computation (L8).
+- docutils ships its own LaTeX-to-MathML converter, whose tables define a
+  reference subset: 457 relation and binary operator commands, 148 ordinary
+  symbols, 66 letters, 34 functions, 7 fraction commands, 9 matrix
+  environments, 13 alphabets, with every symbol also classed the TeX way
+  (relation, binary, big operator, opening, closing, and so on). 664 TeX names
+  have a Unicode form, and 57 Unicode strings have more than one TeX name. It
+  is the oracle for decoded structure, as `tools/rst_oracle.py` is for blocks.
+- On the Unicode side, digits and signs all have superscript and subscript
+  forms, lowercase letters have superscripts except `q` and subscripts for 17 of
+  26, and uppercase letters have no subscripts and superscripts for 19 of 26.
+  That is the table behind the rule in M6 that a script run is written in
+  Unicode only when every character has a form.
 
 ### Issues and proposed resolutions
 

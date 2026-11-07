@@ -46,6 +46,7 @@ No expression model, no per-notation grammar, no oracle, no notion of a semantic
 - proposed (user, 2026-11-03, from a discussion with another assistant): automatic propagation is kept, provided it is loud: provenance on every propagated resolution and a diagnostic for conflicting or reused declarations, which makes it a proofreader for careless symbol reuse. Noise is the remaining risk (README M4).
 
 ## Investigations
+- done (2026-11-07): the survey, `tools/math_survey.py` to `docs/math-survey.md`. Support is wanted whether or not any document uses a construct, so it is derived from the specs and docutils, and tests will use constructed expressions.
 - Inventory the math spellings in the md and rST corpora and the dogfood files.
 - An oracle in the manner of `tools/rst_oracle.py`: docutils converts `math` to MathML, a structural cross-check for decoded ASTs.
 - How the Unicode notation can be made decodable by construction (operand extent of `∑`, `∏`, `∫`, superscript runs).
@@ -71,5 +72,5 @@ The unknowns above; V2 (`retype`) and V3 (undo identity) interact with node iden
 
 ## Next Actions
 - Read the drafted README section back with the user, then accept or amend the resolutions M1 to M6.
-- Inventory the math spellings in the corpora and the Unicode operators; this fills the first candidate table (M2) and the extent table (M6).
+- ~~Inventory the math spellings.~~ Done 2026-11-07 from the specs (`docs/math-survey.md`). Next: the expression grammar, and the first candidate table (M2) and extent table (M6) built from the survey's TeX math classes.
 - Inventory the corpora's math spellings.
