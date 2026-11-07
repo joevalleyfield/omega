@@ -1545,23 +1545,96 @@ fn nesting_and_unnesting_items_are_inverses() {
     for (text, nested, then) in [
         ("- a\n- b\n- c\n", "- b", "- a\n  - b\n- c\n"),
         ("- a\n  - x\n- b\n", "- b", "- a\n  - x\n  - b\n"),
-        ("1. a\n2. b\n3. c\n", "2. b", "1. a\n\n   2. b\n2. c\n"),
+        // A new list starts at 1, whatever the item's number was.
+        ("1. a\n2. b\n3. c\n", "2. b", "1. a\n   1. b\n2. c\n"),
     ] {
         let mut s = Session::open(Panache::default(), text.to_owned());
         let id = item(&s, nested);
         s.nest_item(id).unwrap();
-        if nested != "2. b" {
-            assert_eq!(s.flush(), then);
-        }
+        assert_eq!(s.flush(), then);
         s.unnest_item(id).unwrap();
         assert_eq!(s.flush(), text);
     }
-    // The first item has nothing to go into; only a last nested item comes out.
+    // The first item has nothing to go into.
     let mut s = Session::open(Panache::default(), "- a\n  - x\n  - y\n- b\n".to_owned());
-    let (first, x) = (item(&s, "- a"), item(&s, "- x"));
+    let first = item(&s, "- a");
     assert!(s.nest_item(first).is_err());
-    assert!(s.unnest_item(x).is_err());
     assert_eq!(s.flush(), "- a\n  - x\n  - y\n- b\n");
+}
+
+/// An item with items after it in its list comes out and takes them along as
+/// its children, so the reading order stays.
+#[test]
+fn unnesting_a_middle_item_takes_the_items_after_it() {
+    let item = |s: &Session<Panache>, start: &str| {
+        s.id(s
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| {
+                s.tree().node(n).kind == Kind::ListItem
+                    && s.text(s.id(n))
+                        .is_ok_and(|x| x.trim_start().starts_with(start))
+            })
+            .unwrap())
+    };
+    for (text, out, then) in [
+        (
+            "- a\n  - x\n  - y\n  - z\n- b\n",
+            "- y",
+            "- a\n  - x\n- y\n  - z\n- b\n",
+        ),
+        (
+            "- a\n  - x\n  - y\n  - z\n  - w\n- b\n",
+            "- y",
+            "- a\n  - x\n- y\n  - z\n  - w\n- b\n",
+        ),
+        // The first of the nested items, with two after it.
+        (
+            "- a\n  - x\n  - y\n  - z\n- b\n",
+            "- x",
+            "- a\n- x\n  - y\n  - z\n- b\n",
+        ),
+        // Numbers: the items after it start a new list at 1, and the outer
+        // list counts on.
+        (
+            "1. a\n   1. x\n   2. y\n   3. z\n2. b\n",
+            "2. y",
+            "1. a\n   1. x\n2. y\n   1. z\n3. b\n",
+        ),
+        // The item has a list of its own: the items after it join that list.
+        (
+            "- a\n  - x\n  - y\n    - w\n  - z\n- b\n",
+            "- y",
+            "- a\n  - x\n- y\n  - w\n  - z\n- b\n",
+        ),
+    ] {
+        let mut s = Session::open(Panache::default(), text.to_owned());
+        let id = item(&s, out);
+        s.unnest_item(id).unwrap();
+        assert_eq!(s.flush(), then, "out on {out} in {text:?}");
+        assert_eq!(
+            s.tree().outline(),
+            Session::open(Panache::default(), then.to_owned())
+                .tree()
+                .outline()
+        );
+    }
+    // Pressing Out on `z`, then In on `y` and on `z`, restores the original.
+    let text = "- a\n  - x\n  - y\n  - z\n- b\n";
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let (y, z) = (item(&s, "- y"), item(&s, "- z"));
+    s.unnest_item(y).unwrap();
+    s.unnest_item(z).unwrap();
+    s.nest_item(y).unwrap();
+    s.nest_item(z).unwrap();
+    assert_eq!(s.flush(), text);
+    // Content after the nested list, inside the outer item, would be reordered.
+    let text = "- a\n  - x\n  - y\n\n  tail\n- b\n";
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let x = item(&s, "- x");
+    assert!(s.unnest_item(x).is_err());
+    assert_eq!(s.flush(), text);
 }
 
 /// Lazy continuation lines and task checkboxes travel with their item when it

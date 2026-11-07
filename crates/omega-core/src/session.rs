@@ -823,10 +823,11 @@ impl<E: Embed> Session<E> {
         let (_, kind, attrs) = rows[row_of(&rows, list)].0.clone();
         let mut attrs = attrs;
         if kind == Kind::OrderedList {
-            let digits = self
-                .marker_digits(target)
+            // The item is the first of a new list, and a new list starts at 1
+            // whatever the item was numbered before.
+            self.marker_digits(target)
                 .ok_or(WriteError::Inexpressible(id))?;
-            attrs.insert("start".to_owned(), self.source[digits].to_owned());
+            attrs.insert("start".to_owned(), "1".to_owned());
         }
         let mut moved: Vec<(Row, Option<NodeId>)> = vec![((depth, kind, attrs), None)];
         moved.extend(
@@ -841,6 +842,11 @@ impl<E: Embed> Session<E> {
         expected.splice(into..into, moved);
 
         let plain = self.dedented(target).ok_or(WriteError::Inexpressible(id))?;
+        let plain = if self.tree.node(list).kind == Kind::OrderedList {
+            with_first_number(&plain, "1")
+        } else {
+            plain
+        };
         let src = ensure_newline(&plain);
         let held = self.tree.node(prev).children.clone();
         let cont = self.continuation(&held);
@@ -865,10 +871,16 @@ impl<E: Embed> Session<E> {
     }
 
     /// Make the list item `id` a sibling of the item it is nested in, right
-    /// after it. Only the last item of a nested list can go (the items after
-    /// it would have to change parent, which reorders the document), and only
-    /// when that list ends the item it is in. [`Session::nest_item`] undoes
-    /// this.
+    /// after it. The items after it in its list come along as its children
+    /// (they stay after it in reading order, and nothing else would keep
+    /// them there); they join the item's own last list when it has one. This
+    /// works only when the list ends the item it is in, since anything after
+    /// the list would otherwise be reordered. Every node keeps its ID.
+    ///
+    /// [`Session::nest_item`] on the item undoes it only for the last item of
+    /// a list. For one with items after it, bring those items out too (each
+    /// comes out as a sibling after the item), then nest the item and each of
+    /// them again, in order.
     pub fn unnest_item(&mut self, id: Id) -> Result<(), WriteError> {
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         let sub = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
@@ -883,9 +895,7 @@ impl<E: Embed> Session<E> {
         {
             return Err(WriteError::NotABlock(id));
         }
-        if self.tree.node(sub).children.last() != Some(&target)
-            || self.tree.node(holder).children.last() != Some(&sub)
-        {
+        if self.tree.node(holder).children.last() != Some(&sub) {
             return Err(WriteError::Inexpressible(id));
         }
         let at = self
@@ -895,8 +905,38 @@ impl<E: Embed> Session<E> {
             .iter()
             .position(|&k| k == holder)
             .unwrap_or(0);
+        let kids = &self.tree.node(sub).children;
+        let after = kids.iter().position(|&k| k == target).unwrap_or(0) + 1;
+        let followers: Vec<Id> = kids[after..].iter().map(|&k| self.id(k)).collect();
         let outer = self.id(outer);
-        self.move_block(id, outer, at + 1)
+        self.atomically(|session| {
+            // Each follower joins the target's last list, in order, so the
+            // target ends its list and can leave.
+            for follower in followers {
+                session.nest_item(follower)?;
+            }
+            session.move_block(id, outer, at + 1)
+        })
+    }
+
+    /// Run several writes as one: if any fails, the document, tree and IDs are
+    /// as they were before the first.
+    fn atomically<T>(
+        &mut self,
+        steps: impl FnOnce(&mut Self) -> Result<T, WriteError>,
+    ) -> Result<T, WriteError> {
+        let saved = (
+            self.source.clone(),
+            self.tree.clone(),
+            self.nodes.clone(),
+            self.ids.clone(),
+            self.next,
+        );
+        let result = steps(self);
+        if result.is_err() {
+            (self.source, self.tree, self.nodes, self.ids, self.next) = saved;
+        }
+        result
     }
 
     /// Unwrap a container and keep what it held, where it was: a block quote
@@ -2473,6 +2513,18 @@ fn indent_after_first(src: &str, cont: &str) -> String {
 }
 
 /// `text`, with a final newline if it lacks one.
+/// `text` with the first run of digits (an ordered item's number) replaced.
+fn with_first_number(text: &str, to: &str) -> String {
+    let Some(from) = text.find(|c: char| c.is_ascii_digit()) else {
+        return text.to_owned();
+    };
+    let len = text[from..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .count();
+    format!("{}{to}{}", &text[..from], &text[from + len..])
+}
+
 fn ensure_newline(text: &str) -> String {
     if text.ends_with('\n') {
         text.to_owned()

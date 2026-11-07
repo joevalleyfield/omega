@@ -322,3 +322,20 @@ fn rst_files_get_the_rst_front_end() {
     assert!(state.contains("\"format\":\"rst\""), "{state}");
     assert!(state.contains("\"kind\":\"section\""), "{state}");
 }
+
+#[test]
+fn out_on_a_middle_item_takes_the_items_after_it_along() {
+    let server = Server::start("out.md", "- a\n  - x\n  - y\n  - z\n- b\n");
+    let state = server.get("/state");
+    // Items in document order: a, x, y, z, b.
+    let y = id_of(&state, "item", 2);
+    let reply = server.op(&[("op", "out"), ("ids", &y)]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), "- a\n  - x\n- y\n  - z\n- b\n");
+    assert!(
+        string_after(&reply, "\"message\":").contains("taking the item after it along"),
+        "the message says what came along: {reply}"
+    );
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), "- a\n  - x\n  - y\n  - z\n- b\n");
+}

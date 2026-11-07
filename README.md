@@ -686,8 +686,8 @@ or a list item.
 | `enclose(ids, with)` | wraps neighbouring blocks in a new container: `Quote` (one quote around all), `Item` (one list with one item holding all), or `List` (one list, an item for each). Sections and list items can't be wrapped. rST spells a quote as indentation. | the wrapper's ID. The wrapped blocks keep theirs. |
 | `enclose_section(ids, title)` | puts neighbouring blocks under a new heading with that text. The blocks must be the last blocks of their section or the document (a section runs to the next heading, so blocks after them would be pulled in). The new level is that of the subsections that follow, or one deeper than the section they are in. | the new section's ID. The blocks keep theirs. |
 | `dissolve(id)` | unwraps a quote, a list or a section and keeps what it held where it was: a quote's blocks lose the `> `, each item of a list becomes its blocks, a section's heading goes and its blocks and subsections stay. It undoes `enclose` and `enclose_section`. A section can only dissolve if its blocks still read as its parent's, so no section may come before it among its parent's subsections. | the container (for a list its items, for a section its title) is gone. Everything else keeps its ID. |
-| `nest_item(id)` | makes a list item a child of the item before it: the last item of that item's last list, or the first of a new list at its end. Reading order stays. | nothing. Every node keeps its ID (a new list node appears when the item before had no list). |
-| `unnest_item(id)` | makes a nested item a sibling of the item it is in, right after it. Only the last item of a nested list can go, and only when that list ends its item; otherwise items would have to change parent and the order would change. | nothing. Every node keeps its ID (an emptied list goes). |
+| `nest_item(id)` | makes a list item a child of the item before it: the last item of that item's last list, or the first of a new list at its end (a new numbered list starts at 1). Reading order stays. | nothing. Every node keeps its ID (a new list node appears when the item before had no list). |
+| `unnest_item(id)` | makes a nested item a sibling of the item it is in, right after it. The items after it in its list come along as its children, since that is the one place they can stay in reading order; they join the item's own last list when it has one. It works when the list ends its item, because anything after the list would be reordered. | nothing. Every node keeps its ID (an emptied list goes). |
 | `split(id, at)` | cuts a paragraph in two | the second half's ID. The first half keeps the original's. |
 | `merge(first, second)` | joins two neighbouring paragraphs with a soft line break | nothing. The second paragraph's ID is gone. |
 | `retype(id, Heading { level })` or `retype(id, Paragraph)` | makes a paragraph the heading of a new section (the blocks after it, up to the next heading of its level or higher, go inside), or removes a section's heading and leaves its contents where they were | the new block's ID. The old one is gone. |
@@ -895,10 +895,12 @@ section doesn't cover.
 - **V11. List items and conversions.** Built: items move, reorder and move
   between lists, blocks and items convert by where they land, numbered lists are
   renumbered from their first number, and items nest and un-nest (`nest_item`,
-  `unnest_item`, shown as In and Out on a selected item). Still open: Out on a
-  middle item of a nested list (today refused; the items after it would have to
-  become its children, which can't be undone by In), numbered lists whose
-  markers are letters or roman numerals, and whether an item dropped into a
+  `unnest_item`, shown as In and Out on a selected item). Out on an item that
+  has items after it takes them along as its children (decided, user,
+  2026-11-07); one press of In does not undo that, though Undo does, and so
+  does bringing those items out too and nesting the item and then each of them
+  again. Still open: numbered lists whose markers are letters or roman
+  numerals, and whether an item dropped into a
   section should become one block, or all the blocks it held (today: all of
   them, in order). Lazy continuation lines (a paragraph line in an item or quote
   without the prefix) are accepted when a block moves: the line is carried as it

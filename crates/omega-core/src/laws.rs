@@ -1409,7 +1409,9 @@ pub fn enclose_section<E: Embed>(
 ///   emptied list may vanish (un-nesting a lone item),
 /// - the item sits where it was sent: as the last item of a list that ends
 ///   the item before it (nest), or as the sibling just after the item it was
-///   in (unnest).
+///   in (unnest),
+/// - when an item comes out, the items that followed it in its list are now
+///   inside it.
 pub fn nest_item<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Result<bool, String> {
     let before = session.flush().to_owned();
     let outline = session.tree().outline();
@@ -1431,6 +1433,19 @@ pub fn nest_item<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Resul
             let at = kids.iter().position(|&k| k == item)?;
             at.checked_sub(1).map(|i| session.id(kids[i]))
         })
+    };
+
+    // The items after this one in its list, which come out with it.
+    let followers: Vec<Id> = if out {
+        tree.parent(item)
+            .map(|l| {
+                let kids = &tree.node(l).children;
+                let at = kids.iter().position(|&k| k == item).map_or(0, |i| i + 1);
+                kids[at..].iter().map(|&k| session.id(k)).collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
     };
 
     let result = if out {
@@ -1514,6 +1529,18 @@ pub fn nest_item<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Resul
     };
     if !landed {
         return Err(format!("{what}: the item is not where it was sent"));
+    }
+    for follower in followers {
+        let node = session
+            .node(follower)
+            .ok_or_else(|| format!("{what}: a following item is gone"))?;
+        let mut up = session.tree().parent(node);
+        while up.is_some_and(|u| u != item) {
+            up = up.and_then(|u| session.tree().parent(u));
+        }
+        if up.is_none() {
+            return Err(format!("{what}: a following item did not come along"));
+        }
     }
     Ok(true)
 }

@@ -693,9 +693,6 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
                         .to_owned(),
                 );
             };
-            if g.first + g.count != g.kids.len() {
-                return Err("Only the last items of a nested list can go out; the items after them would have to change parent.".to_owned());
-            }
             if tree.node(holder).children.last() != Some(&g.parent) {
                 return Err("The nested list isn't the last thing in its item, so an item coming out would jump over what follows.".to_owned());
             }
@@ -704,9 +701,17 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
                 .rev()
                 .map(|&m| Step::Unnest { id: session.id(m) })
                 .collect();
+            // Items after the group stay after it in reading order, so they
+            // come along as children of the last item to come out.
+            let after = g.kids.len() - (g.first + g.count);
+            let along = match after {
+                0 => String::new(),
+                1 => ", taking the item after it along as its child".to_owned(),
+                n => format!(", taking the {n} items after it along as its children"),
+            };
             return Ok(Plan {
                 steps,
-                note: format!("{who} comes out to follow the item it was in"),
+                note: format!("{who} comes out to follow the item it was in{along}"),
             });
         }
         "out" => match tree.node(g.parent).kind {
