@@ -79,6 +79,9 @@ async function startChrome(dir) {
     '--headless=new', '--remote-debugging-port=0', '--remote-allow-origins=*',
     `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
     '--disable-gpu', 'about:blank',
+    // Keep an installed Chrome from running its update and sync machinery for
+    // a test profile (macOS App Management objected once; see the task).
+    '--disable-background-networking', '--disable-component-update', '--disable-sync',
   ], { stdio: 'ignore' });
   const portFile = join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
