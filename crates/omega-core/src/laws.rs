@@ -1015,6 +1015,104 @@ pub fn section_move<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Re
     Ok(true)
 }
 
+/// **Section placed**: moving the section `id` names to be child `index` of
+/// `parent` (the document or a section) either is refused (`Ok(false)`,
+/// nothing changes) or succeeds (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed gives, and no node is created, destroyed
+///   or renamed (only the levels of headings change),
+/// - the section is child `index` of `parent`, one level below it,
+/// - every heading in the moved subtree changed level by the same amount, and
+///   no other heading changed.
+pub fn section_place<E: Embed>(
+    session: &mut Session<E>,
+    id: Id,
+    parent: Id,
+    index: usize,
+) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named_without_levels(session);
+    let what = format!("Place section {id:?} in {parent:?} at {index}");
+    let levels = |session: &Session<E>| -> Vec<(Id, usize)> {
+        session
+            .tree()
+            .preorder()
+            .into_iter()
+            .filter_map(|n| match session.tree().node(n).kind {
+                Kind::Section { level } => Some((session.id(n), level)),
+                _ => None,
+            })
+            .collect()
+    };
+    let level_before = levels(session);
+    let inside: Vec<Id> = {
+        let mut ids = vec![id];
+        ids.extend(below(session, id));
+        ids
+    };
+
+    match session.move_block(id, parent, index) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused move changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(()) => {}
+    }
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    let (mut a, mut b) = (old, named_without_levels(session));
+    a.sort_by_key(|(i, _)| *i);
+    b.sort_by_key(|(i, _)| *i);
+    if a != b {
+        return Err(format!("{what}: nodes were created, destroyed or renamed"));
+    }
+    let moved = session
+        .node(id)
+        .ok_or_else(|| format!("{what}: the section is gone"))?;
+    let tree = session.tree();
+    let home = tree.parent(moved).map(|p| session.id(p));
+    let at = home
+        .and_then(|h| session.node(h))
+        .and_then(|h| tree.node(h).children.iter().position(|&c| c == moved));
+    if home != Some(parent) || at != Some(index) {
+        return Err(format!("{what}: it landed at {home:?} / {at:?}"));
+    }
+    // The headings in it moved by one amount, to the level its place gives
+    // it; no others moved.
+    let after = levels(session);
+    let level_of = |v: &[(Id, usize)], i: Id| v.iter().find(|(x, _)| *x == i).map(|(_, l)| *l);
+    let parent_level = match session.node(parent).map(|p| &tree.node(p).kind) {
+        Some(Kind::Section { level }) => *level,
+        _ => 0,
+    };
+    if level_of(&after, id) != Some(parent_level + 1) {
+        return Err(format!("{what}: it is not one level below its parent"));
+    }
+    let delta = level_of(&after, id)
+        .zip(level_of(&level_before, id))
+        .map(|(n, o)| n as isize - o as isize);
+    for (i, was) in &level_before {
+        let now = level_of(&after, *i);
+        let want = if inside.contains(i) {
+            delta.map(|d| (*was as isize + d) as usize)
+        } else {
+            Some(*was)
+        };
+        if now != want {
+            return Err(format!("{what}: a heading changed level it shouldn't have"));
+        }
+    }
+    Ok(true)
+}
+
 /// The numbers an ordered list's markers show, if every one has digits.
 fn marker_numbers<E: Embed>(session: &Session<E>, list: Id) -> Option<Vec<u64>> {
     let node = session.node(list)?;

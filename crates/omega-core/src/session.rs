@@ -407,11 +407,11 @@ impl<E: Embed> Session<E> {
     /// Both the old and the new container must be the document, a section, a
     /// block quote or a list item. The block's lines get the new container's
     /// prefix (`> `, a list item's indent). A section moves whole, with its
-    /// subsections, and keeps its level: it can move within its parent, or
-    /// to a parent whose level leaves it the same level. Anywhere else the
-    /// headings would have to change, and the move is refused. A section can't
-    /// go among the blocks of its new parent, since the blocks after it would
-    /// become its content. The result is checked: the re-read document must
+    /// subsections, and takes the level its new place gives it: one below its
+    /// new parent, with every heading inside it moved by the same number of
+    /// levels, written in the front end's own spelling for the level
+    /// ([`Embed::heading_spellings`]). A section can't go among the blocks of
+    /// its new parent, since the blocks after it would become its content. The result is checked: the re-read document must
     /// equal the old tree with that subtree moved, else
     /// [`WriteError::Inexpressible`].
     pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
@@ -454,6 +454,17 @@ impl<E: Embed> Session<E> {
             .collect();
         if index < self.first_block(p) || index > kids.len() {
             return Err(WriteError::BadIndex(parent));
+        }
+        // A section takes the level its new place gives it.
+        if let Kind::Section { level } = self.tree.node(target).kind
+            && let Some(wanted) = match self.tree.node(p).kind {
+                Kind::Document => Some(1),
+                Kind::Section { level } => Some(level + 1),
+                _ => None,
+            }
+            && wanted != level
+        {
+            return self.move_section_to(id, p, index);
         }
 
         let rows = self.rows();
@@ -1353,6 +1364,152 @@ impl<E: Embed> Session<E> {
         self.move_section(id, false)
     }
 
+    /// Move the section `id` names to be child `index` of `parent` (the
+    /// document or a section), where `index` counts the parent's children as
+    /// they will be after it leaves. The section takes the level its place
+    /// gives it, one below its new parent, and every heading inside it moves
+    /// by the same number of levels. Reached from [`Session::move_block`].
+    fn move_section_to(&mut self, id: Id, parent: NodeId, index: usize) -> Result<(), WriteError> {
+        let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
+        let Kind::Section { level } = self.tree.node(target).kind else {
+            return Err(WriteError::NotABlock(id));
+        };
+        let new_level = match self.tree.node(parent).kind {
+            Kind::Document => 1,
+            Kind::Section { level } => level + 1,
+            _ => return Err(WriteError::NotAContainer(id)),
+        };
+        let delta = new_level as isize - level as isize;
+        let extent = self.single_span(id)?;
+        let kids: Vec<NodeId> = self
+            .tree
+            .node(parent)
+            .children
+            .iter()
+            .copied()
+            .filter(|&k| k != target)
+            .collect();
+        // What follows it must be a section: a block after it would become
+        // part of it.
+        let next = kids.get(index).copied();
+        if next.is_some_and(|n| !matches!(self.tree.node(n).kind, Kind::Section { .. })) {
+            return Err(WriteError::Inexpressible(id));
+        }
+
+        // The tree it should become.
+        let rows = self.rows();
+        let mut items = outline_items(&rows);
+        let here = items
+            .iter()
+            .position(|item| item.rows()[0].1 == Some(target))
+            .ok_or(WriteError::Inexpressible(id))?;
+        let mut end = here + 1;
+        while end < items.len() {
+            if matches!(&items[end], Item::Heading(l, _) if *l <= level) {
+                break;
+            }
+            end += 1;
+        }
+        let mut moving: Vec<Item> = items.drain(here..end).collect();
+        shift_levels(&mut moving, delta).ok_or(WriteError::Inexpressible(id))?;
+        let dest = match next {
+            Some(n) => items
+                .iter()
+                .position(|item| item.rows()[0].1 == Some(n))
+                .ok_or(WriteError::Inexpressible(id))?,
+            // The end of the parent: past its blocks and subsections.
+            None => match self.tree.node(parent).kind {
+                Kind::Section { level: above } => {
+                    let heading = items
+                        .iter()
+                        .position(|item| item.rows()[0].1 == Some(parent))
+                        .ok_or(WriteError::Inexpressible(id))?;
+                    heading
+                        + 1
+                        + items[heading + 1..]
+                            .iter()
+                            .take_while(|item| !matches!(item, Item::Heading(l, _) if *l <= above))
+                            .count()
+                }
+                _ => items.len(),
+            },
+        };
+        items.splice(dest..dest, moving);
+        let expected = renest(&rows[0], items);
+
+        let moved = self.relevelled(id, target, &extent, delta)?;
+        // What ends the document takes the blank line before it along, so
+        // none is left dangling at the end.
+        let old_parent = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
+        let old_kids = &self.tree.node(old_parent).children;
+        let last_of_several = old_kids.len() > 1
+            && old_kids.last() == Some(&target)
+            && self.source[extent.end..].trim().is_empty();
+        // Best first: the last of several is cleanest when the blank line
+        // before it goes too; otherwise its own span (which already holds the
+        // blank lines after it).
+        let mut gone = self.removals(&extent, last_of_several);
+        if last_of_several {
+            gone.push(extent.clone());
+        } else {
+            gone.insert(0, extent.clone());
+        }
+        let puts = match (next, kids.last()) {
+            (Some(n), _) => self.insertions(&[n], 0, &moved, "", false),
+            (None, Some(&last)) => self.insertions(&[last], 1, &moved, "", false),
+            (None, None) => return Err(WriteError::Inexpressible(id)),
+        };
+        let texts = self.relocated(&gone, &puts, &[]);
+        self.realize(id, texts, expected).map(|_| ())
+    }
+
+    /// The text of the section `target` (whose source is `extent`) with every
+    /// heading in it written `delta` levels deeper, in the front end's own
+    /// spelling for that level.
+    fn relevelled(
+        &self,
+        id: Id,
+        target: NodeId,
+        extent: &Range<usize>,
+        delta: isize,
+    ) -> Result<String, WriteError> {
+        let mut headings = Vec::new();
+        let mut stack = vec![target];
+        while let Some(n) = stack.pop() {
+            let node = self.tree.node(n);
+            if let Kind::Section { level: l } = node.kind
+                && let Some(&title) = node.children.first()
+            {
+                let runs = &self.tree.node(title).children;
+                if let (Some(&first), Some(&last)) = (runs.first(), runs.last()) {
+                    let words = self.source
+                        [self.tree.node(first).extent().start..self.tree.node(last).extent().end]
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    headings.push((self.tree.node(title).extent(), l, words));
+                }
+            }
+            stack.extend(node.children.iter().rev());
+        }
+        headings.sort_by_key(|(at, _, _)| std::cmp::Reverse(at.start));
+        let mut text = self.source[extent.clone()].to_owned();
+        for (at, old, words) in headings {
+            let new = usize::try_from(old as isize + delta)
+                .ok()
+                .ok_or(WriteError::Inexpressible(id))?;
+            let spelled = self
+                .embedder
+                .heading_spellings(&self.tree, &self.source, new, &words)
+                .into_iter()
+                .next()
+                .ok_or(WriteError::Inexpressible(id))?;
+            text.replace_range(at.start - extent.start..at.end - extent.start, &spelled);
+        }
+        let moved = ensure_newline(text.trim_end());
+        Ok(moved)
+    }
+
     fn move_section(&mut self, id: Id, out: bool) -> Result<(), WriteError> {
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         let Kind::Section { level } = self.tree.node(target).kind else {
@@ -1402,15 +1559,7 @@ impl<E: Embed> Session<E> {
             end += 1;
         }
         let mut moving: Vec<Item> = items.drain(here..end).collect();
-        for item in &mut moving {
-            if let Item::Heading(l, heading) = item {
-                *l = usize::try_from(*l as isize + delta)
-                    .ok()
-                    .filter(|&l| l >= 1)
-                    .ok_or(WriteError::Inexpressible(id))?;
-                heading[0].0.1 = Kind::Section { level: *l };
-            }
-        }
+        shift_levels(&mut moving, delta).ok_or(WriteError::Inexpressible(id))?;
         let beside = items
             .iter()
             .position(|item| item.rows()[0].1 == Some(before))
@@ -1428,41 +1577,7 @@ impl<E: Embed> Session<E> {
         items.splice(dest..dest, moving);
         let expected = renest(&rows[0], items);
 
-        // Its text, with every heading in it written at its new level.
-        let mut headings = Vec::new();
-        let mut stack = vec![target];
-        while let Some(n) = stack.pop() {
-            let node = self.tree.node(n);
-            if let Kind::Section { level: l } = node.kind
-                && let Some(&title) = node.children.first()
-            {
-                let runs = &self.tree.node(title).children;
-                if let (Some(&first), Some(&last)) = (runs.first(), runs.last()) {
-                    let words = self.source
-                        [self.tree.node(first).extent().start..self.tree.node(last).extent().end]
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    headings.push((self.tree.node(title).extent(), l, words));
-                }
-            }
-            stack.extend(node.children.iter().rev());
-        }
-        headings.sort_by_key(|(at, _, _)| std::cmp::Reverse(at.start));
-        let mut text = self.source[extent.clone()].to_owned();
-        for (at, old, words) in headings {
-            let new = usize::try_from(old as isize + delta)
-                .ok()
-                .ok_or(WriteError::Inexpressible(id))?;
-            let spelled = self
-                .embedder
-                .heading_spellings(&self.tree, &self.source, new, &words)
-                .into_iter()
-                .next()
-                .ok_or(WriteError::Inexpressible(id))?;
-            text.replace_range(at.start - extent.start..at.end - extent.start, &spelled);
-        }
-        let moved = ensure_newline(text.trim_end());
+        let moved = self.relevelled(id, target, &extent, delta)?;
 
         let mut gone = vec![extent.clone()];
         gone.extend(self.removals(&extent, false));
@@ -2370,6 +2485,20 @@ impl Item {
             Item::Heading(_, rows) | Item::Block(rows) => rows,
         }
     }
+}
+
+/// Move every heading in `items` `delta` levels deeper. `None` if one would
+/// go above level 1.
+fn shift_levels(items: &mut [Item], delta: isize) -> Option<()> {
+    for item in items {
+        if let Item::Heading(l, heading) = item {
+            *l = usize::try_from(*l as isize + delta)
+                .ok()
+                .filter(|&l| l >= 1)?;
+            heading[0].0.1 = Kind::Section { level: *l };
+        }
+    }
+    Some(())
 }
 
 /// The document's rows (root first) as a flat sequence of headings and

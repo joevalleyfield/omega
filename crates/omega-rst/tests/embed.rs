@@ -1648,3 +1648,107 @@ fn dissolve_unwraps_and_undoes_enclose() {
     s.dissolve(list).unwrap();
     assert_eq!(s.flush(), "Title\n=====\n\na\n\nb\n\nafter\n");
 }
+
+/// A section moves to any parent at any gap, or the move is refused: nothing
+/// is lost, and the headings follow the place.
+#[test]
+fn placing_sections_holds_on_every_document() {
+    use omega_core::laws;
+    let open = |t| Session::open(Rst, t);
+    let (mut asked, mut done) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = open(text.clone());
+        let tree = probe.tree();
+        let sections: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Section { .. }))
+            .collect();
+        let mut parents = vec![tree.root()];
+        parents.extend(&sections);
+        let (sstep, pstep) = ((sections.len() / 6).max(1), (parents.len() / 5).max(1));
+        for &section in sections.iter().step_by(sstep) {
+            for &parent in parents.iter().step_by(pstep) {
+                let count = tree.node(parent).children.len();
+                // The gap just after the heading's blocks is unknown in
+                // general, so try the end and the first gap that could fit.
+                for index in [count.saturating_sub(1).max(1), count] {
+                    let mut session = open(text.clone());
+                    let ok = laws::section_place(
+                        &mut session,
+                        probe.id(section),
+                        probe.id(parent),
+                        index,
+                    )
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    asked += 1;
+                    done += usize::from(ok);
+                }
+            }
+        }
+    }
+    eprintln!("placing sections {done}/{asked}");
+    assert!(
+        done * 50 >= asked,
+        "only {done} of {asked} placements happened"
+    );
+}
+
+/// A section takes the level its new position gives it; the underline style
+/// for a level comes from the document's own, in order of first use.
+#[test]
+fn a_section_takes_the_level_of_its_new_position() {
+    let section = |s: &Session<Rst>, title: &str| {
+        s.id(s
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| {
+                matches!(s.tree().node(n).kind, Kind::Section { .. })
+                    && s.text(s.id(n)).is_ok_and(|t| t.starts_with(title))
+            })
+            .unwrap())
+    };
+    let doc = "Top\n===\n\nMid\n---\n\nLow\n~~~\n\nlow text\n\nOther\n=====\n\nother text\n";
+    for (moving, parent, gap, then) in [
+        // Up to the top level: its underline becomes the first style.
+        (
+            "Low",
+            None,
+            2,
+            "Top\n===\n\nMid\n---\n\nOther\n=====\n\nother text\n\nLow\n===\n\nlow text\n",
+        ),
+        // Down a level: the third style, at the title's length.
+        (
+            "Other",
+            Some("Mid"),
+            2,
+            "Top\n===\n\nMid\n---\n\nLow\n~~~\n\nlow text\n\nOther\n~~~~~\n\nother text\n",
+        ),
+        // With its subsection: both move by the same amount.
+        (
+            "Mid",
+            Some("Other"),
+            2,
+            "Top\n===\n\nOther\n=====\n\nother text\n\nMid\n---\n\nLow\n~~~\n\nlow text\n",
+        ),
+        // One level deeper than any style the document has used: a new style,
+        // the next unused one, is begun.
+        (
+            "Other",
+            Some("Low"),
+            2,
+            "Top\n===\n\nMid\n---\n\nLow\n~~~\n\nlow text\n\nOther\n`````\n\nother text\n",
+        ),
+    ] {
+        let mut s = Session::open(Rst, doc.to_owned());
+        let id = section(&s, moving);
+        let to = match parent {
+            Some(title) => section(&s, title),
+            None => s.id(s.tree().root()),
+        };
+        s.move_block(id, to, gap)
+            .unwrap_or_else(|e| panic!("moving {moving}: {e:?}"));
+        assert_eq!(s.flush(), then, "moving {moving} to {parent:?} at {gap}");
+    }
+}

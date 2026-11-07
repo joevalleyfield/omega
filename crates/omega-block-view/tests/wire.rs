@@ -339,3 +339,30 @@ fn out_on_a_middle_item_takes_the_items_after_it_along() {
     assert!(ok(&server.undo()));
     assert_eq!(server.text(), "- a\n  - x\n  - y\n  - z\n- b\n");
 }
+
+#[test]
+fn dropping_a_section_deeper_changes_its_level_and_says_so() {
+    let doc = "# A\n\n## A1\n\n### A1a\n\n# B\n\n## B1\n";
+    let server = Server::start("level.md", doc);
+    let state = server.get("/state");
+    // Sections in document order: A, A1, A1a, B, B1.
+    let (a1a, b) = (id_of(&state, "section", 2), id_of(&state, "section", 3));
+    let reply = server.op(&[
+        ("op", "drop"),
+        ("ids", &b),
+        ("parent", &a1a),
+        ("index", "1"),
+    ]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(
+        server.text(),
+        "# A\n\n## A1\n\n### A1a\n\n#### B\n\n##### B1\n"
+    );
+    let message = string_after(&reply, "\"message\":");
+    assert!(
+        message.contains("becomes level 4 (2 headings change level)"),
+        "{message}"
+    );
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), doc);
+}

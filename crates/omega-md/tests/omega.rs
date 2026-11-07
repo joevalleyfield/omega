@@ -1008,7 +1008,7 @@ fn shift_heading_changes_what_a_section_holds() {
 }
 
 #[test]
-fn a_section_moves_whole_where_its_level_still_fits() {
+fn a_section_moves_whole_and_a_deeper_place_deepens_it() {
     let text = "# Top\n\n## A\n\na body\n\n### A1\n\na1 body\n\n## B\n\nb body\n\n# Other\n\n## C\n\nc body\n";
     let sections = |session: &Session<Panache>| -> Vec<Id> {
         session
@@ -1030,24 +1030,22 @@ fn a_section_moves_whole_where_its_level_still_fits() {
         "# Top\n\n## B\n\nb body\n\n## A\n\na body\n\n### A1\n\na1 body\n\n# Other\n\n## C\n\nc body\n"
     );
     // A second-level section can go under another first-level one: its level
-    // still fits.
+    // stays.
     session.move_block(a, other, 2).unwrap();
     assert_eq!(
         session.flush(),
         "# Top\n\n## B\n\nb body\n\n# Other\n\n## C\n\nc body\n\n## A\n\na body\n\n### A1\n\na1 body\n"
     );
-    // It can't go under a section of its own level (it would need a deeper
-    // heading), or among a section's blocks (the blocks after it would become
-    // its content). A refusal changes nothing.
-    let before = session.flush().to_owned();
-    // Top, B, Other, C, A, A1: after C's body, which would need level 3.
+    // Under a section of its own level it takes the deeper level that place
+    // gives it, and its subsection moves down with it.
     let c = sections(&session)[3];
-    assert!(
-        session.move_block(a, c, 2).is_err(),
-        "under a level-2 section"
+    session.move_block(a, c, 2).unwrap();
+    assert_eq!(
+        session.flush(),
+        "# Top\n\n## B\n\nb body\n\n# Other\n\n## C\n\nc body\n\n### A\n\na body\n\n#### A1\n\na1 body\n"
     );
-    assert_eq!(session.flush(), before);
-    // Among the blocks of a section: `text` would become the new section's.
+    // Among the blocks of a section, a refusal changes nothing: `text` would
+    // become the new section's.
     let text = "# T\n\ntext\n\n## S\n\ns body\n";
     let mut session = Session::open(Panache::default(), text.to_owned());
     let ids = sections(&session);
@@ -1791,4 +1789,113 @@ fn dissolve_unwraps_and_undoes_enclose() {
     let section = s.enclose_section(&[two], "Wrapped").unwrap();
     s.dissolve(section).unwrap();
     assert_eq!(s.flush(), text);
+}
+
+/// A section moves to any parent and takes the level its position gives it,
+/// with every heading inside it shifted by the same amount.
+#[test]
+fn a_section_takes_the_level_of_its_new_position() {
+    let section = |s: &Session<Panache>, title: &str| {
+        s.id(s
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| {
+                matches!(s.tree().node(n).kind, Kind::Section { .. })
+                    && s.text(s.id(n))
+                        .is_ok_and(|t| t.trim_start_matches('#').trim_start().starts_with(title))
+            })
+            .unwrap())
+    };
+    let doc = "# A\n\n## A1\n\n### A1a\n\n# B\n\n## B1\n";
+    // (the section, its new parent (None is the document), the gap, the result)
+    for (moving, parent, gap, then) in [
+        // Up to the document, last: level 2 becomes 1, its subsection 3 becomes 2.
+        ("A1", None, 2, "# A\n\n# B\n\n## B1\n\n# A1\n\n## A1a\n"),
+        // Down into a deeper section: level 2 becomes 4.
+        (
+            "B1",
+            Some("A1a"),
+            1,
+            "# A\n\n## A1\n\n### A1a\n\n#### B1\n\n# B\n",
+        ),
+        // A section with subsections, under another section, last.
+        (
+            "A",
+            Some("B"),
+            2,
+            "# B\n\n## B1\n\n## A\n\n### A1\n\n#### A1a\n",
+        ),
+        // Between two subsections of the new parent.
+        (
+            "B",
+            Some("A"),
+            2,
+            "# A\n\n## A1\n\n### A1a\n\n## B\n\n### B1\n",
+        ),
+    ] {
+        let mut s = Session::open(Panache::default(), doc.to_owned());
+        let id = section(&s, moving);
+        let to = match parent {
+            Some(title) => section(&s, title),
+            None => s.id(s.tree().root()),
+        };
+        s.move_block(id, to, gap)
+            .unwrap_or_else(|e| panic!("moving {moving}: {e:?}"));
+        assert_eq!(s.flush(), then, "moving {moving} to {parent:?} at {gap}");
+        let fresh = Session::open(Panache::default(), s.flush().to_owned());
+        assert_eq!(s.tree().outline(), fresh.tree().outline());
+    }
+    // Not into itself, and not among the blocks of the new parent.
+    let text = "# A\n\nintro\n\n## A1\n\n# B\n";
+    let mut s = Session::open(Panache::default(), text.to_owned());
+    let (a, a1, b) = (section(&s, "A"), section(&s, "A1"), section(&s, "B"));
+    assert!(s.move_block(a, a1, 1).is_err());
+    assert!(s.move_block(b, a, 1).is_err(), "before the intro block");
+    assert_eq!(s.flush(), text);
+}
+
+/// A section moves to any parent at any gap, or the move is refused: nothing
+/// is lost, and the headings follow the place.
+#[test]
+fn placing_sections_holds_on_every_document() {
+    use omega_core::laws;
+    let open = |t| Session::open(Panache::default(), t);
+    let (mut asked, mut done) = (0, 0);
+    for (path, text) in documents() {
+        let probe = open(text.clone());
+        let tree = probe.tree();
+        let sections: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(tree.node(n).kind, Kind::Section { .. }))
+            .collect();
+        let mut parents = vec![tree.root()];
+        parents.extend(&sections);
+        let (sstep, pstep) = ((sections.len() / 6).max(1), (parents.len() / 5).max(1));
+        for &section in sections.iter().step_by(sstep) {
+            for &parent in parents.iter().step_by(pstep) {
+                let count = tree.node(parent).children.len();
+                // The gap just after the heading's blocks is unknown in
+                // general, so try the end and the first gap that could fit.
+                for index in [count.saturating_sub(1).max(1), count] {
+                    let mut session = open(text.clone());
+                    let ok = laws::section_place(
+                        &mut session,
+                        probe.id(section),
+                        probe.id(parent),
+                        index,
+                    )
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    asked += 1;
+                    done += usize::from(ok);
+                }
+            }
+        }
+    }
+    eprintln!("placing sections {done}/{asked}");
+    assert!(
+        done * 50 >= asked,
+        "only {done} of {asked} placements happened"
+    );
 }

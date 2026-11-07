@@ -943,11 +943,38 @@ fn plan_drop<E: Embed>(
         .filter(|&&m| tree.node(m).kind == Kind::ListItem)
         .count();
     let becomes = if into_list && items < members.len() {
-        " and becomes an item"
+        " and becomes an item".to_owned()
     } else if !into_list && items > 0 {
-        " and becomes plain blocks"
+        " and becomes plain blocks".to_owned()
     } else {
-        ""
+        // A section takes the level its place gives it.
+        let wanted = match tree.node(into).kind {
+            Kind::Section { level } => Some(level + 1),
+            Kind::Document => Some(1),
+            _ => None,
+        };
+        let moved: Vec<(NodeId, usize)> = members
+            .iter()
+            .filter_map(|&m| match tree.node(m).kind {
+                Kind::Section { level } => Some((m, level)),
+                _ => None,
+            })
+            .collect();
+        match (wanted, moved.first()) {
+            (Some(new), Some(&(_, old))) if new != old => {
+                let mut headings = 0;
+                for &(m, _) in &moved {
+                    let mut stack = vec![m];
+                    while let Some(n) = stack.pop() {
+                        headings += usize::from(is_section(session, n));
+                        stack.extend(tree.node(n).children.iter());
+                    }
+                }
+                let plural = if headings == 1 { "" } else { "s" };
+                format!(" and becomes level {new} ({headings} heading{plural} change level)")
+            }
+            _ => String::new(),
+        }
     };
     Ok(Plan {
         steps,
@@ -1004,7 +1031,7 @@ fn apply<E: Embed>(session: &mut Session<E>, steps: &[Step]) -> Result<(), Strin
             let moving_section = matches!(step, Step::Move { id, .. }
                 if session.node(*id).is_some_and(|n| is_section(session, n)));
             return Err(match e {
-                WriteError::Inexpressible(_) if moving_section => "Refused: a section keeps its level when it is dropped, so this place would need a different heading, or it is among the blocks of its new parent.".to_owned(),
+                WriteError::Inexpressible(_) if moving_section => "Refused: the headings in this section would need a level the format can't write there (rST fixes levels by the order its underline styles first appear), or the result doesn't read back as the move.".to_owned(),
                 other => why(&other),
             });
         }

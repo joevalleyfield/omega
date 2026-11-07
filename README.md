@@ -682,7 +682,7 @@ or a list item.
 | `delete(id)` | removes a block and the blank lines around it | nothing. The block and everything in it lose their IDs. |
 | `insert_source(container, index, text)` | adds blocks you have already written in the document's format | the new blocks' IDs |
 | `insert_node(container, index, spec, projector)` | adds a block you describe (kind, attributes, children), written in the document's format | the new block's ID |
-| `move_block(id, container, index)` | moves a block, adjusting its line prefixes for the new container (`> `, a list item's indent). A section moves whole, with its subsections, and keeps its level. A block moved into a list becomes an item, and an item moved anywhere else becomes plain blocks. | nothing. The block and its contents keep their IDs. |
+| `move_block(id, container, index)` | moves a block, adjusting its line prefixes for the new container (`> `, a list item's indent). A section moves whole, with its subsections, and takes the level its new place gives it (one below its new parent), every heading in it moving by the same amount. A block moved into a list becomes an item, and an item moved anywhere else becomes plain blocks. | nothing. The block and its contents keep their IDs. |
 | `enclose(ids, with)` | wraps neighbouring blocks in a new container: `Quote` (one quote around all), `Item` (one list with one item holding all), or `List` (one list, an item for each). Sections and list items can't be wrapped. rST spells a quote as indentation. | the wrapper's ID. The wrapped blocks keep theirs. |
 | `enclose_section(ids, title)` | puts neighbouring blocks under a new heading with that text. The blocks must be the last blocks of their section or the document (a section runs to the next heading, so blocks after them would be pulled in). The new level is that of the subsections that follow, or one deeper than the section they are in. | the new section's ID. The blocks keep theirs. |
 | `dissolve(id)` | unwraps a quote, a list or a section and keeps what it held where it was: a quote's blocks lose the `> `, each item of a list becomes its blocks, a section's heading goes and its blocks and subsections stay. It undoes `enclose` and `enclose_section`. A section can only dissolve if its blocks still read as its parent's, so no section may come before it among its parent's subsections. | the container (for a list its items, for a section its title) is gone. Everything else keeps its ID. |
@@ -824,24 +824,29 @@ section doesn't cover.
 
 *Questioned.*
 
-- **V1. Other changes of a section's level.** Built: moving a section whole
-  within its parent or to a parent at the same level, and out and in as above.
-  Still open: moving a section to any chosen parent, and making a section out of
-  neighbours by wrapping them. Where a section lands is a choice among a few
-  relations to its new neighbours:
-  - a sibling, between two sections of the same parent;
-  - a child of another section, among that section's subsections or at the
-    end (a section's blocks come before its subsections, so it can't sit
-    among the blocks);
-  - the parent of a range of neighbours, wrapping them. Because the formats
-    can't close a section early, the wrapped range must run to where the new
-    section would end anyway: the end of its parent, or the next heading at
-    its level or higher.
+- **V1. Changing a section's level by moving it.** *Decided (user,
+  2026-11-07), and built.* A section is the whole element, like DocBook's
+  `<section>`, so its level is a consequence of where it sits and not
+  something it owns. `move_block` moves a section to any parent and any gap
+  among that parent's subsections, and the section takes the level the place
+  gives it: one below its new parent (1 under the document). Every heading in
+  the moved subtree moves by the same amount, and each is written in the front
+  end's own spelling for its new level (`Embed::heading_spellings`: Markdown
+  falls back from setext to ATX past level 2 and uses the `omega:level`
+  annotation past 6; rST uses the document's own underline styles, and begins
+  a new one, the next unused character, when the place is exactly one level
+  deeper than any style used so far). The caller states a parent and a gap,
+  never a level; the page's drop zones do this, and the plan names the new
+  level and how many headings change. Wrapping neighbours in a new section is
+  `enclose_section`, and the reverse is `dissolve` (V12).
 
-  The level follows from the relation, so the caller states the relation and
-  not a level. The operation should report where the section landed, what it
-  now holds and which headings changed level, so a dry run (V5) can show it
-  before anything is written.
+  Still refused: a gap among the parent's blocks (the blocks after it would
+  become its content), a place inside the section itself, and a level the
+  format cannot write there (rST needs levels in order of first use, so a place
+  two or more levels deeper than any style in the document is refused). Nodes
+  keep their IDs. `laws::section_place` checks placement over both corpora:
+  the tree is what a fresh embed gives, the section is where it was sent and
+  one level below its parent, and only the moved headings changed level.
 - **V2. Other kind changes.** Bullet list to ordered list, list to quote and
   quote to list can be done as `delete` plus `insert_node`, but that loses the
   IDs of what's inside. Is a separate `retype` worth it to keep them?
