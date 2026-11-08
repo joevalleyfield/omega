@@ -1284,13 +1284,23 @@ stays unsettled.*
   which the Unicode work has already partly entered) are views over the node,
   useful but not foundational. If a document ever holds math in another
   inner language, a `notation` attribute is added then.
-  Unsettled: how the directive's options are kept. Docutils' `.. math::`
-  takes only `:class:` (styling) and `:name:` (a hyperlink target, as on
-  many directives); the Sphinx dialect adds `:label:` (a numbered equation
-  that `:eq:` refers to) and `:nowrap:`. Until directive options and targets
-  have a general place in the vocabulary, the directive with an option stays
-  opaque, and `:name:` is likely to be an anchor (Q11) and not a property of
-  the formula. Also unsettled: whether the canonical view rewrites a source into
+  *Decided (user, 2026-11-07), as a principle for every carrier: how a
+  translated holder is spelled matters little; what matters is that it gives
+  the nearest equivalent with the least intrusion.* An affordance with no
+  native analogue (a link target, a class) is represented generically and
+  placed where a reader of the other format would take it, heuristically, to
+  be that very anchor or annotation.
+  Proposed, following from it: docutils' `.. math::` options are `:class:`
+  (styling) and `:name:` (a hyperlink target, as on many directives). They are
+  attributes of the node (`class`, `name`), not of the formula, and need not
+  keep the directive opaque. In Markdown the target is an inline HTML anchor
+  on the line before the equation, as in the matrix's inline-target row, and
+  the classes use the flavor's attribute syntax where it has one (`{#name
+  .class}` in Pandoc) and otherwise a generic carrier chosen when built. The
+  Sphinx dialect's `:label:` (a numbered equation that `:eq:` refers to) and
+  `:nowrap:` stay opaque until that dialect is defined. Unsettled: which
+  generic carrier holds a class in a flavor with no attribute syntax;
+  whether the canonical view rewrites a source into
   `omega-math`'s canonical LaTeX, which drops the spaces around operators
   (`A=2\pi r^2`), and so needs a style before anyone sees it.
 
