@@ -7,6 +7,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 
 use omega_core::{Embed, Enclose, Id, Kind, NodeId, Retype, Session, WriteError};
 use omega_md::Panache;
@@ -20,15 +21,18 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut path = None;
     let mut port = 7878u16;
+    let mut send = None;
     while let Some(arg) = args.next() {
         if arg == "--port" {
             port = args.next().and_then(|p| p.parse().ok()).unwrap_or(port);
+        } else if arg == "--send-command" {
+            send = args.next();
         } else {
             path = Some(arg);
         }
     }
     let Some(path) = path else {
-        eprintln!("usage: omega-block-view FILE.md|FILE.rst [--port N]");
+        eprintln!("usage: omega-block-view FILE.md|FILE.rst [--port N] [--send-command CMD]");
         std::process::exit(2);
     };
     let text = match std::fs::read_to_string(&path) {
@@ -39,19 +43,28 @@ fn main() {
         }
     };
     if path.ends_with(".rst") {
-        serve(Rst, &path, text, port, "rst");
+        serve(Rst, &path, text, port, "rst", send);
     } else {
-        serve(Panache::default(), &path, text, port, "md");
+        serve(Panache::default(), &path, text, port, "md", send);
     }
 }
 
-fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, format: &str) {
+fn serve<E: Embed + Clone>(
+    embedder: E,
+    path: &str,
+    text: String,
+    port: u16,
+    format: &str,
+    send: Option<String>,
+) {
     // `disk` is the file's text as last read or written: what "unsaved" is
     // measured from.
     let mut file = File {
         path,
         format,
         disk: text.clone(),
+        send,
+        run: Arc::new(Mutex::new(Run::default())),
     };
     let mut session = Session::open(embedder.clone(), text);
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
@@ -98,7 +111,6 @@ fn handle<E: Embed + Clone>(
     file: &mut File,
 ) {
     let (path, format) = (file.path, file.format);
-    let disk = &mut file.disk;
     let (route, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
     let query = parse_form(query);
     let form = parse_form(&body);
@@ -164,17 +176,18 @@ fn handle<E: Embed + Clone>(
             );
             ("200 OK", JSON, out)
         }
-        ("POST", "/follow") => ("200 OK", JSON, follow(session, history, disk, path, format)),
+        ("POST", "/follow") => ("200 OK", JSON, follow(session, history, file)),
+        ("POST", "/send") => ("200 OK", JSON, send(session, file)),
         ("POST", "/save") => {
             // Somebody else wrote the file since it was last read: saving now
             // would overwrite their text, so the page must follow it first.
-            let changed = std::fs::read_to_string(path).is_ok_and(|now| now != *disk);
+            let changed = std::fs::read_to_string(path).is_ok_and(|now| now != file.disk);
             let message = if changed {
                 "The file changed on disk; the page follows it first, then you can save.".to_owned()
             } else {
                 match std::fs::write(path, session.flush()) {
                     Ok(()) => {
-                        *disk = session.flush().to_owned();
+                        file.disk = session.flush().to_owned();
                         String::new()
                     }
                     Err(e) => e.to_string(),
@@ -204,6 +217,68 @@ struct File<'a> {
     format: &'a str,
     /// Its text as last read or written.
     disk: String,
+    /// The shell command the Send action runs, if one was given.
+    send: Option<String>,
+    run: Arc<Mutex<Run>>,
+}
+
+/// The send command's progress: running now, and how the last one ended.
+#[derive(Default)]
+struct Run {
+    running: bool,
+    last: String,
+}
+
+/// Save the page's text, then run the send command on the file in the
+/// background (`sh -c COMMAND omega-send FILE`). The command may change the
+/// file while it runs; `/follow` carries those changes into the page, and its
+/// reply says when the run ends.
+fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File) -> String {
+    let refuse = |message: &str| format!("{{\"ok\":false,\"message\":{}}}", quote(message));
+    let Some(command) = file.send.clone() else {
+        return refuse("No send command was given (--send-command).");
+    };
+    if file.run.lock().is_ok_and(|run| run.running) {
+        return refuse("A run is still going.");
+    }
+    if std::fs::read_to_string(file.path).is_ok_and(|now| now != file.disk) {
+        return refuse("The file changed on disk; the page follows it first, then you can send.");
+    }
+    if let Err(e) = std::fs::write(file.path, session.flush()) {
+        return refuse(&e.to_string());
+    }
+    file.disk = session.flush().to_owned();
+    if let Ok(mut run) = file.run.lock() {
+        run.running = true;
+        run.last.clear();
+    }
+    let run = Arc::clone(&file.run);
+    let path = file.path.to_owned();
+    std::thread::spawn(move || {
+        let outcome = std::process::Command::new("sh")
+            .args(["-c", &command, "omega-send", &path])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output();
+        let last = match outcome {
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let line = stderr.lines().last().unwrap_or("").trim().to_owned();
+                match (out.status.success(), line.is_empty()) {
+                    (true, true) => "done".to_owned(),
+                    (true, false) => format!("done: {line}"),
+                    (false, true) => format!("failed ({})", out.status),
+                    (false, false) => format!("failed: {line}"),
+                }
+            }
+            Err(e) => format!("failed: {e}"),
+        };
+        if let Ok(mut run) = run.lock() {
+            run.running = false;
+            run.last = last;
+        }
+    });
+    "{\"ok\":true,\"message\":\"\"}".to_owned()
 }
 
 /// Bring the session up to the file when another writer changed it (an agent
@@ -216,28 +291,34 @@ struct File<'a> {
 fn follow<E: Embed + Clone>(
     session: &mut Session<E>,
     history: &mut Vec<(String, Vec<usize>, String)>,
-    disk: &mut String,
-    path: &str,
-    format: &str,
+    file: &mut File,
 ) -> String {
+    let (path, format) = (file.path, file.format);
+    let (running, last) = file
+        .run
+        .lock()
+        .map(|run| (run.running, run.last.clone()))
+        .unwrap_or_default();
+    let can_send = file.send.is_some();
     let say = |changed: bool, conflict: bool, message: &str, state: &str, calls: &str| {
         format!(
-            "{{\"ok\":{},\"changed\":{changed},\"conflict\":{conflict},\"message\":{},\"commands\":[{calls}],\"state\":{state}}}",
+            "{{\"ok\":{},\"changed\":{changed},\"conflict\":{conflict},\"message\":{},\"commands\":[{calls}],\"send\":{can_send},\"running\":{running},\"last\":{},\"state\":{state}}}",
             !conflict && message.is_empty(),
-            quote(message)
+            quote(message),
+            quote(&last)
         )
     };
     let now = match std::fs::read_to_string(path) {
         Ok(now) => now,
         Err(e) => return say(false, false, &e.to_string(), "null", ""),
     };
-    if now == *disk {
+    if now == file.disk {
         return say(false, false, "", "null", "");
     }
     let mine = session.flush().to_owned();
-    let target = if mine == *disk {
+    let target = if mine == file.disk {
         now.clone()
-    } else if let Some(added) = now.strip_prefix(disk.as_str()) {
+    } else if let Some(added) = now.strip_prefix(file.disk.as_str()) {
         format!("{mine}{added}")
     } else {
         let message = "The file changed on disk and so did the page; save or undo first.";
@@ -245,7 +326,7 @@ fn follow<E: Embed + Clone>(
     };
     match write_text(session, &target) {
         Ok(call) => {
-            *disk = now;
+            file.disk = now;
             history.clear();
             let state = state(session, path, format, 0);
             say(true, false, "", &state, &quote(&call))

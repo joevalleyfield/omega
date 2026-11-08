@@ -20,6 +20,10 @@ struct Server {
 
 impl Server {
     fn start(name: &str, text: &str) -> Server {
+        Server::start_with(name, text, &[])
+    }
+
+    fn start_with(name: &str, text: &str, extra: &[&str]) -> Server {
         let file = std::env::temp_dir().join(format!("omega-wire-{}-{name}", std::process::id()));
         std::fs::write(&file, text).unwrap();
         // A port found free by binding to 0 can be taken before the server
@@ -33,6 +37,7 @@ impl Server {
             let mut child = Command::new(env!("CARGO_BIN_EXE_omega-block-view"))
                 .arg(&file)
                 .args(["--port", &port.to_string()])
+                .args(extra)
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap();
@@ -387,6 +392,61 @@ fn follow_reports_a_conflict_and_save_refuses_to_overwrite() {
     let save = server.request("POST", "/save", "");
     assert!(!ok(&save), "{save}");
     assert_eq!(std::fs::read_to_string(&server.file).unwrap(), theirs);
+}
+
+/// Wait until `/follow` reports the send command is no longer running.
+fn wait_for_run(server: &Server) -> String {
+    for _ in 0..100 {
+        let reply = server.request("POST", "/follow", "");
+        if reply.contains("\"running\":false") {
+            return reply;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("the send command did not finish");
+}
+
+#[test]
+fn send_saves_the_page_then_runs_the_command_on_the_file() {
+    let command = "printf '\\n## RESULT\\n\\nDone.\\n' >> \"$1\"";
+    let server = Server::start_with("send.md", DOC, &["--send-command", command]);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
+    let sent = server.request("POST", "/send", "");
+    assert!(ok(&sent), "{sent}");
+    // The page's edit was saved before the command saw the file.
+    let reply = wait_for_run(&server);
+    assert!(reply.contains("\"send\":true"), "{reply}");
+    assert!(reply.contains("\"last\":\"done"), "{reply}");
+    let want = "# Title\n\nMine.\n\nSecond paragraph.\n\n## RESULT\n\nDone.\n";
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), want);
+    // What the command appended reached the page by following.
+    assert_eq!(server.text(), want);
+}
+
+#[test]
+fn send_without_a_command_or_with_a_failing_one_says_so() {
+    let server = Server::start("send-none.md", DOC);
+    let reply = server.request("POST", "/send", "");
+    assert!(!ok(&reply), "{reply}");
+    assert!(
+        server
+            .request("POST", "/follow", "")
+            .contains("\"send\":false")
+    );
+    let failing = Server::start_with(
+        "send-fail.md",
+        DOC,
+        &["--send-command", "echo broken >&2; exit 3"],
+    );
+    assert!(ok(&failing.request("POST", "/send", "")));
+    let reply = wait_for_run(&failing);
+    assert!(reply.contains("\"last\":\"failed: broken\""), "{reply}");
+    assert_eq!(failing.text(), DOC);
 }
 
 #[test]

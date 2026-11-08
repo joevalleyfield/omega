@@ -73,7 +73,7 @@
   <section>
     <div class="panel" id="tools"><h3>Selected block</h3><p class="none">Click a block.</p></div>
     <div class="panel"><h3>Commands</h3><pre id="preview" class="cmd">Hover a drop zone to see the session calls a drop there would make.</pre></div>
-    <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button></h3><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea></div></div>
+    <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button><button id="send" style="float:right;margin-right:6px" hidden>Send</button></h3><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea></div></div>
     <div class="panel"><h3>What ran</h3><div id="log"><p class="none">Each action's session calls are listed here, with what changed in the text.</p></div></div>
   </section>
 </main>
@@ -730,13 +730,18 @@ $('save').onclick = async () => {
 
 // Follow the file: another writer (an agent appending a result) changes it, and
 // the page takes the change without losing the selection.
-let following = false;
+let following = false, wasRunning = false;
 async function follow() {
   if (following || !state) return;
   following = true;
   try {
     await settle();
     const j = await post('/follow', {});
+    $('send').hidden = !j.send;
+    $('send').disabled = j.running;
+    $('send').textContent = j.running ? 'Running…' : 'Send';
+    if (wasRunning && !j.running && j.last) say('Run ' + j.last + '.', j.last.startsWith('done'));
+    wasRunning = j.running;
     if (j.conflict) say(j.message, false);
     else if (j.changed) {
       state = j.state;
@@ -748,7 +753,17 @@ async function follow() {
 }
 setInterval(follow, 1000);
 
-(async () => { state = await (await fetch('/state')).json(); render(); })();
+// Send saves the page's text and runs the command the server was given on
+// the file; what the command appends arrives through follow.
+$('send').onclick = async () => {
+  await settle();
+  const j = await post('/send', {});
+  say(j.ok ? 'Sent; running…' : j.message, j.ok);
+  wasRunning = j.ok;
+  follow();
+};
+
+(async () => { state = await (await fetch('/state')).json(); render(); follow(); })();
 </script>
 </body>
 </html>
