@@ -1498,6 +1498,74 @@ pub fn enclose_section<E: Embed>(
     Ok(true)
 }
 
+/// **Insert a section**: adding a section `title` as child `index` of the
+/// container `parent` either is refused (`Ok(false)`, nothing changes) or
+/// succeeds (`Ok(true)`) and then
+///
+/// - the tree is what a fresh embed gives,
+/// - every existing node keeps its ID and kind, and exactly a section, its
+///   title and the title's text are new,
+/// - the section is child `index` of `parent` and holds only its title.
+pub fn insert_section<E: Embed>(
+    session: &mut Session<E>,
+    parent: Id,
+    index: usize,
+    title: &str,
+) -> Result<bool, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let old = named(session);
+    let what = format!("Insert section {title:?} at {index} of {parent:?}");
+
+    let section = match session.insert_section(parent, index, title) {
+        Err(e) if is_refusal(&e) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused insert changed the document"));
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(format!("{what}: {e:?}")),
+        Ok(id) => id,
+    };
+
+    coherent(session, &what)?;
+    let fresh = session.embedder().embed(session.flush());
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    for (i, kind) in &old {
+        let n = session
+            .node(*i)
+            .ok_or_else(|| format!("{what}: {kind:?} was destroyed"))?;
+        if session.tree().node(n).kind != *kind {
+            return Err(format!("{what}: {kind:?} changed kind"));
+        }
+    }
+    let made = named(session)
+        .into_iter()
+        .filter(|(i, _)| !old.iter().any(|(o, _)| o == i))
+        .count();
+    if made != 3 {
+        return Err(format!("{what}: {made} new nodes, expected 3"));
+    }
+    let s = session
+        .node(section)
+        .ok_or_else(|| format!("{what}: the section has no node"))?;
+    if !matches!(session.tree().node(s).kind, Kind::Section { .. }) {
+        return Err(format!("{what}: the new node is not a section"));
+    }
+    let p = session
+        .node(parent)
+        .ok_or_else(|| format!("{what}: the container is gone"))?;
+    if session.tree().node(p).children.get(index) != Some(&s) {
+        return Err(format!("{what}: the section is not at child {index}"));
+    }
+    if session.tree().node(s).children.len() != 1 {
+        return Err(format!("{what}: the new section holds more than its title"));
+    }
+    Ok(true)
+}
+
 /// **Nest and unnest an item**: `Session::nest_item` (or, with `out`,
 /// `Session::unnest_item`) on the item `id` either is refused (`Ok(false)`,
 /// nothing changes) or succeeds (`Ok(true)`) and then
