@@ -1244,7 +1244,7 @@ stays unsettled.*
   *Built (2026-11-07), see [Built so far](#built-so-far):* the extent table
   covers the constructs that have an operand in the tree (roots, fractions,
   scripts); a big operator's operand awaits a node that holds one.
-- **M7. Math in the stage 0 tree.** *Proposed (2026-11-07), not started.* The
+- **M7. Math in the stage 0 tree.** *Proposed (2026-11-07), not started; that math is a kind of its own is the user's null hypothesis (see below).* The
   issue is that both front ends emit an opaque node for math, which
   round-trips but projects only into its own format (or through an inline
   carrier), while the notations in `omega-math` are connected to nothing.
@@ -1267,6 +1267,14 @@ stays unsettled.*
   than one equation, macros and `\newcommand`, and the CommonMark flavor,
   which reads no math at all. Each of these is projected through the existing
   carrier, never dropped, and says so with a diagnostic.
+  *Decided (user, 2026-11-07): the null hypothesis is that the vocabulary
+  grows a kind for each construct we meet.* The set of kinds extends until it
+  is large enough that a need appears to constrain it to a smaller core with
+  an explicitly extensible escape hatch; that point is a judgment, not a
+  number, and revisiting it is a design change that starts here. The
+  alternative (a few base types, with the rest as roles or labels, as in the
+  sibling `rhizome` project's schema) is an unsettled experiment there, not
+  a result, and is not evidence for either choice.
   Unsettled: whether `Math` needs a `notation` attribute now, or LaTeX is
   assumed until a document holds the Unicode notation (an idea of mine: assume
   it, since the only math the front ends read today is LaTeX); how `:label:`
