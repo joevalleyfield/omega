@@ -207,6 +207,27 @@ fn levels_follow_the_order_styles_first_appear() {
 }
 
 #[test]
+fn a_level_comment_gives_the_title_after_it_its_level() {
+    // The first style is level 1 to docutils; the comment says 3, and the
+    // next title nests under it by the level it names.
+    expect(
+        ".. omega:level 3\n\nA\n=\n\n.. omega:level 4\n\nB\n-\n\n.. omega:level 2\n\nC\n=\n",
+        &[(0, 3, "A"), (1, 4, "B"), (0, 2, "C")],
+    );
+    // A title with no comment keeps the level its style gives it.
+    expect(
+        "A\n=\n\n.. omega:level 5\n\nB\n-\n",
+        &[(0, 1, "A"), (1, 5, "B")],
+    );
+}
+
+#[test]
+fn a_level_comment_that_does_not_precede_a_title_is_an_opaque_comment() {
+    let kinds = kinds(".. omega:level 3\n\nplain\n");
+    assert!(kinds.iter().any(|(_, k)| k.contains("Opaque")), "{kinds:?}");
+}
+
+#[test]
 fn an_overline_makes_a_different_style() {
     expect(
         "A\n=\n\n=\nB\n=\n\nC\n=\n",

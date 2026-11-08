@@ -7,7 +7,9 @@
 //!   order: `=` `-` `~` `^` `"` `'` `` ` `` `:` `.` `_` `*` `+` `#`; deeper
 //!   than 13 levels use the same characters with an overline. Depth, not
 //!   the tree's `level`, because docutils numbers levels by first
-//!   appearance: depth always gives a valid, gap-free sequence.
+//!   appearance: depth always gives a valid, gap-free sequence. A section
+//!   whose level is not its depth plus one is preceded by a comment
+//!   `.. omega:level N`, which the reader applies to the title after it.
 //! - **Paragraphs** are plain text with `*emphasis*`, `**strong**` and
 //!   ` ``code`` `; soft line breaks stay line breaks.
 //! - **Code blocks** are literal blocks: `::` ends the preceding paragraph
@@ -34,9 +36,7 @@
 //! inline markup is flattened to the outer construct's plain text; hard
 //! breaks become soft ones; code block languages are dropped; a code block
 //! whose every line is indented loses the common indentation; trailing
-//! whitespace on lines can't be written; section depth is relative to the
-//! tree's nesting, so a skipped or not-starting-at-1 level comes back as
-//! consecutive levels.
+//! whitespace on lines can't be written.
 
 use omega_core::{Kind, NodeId, Project, Tree};
 use unicode_width::UnicodeWidthStr;
@@ -360,6 +360,14 @@ impl Projector<'_> {
         let adornment = ADORNMENTS[depth % ADORNMENTS.len()];
         let rule: String = std::iter::repeat_n(adornment, width).collect();
         let mut lines = Vec::new();
+        // The adornment fixes only the depth; a section whose level is
+        // anything else says so in a comment (see `carrier::level_comment`).
+        if let Kind::Section { level } = self.tree.node(id).kind
+            && level != ctx.depth + 1
+        {
+            lines.push(carrier::level_comment(level));
+            lines.push(String::new());
+        }
         if depth >= ADORNMENTS.len() {
             lines.push(rule.clone());
         }

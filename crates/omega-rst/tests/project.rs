@@ -551,8 +551,8 @@ fn deep_sections_keep_a_valid_sequence() {
 
 #[test]
 fn a_section_is_spelled_by_nesting_depth_not_by_level() {
-    // A first heading at level 2, and a skipped level: rST levels are
-    // relative, so they come back consecutive (a known mismatch).
+    // A first heading at level 2, and a skipped level: the underline gives
+    // the depth, and a comment gives the level where it differs.
     let mut tree = Tree::new(0);
     let root = tree.root();
     let s2 = tree.push(root, Kind::Section { level: 2 }, vec![0..0]);
@@ -563,7 +563,10 @@ fn a_section_is_spelled_by_nesting_depth_not_by_level() {
     let t = tree.push(s4, Kind::Title, vec![0..0]);
     let x = tree.push(t, Kind::Text, vec![0..0]);
     tree.set_attr(x, "value", "Four");
-    assert_eq!(RstProjector.project(&tree, ""), "Two\n====\n\nFour\n----\n");
+    assert_eq!(
+        RstProjector.project(&tree, ""),
+        ".. omega:level 2\n\nTwo\n====\n\n.. omega:level 4\n\nFour\n----\n",
+    );
 }
 
 #[test]

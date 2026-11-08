@@ -122,37 +122,37 @@ const KNOWN: &[(&str, &str, &str)] = &[
     (
         "md→rst→md",
         "corpus/md/harvested/antigravity-01.md",
-        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1",
+        "code block language: an rST literal block has none",
     ),
     (
         "md→rst→md",
         "corpus/md/harvested/antigravity-02.md",
-        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1",
+        "code block language: an rST literal block has none",
     ),
     (
         "md→rst→md",
         "corpus/md/harvested/antigravity-03.md",
-        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1; nested inline markup (code in strong): rST can't nest",
+        "nested inline markup (code in strong): rST can't nest",
     ),
     (
         "md→rst→md",
         "corpus/md/harvested/antigravity-04.md",
-        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1; nested inline markup (code in strong): rST can't nest",
+        "nested inline markup (code in strong): rST can't nest",
     ),
     (
         "md→rst→md",
         "corpus/md/harvested/antigravity-05.md",
-        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1; nested inline markup (code in strong): rST can't nest",
+        "nested inline markup (code in strong): rST can't nest",
     ),
     (
         "md→rst→md",
         "corpus/md/harvested/antigravity-06.md",
-        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1; nested inline markup (code in strong): rST can't nest",
+        "nested inline markup (code in strong): rST can't nest",
     ),
     (
         "md→rst→md",
         "corpus/md/harvested/claude-01.md",
-        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1; nested inline markup (code in strong): rST can't nest",
+        "nested inline markup (code in strong): rST can't nest",
     ),
 ];
 
@@ -198,4 +198,21 @@ fn an_unedited_view_changes_nothing() {
             "own-format view is the source"
         );
     }
+}
+
+#[test]
+fn heading_levels_cross_through_rst_as_a_comment() {
+    // rST fixes levels by the order styles appear, so a document that starts
+    // at ### or skips a level is written with `.. omega:level N` comments,
+    // and only where the level is not the depth plus one.
+    let markdown = "### A\n\ntext\n\n#### B\n\n## C\n\n# D\n\n## E\n";
+    let (before, after, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
+    assert_eq!(before, after, "{rst}");
+    assert_eq!(rst.matches(".. omega:level").count(), 3, "{rst}");
+    assert!(!rst.contains("omega:level 1\n"), "{rst}");
+    // A plain document needs no comment.
+    let plain = "# A\n\n## B\n\n# C\n";
+    let (before, after, rst) = trip(plain, &Panache::default(), &RstProjector, &Rst);
+    assert_eq!(before, after);
+    assert!(!rst.contains("omega:level"), "{rst}");
 }

@@ -216,6 +216,23 @@ pub(crate) fn encode_block(format: &str, kind: &str, raw: &str) -> Vec<String> {
     lines
 }
 
+/// The comment that gives the title after it section level `level`, where
+/// rST's own rule (the order in which adornment styles first appear) would
+/// give another. It is an annotation on the next block, not a carrier of
+/// content, so the reader consumes it.
+pub(crate) fn level_comment(level: usize) -> String {
+    format!(".. omega:level {level}")
+}
+
+/// The level a comment's text gives, if it is a [`level_comment`].
+pub(crate) fn decode_level(text: &str) -> Option<usize> {
+    let digits = text.trim().strip_prefix(".. omega:level ")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|&n| n >= 1)
+}
+
 /// Decode a block carrier from a comment's text, positioned (its first line
 /// starts with `..`, later lines keep their relative indentation).
 pub(crate) fn decode_block(text: &str) -> Option<Carried> {

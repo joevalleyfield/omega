@@ -146,7 +146,30 @@ impl Embedder<'_> {
     fn document(&mut self, cst: &SyntaxNode) {
         let root = self.tree.root();
         let blocks: Vec<SyntaxNode> = cst.children().collect();
-        let levels = title_levels(&blocks);
+        let mut levels = title_levels(&blocks);
+        // Where each block's section would start: at its title, or at the
+        // comment before it that gives the title's level.
+        let mut starts: Vec<usize> = blocks.iter().map(|b| range(b).start).collect();
+        let mut annotation = vec![false; blocks.len()];
+        for i in 0..blocks.len() {
+            if levels[i].is_none() {
+                continue;
+            }
+            let Some(j) = (0..i)
+                .rev()
+                .find(|&j| blocks[j].kind() != SyntaxKind::BLANK_LINE)
+            else {
+                continue;
+            };
+            if blocks[j].kind() != SyntaxKind::COMMENT {
+                continue;
+            }
+            if let Some(level) = carrier::decode_level(&self.raw_block(&blocks[j])) {
+                levels[i] = Some(level);
+                starts[i] = range(&blocks[j]).start;
+                annotation[j] = true;
+            }
+        }
         let len = self.source.len();
         // Where each accepted title's section ends: at the next accepted
         // title of the same or a higher level, or at the end of the source.
@@ -157,13 +180,16 @@ impl Embedder<'_> {
                 };
                 (i + 1..blocks.len())
                     .find(|&j| levels[j].is_some_and(|l| l <= level))
-                    .map_or(len, |j| range(&blocks[j]).start)
+                    .map_or(len, |j| starts[j])
             })
             .collect();
 
         // Open sections, innermost last, each with its level.
         let mut open: Vec<(NodeId, usize)> = Vec::new();
         for (i, block) in blocks.iter().enumerate() {
+            if annotation[i] {
+                continue;
+            }
             if let Some(level) = levels[i] {
                 while open.last().is_some_and(|&(_, l)| l >= level) {
                     open.pop();
@@ -172,7 +198,7 @@ impl Embedder<'_> {
                 let title = range(block);
                 let section =
                     self.tree
-                        .push(parent, Kind::Section { level }, vec![title.start..ends[i]]);
+                        .push(parent, Kind::Section { level }, vec![starts[i]..ends[i]]);
                 let node = self.tree.push(section, Kind::Title, vec![title]);
                 let elems = title_elements(block);
                 self.inline(node, &elems, true);
