@@ -32,8 +32,11 @@
 //! - **Opaque nodes** of rST are written as their raw text, other formats'
 //!   as carriers (see [`crate::carrier`]).
 //!
-//! Known mismatches (valid rST, different meaning when read back): nested
-//! inline markup is flattened to the outer construct's plain text; hard
+//! Nested inline markup (code in strong, a link in emphasis) travels as an
+//! `omega-nest` role, see [`crate::carrier`]; markup holding anything else
+//! is flattened to the outer construct's plain text.
+//!
+//! Known mismatches (valid rST, different meaning when read back): hard
 //! breaks become soft ones; code block languages are dropped; a code block
 //! whose every line is indented loses the common indentation; trailing
 //! whitespace on lines can't be written.
@@ -59,6 +62,7 @@ impl Project for RstProjector {
             source,
             uses_role: false,
             uses_math_role: false,
+            uses_nest_role: false,
         };
         let children = tree.node(tree.root()).children.clone();
         let mut lines = projector.blocks(
@@ -74,6 +78,9 @@ impl Project for RstProjector {
         }
         if projector.uses_math_role {
             head.push(carrier::role_declaration("math"));
+        }
+        if projector.uses_nest_role {
+            head.push(carrier::role_declaration("nest"));
         }
         if !head.is_empty() {
             head.push(String::new());
@@ -144,6 +151,8 @@ struct Projector<'a> {
     uses_role: bool,
     /// Some math was carried inline, so the document declares `omega-math`.
     uses_math_role: bool,
+    /// Nested inline markup was carried, so the document declares `omega-nest`.
+    uses_nest_role: bool,
 }
 
 /// Whether `:math:` can hold `source` so that it reads back as the same text:
@@ -594,9 +603,57 @@ impl Projector<'_> {
         }
     }
 
+    /// The markup of `id` as a `nest` carrier, if something is nested inside
+    /// it and everything inside is something the carrier can hold; `false`
+    /// leaves `out` alone.
+    fn nested(&mut self, out: &mut Vec<Piece>, id: NodeId) -> bool {
+        let Some(frag) = self.fragment(id) else {
+            return false;
+        };
+        let inner = match &frag {
+            carrier::Frag::Em(k) | carrier::Frag::Strong(k) | carrier::Frag::Link(_, k) => k,
+            _ => return false,
+        };
+        if inner.iter().all(|f| matches!(f, carrier::Frag::Text(_))) {
+            return false;
+        }
+        self.uses_nest_role = true;
+        let raw = carrier::encode_nest(&[frag]);
+        out.push(Piece::Markup(
+            carrier::encode_inline("nest", "INLINE", &raw),
+            None,
+        ));
+        true
+    }
+
+    fn fragment(&self, id: NodeId) -> Option<carrier::Frag> {
+        use carrier::Frag;
+        let node = self.tree.node(id);
+        let kids = |this: &Self| -> Option<Vec<Frag>> {
+            node.children.iter().map(|&c| this.fragment(c)).collect()
+        };
+        Some(match node.kind {
+            Kind::Text => Frag::Text(self.attr(id, "value")?.to_owned()),
+            Kind::InlineCode => Frag::Code(self.attr(id, "value")?.to_owned()),
+            Kind::Emphasis => Frag::Em(kids(self)?),
+            Kind::Strong => Frag::Strong(kids(self)?),
+            Kind::Link => {
+                let target = self.attr(id, "target")?.trim();
+                if target.is_empty() {
+                    return None;
+                }
+                Frag::Link(target.to_owned(), kids(self)?)
+            }
+            _ => return None,
+        })
+    }
+
     /// `*em*` or `**strong**`. rST can't nest markup, so what's inside is
-    /// flattened to text; whitespace at the edges moves outside.
-    fn wrapped(&self, out: &mut Vec<Piece>, id: NodeId, mark: &str) {
+    /// flattened to text unless it is a carrier (see [`Self::nested`]); whitespace at the edges moves outside.
+    fn wrapped(&mut self, out: &mut Vec<Piece>, id: NodeId, mark: &str) {
+        if self.nested(out, id) {
+            return;
+        }
         let plain = normalize_lines(&self.plain(id));
         let core = plain.trim_matches([' ', '\n']);
         if core.is_empty() {
@@ -617,7 +674,10 @@ impl Projector<'_> {
         push_text(out, trail);
     }
 
-    fn link(&self, out: &mut Vec<Piece>, id: NodeId) {
+    fn link(&mut self, out: &mut Vec<Piece>, id: NodeId) {
+        if self.nested(out, id) {
+            return;
+        }
         let target = self.attr(id, "target").unwrap_or("").trim().to_owned();
         let text = normalize_lines(&self.plain(id));
         let text = text.trim_matches([' ', '\n']).to_owned();

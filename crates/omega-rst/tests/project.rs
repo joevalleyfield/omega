@@ -1503,3 +1503,33 @@ fn show_a_markdown_shaped_projection() {
     )];
     print!("{}", project(&blocks));
 }
+
+#[test]
+fn nested_inline_markup_is_one_carrier_role() {
+    let tree = Rst.embed(":omega-nest:`INLINE <strong>a <code>b</code></strong>` c\n");
+    let source = ":omega-nest:`INLINE <strong>a <code>b</code></strong>` c\n";
+    let kinds: Vec<Kind> = tree
+        .semantic(source)
+        .into_iter()
+        .map(|(_, k, _)| k)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            Kind::Document,
+            Kind::Paragraph,
+            Kind::Strong,
+            Kind::Text,
+            Kind::InlineCode,
+            Kind::Text
+        ]
+    );
+    // Malformed notation stays an opaque role.
+    let bad = ":omega-nest:`INLINE <em>x`\n";
+    assert!(
+        Rst.embed(bad)
+            .semantic(bad)
+            .iter()
+            .any(|(_, k, _)| matches!(k, Kind::Opaque { .. }))
+    );
+}

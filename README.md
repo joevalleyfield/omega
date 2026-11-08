@@ -515,6 +515,15 @@ carrier choices, written so later styles can offer others.*
 
 **rST+Ω** (`omega-rst`, `carrier.rs`; designed by the Sonnet session).
 Docutils accepts every carrier with no warnings.
+- **Nested inline markup:** an emphasis, strong or link that holds anything
+  but text (code in strong, a link in emphasis, code in a link) is written as
+  one `` :omega-nest:`INLINE <strong>bold <code>x</code></strong>` ``, the
+  construct in `<em>`, `<strong>`, `<code>` and `<a href="…">`, with `&amp;`,
+  `&lt;`, `&gt;` and `&quot;` escaped, and the role declared in the preamble
+  like the others. It is the carrier rung of the escape ladder: docutils has
+  nowhere inert inside a paragraph to put the structure, and renders the
+  notation as plain text. Markup that holds anything else (math, an opaque
+  node, a hard break) is still flattened.
 - **Preamble:** if any inline carrier occurs, the document starts with
   `.. role:: omega-md`, declaring a role with no base. Docutils renders such
   text as a plain `inline` element, and the embedder drops exactly this
@@ -541,9 +550,12 @@ Docutils accepts every carrier with no warnings.
   no errors (49/49).
 - Across formats, every corpus document keeps its meaning except the known
   mismatches listed in `crates/omega-cli/tests/cross.rs`:
-  - nested inline markup and hard breaks, which rST can't express;
+  - hard breaks, which rST can't express;
   - code-block languages, which a plain literal block can't carry;
   - one panache-parser nesting deviation.
+
+  Nested inline markup is no longer on the list: it crosses as an
+  `omega-nest` role (built 2026-11-08).
 
 **Draft mismatch matrix, CommonMark × rST (docutils core).** This is draft v0
 (proposed) and will never be final: carriers emerge as grammars with new
@@ -574,7 +586,7 @@ mismatches.
 | Substitution definition / reference | none | native (opaque) | → MD: open; candidate: expand plus a marker, or keep as text in an HTML comment |
 | Hyperlink target | link reference definition | `.. _name: url`, anonymous `__`, internal targets | native for named external targets; internal and anonymous targets → MD: inline HTML anchor (`<a id>`) |
 | Raw HTML | native | `raw` directive and role (role must be declared) | → rST: `.. raw:: html`; inline needs a declared `raw-html` role, a common rST idiom |
-| Emphasis, strong, code span | native, **nestable** | native, **not nestable** | → rST: nested inline markup has no syntax (a classic rST limit). Open: a declared role or substitution per nested span |
+| Emphasis, strong, code span | native, **nestable** | native, **not nestable** | → rST: nested inline markup has no syntax (a classic rST limit; docutils and Sphinx both read `**`x`**` as a strong holding the backquotes). The nested span travels as an `omega-nest` role holding it in a small HTML-like notation (built 2026-11-08) |
 | Link | inline, reference, autolink | phrase reference, embedded URI, standalone URI | native |
 | Image | inline | only via `image` directive or a substitution | → rST: a substitution definition (`\|x\| image:: url`) plus a reference, the rST idiom |
 | Hard line break | backslash or two spaces | none inside a paragraph | → rST: a `\|br\|` substitution defined as raw HTML `<br />`, a common rST idiom |

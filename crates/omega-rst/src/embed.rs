@@ -231,6 +231,14 @@ impl Embedder<'_> {
             }
             return;
         }
+        if carried.format == "nest"
+            && let Some(frags) = carrier::decode_nest(&carried.raw)
+        {
+            for frag in &frags {
+                self.fragment(parent, frag, &at);
+            }
+            return;
+        }
         let id = self.tree.push(
             parent,
             Kind::Opaque {
@@ -240,6 +248,29 @@ impl Embedder<'_> {
             vec![at],
         );
         self.tree.set_attr(id, "raw", carried.raw);
+    }
+
+    /// The node for a piece of a `nest` carrier; all of them take the
+    /// carrier's span.
+    fn fragment(&mut self, parent: NodeId, frag: &carrier::Frag, at: &Range<usize>) {
+        use carrier::Frag;
+        let (kind, value, kids): (Kind, Option<&str>, &[Frag]) = match frag {
+            Frag::Text(t) => (Kind::Text, Some(t), &[]),
+            Frag::Code(t) => (Kind::InlineCode, Some(t), &[]),
+            Frag::Em(k) => (Kind::Emphasis, None, k),
+            Frag::Strong(k) => (Kind::Strong, None, k),
+            Frag::Link(_, k) => (Kind::Link, None, k),
+        };
+        let id = self.tree.push(parent, kind, vec![at.clone()]);
+        if let Some(value) = value {
+            self.tree.set_attr(id, "value", value);
+        }
+        if let Frag::Link(target, _) = frag {
+            self.tree.set_attr(id, "target", target.as_str());
+        }
+        for kid in kids {
+            self.fragment(id, kid, at);
+        }
     }
 
     fn opaque(&mut self, parent: NodeId, node: &SyntaxNode, inline: bool) -> NodeId {

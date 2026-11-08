@@ -38,8 +38,16 @@ use crate::text::{is_blank_char, is_line_special};
 /// whose source the native `:math:` role or `.. math::` directive can't hold
 /// (a backquote inside a role, a blank line inside a directive). Its kind is
 /// `INLINE` or `DISPLAY` and its raw text is the LaTeX source.
-pub(crate) const FORMATS: &[&str] = &["md", "math"];
+pub(crate) const FORMATS: &[&str] = &["md", "math", "nest"];
 
+/// `nest` is not a format either: it carries inline markup that nests
+/// (code in strong, a link in emphasis), which rST can't write natively. Its
+/// kind is `INLINE` and its raw text is the construct in a small HTML-like
+/// notation: `<em>`, `<strong>`, `<code>`, `<a href="…">`, with `&amp;`,
+/// `&lt;`, `&gt;` and `&quot;` for the four characters the notation uses.
+/// A reader who knows only rST sees `` :omega-nest:`INLINE <strong>…</strong>` ``
+/// and can tell what it says.
+///
 /// A decoded carrier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Carried {
@@ -327,6 +335,133 @@ pub(crate) fn decode_inline(role: &str, content: &str) -> Option<Carried> {
     })
 }
 
+/// A piece of nested inline markup, as the `nest` carrier holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Frag {
+    Text(String),
+    Code(String),
+    Em(Vec<Frag>),
+    Strong(Vec<Frag>),
+    Link(String, Vec<Frag>),
+}
+
+fn escape_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn unescape_markup(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let (entity, c) = [
+            ("&amp;", '&'),
+            ("&lt;", '<'),
+            ("&gt;", '>'),
+            ("&quot;", '"'),
+        ]
+        .into_iter()
+        .find(|(e, _)| rest.starts_with(e))?;
+        out.push(c);
+        rest = &rest[entity.len()..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// The notation for `frags`, the raw text of a `nest` carrier.
+pub(crate) fn encode_nest(frags: &[Frag]) -> String {
+    let mut out = String::new();
+    for frag in frags {
+        match frag {
+            Frag::Text(t) => out.push_str(&escape_markup(t)),
+            Frag::Code(t) => out.push_str(&format!("<code>{}</code>", escape_markup(t))),
+            Frag::Em(k) => out.push_str(&format!("<em>{}</em>", encode_nest(k))),
+            Frag::Strong(k) => out.push_str(&format!("<strong>{}</strong>", encode_nest(k))),
+            Frag::Link(target, k) => out.push_str(&format!(
+                "<a href=\"{}\">{}</a>",
+                escape_markup(target),
+                encode_nest(k)
+            )),
+        }
+    }
+    out
+}
+
+/// The inline markup in the raw text of a `nest` carrier; `None` if it is
+/// not well formed.
+pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
+    enum Open {
+        Em,
+        Strong,
+        Link(String),
+    }
+    let mut stack: Vec<(Option<Open>, Vec<Frag>)> = vec![(None, Vec::new())];
+    let mut rest = raw;
+    while !rest.is_empty() {
+        let Some(at) = rest.find('<') else {
+            stack.last_mut()?.1.push(Frag::Text(unescape_markup(rest)?));
+            break;
+        };
+        if at > 0 {
+            stack
+                .last_mut()?
+                .1
+                .push(Frag::Text(unescape_markup(&rest[..at])?));
+        }
+        rest = &rest[at..];
+        if let Some(after) = rest.strip_prefix("<code>") {
+            let end = after.find("</code>")?;
+            let code = unescape_markup(&after[..end])?;
+            stack.last_mut()?.1.push(Frag::Code(code));
+            rest = &after[end + "</code>".len()..];
+        } else if let Some(after) = rest.strip_prefix("<em>") {
+            stack.push((Some(Open::Em), Vec::new()));
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("<strong>") {
+            stack.push((Some(Open::Strong), Vec::new()));
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("<a href=\"") {
+            let end = after.find("\">")?;
+            let target = unescape_markup(&after[..end])?;
+            stack.push((Some(Open::Link(target)), Vec::new()));
+            rest = &after[end + 2..];
+        } else {
+            let (closer, is): (&str, fn(&Open) -> bool) = [
+                ("</em>", (|o| matches!(o, Open::Em)) as fn(&Open) -> bool),
+                ("</strong>", |o| matches!(o, Open::Strong)),
+                ("</a>", |o| matches!(o, Open::Link(_))),
+            ]
+            .into_iter()
+            .find(|(c, _)| rest.starts_with(c))?;
+            let (open, kids) = stack.pop()?;
+            let open = open.filter(is)?;
+            let frag = match open {
+                Open::Em => Frag::Em(kids),
+                Open::Strong => Frag::Strong(kids),
+                Open::Link(target) => Frag::Link(target, kids),
+            };
+            stack.last_mut()?.1.push(frag);
+            rest = &rest[closer.len()..];
+        }
+    }
+    match <[_; 1]>::try_from(stack).ok()? {
+        [(None, frags)] => Some(frags),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,6 +485,45 @@ mod tests {
         "trailing nbsp\u{a0}",
         ":omega-md:`X y`",
     ];
+
+    #[test]
+    fn nested_markup_round_trips_through_its_notation() {
+        let frags = vec![
+            Frag::Strong(vec![
+                Frag::Text("a <b> & \"c\"\n".into()),
+                Frag::Code("x`y".into()),
+                Frag::Em(vec![Frag::Link(
+                    "http://a/?b=1&c=\"2\"".into(),
+                    vec![Frag::Code("l".into())],
+                )]),
+            ]),
+            Frag::Text(" tail".into()),
+        ];
+        let raw = encode_nest(&frags);
+        assert_eq!(decode_nest(&raw), Some(frags));
+        let text = encode_inline("nest", "INLINE", &raw);
+        let content = text
+            .strip_prefix(":omega-nest:`")
+            .and_then(|t| t.strip_suffix('`'))
+            .unwrap();
+        let carried = decode_inline("omega-nest", content).unwrap();
+        assert_eq!(carried.raw, raw);
+    }
+
+    #[test]
+    fn malformed_notation_is_refused() {
+        for bad in [
+            "<em>x",
+            "x</em>",
+            "<em>x</strong>",
+            "<code>x",
+            "a & b",
+            "<b>x</b>",
+            "<a href=\"u>x</a>",
+        ] {
+            assert_eq!(decode_nest(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn block_carriers_round_trip_exactly() {

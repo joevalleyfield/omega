@@ -86,33 +86,8 @@ fn survey() {
 const KNOWN: &[(&str, &str, &str)] = &[
     (
         "md→rst→md",
-        "corpus/SOURCES.md",
-        "nested inline markup (code in strong): rST can't nest",
-    ),
-    (
-        "md→rst→md",
         "corpus/md/adversarial/mixed-style-crlf.md",
         "hard line break: rST has none",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/dogfood-dirty/omega-one-pager.crlf.md",
-        "nested inline markup (link in emphasis)",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/dogfood-dirty/scaffold-task.setext.md",
-        "nested inline markup",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/style-variety/panache-3.15.0-commonmark/omega-one-pager.md",
-        "nested inline markup (link in emphasis)",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/style-variety/panache-3.15.0-pandoc/omega-one-pager.md",
-        "nested inline markup (link in emphasis)",
     ),
     (
         "md→rst→md",
@@ -132,27 +107,27 @@ const KNOWN: &[(&str, &str, &str)] = &[
     (
         "md→rst→md",
         "corpus/md/harvested/antigravity-03.md",
-        "nested inline markup (code in strong): rST can't nest",
+        "code block language: an rST literal block has none",
     ),
     (
         "md→rst→md",
         "corpus/md/harvested/antigravity-04.md",
-        "nested inline markup (code in strong): rST can't nest",
+        "code block language: an rST literal block has none",
     ),
     (
         "md→rst→md",
         "corpus/md/harvested/antigravity-05.md",
-        "nested inline markup (code in strong): rST can't nest",
+        "code block language: an rST literal block has none",
     ),
     (
         "md→rst→md",
         "corpus/md/harvested/antigravity-06.md",
-        "nested inline markup (code in strong): rST can't nest",
+        "code block language: an rST literal block has none",
     ),
     (
         "md→rst→md",
         "corpus/md/harvested/claude-01.md",
-        "nested inline markup (code in strong): rST can't nest",
+        "code block language: an rST literal block has none",
     ),
 ];
 
@@ -215,4 +190,18 @@ fn heading_levels_cross_through_rst_as_a_comment() {
     let (before, after, rst) = trip(plain, &Panache::default(), &RstProjector, &Rst);
     assert_eq!(before, after);
     assert!(!rst.contains("omega:level"), "{rst}");
+}
+
+#[test]
+fn nested_inline_markup_crosses_through_rst_as_a_carrier() {
+    // docutils never nests inline markup, so code in strong, a link in
+    // emphasis and code in a link travel as `omega-nest` roles.
+    let markdown = "**bold `code` and more**, *see [the page](http://a.b/c)* and [`x`](http://d.e).\n\nPlain **strong** and *em* and [link](http://f.g) stay native.\n";
+    let (before, after, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
+    assert_eq!(before, after, "{rst}");
+    assert_eq!(rst.matches(":omega-nest:").count(), 3, "{rst}");
+    assert!(rst.contains("**strong** and *em*"), "{rst}");
+    // A document without nesting declares no role.
+    let (_, _, rst) = trip("**a** *b*\n", &Panache::default(), &RstProjector, &Rst);
+    assert!(!rst.contains("omega-nest"), "{rst}");
 }
