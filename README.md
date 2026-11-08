@@ -1171,8 +1171,9 @@ corpora.*
   equation is a block `Math`. Projecting writes each format's own spelling
   where it holds the source (`omega_md::Pandoc` for `$…$`) and a carrier where
   it doesn't (`omega_md::CommonMark` always, since CommonMark reads no
-  math): an inline link to `omega:math:INLINE` or `DISPLAY`, a comment
-  `omega:math DISPLAY` in Markdown, and the `:omega-math:` role or a
+  math): an inline link to `omega:math:INLINE`, a fenced block labeled
+  `math` for a displayed equation in Markdown (a comment `omega:math DISPLAY`
+  only for a source holding a lone CR), and the `:omega-math:` role or a
   `.. omega:math:DISPLAY` comment in rST. Nothing is dropped. A property test
   sends arbitrary sources through both projectors and across, and holds at
   300,000 cases. Findings: the Markdown projector had no case for `Math` and
@@ -1205,10 +1206,18 @@ corpora.*
   `:` right after the opening `$$`, text on the opener line over a dash line
   (a table to Pandoc itself) or over a `:` line (a definition to Pandoc
   itself), and an HTML-looking line under it (Panache only) are read as other
-  blocks. The carrier is unchanged: an HTML comment `omega:math DISPLAY`
-  whose body is base64 when it holds a line of only `=` or `-`; a fenced
-  block labeled `math` is the proposed shape for a last resort that reads as
-  math on GitHub and GitLab, not built.
+  blocks.
+- **The math fence is the carrier for displayed math** (M7, observed
+  2026-11-08, decided by the user the same day): a fenced block labeled
+  `math`, with a fence longer than any run of backticks in the source, holds
+  any source exactly, so the base64 body that the comment carrier needed for a
+  line of only `-` or `=` is gone. GitHub and GitLab render it as math and any
+  other reader shows labeled code. Panache's GFM flavor already reads it as
+  `DISPLAY_MATH`; the other flavors read it as a code block, which the
+  reader takes for a `Math` node when its info string is exactly `math`. A
+  genuine code block in a language named `math` therefore reads as math. The
+  comment carrier is still read, and still written for a source holding a lone
+  CR.
 - **Not built:** choice nodes (M2, M4), the `Math` kind in the block view and
   its sessions (M3: an expression's own identity and operations), the
   `name` and `class` options of `.. math::` (it stays opaque with either), a
@@ -1353,9 +1362,8 @@ unsettled; its own label says how far it is accepted.*
   spelling. Whitespace is significant after a `%` comment and inside
   `\text`, `\mbox` and `\verb`, so reflow does not cross those. (2) A no-op
   marker that the reader strips and that no source already contains; chosen
-  when built. (3) A carrier, which is a last resort; for the CommonMark and
-  GFM flavors a fence labeled `math` is the proposed shape (not yet checked
-  against Panache).
+  when built. (3) A carrier, which is a last resort; a fence labeled `math` is
+  the carrier for displayed math (built, 2026-11-08).
   *Observed (2026-11-08), what the refusals in the dollar spelling should
   follow:* Pandoc's own Markdown reader and Panache's Pandoc flavor keep a
   `$$` equation through any line start except a lone `-` as the first line

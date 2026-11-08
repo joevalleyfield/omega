@@ -38,9 +38,11 @@
 //!   break, the target is `omega64:FORMAT:KIND` and the text is base64. (An
 //!   inline HTML comment would be invisible, but one at the start of a line
 //!   would open an HTML block.)
-//! - **Math:** the same two forms with the format `math` and the kind
-//!   `INLINE` or `DISPLAY`; the raw text is the LaTeX source
-//!   (`[x^2](omega:math:INLINE)`).
+//! - **Math:** inline, a link with the format `math` and the kind `INLINE`;
+//!   the raw text is the LaTeX source (`[x\^2](omega:math:INLINE)`). A
+//!   displayed equation is a fenced block labeled `math`, with a fence longer
+//!   than any run of backticks in the source; the comment form with the kind
+//!   `DISPLAY` is kept for a source that holds a lone CR.
 //! - **Annotations** (Ω-native, on the block right after them):
 //!   `<!-- omega:level N -->` before an `######` heading gives it level
 //!   N > 6; `<!-- omega:enumtype KIND -->` before an ordered list gives it
@@ -392,7 +394,7 @@ impl Writer<'_> {
             out.push("$$".to_owned());
             return out;
         }
-        block_carrier("math", "DISPLAY", source)
+        math_fence(source).unwrap_or_else(|| block_carrier("math", "DISPLAY", source))
     }
 
     fn link(&self, id: NodeId) -> String {
@@ -639,6 +641,22 @@ fn opens_block(line: &str) -> bool {
             .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')),
         _ => false,
     }
+}
+
+/// The carrier for a displayed equation: a fenced block labeled `math`, which
+/// GitHub and GitLab render as math and any other reader shows as labeled
+/// code. The fence is longer than any run of backticks in the source. A lone
+/// CR would split a line, so that source goes to [`block_carrier`].
+fn math_fence(source: &str) -> Option<Vec<String>> {
+    if source.contains('\r') {
+        return None;
+    }
+    let longest = source.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    let mut out = vec![format!("{fence}math")];
+    out.extend(source.split('\n').map(str::to_owned));
+    out.push(fence);
+    Some(out)
 }
 
 /// A block carrier (see the module docs).

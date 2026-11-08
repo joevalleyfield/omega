@@ -159,6 +159,13 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
     }
     // A paragraph that is only a displayed equation is the equation, as a
     // block (rST's `.. math::` is one too).
+    // A fenced block labeled `math` carries a displayed equation.
+    if let Some(source) = decode::math_fence(node) {
+        let id = tree.push(parent, Kind::Math, vec![span(node)]);
+        tree.set_attr(id, "source", source);
+        tree.set_attr(id, "display", "true");
+        return;
+    }
     if let Some(math) = sole_display_math(node) {
         let id = tree.push(parent, Kind::Math, vec![span(node)]);
         set_math(tree, id, &math);
@@ -312,6 +319,13 @@ fn push_carried(tree: &mut Tree, parent: NodeId, carried: decode::Carried, at: R
 /// trimmed.
 fn set_math(tree: &mut Tree, id: NodeId, math: &SyntaxNode) {
     let display = math.kind() == Md::DISPLAY_MATH;
+    // GFM reads a fenced block labeled `math` as displayed math too; its
+    // source is the lines between the fences, exactly (no unindenting).
+    if display && let Some(fenced) = fenced_source(&decode::unprefixed_text(math)) {
+        tree.set_attr(id, "source", fenced);
+        tree.set_attr(id, "display", "true");
+        return;
+    }
     let text = decode::raw_text(math, true);
     let marker = if display { "$$" } else { "$" };
     let inner = text
@@ -330,6 +344,19 @@ fn set_math(tree: &mut Tree, id: NodeId, math: &SyntaxNode) {
     if display {
         tree.set_attr(id, "display", "true");
     }
+}
+
+/// The lines between the fences of a ```` ```math ```` block as the text of
+/// a `DISPLAY_MATH`, or `None` when the text is not such a block.
+fn fenced_source(text: &str) -> Option<String> {
+    let (open, rest) = text.split_once('\n')?;
+    let fence = open.strip_suffix("math")?;
+    if fence.len() < 3 || !fence.chars().all(|c| c == '`') {
+        return None;
+    }
+    let body = rest.strip_suffix('\n').unwrap_or(rest);
+    let body = body.strip_suffix(fence)?;
+    Some(body.strip_suffix('\n').unwrap_or(body).to_owned())
 }
 
 /// The `DISPLAY_MATH` of a paragraph that holds nothing else.

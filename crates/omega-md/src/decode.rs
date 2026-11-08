@@ -236,6 +236,21 @@ pub(crate) fn code_block_value(block: &SyntaxNode) -> (String, Option<String>) {
     (value, language)
 }
 
+/// The LaTeX source of a fenced code block whose info string is exactly
+/// `math`: the fence is the carrier for a displayed equation (README, M7).
+pub(crate) fn math_fence(block: &SyntaxNode) -> Option<String> {
+    if block.kind() != Md::CODE_BLOCK {
+        return None;
+    }
+    let info = block.descendants().find(|c| c.kind() == Md::CODE_INFO)?;
+    if info.text().to_string().trim() != "math" {
+        return None;
+    }
+    let (value, _) = code_block_value(block);
+    // Every line of the value ends in `\n`; the last is the fence's.
+    Some(value.strip_suffix('\n').unwrap_or(&value).to_owned())
+}
+
 /// Resolve backslash escapes (before ASCII punctuation) and entities, as in
 /// link destinations and titles.
 pub(crate) fn unescape(text: &str) -> String {
@@ -289,6 +304,16 @@ pub(crate) fn column(node: &SyntaxNode) -> usize {
     let root = node.ancestors().last().unwrap_or_else(|| node.clone());
     let before = root.text().slice(..start).to_string();
     before.len() - before.rfind('\n').map_or(0, |i| i + 1)
+}
+
+/// A node's text without its container prefixes, line breaks and indentation
+/// as written.
+pub(crate) fn unprefixed_text(node: &SyntaxNode) -> String {
+    node.descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| !is_prefix(t.kind()))
+        .map(|t| t.text().to_owned())
+        .collect()
 }
 
 /// The exact text of a construct without its container prefixes: what an

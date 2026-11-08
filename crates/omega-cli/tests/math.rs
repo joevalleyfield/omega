@@ -101,7 +101,7 @@ fn commonmark_carries_math() {
     let md = CommonMark.project(&tree, source);
     assert_eq!(
         md,
-        "See [x\\^2](omega:math:INLINE) here.\n\n<!-- omega:math DISPLAY\na\n-->\n"
+        "See [x\\^2](omega:math:INLINE) here.\n\n```math\na\n```\n"
     );
     for flavor in Flavor::ALL {
         let again = Panache::new(flavor).embed(&md);
@@ -200,6 +200,46 @@ fn a_first_line_that_opens_a_block_shares_the_opener() {
     }
 }
 
+/// The fence carrier is longer than any run of backticks in the source, and a
+/// lone CR (which would split a line) goes to the comment carrier.
+#[test]
+fn the_math_fence_fits_its_source() {
+    let source = "a\n```\n````\n`b`";
+    let md = CommonMark.project(&display_tree(source), "");
+    assert_eq!(md, format!("`````math\n{source}\n`````\n"));
+    for flavor in Flavor::ALL {
+        let again = Panache::new(flavor).embed(&md);
+        assert_eq!(maths(&again, &md), [m(1, source, true)], "{flavor:?}");
+    }
+    let md = CommonMark.project(&display_tree("a\rb"), "");
+    assert!(md.starts_with("<!-- omega"), "{md}");
+}
+
+/// The fence carrier sits inside containers and reads back from there.
+#[test]
+fn the_math_fence_works_inside_containers() {
+    let mut tree = Tree::new(0);
+    let root = tree.root();
+    let quote = tree.push(root, Kind::BlockQuote, vec![0..0]);
+    let inner = tree.push(quote, Kind::Math, vec![0..0]);
+    tree.set_attr(inner, "source", "a\n  b\n\nc");
+    tree.set_attr(inner, "display", "true");
+    let list = tree.push(root, Kind::BulletList, vec![0..0]);
+    let item = tree.push(list, Kind::ListItem, vec![0..0]);
+    let math = tree.push(item, Kind::Math, vec![0..0]);
+    tree.set_attr(math, "source", "x\n- y");
+    tree.set_attr(math, "display", "true");
+    let md = CommonMark.project(&tree, "");
+    assert_eq!(
+        md,
+        "> ```math\n> a\n>   b\n>\n> c\n> ```\n\n- ```math\n  x\n  - y\n  ```\n"
+    );
+    for flavor in Flavor::ALL {
+        let again = Panache::new(flavor).embed(&md);
+        assert_eq!(maths(&again, &md), maths(&tree, ""), "{flavor:?}");
+    }
+}
+
 /// What cannot be reflowed goes to the carrier: a first line that opens a
 /// block, a `%` comment a join would swallow the next line into, a source
 /// that already ends in a layout comment.
@@ -211,10 +251,7 @@ fn what_cannot_be_reflowed_is_carried() {
         (&Gfm, "a\n\n- b"),
     ] {
         let md = view.project(&display_tree(source), "");
-        assert!(
-            md.contains("omega:math DISPLAY") || md.contains("omega64:math DISPLAY"),
-            "{source:?} {md}"
-        );
+        assert!(md.starts_with("```math\n"), "{source:?} {md}");
         assert_eq!(
             maths(&pandoc().embed(&md), &md),
             [m(1, source, true)],
@@ -295,7 +332,7 @@ proptest! {
             return Ok(());
         }
         let md = Pandoc.project(&display_tree(&source), "");
-        prop_assert!(!md.contains("omega:math") && !md.contains("omega64:"), "{md:?}");
+        prop_assert!(!md.contains("```math"), "{md:?}");
     }
 
     /// Lines that open blocks in some reader come back as written, and across.
