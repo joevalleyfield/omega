@@ -220,7 +220,7 @@ test('Escape drops an uncommitted edit', async ({ port }) => {
   await focusLeaf(0, 5);
   await type('Z');
   await key('Escape');
-  await sleep(1000); // longer than the pause that would have committed it
+  await sleep(2000); // longer than the pause that would have committed it
   const s = await serverState(port);
   assert(s.text === DOC, `Escape should leave the file alone, got ${JSON.stringify(s.text)}`);
   assert(s.undo === 0, 'nothing should be on the undo list');
@@ -250,6 +250,58 @@ test('Add paragraph inserts a selected placeholder that typing replaces', async 
   assert(await clickButton('Undo'), 'no Undo button the second time');
   s = await waitFor('second undo', async () => { const t = await serverState(port); return t.undo === 0 ? t : null; });
   assert(s.text === DOC, `undo should remove the paragraph, got ${JSON.stringify(s.text)}`);
+});
+
+test('j and k walk the blocks, and o adds a paragraph in place that typing fills', async ({ port }) => {
+  await loadPage(port);
+  await key('j'); await key('j');
+  const picked = await evaluate(`sel.length === 1 && byId.get(sel[0]).text`);
+  assert(picked === 'First paragraph.', `j twice should select the first paragraph, got ${JSON.stringify(picked)}`);
+  await key('k'); await key('j');
+  assert((await evaluate(`byId.get(sel[0]).text`)) === 'First paragraph.', 'k then j comes back');
+  await key('o');
+  const c = await waitFor('the placeholder selected', async () => {
+    const i = await caretInfo();
+    return i && i.text === 'New paragraph' && i.selected === 'New paragraph' ? i : null;
+  });
+  assert(c, 'o should leave the placeholder selected for typing');
+  await type('Mid');
+  await waitFor('the typed text to commit', async () => {
+    const t = await serverState(port);
+    return t.text.includes('Mid') && !t.text.includes('New paragraph') ? t : null;
+  });
+  const s = await serverState(port);
+  assert(s.text === '# Title\n\nFirst paragraph.\n\nMid\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
+});
+
+test('plain keys are held back while an action is in flight, not run as commands', async ({ port }) => {
+  await loadPage(port);
+  await key('j'); await key('j');
+  // `o` starts an action; `x` right after must not delete the new block.
+  await key('o'); await key('x');
+  await waitFor('the placeholder selected', async () => (await caretInfo())?.text === 'New paragraph');
+  await sleep(300);
+  const s = await serverState(port);
+  assert(s.text === '# Title\n\nFirst paragraph.\n\nNew paragraph\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
+});
+
+test('edits made in one focus are one log entry, and the dock and panes toggle', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 5);
+  await type('A');
+  await waitFor('the first commit', async () => (await serverState(port)).text.includes('FirstA'));
+  await type('B');
+  await waitFor('the second commit', async () => (await serverState(port)).text.includes('FirstAB'));
+  const log = await evaluate(`({ n: runLog.length, count: runLog[0].count, last: document.getElementById('docklast').textContent })`);
+  assert(log.n === 1 && log.count === 2, `one entry for two commits, got ${JSON.stringify(log)}`);
+  await evaluate('document.activeElement.blur()');
+  await evaluate(`document.getElementById('dockbar').click()`);
+  assert(await evaluate(`document.getElementById('dock').classList.contains('open')`), 'the dock opens');
+  await evaluate(`document.getElementById('v-text').click()`);
+  const panes = await evaluate(`({ text: document.getElementById('p-text').hidden, cols: document.getElementById('panes').style.getPropertyValue('--cols') })`);
+  assert(panes.text && panes.cols === '1', `hiding Text leaves one pane, got ${JSON.stringify(panes)}`);
+  await evaluate(`document.getElementById('v-preview').click()`);
+  assert((await evaluate(`document.querySelectorAll('#rendered .pv').length`)) >= 3, 'the preview renders the blocks');
 });
 
 function assert(ok, message) { if (!ok) throw new Error(message); }
