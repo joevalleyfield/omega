@@ -8,3 +8,10 @@ cc 47343cc71e69828789baf6907f0b19c835c865f3a676925f3a73ffc8802fd32e # shrinks to
 cc b843e2fae8b37b83cf1df26fe476976811468b5a51ca6dea4a975469c67f8336 # shrinks to source = "- - -"
 cc 6f28d3977692e1e4c216f71dd52a1543eb8aaabbd19a30b1d0cf467ac0ab5e6f # shrinks to source = ":", display = false
 cc 9bec795c0fbbe86c9ef62cbfbee1a87967c06d843160dde2d037c113a755a1a4 # shrinks to source = "+ +\n  +"
+cc 45f3d8b936f7e92e4fb7c2974822a1ff4b05fd110fa105249e14bc0cecdb4318 # shrinks to source = "~~~\n- - -"
+cc 36b1e431f0361037ea70353e68809e531293d2c21492d182670eed67fdb3624b # shrinks to source = "~~~\n<div\n> ="
+cc 69cc583b7acec4e50ad8da43f47de6fad24ddddd3da8a01a9cf6924e1f12fd2e # shrinks to source = "=\n: a", display = false
+cc c14b0d28a7525933a15d110ff16c587aa111715b703a094845c6b6e700af35bd # shrinks to source = "=\n:", display = false
+cc 70e54c32573512e4f83cc83dd976c2a25dd6e39b5c6ed1c2fa2afeb9675bb5d0 # shrinks to source = "=\n```\n```"
+cc 28bed6f94e613728bb402056b4a28f731d8ca451f19876291d12c2cf4910de14 # shrinks to source = ":|\n-+", display = false
+cc bb67ef0628bcf740751f5c2d8d62fdfc46f758960bab18e7ba004ae456fb45cf # shrinks to source = ":"

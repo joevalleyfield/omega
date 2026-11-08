@@ -378,9 +378,16 @@ impl Writer<'_> {
                 .collect();
         }
         if self.dollars
-            && let Some(body) = display_body(source, self.gfm)
+            && let Some((mut body, on_opener)) = display_body(source, self.gfm)
         {
-            let mut out = vec!["$$".to_owned()];
+            let mut out = Vec::new();
+            if on_opener {
+                // The first line shares the `$$` line, so nothing before it
+                // can open a block.
+                out.push(format!("$$ {}", body.remove(0)));
+            } else {
+                out.push("$$".to_owned());
+            }
             out.extend(body);
             out.push("$$".to_owned());
             return out;
@@ -524,15 +531,17 @@ fn dollar_inline_holds(source: &str) -> bool {
         && !source.ends_with('\\')
 }
 
-/// The lines between `$$` and `$$` that read back as one displayed equation
-/// with exactly this source, or `None` when the equation has to be carried.
+/// The lines of a displayed equation, and whether the first goes on the
+/// opening `$$` line, or `None` when the equation has to be carried.
 ///
-/// The escapes, in the order README M7 gives: a line a reader would take for
-/// something else (an indented line, and for GFM a line that opens a block)
-/// is joined onto the line before it, and a layout comment on the last line
-/// records the breaks ([`crate::math_layout`]). What cannot be joined, or
-/// would be altered by joining, is carried.
-fn display_body(source: &str, gfm: bool) -> Option<Vec<String>> {
+/// The escapes, in the order README M7 gives: a first line that a reader
+/// would take for something else shares the `$$` line (the reader trims an
+/// equation, so that break is not part of the source); an indented line, and
+/// for GFM a line that opens a block, is joined onto the line before it, and a
+/// layout comment on the last line records the breaks
+/// ([`crate::math_layout`]). What cannot be joined, or would be altered by
+/// joining, is carried.
+fn display_body(source: &str, gfm: bool) -> Option<(Vec<String>, bool)> {
     if source.contains(['$', '\r', '\t']) || source != source.trim() || source.is_empty() {
         return None;
     }
@@ -540,20 +549,21 @@ fn display_body(source: &str, gfm: bool) -> Option<Vec<String>> {
     if lines.iter().any(|l| l.is_empty() || *l != l.trim_end()) {
         return None;
     }
-    // The first line follows `$$` and has nothing to join onto.
+    if lines.last()?.starts_with(math_layout::MARK) {
+        return None;
+    }
+    // Pandoc's reader keeps a list marker or a heading on the first line, but
+    // reads a line of dashes, equals signs or stars as a rule, an underline
+    // or a table, and a `:` or `~` after the `$$` line as a definition.
     let first = lines[0];
-    let first_opens = if gfm {
-        opens_block(first)
-    } else {
-        // Pandoc's reader keeps a list marker or a heading here, but reads a
-        // line of dashes, equals signs or stars as a rule, an underline or a
-        // table, and a `:` or `~` after the `$$` line as a definition.
-        first
-            .chars()
-            .all(|c| matches!(c, '-' | '=' | '*' | '_' | ' '))
-            || first.starts_with([':', '~'])
-    };
-    if first_opens || lines.last()?.starts_with(math_layout::MARK) {
+    let pandoc_hazard = first
+        .chars()
+        .all(|c| matches!(c, '-' | '=' | '*' | '_' | ' '))
+        || first.starts_with([':', '~']);
+    let on_opener = pandoc_hazard || (gfm && opens_block(first));
+    // Text on the `$$` line can head a table, which a pipe or a `+` rule
+    // line makes; those equations are carried.
+    if on_opener && (source.contains('|') || lines.iter().any(|l| l.starts_with('+'))) {
         return None;
     }
     let mut out: Vec<String> = Vec::new();
@@ -563,7 +573,14 @@ fn display_body(source: &str, gfm: bool) -> Option<Vec<String>> {
     for (i, line) in lines.iter().enumerate() {
         let text = line.trim_start_matches(' ');
         let indent = line.len() - text.len();
-        if i > 0 && (indent > 0 || (gfm && opens_block(line))) {
+        // With text on the `$$` line, every line under it follows a paragraph
+        // line just as it would in GFM, and a `:` or `~` reads as a definition.
+        let strict = gfm || on_opener;
+        if i > 0
+            && (indent > 0
+                || (strict && opens_block(line))
+                || (on_opener && line.starts_with([':', '~'])))
+        {
             let last = out.last_mut()?;
             joins.push((start + last.len(), indent));
             last.push(' ');
@@ -584,7 +601,7 @@ fn display_body(source: &str, gfm: bool) -> Option<Vec<String>> {
     // What was written has to read back as the source.
     let text = out.join("\n");
     let read_back = math_layout::restore(&text).unwrap_or(text);
-    (read_back == source).then_some(out)
+    (read_back == source).then_some((out, on_opener))
 }
 
 /// Whether a reader that parses block structure first, as GitHub's renderer

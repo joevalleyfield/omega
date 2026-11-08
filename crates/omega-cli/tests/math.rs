@@ -178,17 +178,35 @@ fn gfm_joins_lines_that_open_blocks() {
     assert_eq!(md, format!("$$\n{source}\n$$\n"));
 }
 
+/// A first line that a reader would take for something else shares the line
+/// of the opening `$$`; the reader trims the equation, so nothing is recorded.
+#[test]
+fn a_first_line_that_opens_a_block_shares_the_opener() {
+    for (view, source, md) in [
+        (&Pandoc as &dyn Project, "-\nb", "$$ -\nb\n$$\n"),
+        (&Pandoc, "- - -", "$$ - - -\n$$\n"),
+        (&Pandoc, ":\nb", "$$ :\nb\n$$\n"),
+        (&Gfm, "- a\nb", "$$ - a\nb\n$$\n"),
+        (&Gfm, "> a\n- b", "$$ > a - b\n% omega:layout 3\n$$\n"),
+    ] {
+        let projected = view.project(&display_tree(source), "");
+        assert_eq!(projected, md);
+        for reader in [pandoc(), gfm()] {
+            assert_eq!(
+                maths(&reader.embed(&projected), &projected),
+                [m(1, source, true)]
+            );
+        }
+    }
+}
+
 /// What cannot be reflowed goes to the carrier: a first line that opens a
 /// block, a `%` comment a join would swallow the next line into, a source
 /// that already ends in a layout comment.
 #[test]
 fn what_cannot_be_reflowed_is_carried() {
     for (view, source) in [
-        (&Gfm as &dyn Project, "- a\nb"),
-        (&Pandoc, "-\nb"),
-        (&Pandoc, "- - -"),
-        (&Pandoc, ":\nb"),
-        (&Gfm, "a % c\n- b"),
+        (&Gfm as &dyn Project, "a % c\n- b"),
         (&Pandoc, "a\n% omega:layout 1"),
         (&Gfm, "a\n\n- b"),
     ] {
@@ -255,7 +273,7 @@ fn check(tree: &Tree, view: &dyn Project, back: &dyn Embed) -> Result<(), TestCa
 fn line_source() -> impl Strategy<Value = String> {
     let start = prop::sample::select(vec![
         "", "", "", "x", "- ", "-", "= ", "=", "+ ", "* ", "1. ", "2) ", "# ", "> ", "  ", "    ",
-        "```", "~~~", "<div", "< ", "|", "_", "-x", "***", "- - -",
+        "```", "~~~", ":", ": ", "~ ", "<div", "< ", "|", "_", "-x", "***", "- - -",
     ]);
     let line = (start, "[a-z =+]{0,4}").prop_map(|(s, t)| format!("{s}{t}"));
     prop::collection::vec(line, 1..6).prop_map(|l| l.join("\n"))
@@ -265,8 +283,8 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(2000))]
 
     /// The Pandoc flavor needs a carrier for a displayed equation only when a
-    /// character it cannot hold is in it, or its first line is one Pandoc's
-    /// reader takes for a rule, an underline, a table or a definition.
+    /// character it cannot hold is in it, or its first line is one that is
+    /// moved to the opener line (and the line under that is then a hazard).
     #[test]
     fn pandoc_carries_only_what_it_must(source in line_source()) {
         let lines: Vec<&str> = source.split('\n').collect();

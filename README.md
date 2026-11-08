@@ -1185,20 +1185,30 @@ corpora.*
 - **Displayed math keeps its lines** (M7, observed 2026-11-08): the dollar
   spelling no longer refuses a source for a line that merely starts with `-`,
   `=`, `+`, `2` or `<`. `omega_md::Pandoc` holds every line except an
-  indented one and refuses only a first line that Pandoc's reader takes for a
-  rule, an underline, a table or a definition (a run of `-`, `=`, `*`, `_`, or
-  a `:` or `~` start). `omega_md::Gfm` (new) also joins a line that opens a
-  block for GitHub's renderer (list markers, `#`, `>`, fences, an HTML tag, a
-  rule) onto the line before, and both record the joined breaks in a
+  indented one, which it joins onto the line before. A first line that
+  Pandoc's reader would take for something else (made of `-`, `=`, `*` or
+  `_`, or starting with `:` or `~`) shares the line of the opening `$$`
+  (`$$ - b`); the reader trims an equation, so that break needs no record, and
+  every reader tried holds it (Panache's Pandoc and GFM flavors, Pandoc's
+  Markdown and GFM readers). Under such a first line, lines that open blocks
+  are joined as well. `omega_md::Gfm` (new) joins a line that opens a block for
+  GitHub's renderer (list markers, `#`, `>`, fences, an HTML tag, a rule)
+  onto the line before in every equation. The joined breaks are recorded in a
   `% omega:layout` comment on the last line, which the reader applies, so the
-  `source` comes back exactly (`math_layout.rs`). What cannot be joined (a
-  first line that opens a block, a `%` the join would run into, a source
-  already ending in a layout comment, a blank line, trailing space, a tab, a
-  `$`) goes to the carrier. A property test at 150,000 cases per property
-  holds all of it; real Pandoc typesets the files for both flavors to the
-  same MathML as the original source. Findings from the search: a thematic
-  break `- - -` and a `:` right after the opening `$$` are read as other
-  blocks by Panache's Pandoc flavor.
+  `source` comes back exactly (`math_layout.rs`). What cannot be placed this
+  way goes to the carrier: a `%` the join would run into, a source that
+  already ends in a layout comment, a blank line, trailing space, a tab, a
+  `$`, and, when the first line shares the opener, a `|` or a line starting
+  with `+` (a table). A property test at 200,000 cases per property holds all
+  of it; real Pandoc typesets the files for both flavors to the same MathML as
+  the original source. Findings from the search: a thematic break `- - -`, a
+  `:` right after the opening `$$`, text on the opener line over a dash line
+  (a table to Pandoc itself) or over a `:` line (a definition to Pandoc
+  itself), and an HTML-looking line under it (Panache only) are read as other
+  blocks. The carrier is unchanged: an HTML comment `omega:math DISPLAY`
+  whose body is base64 when it holds a line of only `=` or `-`; a fenced
+  block labeled `math` is the proposed shape for a last resort that reads as
+  math on GitHub and GitLab, not built.
 - **Not built:** choice nodes (M2, M4), the `Math` kind in the block view and
   its sessions (M3: an expression's own identity and operations), the
   `name` and `class` options of `.. math::` (it stays opaque with either), a
