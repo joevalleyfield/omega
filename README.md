@@ -576,6 +576,8 @@ mismatches.
 | Image | inline | only via `image` directive or a substitution | → rST: a substitution definition (`\|x\| image:: url`) plus a reference, the rST idiom |
 | Hard line break | backslash or two spaces | none inside a paragraph | → rST: a `\|br\|` substitution defined as raw HTML `<br />`, a common rST idiom |
 | Interpreted text / role | none (MyST: `` {role}`text` ``) | native (roles are semantic; opaque in v0) | → MD: MyST role syntax, readable as text plus a code span to CommonMark readers |
+| Inline math | `$…$` in the Pandoc and GFM flavors, none in CommonMark | `:math:` role | *Proposed (M7).* → either: native as a `Math` node. → CommonMark flavor: the existing opaque carrier |
+| Display math | `$$…$$` in the Pandoc and GFM flavors, a ```` ```math ```` fence in GFM | `.. math::` directive | *Proposed (M7).* → either: native as a `Math` node when the directive has one equation and no options |
 | Inline target | none | `` _`name` `` | → MD: inline HTML anchor |
 | Escapes | `\` before ASCII punctuation | `\` before any character; `\ ` is a zero-width separator | trivia; each projector escapes for its own format |
 
@@ -1242,6 +1244,36 @@ stays unsettled.*
   *Built (2026-11-07), see [Built so far](#built-so-far):* the extent table
   covers the constructs that have an operand in the tree (roots, fractions,
   scripts); a big operator's operand awaits a node that holds one.
+- **M7. Math in the stage 0 tree.** *Proposed (2026-11-07), not started.* The
+  issue is that both front ends emit an opaque node for math, which
+  round-trips but projects only into its own format (or through an inline
+  carrier), while the notations in `omega-math` are connected to nothing.
+  Observed: the corpus holds five uses of the `:math:` role, all inline, and
+  the project's own files hold none (see the inventory in the task), so this
+  is motivated by the shape of the problem and not by data.
+  Resolution: a `Math` kind in the vocabulary, with `source` (the
+  expression's text as the author wrote it, without delimiters, after the
+  format's own unescaping) and `display` (present for a displayed equation).
+  The node does not hold an expression tree. `omega_math::read(source)`
+  derives one when a view wants it, so no view keeps state the document does
+  not record. Its span covers the whole construct, delimiters included, so an
+  unedited node is written from the source text and retraction does not
+  change. A `Math` node projects into rST as `:math:` or `.. math::` and into
+  Markdown as `$…$` or `$$…$$` where the flavor reads math, choosing among
+  the spellings is trivia (a style selects, residuals record).
+  What stays opaque, by L8 and the carrier mechanism already there: a
+  source the target cannot delimit (a backquote in a role, a `$` in Pandoc
+  inline math, a blank line in an inline), a `.. math::` with options or more
+  than one equation, macros and `\newcommand`, and the CommonMark flavor,
+  which reads no math at all. Each of these is projected through the existing
+  carrier, never dropped, and says so with a diagnostic.
+  Unsettled: whether `Math` needs a `notation` attribute now, or LaTeX is
+  assumed until a document holds the Unicode notation (an idea of mine: assume
+  it, since the only math the front ends read today is LaTeX); how `:label:`
+  and `:name:` options on the directive are kept (as attributes, or the
+  directive stays opaque); whether the canonical view rewrites a source into
+  `omega-math`'s canonical LaTeX, which drops the spaces around operators
+  (`A=2\pi r^2`), and so needs a style before anyone sees it.
 
 ## Scope of v0
 
