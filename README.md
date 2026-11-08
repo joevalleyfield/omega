@@ -1218,6 +1218,19 @@ corpora.*
   genuine code block in a language named `math` therefore reads as math. The
   comment carrier is still read, and still written for a source holding a lone
   CR.
+- **Which escape a displayed equation takes is a style choice** (M7, decided
+  by the user, 2026-11-08). For a source the dollar spelling cannot hold as it
+  stands, the projector can share the `$$` line, join lines and record the
+  breaks in a layout comment, use the `math` fence, or use the comment
+  carrier; each holds the source exactly, so choosing among them is trivia
+  and belongs to a style (a selector, with residual per node), as the choice
+  between `$…$` and `$$…$$` does. What the code does today is a fixed
+  default: `omega_md::Pandoc` and `omega_md::Gfm` stand in for two styles,
+  and the order in `display_body` (share the opener, then join, then the
+  fence) is provisional. The refusals that depend on a reader (Pandoc's,
+  GitHub's, Panache's) belong with the style that targets that reader. Not
+  built: reading the choice from a style, and recording a document's own
+  choice as residual.
 - **Not built:** choice nodes (M2, M4), the `Math` kind in the block view and
   its sessions (M3: an expression's own identity and operations), the
   `name` and `class` options of `.. math::` (it stays opaque with either), a
