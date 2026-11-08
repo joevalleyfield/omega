@@ -1123,6 +1123,10 @@ corpora.*
     form and reading them back gives the same tree*; otherwise `^` or `_` with
     an operand (`x^q`, `x^(1 2)`). Superscripts and subscripts are generated
     from Unicode's decompositions (`tools/gen_math_tables.py --unicode`).
+  - *A gap between the two scripts of a base is accepted* (`∑ᵢ₌₁ ⁿ⁺¹`,
+    observed 2026-11-07: it read as two elements before). It is layout, as a
+    space before `^` or `_` already was; a script character after a gap with
+    no script before it still stands apart. The encoder writes no gap.
   - *A run of ASCII letters is a function only when it is exactly a function's
     name*, so `sinx` is four letters and `sin x` is a function and a letter.
     The encoder separates letters only where a run would otherwise become a

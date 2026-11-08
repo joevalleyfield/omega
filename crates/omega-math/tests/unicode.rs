@@ -123,6 +123,13 @@ fn scripts_follow_their_base_in_either_spelling() {
         )
     );
     assert_eq!(tree("x ^ 2"), tree("x²"));
+    // A gap that finishes a pair is layout, as in `∑ᵢ₌₁ ⁿ⁺¹`; a lone script
+    // character after a gap has nothing to finish and stays separate.
+    assert_eq!(tree("xᵢ ²"), both);
+    assert_eq!(tree("x² ᵢ"), both);
+    assert_eq!(tree("∑ᵢ₌₁ ⁿ⁺¹"), tree("∑ᵢ₌₁ⁿ⁺¹"));
+    assert_ne!(tree("x ²"), tree("x²"));
+    assert_ne!(tree("x²  ²"), tree("x²"));
     assert_eq!(tree("x_i^2"), both);
     // A big operator's limits.
     assert_eq!(

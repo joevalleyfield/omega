@@ -78,6 +78,7 @@ The unknowns above; V2 (`retype`) and V3 (undo identity) interact with node iden
 
 ## Next Actions
 - ~~Grow the LaTeX grammar to everything docutils defines.~~ Done 2026-11-07: fractions, accents, alphabets, environments, sized delimiters, styles, `\operatorname`, `\not`, `\limits`; the generator fails if docutils names a command the tables lack. Beyond docutils: primes, amsmath environments, `\substack` and the like, added when wanted.
+- decided (user, 2026-11-07): the main use of the Unicode notation is decoding, text an LLM wrote to be expressive read into the tree and written as LaTeX, so encoder polish is not prioritized. Reading accepts a gap between a base's two scripts (`∑ᵢ₌₁ ⁿ⁺¹`) as layout. observed: the encoder writes the subscript first (`∑ᵢ₌₀ⁿ`), which reads as a script on the `0`; a reader prefers the shorter script nearest the base and the lower limit first when the upper is longer. Not built; the order does not change the tree.
 - ~~The Unicode notation (M6).~~ Done 2026-11-07 for everything with an operand in the tree; see the decision below. Next for it: a fallback that writes a tree in the other notation when this one refuses it, and a node that holds a big operator's operand.
 - Connect expression nodes to the sessions (M3) and the lossless text of the original as the spelling residual.
 - ~~Inventory the math spellings.~~ Done 2026-11-07 from the specs (`docs/math-survey.md`). Next: the expression grammar, and the first candidate table (M2) and extent table (M6) built from the survey's TeX math classes.

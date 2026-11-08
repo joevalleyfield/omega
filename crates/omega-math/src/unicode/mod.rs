@@ -12,7 +12,8 @@
 //! - Digits make a number, with a decimal part after a point.
 //! - A script follows its base: a run of superscript characters (`x²`), of
 //!   subscript characters (`aᵢ`), or `^` / `_` with an operand. At most one of
-//!   each.
+//!   each. A gap may come before `^` or `_`, and before a script character
+//!   that finishes a pair (`∑ᵢ₌₁ ⁿ⁺¹`), where it is layout.
 //! - An *operand* is one primary with its scripts, or a parenthesized group
 //!   whose parentheses are consumed (`x^(n+1)`, `√(x+1)`, `a⁄(b+c)`).
 //!   Elsewhere parentheses are ordinary symbols. A `⁄` takes the primary

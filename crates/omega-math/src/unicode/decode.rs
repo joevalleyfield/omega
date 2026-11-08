@@ -123,14 +123,18 @@ impl Reader {
                     }
                 }
                 Kind::Sep => {
-                    // A separator may come before `^` or `_`, not before a
-                    // script character.
+                    // A separator may come before `^` or `_`. It may come
+                    // before a script character only to finish a pair, as in
+                    // `∑ᵢ₌₁ ⁿ⁺¹`, where the gap is a matter of layout.
                     let save = self.pos;
                     self.skip_sep();
-                    if !matches!(
-                        self.peek().map(kind_of),
-                        Some(Kind::Caret | Kind::Underscore)
-                    ) {
+                    let continues = match self.peek().map(kind_of) {
+                        Some(Kind::Caret | Kind::Underscore) => true,
+                        Some(Kind::Sup(_)) => sub.is_some() && sup.is_none(),
+                        Some(Kind::Sub(_)) => sup.is_some() && sub.is_none(),
+                        _ => false,
+                    };
+                    if !continues {
                         self.pos = save;
                         break;
                     }
