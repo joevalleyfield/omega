@@ -73,8 +73,9 @@ the new state.
 | `dissolve` | | unwrap a quote, list, item or section |
 | `merge` | | join with the next paragraph |
 | `split` | `caret` (UTF-16 units into the trimmed text) or `at` (byte offset into the whole text) | cut a block in two |
-| `retype` | `to` = `paragraph` or `heading:N` | change the kind of a leaf |
+| `retype` | `to` = `paragraph` or `heading:N` | change the kind of a leaf, or turn a section into a paragraph; a section's level changes with `out` and `in` |
 | `insert_after` | `text` | add source text after the block |
+| `add` | `parent`, `index` (no `ids`) | add the most probable legal block at a gap: child `index` of `parent` (a section's title is child 0). It tries the kind of the block above, then of the one below, then a paragraph, and keeps the first that is legal; a section goes where nothing but sections follow. The new block's text is `¶` (U+00B6), selected in the result so typing replaces it |
 | `replace` | `text` | rewrite one block; blank lines around it are kept |
 | `title` | `text` | rewrite a section's title, lengthening its underline or overline if needed |
 | `text` | `text` | write the whole file text |

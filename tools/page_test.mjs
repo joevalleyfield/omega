@@ -174,7 +174,7 @@ const clickButton = label => evaluate(`(() => {
 // ---- the tests ----
 
 const tests = [];
-const test = (name, fn) => tests.push({ name, fn });
+const test = (name, fn, doc) => tests.push({ name, fn, doc });
 
 test('typing with pauses in one block is one undo step, another block a second', async ({ port }) => {
   await loadPage(port);
@@ -230,16 +230,16 @@ test('Escape drops an uncommitted edit', async ({ port }) => {
 test('Add paragraph inserts a selected placeholder that typing replaces', async ({ port }) => {
   await loadPage(port);
   await evaluate(`(() => { const b = [...document.querySelectorAll('.tree .block')].find(b => b.querySelector('.text')?.textContent === 'First paragraph.'); b.querySelector('.row').click(); })()`);
-  await waitFor('the Add paragraph button', () => clickButton('Add paragraph after'));
+  await waitFor('the Add paragraph button', () => clickButton('Add below'));
   const c = await waitFor('the placeholder selected', async () => {
     const i = await caretInfo();
-    return i && i.text === 'New paragraph' && i.selected === 'New paragraph' ? i : null;
+    return i && i.text === '¶' && i.selected === '¶' ? i : null;
   });
-  assert(c.selected === 'New paragraph', 'the placeholder should be selected');
+  assert(c.selected === '¶', 'the placeholder should be selected');
   await type('Hello');
   await waitFor('the typed text to commit', async () => {
     const s = await serverState(port);
-    return s.text.includes('Hello') && !s.text.includes('New paragraph') ? s : null;
+    return s.text.includes('Hello') && !s.text.includes('¶') ? s : null;
   });
   let s = await serverState(port);
   assert(s.undo === 2, `the insert and the typing are two steps, got ${s.undo}`);
@@ -262,13 +262,13 @@ test('j and k walk the blocks, and o adds a paragraph in place that typing fills
   await key('o');
   const c = await waitFor('the placeholder selected', async () => {
     const i = await caretInfo();
-    return i && i.text === 'New paragraph' && i.selected === 'New paragraph' ? i : null;
+    return i && i.text === '¶' && i.selected === '¶' ? i : null;
   });
   assert(c, 'o should leave the placeholder selected for typing');
   await type('Mid');
   await waitFor('the typed text to commit', async () => {
     const t = await serverState(port);
-    return t.text.includes('Mid') && !t.text.includes('New paragraph') ? t : null;
+    return t.text.includes('Mid') && !t.text.includes('¶') ? t : null;
   });
   const s = await serverState(port);
   assert(s.text === '# Title\n\nFirst paragraph.\n\nMid\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
@@ -279,10 +279,10 @@ test('plain keys are held back while an action is in flight, not run as commands
   await key('j'); await key('j');
   // `o` starts an action; `x` right after must not delete the new block.
   await key('o'); await key('x');
-  await waitFor('the placeholder selected', async () => (await caretInfo())?.text === 'New paragraph');
+  await waitFor('the placeholder selected', async () => (await caretInfo())?.text === '¶');
   await sleep(300);
   const s = await serverState(port);
-  assert(s.text === '# Title\n\nFirst paragraph.\n\nNew paragraph\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
+  assert(s.text === '# Title\n\nFirst paragraph.\n\n¶\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
 });
 
 test('edits made in one focus are one log entry, and the dock and panes toggle', async ({ port }) => {
@@ -304,6 +304,39 @@ test('edits made in one focus are one log entry, and the dock and panes toggle',
   assert((await evaluate(`document.querySelectorAll('#rendered .pv').length`)) >= 3, 'the preview renders the blocks');
 });
 
+const SECDOC = '# A\n\n## B\n\nb text\n\n## C\n\nc text\n';
+
+test('the + below a section adds a sibling section, and the kind label lists kinds', async ({ port }) => {
+  await loadPage(port);
+  await evaluate(`[...document.querySelectorAll('.tree .row')].find(r => r.querySelector('.text').textContent === 'B').click()`);
+  await evaluate(`document.querySelector('.tree .block.sel').nextElementSibling.querySelector('.addbar button').click()`);
+  const s = await waitFor('the new section', async () => {
+    const t = await serverState(port);
+    return t.text.includes('## ¶') ? t : null;
+  });
+  assert(s.text === '# A\n\n## B\n\nb text\n\n## ¶\n\n## C\n\nc text\n', `unexpected text ${JSON.stringify(s.text)}`);
+  const c = await waitFor('the placeholder selected', async () => (await caretInfo())?.selected === '¶');
+  assert(c, 'the new section title should be selected for typing');
+  await key('Escape');
+  await evaluate(`document.querySelector('.tree .block.sel .kind').click()`);
+  const items = await waitFor('the kind menu', () => evaluate(`(() => {
+    const m = document.getElementById('kindmenu');
+    const b = [...m.querySelectorAll('button')];
+    return !m.hidden && b.length === 3 ? b.map(x => x.textContent + (x.disabled ? ' off' : '')) : null; })()`));
+  assert(items[0] === 'Paragraph' && /out/.test(items[1]) && /in/.test(items[2]), `a section's kinds are Paragraph, out and in, got ${JSON.stringify(items)}`);
+}, SECDOC);
+
+test('O adds the most likely block above the selection', async ({ port }) => {
+  await loadPage(port);
+  await key('j'); await key('j');
+  await key('O');
+  const s = await waitFor('the block above', async () => {
+    const t = await serverState(port);
+    return t.text.includes('¶') ? t : null;
+  });
+  assert(s.text === '# Title\n\n¶\n\nFirst paragraph.\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
+});
+
 function assert(ok, message) { if (!ok) throw new Error(message); }
 
 // ---- run ----
@@ -315,8 +348,9 @@ const servers = [];
 try {
   chrome = await startChrome(dir);
   page = chrome;
-  for (const { name, fn } of tests) {
-    const server = await startServer(dir, 'doc.md', DOC);
+  for (const t of tests) {
+    const { name, fn } = t;
+    const server = await startServer(dir, 'doc.md', t.doc ?? DOC);
     servers.push(server);
     try {
       await fn(server);

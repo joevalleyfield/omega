@@ -82,8 +82,22 @@
   body.dragging .zone.here::before { background:color-mix(in srgb, var(--accent) 30%, transparent); }
   body.dragging .zone.hot::before { outline:2px solid var(--fg); }
   .row[draggable=true] { cursor:grab; }
-  .row .addbtn { margin:0 0 0 auto; padding:0 7px; line-height:1.2; opacity:0; align-self:center; flex:none; }
-  .tree .block:hover > .row .addbtn, .tree .block.sel > .row .addbtn, .row .addbtn:focus { opacity:1; }
+  /* The + bar overlays a gap, so the blocks after it never move. It is drawn
+     from the point of view of the block you are on: below the block under the
+     pointer, and above and below the selection. */
+  .zone .addbar { position:absolute; left:0; right:0; top:-9px; height:18px; display:flex; align-items:center; gap:6px; opacity:0; pointer-events:none; z-index:3; transition:opacity .08s; }
+  .zone .addbar .line { flex:1; height:2px; border-radius:1px; background:var(--accent); opacity:.55; }
+  .zone .addbar button { pointer-events:none; width:20px; height:18px; padding:0; margin:0 6px 0 0; line-height:1; border-radius:9px; border-color:var(--accent); color:var(--accent); background:var(--card); font-weight:600; }
+  .tree .block.hot + .zone .addbar, .tree .block.sel + .zone .addbar, .tree .zone:has(+ .block.sel) .addbar, .tree .zone:hover .addbar,
+  .tree > div > .zone:only-child .addbar, .tree .block.hot > .kids > .zone:only-child .addbar, .tree .block.sel > .kids > .zone:only-child .addbar { opacity:1; }
+  .tree .block.hot + .zone .addbar button, .tree .block.sel + .zone .addbar button, .tree .zone:has(+ .block.sel) .addbar button, .tree .zone:hover .addbar button,
+  .tree > div > .zone:only-child .addbar button, .tree .block.hot > .kids > .zone:only-child .addbar button, .tree .block.sel > .kids > .zone:only-child .addbar button { pointer-events:auto; cursor:pointer; }
+  body.dragging .zone .addbar { display:none; }
+  .tree .kind { cursor:pointer; border-bottom:1px dotted transparent; }
+  .tree .kind:hover { border-bottom-color:var(--muted); }
+  #kindmenu { position:fixed; z-index:20; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:4px; display:flex; flex-direction:column; box-shadow:0 6px 20px rgba(0,0,0,.2); }
+  #kindmenu[hidden] { display:none; }
+  #kindmenu button { margin:1px 0; text-align:left; border-color:transparent; }
   #help { position:fixed; inset:0; background:color-mix(in srgb, var(--bg) 80%, transparent); display:flex; align-items:center; justify-content:center; z-index:10; }
   #help[hidden] { display:none; }
   #help .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 18px; max-width:620px; max-height:85vh; overflow:auto; box-shadow:0 8px 30px rgba(0,0,0,.25); }
@@ -122,9 +136,10 @@
   <section class="pane filetextpane" id="p-text"><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea></div></section>
   <section class="pane" id="p-preview" hidden><div id="rendered"></div></section>
 </main>
+<div id="kindmenu" hidden></div>
 <div id="help" hidden><div class="card"><h3>Keys <span class="none" style="font-weight:normal">(press ? or Esc to close)</span></h3>
 <h4>Move around</h4><dl><dt>j k ↓ ↑</dt><dd>select the next or previous block</dd><dt>Enter  i</dt><dd>edit the block's text (Esc stops, discarding what is not yet saved)</dd><dt>Esc</dt><dd>cancel a running step; otherwise deselect</dd></dl>
-<h4>Change the document</h4><dl><dt>o</dt><dd>add a paragraph after the block, ready to type</dd><dt>x  Del</dt><dd>delete the block</dd><dt>J K</dt><dd>move the block down or up among its siblings</dd><dt>&gt; &lt;</dt><dd>in (join the block before) or out (leave its section, quote or item)</dd><dt>1 2 3  0</dt><dd>make it a heading of that level, or a paragraph</dd><dt>m</dt><dd>pick up and move with the arrow keys; Enter drops, Esc puts down</dd><dt>u</dt><dd>undo</dd></dl>
+<h4>Change the document</h4><dl><dt>o  O</dt><dd>add the most likely block below or above the block, ready to type</dd><dt>x  Del</dt><dd>delete the block</dd><dt>J K</dt><dd>move the block down or up among its siblings</dd><dt>&gt; &lt;</dt><dd>in (join the block before) or out (leave its section, quote or item)</dd><dt>1 2 3  0</dt><dd>make it a heading of that level, or a paragraph</dd><dt>m</dt><dd>pick up and move with the arrow keys; Enter drops, Esc puts down</dd><dt>u</dt><dd>undo</dd></dl>
 <h4>Run</h4><dl><dt>Ctrl/Cmd+Enter</dt><dd>send: save, then run one step</dd><dt>Ctrl/Cmd+Shift+Enter</dt><dd>send through the selected block</dd><dt>Ctrl/Cmd+S</dt><dd>save to the file</dd></dl></div></div>
 <footer id="dock">
   <div class="bar" id="dockbar"><span id="docktoggle">▸</span><b>What ran</b><span class="last" id="docklast">nothing yet</span><button id="dockclear" title="Clear the log">Clear</button></div>
@@ -230,6 +245,19 @@ function zone(parent, index) {
   z.className = 'zone';
   z.dataset.parent = parent.id;
   z.dataset.index = index;
+  // A list's children are its items, which `+` does not add yet.
+  if (!/list$/.test(parent.kind)) {
+    const bar = document.createElement('div');
+    bar.className = 'addbar';
+    const line = document.createElement('span');
+    line.className = 'line';
+    const plus = document.createElement('button');
+    plus.textContent = '+'; plus.draggable = false;
+    plus.title = 'Add the most likely block here';
+    plus.onclick = e => { e.stopPropagation(); addAt(parent.id, index); };
+    bar.append(line, plus);
+    z.appendChild(bar);
+  }
   z.ondragover = e => {
     if (!drag) return;
     // A zone not yet checked is checked now; a drop is allowed meanwhile and
@@ -268,14 +296,12 @@ function draw(node) {
     const kind = document.createElement('span');
     kind.className = 'kind';
     kind.textContent = node.kind === 'section' ? 'section ' + node.level : node.kind;
+    kind.title = 'Change the kind of this block';
+    kind.onclick = e => { e.stopPropagation(); showKinds(node, kind); };
     const text = document.createElement('span');
     text.className = 'text';
     text.textContent = node.text;
     row.append(kind, text);
-    const add = document.createElement('button');
-    add.className = 'addbtn'; add.textContent = '+'; add.title = 'Add a paragraph after this block (o)'; add.draggable = false;
-    add.onclick = e => { e.stopPropagation(); sel = [node.id]; applySel(false); addAfter(); };
-    row.appendChild(add);
     if ((!node.container && !node.opaque) || node.kind === 'section') makeEditable(text, node, row);
     row.onclick = e => { e.stopPropagation(); pick(node.id, e.shiftKey); };
     el.appendChild(row);
@@ -380,6 +406,7 @@ document.addEventListener('keydown', async e => {
   const k = e.key;
   if (busy) { e.preventDefault(); return; }
   if (!drag) {
+    if (k === 'Escape' && !$('kindmenu').hidden) { $('kindmenu').hidden = true; return; }
     if (k === 'Escape' && !$('help').hidden) { $('help').hidden = true; return; }
     if (k === '?') { e.preventDefault(); help(); }
     else if (k === 'm') { e.preventDefault(); startMove(); }
@@ -387,7 +414,8 @@ document.addEventListener('keydown', async e => {
     else if (k === 'j' || k === 'ArrowDown') { e.preventDefault(); stepSelection(1); }
     else if (k === 'k' || k === 'ArrowUp') { e.preventDefault(); stepSelection(-1); }
     else if (k === 'Enter' || k === 'i') { e.preventDefault(); if (!editSelected() && sel.length === 1) { const n = byId.get(sel[0]); if (n && n.children.length) { sel = [n.children[0].id]; applySel(false); } } }
-    else if (k === 'o') { e.preventDefault(); addAfter(); }
+    else if (k === 'o') { e.preventDefault(); addBelow(); }
+    else if (k === 'O') { e.preventDefault(); addAbove(); }
     else if (k in keyOps && sel.length) { e.preventDefault(); act({ ids: sel.join(','), ...keyOps[k] }); }
     else if (k === 'Escape') {
       if (!$('cancel').hidden && !$('cancel').disabled) $('cancel').click();
@@ -780,6 +808,7 @@ async function act(params) {
     logRun(j.ok ? (j.message || params.op) : j.message, j.ok, j.commands || []);
     say(j.ok ? (j.message ? 'Done: ' + j.message + '.' : 'Done.') : j.message, j.ok);
     render(); probe(); reveal(true);
+    return j;
   } finally { busy = false; }
 }
 
@@ -794,11 +823,12 @@ $('undo').onclick = async () => {
   render(); probe();
 };
 
-// A paragraph needs some text to exist: it is added with a placeholder,
-// selected, so typing replaces it.
-async function addAfter() {
-  if (!sel.length) { say('Select a block first.', false); return; }
-  await act({ ids: sel.join(','), op: 'insert_after', text: 'New paragraph' });
+// Add the most probable legal block at a gap (the server picks its kind from
+// the neighbours and tries each until one is legal); a block that needs text
+// to exist gets a placeholder, selected so typing replaces it.
+async function addAt(parentId, index) {
+  const j = await act({ op: 'add', parent: parentId, index });
+  if (!j || !j.ok) return;
   const el = editableOf(sel[0]);
   if (el) {
     el.focus();
@@ -807,6 +837,56 @@ async function addAfter() {
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
 }
+// A gap named from the block you are on: below it or above it, in its parent.
+function addBeside(below) {
+  if (!sel.length) { say('Select a block first.', false); return; }
+  const id = below ? sel[sel.length - 1] : sel[0];
+  const parent = parentOf.get(id);
+  const at = parent && parent.children.findIndex(c => c.id === id);
+  if (!parent || at < 0) return;
+  return addAt(parent.id, parent.offset + at + (below ? 1 : 0));
+}
+const addBelow = () => addBeside(true), addAbove = () => addBeside(false);
+
+// The kind label lists the kinds the block can be switched to; the ones that
+// would be refused are greyed, with the reason.
+async function showKinds(node, anchor) {
+  if (!(sel.length === 1 && sel[0] === node.id)) { sel = [node.id]; applySel(false); }
+  const found = await (await fetch('/can?ids=' + encodeURIComponent(node.id))).json();
+  can = found; tools();
+  const menu = $('kindmenu');
+  menu.replaceChildren();
+  // A leaf is switched among paragraph and the heading levels. A section is
+  // switched to a paragraph (its heading goes), or to the level above or below
+  // by Out and In, which is how a section's level changes.
+  const entries = node.kind === 'section'
+    ? [['Paragraph', 'paragraph', { op: 'retype', to: 'paragraph' }],
+       ['Section ' + (node.level - 1) + ' (out)', 'out', { op: 'out' }],
+       ['Section ' + (node.level + 1) + ' (in)', 'in', { op: 'in' }]]
+    : [['Paragraph', 'paragraph', { op: 'retype', to: 'paragraph' }],
+       ...[1, 2, 3, 4, 5, 6].map(n => ['Heading ' + n, 'h' + n, { op: 'retype', to: 'heading:' + n }])];
+  for (const [label, key, params] of entries) {
+    const b = document.createElement('button');
+    const c = found[key];
+    b.textContent = label; b.disabled = !(c && c.ok); b.title = c ? c.note : '';
+    b.onclick = () => { menu.hidden = true; act({ ids: node.id, ...params }); };
+    menu.appendChild(b);
+  }
+  const rc = anchor.getBoundingClientRect();
+  menu.style.left = rc.left + 'px'; menu.style.top = rc.bottom + 4 + 'px';
+  menu.hidden = false;
+}
+document.addEventListener('click', e => { if (!e.target.closest('#kindmenu')) $('kindmenu').hidden = true; });
+
+// The block under the pointer, the innermost one, is the one whose gap shows.
+let hot = null;
+document.addEventListener('mouseover', e => {
+  const b = e.target.closest && e.target.closest('.tree .block');
+  if (b === hot || (!b && e.target.closest && e.target.closest('.zone'))) return;
+  if (hot) hot.classList.remove('hot');
+  hot = b;
+  if (hot) hot.classList.add('hot');
+});
 const editableOf = id => document.querySelector('.block[data-id="' + CSS.escape(id || '') + '"] .text.editable');
 const blockIds = () => [...document.querySelectorAll('.tree .block')].map(b => b.dataset.id);
 function stepSelection(delta) {
@@ -878,7 +958,8 @@ function tools() {
           const second = document.querySelector('.block[data-id="' + CSS.escape(sel[0] || '') + '"] .text.editable');
           if (second) { second.focus(); setCaret(second, 0); }
         }, 'Cut this paragraph in two at the caret.'),
-        button('Add paragraph after', null, addAfter, 'Add a paragraph after this block, ready to type over.')));
+        button('Add below', null, addBelow, 'Add the most likely block below this one (o)'),
+        button('Add above', null, addAbove, 'Add the most likely block above this one (O)')));
   }
   const hint = document.createElement('p');
   hint.id = 'hint'; hint.className = 'none'; hint.textContent = ' ';

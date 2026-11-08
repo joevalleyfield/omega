@@ -1563,6 +1563,9 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             commands: vec![format!("enclose({list}, {with})")],
         });
     }
+    if op == "add" {
+        return add_at(session, form);
+    }
     if op == "dissolve" {
         let [one] = selected.as_slice() else {
             return Err("Select one quote, list or section to dissolve.".to_owned());
@@ -1758,6 +1761,84 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
 
 /// Run an action. A group action is first run on a scratch copy of the
 /// document, so it either happens completely or not at all.
+/// The text a block gets when it has to hold some to exist: a synthetic mark
+/// that is not words, selected on creation so typing replaces it.
+const PLACEHOLDER: &str = "\u{b6}";
+
+/// Add the most probable legal block at a gap (child `index` of `parent`):
+/// the kind of the block above it, then of the one below, then a paragraph,
+/// each tried on the document itself (a refused write changes nothing) until
+/// one is legal. A section can go where nothing but sections follow; a
+/// paragraph where no section comes before it.
+fn add_at<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome, String> {
+    let parent = find(session, &get(form, "parent")).ok_or("That container no longer exists.")?;
+    let node = session
+        .node(parent)
+        .ok_or("That container no longer exists.")?;
+    let index: usize = get(form, "index").parse().map_err(|_| "bad position")?;
+    let kids = session.tree().node(node).children.clone();
+    let kind_of = |n: NodeId| {
+        if is_section(session, n) {
+            "section"
+        } else {
+            "paragraph"
+        }
+    };
+    let mut order: Vec<&str> = Vec::new();
+    if let Some(&above) = index.checked_sub(1).and_then(|i| kids.get(i)) {
+        order.push(kind_of(above));
+    }
+    if let Some(&below) = kids.get(index) {
+        order.push(kind_of(below));
+    }
+    order.push("paragraph");
+    let mut seen = Vec::new();
+    order.retain(|k| {
+        let fresh = !seen.contains(k);
+        seen.push(*k);
+        fresh
+    });
+    let mut refusal = String::new();
+    for kind in order {
+        let made = if kind == "section" {
+            session
+                .insert_section(parent, index, PLACEHOLDER)
+                .map(|id| {
+                    (
+                        id,
+                        format!(
+                            "insert_section(#{}, {index}, {PLACEHOLDER:?})",
+                            token(parent)
+                        ),
+                    )
+                })
+        } else {
+            session
+                .insert_source(parent, index, PLACEHOLDER)
+                .map(|ids| {
+                    (
+                        ids[0],
+                        format!(
+                            "insert_source(#{}, {index}, {PLACEHOLDER:?})",
+                            token(parent)
+                        ),
+                    )
+                })
+        };
+        match made {
+            Ok((id, command)) => {
+                return Ok(Outcome {
+                    select: vec![token(id)],
+                    note: format!("Added a {kind}."),
+                    commands: vec![command],
+                });
+            }
+            Err(e) => refusal = why(&e),
+        }
+    }
+    Err(refusal)
+}
+
 fn run<E: Embed + Clone>(
     embedder: &E,
     session: &mut Session<E>,
@@ -1856,6 +1937,9 @@ fn can<E: Embed + Clone>(embedder: &E, session: &Session<E>, ids: &str) -> Strin
         ("h1", try_op(&[("op", "retype"), ("to", "heading:1")])),
         ("h2", try_op(&[("op", "retype"), ("to", "heading:2")])),
         ("h3", try_op(&[("op", "retype"), ("to", "heading:3")])),
+        ("h4", try_op(&[("op", "retype"), ("to", "heading:4")])),
+        ("h5", try_op(&[("op", "retype"), ("to", "heading:5")])),
+        ("h6", try_op(&[("op", "retype"), ("to", "heading:6")])),
     ];
     let body: Vec<String> = list
         .iter()

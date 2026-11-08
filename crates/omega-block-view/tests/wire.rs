@@ -452,6 +452,75 @@ fn the_commands_output_is_a_preview_until_it_ends() {
     assert_eq!(server.text(), DOC, "a preview is not document text");
 }
 
+/// The token of the nth block of a kind with the given text, in the state.
+fn id_with_text(state: &str, kind: &str, text: &str) -> String {
+    assert!(
+        state.contains(&format!("\"kind\":\"{kind}\"")),
+        "no {kind} block"
+    );
+    let needle = format!("\"text\":\"{text}\"");
+    let found = state
+        .find(&needle)
+        .unwrap_or_else(|| panic!("no block with text {text:?}"));
+    let head = &state[..found];
+    let id_at = head.rfind("\"id\":\"").unwrap() + 6;
+    let rest = &head[id_at..];
+    rest[..rest.find('"').unwrap()].to_owned()
+}
+
+#[test]
+fn add_puts_the_most_probable_legal_block_at_a_gap() {
+    let doc = "# A\n\n## B\n\nb\n\n## C\n\nc\n";
+    let server = Server::start("add-gap.md", doc);
+    let state = server.get("/state");
+    let a = id_with_text(&state, "section", "A");
+    // After the section B, among sections: a sibling section.
+    let reply = server.op(&[("op", "add"), ("parent", &a), ("index", "2")]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(
+        server.text(),
+        "# A\n\n## B\n\nb\n\n## \u{b6}\n\n## C\n\nc\n"
+    );
+    // At the end, after the last section: another sibling section.
+    let reply = server.op(&[("op", "add"), ("parent", &a), ("index", "4")]);
+    assert!(ok(&reply), "{reply}");
+    assert!(
+        server.text().ends_with("c\n\n## \u{b6}\n"),
+        "{}",
+        server.text()
+    );
+    // After a paragraph, inside its section: a paragraph.
+    let b = id_with_text(&server.get("/state"), "section", "B");
+    let reply = server.op(&[("op", "add"), ("parent", &b), ("index", "2")]);
+    assert!(ok(&reply), "{reply}");
+    assert!(
+        server.text().contains("## B\n\nb\n\n\u{b6}\n"),
+        "{}",
+        server.text()
+    );
+    assert!(reply.contains("Added a paragraph."), "{reply}");
+}
+
+#[test]
+fn add_among_the_blocks_of_a_section_is_a_paragraph_and_a_bad_gap_is_refused() {
+    let server = Server::start("add-para.md", DOC);
+    let title = id_with_text(&server.get("/state"), "section", "Title");
+    // Between the two paragraphs: a paragraph, though a section was the first guess for neither.
+    assert!(ok(&server.op(&[
+        ("op", "add"),
+        ("parent", &title),
+        ("index", "2")
+    ])));
+    assert_eq!(
+        server.text(),
+        "# Title\n\nFirst paragraph.\n\n\u{b6}\n\nSecond paragraph.\n"
+    );
+    let bad = server.op(&[("op", "add"), ("parent", &title), ("index", "99")]);
+    assert!(!ok(&bad), "{bad}");
+    let none = server.op(&[("op", "add"), ("parent", "nope"), ("index", "0")]);
+    assert!(!ok(&none), "{none}");
+}
+
 #[test]
 fn sending_through_a_block_tells_the_command_where_the_result_goes() {
     // The offset is where the next block starts, in bytes of the saved text.
