@@ -556,7 +556,7 @@ mismatches.
 | Construct | CommonMark | rST | Carrier where not native (proposed) |
 |---|---|---|---|
 | Paragraph | native | native | — |
-| Section heading | ATX or setext; explicit levels 1–6 | adornment style; level by order of first use | → rST: native, choosing adornment styles per level is trivia. → MD: depth > 6 has no heading; a raw HTML block (`<p role="heading" aria-level="7">`). Open: is that idiomatic enough? |
+| Section heading | ATX or setext; explicit levels 1–6 | adornment style; level by order of first use | → rST: native, choosing adornment styles per level is trivia. → MD: depth > 6 has no heading; a raw HTML block (`<p role="heading" aria-level="7">`). Open: is that idiomatic enough? Observed (2026-11-08, harvested conversations): Markdown from chat starts at `###` or `##`, and rST has no absolute level, so Markdown → rST → Markdown returns such a section at level 1; proposed: an rST comment `.. omega:level N` where the level differs from the depth the underline gives (task `261108-harvest-conversation-examples`). |
 | Thematic break / transition | native, anywhere | native, but docutils' transitions transform reports one at the start or end of a document or section, or two without body between | → rST: an rST comment marker in disallowed positions |
 | Block quote | `>` | indentation | native. rST **attribution** → MD: a final paragraph, preceded by an HTML-comment marker |
 | Code block | fenced (info string) or indented | literal block (`::`, quoted or indented); `code` directive with a language | native for literal ↔ indented/fenced. Language: MD info string ↔ docutils `.. code:: lang` |

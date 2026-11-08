@@ -9,9 +9,43 @@ use crate::tables::{
     ACCENTS, ALPHABETS, ENVIRONMENTS, FRACTIONS, FUNCTIONS, SIZED, SPACES, STYLES, SYMBOLS, Symbol,
 };
 
+/// Commands beyond what docutils defines, wanted by real documents (the
+/// harvest of past conversations, `tools/harvest.py`). Each is another name
+/// for a symbol in the generated tables, so it reads as that symbol and the
+/// encoder keeps writing the docutils name. docutils has amsmath's explicit
+/// `\dotsc`, `\dotsb`, `\dotsm` and `\dotsi` but not `\dots`, which picks its
+/// height from its neighbours; it reads as the plain TeX ellipsis `\ldots`.
+static ALIASES: &[(&str, &str)] = &[("dots", "ldots")];
+
+/// Arrows that stretch to a label over and under them (amsmath and mathtools),
+/// which docutils does not define.
+static EXTENSIBLE: &[&str] = &[
+    "xhookleftarrow",
+    "xhookrightarrow",
+    "xLeftarrow",
+    "xleftarrow",
+    "xLeftrightarrow",
+    "xleftrightarrow",
+    "xmapsto",
+    "xRightarrow",
+    "xrightarrow",
+];
+
+pub fn is_extensible(name: &str) -> bool {
+    EXTENSIBLE.contains(&name)
+}
+
 fn by_name_map() -> &'static HashMap<&'static str, &'static Symbol> {
     static MAP: OnceLock<HashMap<&'static str, &'static Symbol>> = OnceLock::new();
-    MAP.get_or_init(|| SYMBOLS.iter().map(|s| (s.name, s)).collect())
+    MAP.get_or_init(|| {
+        let mut map: HashMap<&'static str, &'static Symbol> =
+            SYMBOLS.iter().map(|s| (s.name, s)).collect();
+        for (alias, name) in ALIASES {
+            let target = map[name];
+            map.insert(alias, target);
+        }
+        map
+    })
 }
 
 fn by_glyph_map() -> &'static HashMap<&'static str, &'static Symbol> {
@@ -86,6 +120,7 @@ pub fn is_command_name(name: &str) -> bool {
         || is_function(name)
         || is_space(name)
         || is_fraction(name)
+        || is_extensible(name)
         || is_accent(name)
         || is_alphabet(name)
         || is_style(name)

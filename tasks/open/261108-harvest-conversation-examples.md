@@ -52,6 +52,11 @@ Find real Markdown, rST and math that people and models wrote, by matching over 
 ## Evidence
 - The tool runs on all three stores and prints a table of counts; `scripts/check.sh` still passes; curated examples round-trip through the front ends.
 
+## Findings from the corpus
+- observed (2026-11-08): all seven promoted messages change meaning on md→rst→md, for two reasons, both now in `KNOWN` in `crates/omega-cli/tests/cross.rs`. (1) Heading levels: chat output starts at `###` or `##`, rST has only the order of its underline styles, so a section at level 3 with nothing above comes back at level 1 (`Section:3` → `Section:1`). Nothing is dropped from the text, but the Markdown level is lost. This is the cross-format law (F → Ω → G → Ω → F = id) failing on ordinary documents, which the older corpus never exercised because its documents start at level 1. (2) Code in strong, the known nested-inline-markup limit.
+- proposed (an idea of the assistant): the rST projector writes a comment `.. omega:level 3` before a section whose Ω level differs from the depth its underline gives it, and the rST reader applies it, as Markdown already does with `<!-- omega:level N -->` past level 6. A comment is the inert place rST already has, so the escape ladder (README M7; AGENTS.md) applies.
+- observed: the `lossy` self-check now fails 6 files, up from 4: two harvested messages end a line in a stray space.
+
 ## Decisions
 - decided (user, 2026-11-08): proceed.
 

@@ -5,7 +5,7 @@ byte for byte, so **never reformat, re-encode, or "fix" anything in
 `corpus/`**. `.gitattributes` marks `corpus/**` as `-text` so no Git or jj
 setting can rewrite line endings.
 
-Total size: about 236 KB on disk, 30 files (plus this one).
+Total size: about 270 KB on disk, 37 files (plus this one).
 
 ## Dogfood (read in place, not copied)
 
@@ -33,6 +33,28 @@ constructs between them.
 
 Source paths in toas: `docs/notes/…` for the two dated notes,
 `docs/acceptance/spikes/…` for the runbook, `docs/` for terminology.
+
+## `md/harvested/`: Markdown from past agent conversations
+
+Whole messages chosen by `python3 tools/harvest.py pick` from the user's own
+Claude Code and Antigravity transcripts (session ids are the first eight
+characters of each transcript's id), for the widest spread of constructs per
+message; the tool skipped anything that looked like a secret, and each file
+was read before it was added. They are what models write in chat, which is
+mostly Markdown with math in it, so they add what the other corpus files
+lack: LaTeX math in `$…$` and `$$…$$` among lists and headings, tables whose
+cells hold math or code spans, and fences with info strings. No file here is
+edited.
+
+| File | From | Why |
+|---|---|---|
+| `antigravity-01.md` | Antigravity assistant, session `f0f962b0` | five `Math` nodes (inline and display), nested lists, thematic breaks, a fence |
+| `antigravity-02.md` | Antigravity assistant, session `7d3391f6` | five `Math` nodes, a table, a fenced Markdown example |
+| `antigravity-03.md` | Antigravity assistant, session `f0f962b0` | a table, a fence inside a list item, many code spans |
+| `antigravity-04.md` | Antigravity assistant | a table with an alignment row, four fences, nested lists, math in a table cell |
+| `antigravity-05.md` | a Markdown file an Antigravity assistant wrote | fences between numbered lists, nested bullets |
+| `antigravity-06.md` | Antigravity assistant | a fenced Markdown example holding headings, inline math |
+| `claude-01.md` | Claude Code assistant | a summary with a table, a link, a fence |
 
 ## `rst/docutils/`: core reStructuredText
 

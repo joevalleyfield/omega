@@ -31,7 +31,9 @@ fn lossy_exits_one_and_names_the_mismatches() {
         text.contains("MISMATCH  corpus/md/adversarial/mixed-style-crlf.md:1:13"),
         "{text}"
     );
-    assert!(text.contains("4 mismatched"), "{text}");
+    // The adversarial and dirty files, and two harvested messages that end a
+    // line in a stray space (`corpus/md/harvested/`), which `lossy` trims.
+    assert!(text.contains("6 mismatched"), "{text}");
 }
 
 #[test]

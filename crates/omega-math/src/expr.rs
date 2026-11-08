@@ -54,6 +54,13 @@ pub enum Expr {
         num: Box<Expr>,
         den: Box<Expr>,
     },
+    /// An arrow that stretches to its labels, by its command name:
+    /// `\xrightarrow[under]{over}`.
+    Extensible {
+        name: String,
+        over: Box<Expr>,
+        under: Option<Box<Expr>>,
+    },
     /// A root, with an optional index.
     Sqrt {
         index: Option<Box<Expr>>,
@@ -118,6 +125,11 @@ impl Expr {
                 name,
                 num: boxed(num),
                 den: boxed(den),
+            },
+            Expr::Extensible { name, over, under } => Expr::Extensible {
+                name,
+                over: boxed(over),
+                under: under.map(boxed),
             },
             Expr::Accent { name, body } => Expr::Accent {
                 name,

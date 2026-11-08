@@ -192,6 +192,25 @@ impl Writer {
                 self.braced(den)
             }
             Expr::Frac { .. } => no("not a fraction command"),
+            Expr::Extensible { name, over, under } if symbols::is_extensible(name) => {
+                self.command(name)?;
+                if let Some(under) = under {
+                    let mut inner = Writer {
+                        out: String::new(),
+                        word_open: false,
+                        script_open: false,
+                    };
+                    inner.expr(under)?;
+                    if inner.out.contains(']') {
+                        return no("an arrow label holding a closing bracket");
+                    }
+                    self.raw("[")?;
+                    self.expr(under)?;
+                    self.raw("]")?;
+                }
+                self.braced(over)
+            }
+            Expr::Extensible { .. } => no("not an extensible arrow command"),
             Expr::Sqrt { index, body } => {
                 self.command("sqrt")?;
                 if let Some(index) = index {

@@ -133,5 +133,19 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
 - 2026-10-13: results: `scripts/check.sh` passes; omega 650 passed, 0 failed, 3 ignored; survey rst→md→rst 17/17 (was 16/17, `standard.rst` dropped off `KNOWN`), md→rst→md 23/49 (rST's declared limits); `roundtrip panache:{commonmark,gfm,pandoc}` 49/49 exact each.
 - 2026-11-07: observed: upstream main moved to v3.17.2 (`5ce0483a`, panache-parser 0.34.2); none of its commits touch the list or blockquote parser files, and all three gaps are still wrong upstream (checked with `panache parse --flavor commonmark`). done: `omega` in `panache-omega` rebased onto it (the old tip is branch `omega-pre-1107`), and the `omega-md` pin bumped from `=0.33.0` to `=0.34.2`. `scripts/check.sh` passes; panache-omega's workspace tests pass.
 - 2026-11-07: done (user-approved): reported the three remaining list-interrupt gaps upstream as jolars/panache#611 (blockquote after a list item), #612 (empty marker in a paragraph) and #613 (non-1 ordered list after a heading), worded as small further refinements with the fix offered as a PR if wanted. Split the local gap commit into three branches off `upstream/main` and pushed them to the public fork: `fix/commonmark-blockquote-ends-list-item`, `fix/commonmark-empty-item-cannot-interrupt-paragraph`, `fix/commonmark-list-after-heading-in-item`, each with its own golden case. `omega` was restacked as those three on `upstream/main` (parser source identical to before; the combined `omega_local_...` fixture is replaced by the three; the old tip is `omega-pre-split`). No PRs opened. `scripts/check.sh` passes.
+- 2026-11-08: observed: a fenced code block inside a block quote inside a list item gains three spaces before its opening fence in Panache's tree, so the CST does not print back the input (L1 fails, lengths 56 → 59). Found by a harvested conversation message (`corpus/md/harvested/antigravity-03.md`); minimal input, which `omega roundtrip` reports as `MISMATCH … expected ⟨```\n   > x … actual ⟨   ```\n   > x`:
+
+  ```text
+  2. item
+     > quote
+     >
+     > ```
+     > x
+     > ```
+
+  after
+  ```
+
+  Not yet reduced further, checked against upstream `main`, or fixed; the user triages and posts upstream. Until then `nested_containers_hold_on_every_document` (`crates/omega-md/tests/omega.rs`) exempts that one document, with this task named as the reason.
 
 ## Acceptance Evidence

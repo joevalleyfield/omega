@@ -251,6 +251,7 @@ impl Decoder {
                     den: Box::new(den),
                 })
             }
+            _ if symbols::is_extensible(name) => self.extensible(items, i, name),
             _ if symbols::is_accent(name) => self.atom(items, i, true).map(|body| Expr::Accent {
                 name: name.to_owned(),
                 body: Box::new(body),
@@ -388,6 +389,25 @@ impl Decoder {
             rows.push(row);
         }
         rows
+    }
+
+    /// `\xrightarrow[under]{over}`; `*i` is just past the command.
+    fn extensible(&mut self, items: &[Item], i: &mut usize, name: &str) -> Option<Expr> {
+        let j = next(items, *i);
+        let mut under = None;
+        if matches!(items.get(j), Some(Item::Token(t)) if t.kind == Kind::Other && t.text == "[") {
+            let close = (j + 1..items.len()).find(
+                |&k| matches!(&items[k], Item::Token(t) if t.kind == Kind::Other && t.text == "]"),
+            )?;
+            under = Some(Box::new(self.row(&items[j + 1..close])));
+            *i = close + 1;
+        }
+        let over = self.atom(items, i, true)?;
+        Some(Expr::Extensible {
+            name: name.to_owned(),
+            over: Box::new(over),
+            under,
+        })
     }
 
     fn sqrt(&mut self, items: &[Item], i: &mut usize) -> Option<Expr> {

@@ -314,6 +314,9 @@ impl Writer {
                     _ => no("an unread fragment of another notation"),
                 }
             }
+            Expr::Extensible { .. } => {
+                no("an arrow that stretches to its label has no Unicode spelling")
+            }
             Expr::Matrix { .. } => no("an environment has no Unicode spelling"),
             Expr::Fenced { .. } => no("delimiters that grow have no Unicode spelling"),
             Expr::Sized { .. } => no("a sized delimiter has no Unicode spelling"),

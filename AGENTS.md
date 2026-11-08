@@ -184,7 +184,7 @@ python3 tasks/scripts/sync_workboard.py
 Round-trip harness: `omega roundtrip [--only corpus|dogfood] [-v] ADAPTER`
 runs an adapter over the corpus and dogfood files and reports byte-exact
 fidelity (exit 0 only if everything is exact). Built-in adapters: `identity`
-(must pass everything), `lossy` (must fail exactly the two adversarial files),
+(must pass everything), `lossy` (must fail on the adversarial and dirty files and on any line that ends in a stray space; `crates/omega-cli/tests/cli.rs` pins the count),
 `exec -- PROGRAM ARGS` for any stdin → stdout tool, and `panache[:FLAVOR]`,
 the Markdown front end in `omega-md`, and `rst`, Ω's own rST parser in
 `omega-rst`. `omega tree FILE.md|FILE.rst` dumps the lossless CST, and

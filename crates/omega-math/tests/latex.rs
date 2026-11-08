@@ -473,6 +473,49 @@ fn a_tree_that_cannot_be_written_is_refused() {
 
 // ---- the laws ----
 
+// ---- beyond docutils, wanted by the harvest of real conversations ----
+
+#[test]
+fn dots_are_aliases_of_symbols_the_tables_have() {
+    // `\dots` is amsmath's contextual command, which docutils lacks (it has
+    // the explicit `\dotsc` and the like); it reads as the plain TeX ellipsis.
+    assert_eq!(read("a \\dots b").expr, read("a \\ldots b").expr);
+    assert!(codes("a \\to \\dots \\to b").is_empty());
+    // The canonical writing is whatever the tables prefer for the ellipsis.
+    assert_eq!(
+        written(&read("\\dots").expr),
+        written(&read("\\ldots").expr)
+    );
+}
+
+#[test]
+fn extensible_arrows_hold_a_label_over_and_under() {
+    let over = Expr::Extensible {
+        name: "xrightarrow".to_owned(),
+        over: boxed(ident("f")),
+        under: None,
+    };
+    assert_eq!(read("\\xrightarrow{f}").expr, over);
+    let both = Expr::Extensible {
+        name: "xrightarrow".to_owned(),
+        over: boxed(Expr::Text("step 1".to_owned())),
+        under: Some(boxed(ident("g"))),
+    };
+    assert_eq!(read("\\xrightarrow[g]{\\text{step 1}}").expr, both);
+    assert!(codes("\\xrightarrow[g]{\\text{step 1}}").is_empty());
+    assert_eq!(written(&both), "\\xrightarrow[g]{\\text{step 1}}");
+    assert_eq!(written(&over), "\\xrightarrow{f}");
+    // Inside a longer chain, as written by a model.
+    let chain = "\\text{a} \\xrightarrow{\\text{one}} \\text{b} \\xleftarrow{x} c";
+    assert!(codes(chain).is_empty());
+    assert_eq!(
+        read(chain).expr,
+        decode(&parse(&written(&read(chain).expr))).expr
+    );
+    // Without its argument the command stays as written, with a code.
+    assert_eq!(codes("\\xrightarrow"), ["math/latex-argument-missing"]);
+}
+
 /// 1500 cases by default; `PROPTEST_CASES=N` runs more.
 fn cases() -> u32 {
     std::env::var("PROPTEST_CASES")
@@ -651,6 +694,16 @@ fn trees() -> impl Strategy<Value = Expr> {
                         num: Box::new(n),
                         den: Box::new(d)
                     }),
+                (
+                    prop::sample::select(vec!["xrightarrow", "xleftarrow", "xmapsto"]),
+                    inner.clone(),
+                    prop::option::of(inner.clone())
+                )
+                    .prop_map(|(name, o, u)| Expr::Extensible {
+                        name: name.to_owned(),
+                        over: Box::new(o),
+                        under: u.map(Box::new)
+                    }),
                 (prop::sample::select(ACCENTS.to_vec()), inner.clone()).prop_map(|(name, b)| {
                     Expr::Accent {
                         name: name.to_owned(),
@@ -705,6 +758,9 @@ fn has_opaque(e: &Expr) -> bool {
         Expr::Opaque(_) => true,
         Expr::Row(v) => v.iter().any(has_opaque),
         Expr::Frac { num, den, .. } => has_opaque(num) || has_opaque(den),
+        Expr::Extensible { over, under, .. } => {
+            has_opaque(over) || under.as_deref().is_some_and(has_opaque)
+        }
         Expr::Accent { body, .. } | Expr::Alphabet { body, .. } => has_opaque(body),
         Expr::Matrix { rows, .. } => rows.iter().flatten().any(has_opaque),
         Expr::Sqrt { index, body } => index.as_deref().is_some_and(has_opaque) || has_opaque(body),

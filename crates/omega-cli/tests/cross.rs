@@ -119,6 +119,41 @@ const KNOWN: &[(&str, &str, &str)] = &[
         "corpus/md/toas/operator-spike-runbook.md",
         "code block language: an rST literal block has none",
     ),
+    (
+        "md→rst→md",
+        "corpus/md/harvested/antigravity-01.md",
+        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/harvested/antigravity-02.md",
+        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/harvested/antigravity-03.md",
+        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1; nested inline markup (code in strong): rST can't nest",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/harvested/antigravity-04.md",
+        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1; nested inline markup (code in strong): rST can't nest",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/harvested/antigravity-05.md",
+        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1; nested inline markup (code in strong): rST can't nest",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/harvested/antigravity-06.md",
+        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1; nested inline markup (code in strong): rST can't nest",
+    ),
+    (
+        "md→rst→md",
+        "corpus/md/harvested/claude-01.md",
+        "heading levels: rST has no absolute levels, so a document that starts at ### comes back at level 1; nested inline markup (code in strong): rST can't nest",
+    ),
 ];
 
 #[test]

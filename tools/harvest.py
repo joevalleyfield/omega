@@ -440,6 +440,53 @@ def cmd_math_check(args) -> int:
     return 0
 
 
+SECRET = re.compile(
+    r"sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abp]-[\w-]+|"
+    r"BEGIN [A-Z ]*PRIVATE KEY|(?i:password|passwd|secret|api[_-]?key|token)\s*[:=]\s*\S{6,}|"
+    r"[A-Za-z0-9+/]{40,}={0,2}")
+
+
+def cmd_pick(args) -> int:
+    """Choose whole messages that hold many different constructs.
+
+    A message scores one point per distinct Markdown, rST or math matcher that
+    hits it. Messages are taken best first, at most one per session and a few
+    per source, within a size range, without anything that looks like a secret
+    (a person reads them before they are committed).
+    """
+    scored = []
+    for m in messages():
+        if m.kind == "tool_out" or not (args.min_chars <= len(m.text) <= args.max_chars):
+            continue
+        if SECRET.search(m.text) or "/Users/" in m.text and m.role == "user":
+            continue
+        found = {h.matcher for h in hits(m)}
+        found -= {"md/ordered-list-start", "md/indented-code", "md/emphasis-underscore"}
+        if len(found) >= args.min_score:
+            scored.append((len(found), len(m.text), m, found))
+    scored.sort(key=lambda t: (-t[0], t[1]))
+    taken, per_session, per_source = [], collections.Counter(), collections.Counter()
+    for score, _, m, found in scored:
+        if per_session[m.session] or per_source[m.source] >= args.per_source:
+            continue
+        per_session[m.session] += 1
+        per_source[m.source] += 1
+        taken.append((m, found))
+        if len(taken) == args.n:
+            break
+    os.makedirs(args.out, exist_ok=True)
+    rows = []
+    for i, (m, found) in enumerate(taken, 1):
+        name = f"{m.source}-{i:02d}.md"
+        text = m.text if m.text.endswith("\n") else m.text + "\n"
+        with open(os.path.join(args.out, name), "w", newline="") as f:
+            f.write(text)
+        rows.append((name, m.source, m.role, m.kind, m.session[:8], sorted(found)))
+    for r in rows:
+        print(f"| `{r[0]}` | {r[1]} {r[2]} {r[3]} | {', '.join(x for x in r[5])} |")
+    return 0
+
+
 def cmd_matchers(args) -> int:
     for name, (cat, _) in MATCHERS.items():
         print(f"{cat:5} {name}")
@@ -457,6 +504,14 @@ def main() -> int:
     s.add_argument("--out", default="harvest/samples")
     s.set_defaults(run=cmd_sample)
     sub.add_parser("matchers").set_defaults(run=cmd_matchers)
+    k = sub.add_parser("pick", help="choose whole messages for the corpus")
+    k.add_argument("--n", type=int, default=12)
+    k.add_argument("--per-source", type=int, default=5)
+    k.add_argument("--min-score", type=int, default=4)
+    k.add_argument("--min-chars", type=int, default=500)
+    k.add_argument("--max-chars", type=int, default=6000)
+    k.add_argument("--out", default="harvest/picked")
+    k.set_defaults(run=cmd_pick)
     c = sub.add_parser("math-check", help="run harvested LaTeX through omega-math")
     c.add_argument("--top", type=int, default=40)
     c.set_defaults(run=cmd_math_check)

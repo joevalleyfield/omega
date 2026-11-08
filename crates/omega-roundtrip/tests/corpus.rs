@@ -75,6 +75,19 @@ fn lossy_fails_exactly_the_dirty_files_at_the_right_bytes() {
                 52,
                 102
             ),
+            // A trailing space, the way a model wrote it in chat.
+            (
+                "corpus/md/harvested/antigravity-03.md".to_owned(),
+                61,
+                186,
+                2786
+            ),
+            (
+                "corpus/md/harvested/antigravity-06.md".to_owned(),
+                1,
+                57,
+                56
+            ),
             // Two trailing spaces after ``literal``.
             (
                 "corpus/rst/adversarial/mixed-style.rst".to_owned(),
