@@ -1351,6 +1351,20 @@ unsettled; its own label says how far it is accepted.*
   style that determines layout from content (a math layout style, not
   designed yet). Whether to design that style or to keep the residual in Ω
   is open.
+  *Proposed (2026-11-08), a third way to keep that residual:* LaTeX math has
+  a place of its own to carry it, a `%` comment on the last line of a display
+  equation. Joining lines is made exact by a final line such as
+  `% omega:layout 1 9+2` that records where each break was and the
+  indentation after it; the reader recognizes that exact form, restores the
+  breaks, and does not show it as part of `source`. The Markdown file is then
+  complete about layout, with no stored residual and no layout style, and the
+  comment is inert wherever it is read. Observed: Pandoc's reader keeps the
+  comment inside the equation, Pandoc's MathML output (texmath) is identical
+  with and without it, and GitHub's renderer keeps it in the math element;
+  not checked: MathJax and KaTeX typesetting. Limits: only the last line of a
+  display equation (the closing `$$` is on a line of its own), so inline math
+  and a source whose own `%` comment a reflow would cross go to a carrier, as
+  does a source that already ends in a comment of this form.
   *Tentatively decided (user, 2026-11-07), following from it:* docutils' `.. math::` options are `:class:`
   (styling) and `:name:` (a hyperlink target, as on many directives). They are
   attributes of the node (`class`, `name`), not of the formula, and need not

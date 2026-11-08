@@ -105,6 +105,20 @@ weakens one is an architecture change and starts in the README.
 - **Build on, then fork, then write**: prefer depending on an existing parser
   (e.g. Panache for Markdown) over forking it, and forking over writing from
   scratch. Record the reason in a task when moving down that list.
+- **Look for an inert place in the target's own syntax before reaching for a
+  separate carrier** (a pattern, 2026-11-08). When a view cannot hold a
+  construct as it stands, the answer is rarely "refuse" and rarely a foreign
+  wrapper. Work down: (1) can a trivia choice change, since a change that
+  leaves the rendering alone is trivia; (2) can the lost information ride
+  inside the target's own syntax in a place that syntax already ignores (a
+  comment, an attribute, a no-op); (3) only then a separate carrier; (4) a
+  named loss. The math case went "a `$$` equation cannot hold a line starting
+  with `-`" → "so carry it, in a foreign comment or fence, in the dumb way" →
+  "join the lines (layout is trivia) and record the breaks in a LaTeX `%`
+  comment on the last line". Each step moved the escape closer to where a
+  reader of that format already looks. Measure what the readers that
+  implement the construct actually do before writing a refusal list: the
+  first list here was ours, and far broader than any of them needed.
 
 ## Documentation Comments
 
