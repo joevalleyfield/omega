@@ -1275,10 +1275,16 @@ stays unsettled.*
   alternative (a few base types, with the rest as roles or labels, as in the
   sibling `rhizome` project's schema) is an unsettled experiment there, not
   a result, and is not evidence for either choice.
-  Unsettled: whether `Math` needs a `notation` attribute now, or LaTeX is
-  assumed until a document holds the Unicode notation (an idea of mine: assume
-  it, since the only math the front ends read today is LaTeX); how `:label:`
-  and `:name:` options on the directive are kept (as attributes, or the
+  *Decided (user, 2026-11-07): the inner language is LaTeX.* `:math:`,
+  `.. math::` and `$…$` are containers for the same LaTeX, so the kind needs
+  no `notation` attribute, and moving between formats swaps delimiters and
+  escapes without reading the formula. The kind therefore does not depend on
+  `omega-math`; reading `source` into an expression, writing it in the
+  Unicode notation, or converting to and from MathML (a larger piece,
+  which the Unicode work has already partly entered) are views over the node,
+  useful but not foundational. If a document ever holds math in another
+  inner language, a `notation` attribute is added then.
+  Unsettled: how `:label:` and `:name:` options on the directive are kept (as attributes, or the
   directive stays opaque); whether the canonical view rewrites a source into
   `omega-math`'s canonical LaTeX, which drops the spaces around operators
   (`A=2\pi r^2`), and so needs a style before anyone sees it.
