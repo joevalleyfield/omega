@@ -43,6 +43,9 @@
   #status { min-height:1.4em; margin:0 0 10px; }
   #status.bad { color:var(--bad); } #status.ok { color:var(--ok); }
   .none { color:var(--muted); }
+  #live { border:1px dashed var(--selline); border-radius:6px; margin:6px 0; padding:8px 10px; background:var(--card); }
+  #live .tag { font-size:11px; letter-spacing:.06em; color:var(--accent); }
+  #live pre { margin:4px 0 0; white-space:pre-wrap; font:inherit; max-height:none; }
   /* Drop zones: a thin slot in every gap, live only while dragging. */
   .zone { position:relative; height:0; }
   .zone::before { content:''; position:absolute; left:0; right:0; top:-9px; height:18px; display:none; border-radius:4px; }
@@ -69,6 +72,7 @@
   <section>
     <p id="status"></p>
     <div id="tree" class="tree"></div>
+    <div id="live" hidden><span class="tag">ARRIVING (NOT YET IN THE FILE)</span><pre></pre></div>
   </section>
   <section>
     <div class="panel" id="tools"><h3>Selected block</h3><p class="none">Click a block.</p></div>
@@ -740,6 +744,9 @@ async function follow() {
     $('send').hidden = !j.send;
     $('send').disabled = j.running;
     $('send').textContent = j.running ? 'Running…' : 'Send';
+    const live = $('live');
+    live.hidden = !(j.running && j.preview);
+    live.querySelector('pre').textContent = j.preview || '';
     if (wasRunning && !j.running && j.last) say('Run ' + j.last + '.', j.last.startsWith('done'));
     wasRunning = j.running;
     if (j.conflict) say(j.message, false);
@@ -751,7 +758,8 @@ async function follow() {
     }
   } finally { following = false; }
 }
-setInterval(follow, 1000);
+// Once a second, and four times that while a run is going, to show it arrive.
+(function tick() { follow().finally(() => setTimeout(tick, wasRunning ? 250 : 1000)); })();
 
 // Send saves the page's text and runs the command the server was given on
 // the file; what the command appends arrives through follow.

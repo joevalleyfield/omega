@@ -43,7 +43,7 @@ A block in a reply looks like this:
 | `GET /probe` | `ids`, `parent`, `index` | whether the blocks could be dropped into `parent` at gap `index`: `{"ok", "here", "note", "commands"}`; `here` means the drop would change nothing |
 | `POST /op` | `op`, `ids`, more per action, optional `group` | the action's result (below) |
 | `POST /undo` | | the same shape as an action's result |
-| `POST /follow` | | `{"ok", "changed", "conflict", "message", "commands", "send", "running", "last", "state"}`; takes in a change another writer made to the file (below); `state` is null unless `changed`; `send` is whether the server has a send command, `running` whether it is running, `last` how the last run ended (`done`, `done: LINE`, `failed: LINE`) |
+| `POST /follow` | | `{"ok", "changed", "conflict", "message", "commands", "send", "running", "last", "state"}`; takes in a change another writer made to the file (below); `state` is null unless `changed`; `send` is whether the server has a send command, `running` whether it is running, `last` how the last run ended (`done`, `done: LINE`, `failed: LINE`), `preview` what the running command has shown so far (below) |
 | `POST /send` | | `{"ok", "message"}`; saves the session text to the file, then runs the send command on it in the background; refused with no command, while a run is going, or if the file changed on disk since it was last read |
 | `POST /save` | | `{"ok", "message"}`; writes the session text to the file, or refuses if the file changed since the server last read or wrote it |
 
@@ -104,7 +104,12 @@ arrived). The page asks about once a second.
 
 `omega-block-view FILE --send-command CMD` gives the server one command, run as
 `sh -c CMD omega-send FILE` (so `$1` is the file) with its output dropped and
-its last line of standard error kept as `last`. The server does not know what
+its last line of standard error kept as `last`. Its standard output is the
+**preview**: text for the page to show after the document while the run goes
+(an answer arriving word by word), where a form feed (U+000C) clears what came
+before it, and kept at most 64 KiB. The preview is not document text and is
+empty again when the run ends; the canonical text arrives through `/follow`. The
+page asks four times a second while a run is going. The server does not know what
 the command is: for a TOAS transcript it is a step that appends the turn's
 result to the file, and the result reaches the page through `/follow`.
 

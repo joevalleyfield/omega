@@ -429,6 +429,30 @@ fn send_saves_the_page_then_runs_the_command_on_the_file() {
 }
 
 #[test]
+fn the_commands_output_is_a_preview_until_it_ends() {
+    // A form feed clears what came before it.
+    let command = "printf one; sleep 0.3; printf '\\ftwo'; sleep 1";
+    let server = Server::start_with("send-preview.md", DOC, &["--send-command", command]);
+    assert!(ok(&server.request("POST", "/send", "")));
+    let mut seen = Vec::new();
+    for _ in 0..100 {
+        let reply = server.request("POST", "/follow", "");
+        let preview = string_after(&reply, "\"preview\":");
+        if !preview.is_empty() && seen.last() != Some(&preview) {
+            seen.push(preview);
+        }
+        if reply.contains("\"running\":false") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(seen, ["one", "two"]);
+    let after = wait_for_run(&server);
+    assert!(after.contains("\"preview\":\"\""), "{after}");
+    assert_eq!(server.text(), DOC, "a preview is not document text");
+}
+
+#[test]
 fn send_without_a_command_or_with_a_failing_one_says_so() {
     let server = Server::start("send-none.md", DOC);
     let reply = server.request("POST", "/send", "");

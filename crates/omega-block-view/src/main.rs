@@ -222,11 +222,69 @@ struct File<'a> {
     run: Arc<Mutex<Run>>,
 }
 
-/// The send command's progress: running now, and how the last one ended.
+/// The send command's progress: running now, what it shows of the result so
+/// far, and how the last one ended. Its standard output is the preview: text
+/// to show after the document until the run ends, where a form feed (U+000C)
+/// clears what came before it. It is not document text.
 #[derive(Default)]
 struct Run {
     running: bool,
     last: String,
+    /// What the command has shown so far of a result still arriving.
+    preview: String,
+}
+
+/// Run `sh -c COMMAND omega-send FILE`, keeping its standard output as the
+/// run's preview while it goes. Returns how it ended.
+fn run_command(command: &str, path: &str, run: &Mutex<Run>) -> String {
+    use std::process::{Command, Stdio};
+    const KEEP: usize = 64 * 1024;
+    let spawned = Command::new("sh")
+        .args(["-c", command, "omega-send", path])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => return format!("failed: {e}"),
+    };
+    // Standard error is read on its own thread so neither pipe can fill.
+    let stderr = child.stderr.take();
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut pipe) = stderr {
+            let _ = pipe.read_to_string(&mut text);
+        }
+        text
+    });
+    let mut shown: Vec<u8> = Vec::new();
+    if let Some(mut pipe) = child.stdout.take() {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = pipe.read(&mut buf) {
+            shown.extend_from_slice(&buf[..n]);
+            if let Some(clear) = shown.iter().rposition(|&b| b == 0x0c) {
+                shown.drain(..=clear);
+            }
+            if shown.len() > KEEP {
+                shown.drain(..shown.len() - KEEP);
+            }
+            if let Ok(mut run) = run.lock() {
+                run.preview = String::from_utf8_lossy(&shown).into_owned();
+            }
+        }
+    }
+    let status = child.wait();
+    let stderr = errors.join().unwrap_or_default();
+    let line = stderr.lines().last().unwrap_or("").trim().to_owned();
+    match (status.as_ref().is_ok_and(|s| s.success()), line.is_empty()) {
+        (true, true) => "done".to_owned(),
+        (true, false) => format!("done: {line}"),
+        (false, true) => format!(
+            "failed ({})",
+            status.map_or_else(|e| e.to_string(), |s| s.to_string())
+        ),
+        (false, false) => format!("failed: {line}"),
+    }
 }
 
 /// Save the page's text, then run the send command on the file in the
@@ -251,30 +309,15 @@ fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File) -> String {
     if let Ok(mut run) = file.run.lock() {
         run.running = true;
         run.last.clear();
+        run.preview.clear();
     }
     let run = Arc::clone(&file.run);
     let path = file.path.to_owned();
     std::thread::spawn(move || {
-        let outcome = std::process::Command::new("sh")
-            .args(["-c", &command, "omega-send", &path])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .output();
-        let last = match outcome {
-            Ok(out) => {
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                let line = stderr.lines().last().unwrap_or("").trim().to_owned();
-                match (out.status.success(), line.is_empty()) {
-                    (true, true) => "done".to_owned(),
-                    (true, false) => format!("done: {line}"),
-                    (false, true) => format!("failed ({})", out.status),
-                    (false, false) => format!("failed: {line}"),
-                }
-            }
-            Err(e) => format!("failed: {e}"),
-        };
+        let last = run_command(&command, &path, &run);
         if let Ok(mut run) = run.lock() {
             run.running = false;
+            run.preview.clear();
             run.last = last;
         }
     });
@@ -294,18 +337,19 @@ fn follow<E: Embed + Clone>(
     file: &mut File,
 ) -> String {
     let (path, format) = (file.path, file.format);
-    let (running, last) = file
+    let (running, last, preview) = file
         .run
         .lock()
-        .map(|run| (run.running, run.last.clone()))
+        .map(|run| (run.running, run.last.clone(), run.preview.clone()))
         .unwrap_or_default();
     let can_send = file.send.is_some();
     let say = |changed: bool, conflict: bool, message: &str, state: &str, calls: &str| {
         format!(
-            "{{\"ok\":{},\"changed\":{changed},\"conflict\":{conflict},\"message\":{},\"commands\":[{calls}],\"send\":{can_send},\"running\":{running},\"last\":{},\"state\":{state}}}",
+            "{{\"ok\":{},\"changed\":{changed},\"conflict\":{conflict},\"message\":{},\"commands\":[{calls}],\"send\":{can_send},\"running\":{running},\"last\":{},\"preview\":{},\"state\":{state}}}",
             !conflict && message.is_empty(),
             quote(message),
-            quote(&last)
+            quote(&last),
+            quote(&preview)
         )
     };
     let now = match std::fs::read_to_string(path) {
