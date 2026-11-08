@@ -1182,6 +1182,23 @@ corpora.*
   line of only `=` or `-` was read as a setext heading, so such a body is
   now encoded; and link text needs backslashes before `$ ^ ~ @ { } |` to be
   taken as text in Pandoc.
+- **Displayed math keeps its lines** (M7, observed 2026-11-08): the dollar
+  spelling no longer refuses a source for a line that merely starts with `-`,
+  `=`, `+`, `2` or `<`. `omega_md::Pandoc` holds every line except an
+  indented one and refuses only a first line that Pandoc's reader takes for a
+  rule, an underline, a table or a definition (a run of `-`, `=`, `*`, `_`, or
+  a `:` or `~` start). `omega_md::Gfm` (new) also joins a line that opens a
+  block for GitHub's renderer (list markers, `#`, `>`, fences, an HTML tag, a
+  rule) onto the line before, and both record the joined breaks in a
+  `% omega:layout` comment on the last line, which the reader applies, so the
+  `source` comes back exactly (`math_layout.rs`). What cannot be joined (a
+  first line that opens a block, a `%` the join would run into, a source
+  already ending in a layout comment, a blank line, trailing space, a tab, a
+  `$`) goes to the carrier. A property test at 150,000 cases per property
+  holds all of it; real Pandoc typesets the files for both flavors to the
+  same MathML as the original source. Findings from the search: a thematic
+  break `- - -` and a `:` right after the opening `$$` are read as other
+  blocks by Panache's Pandoc flavor.
 - **Not built:** choice nodes (M2, M4), the `Math` kind in the block view and
   its sessions (M3: an expression's own identity and operations), the
   `name` and `class` options of `.. math::` (it stays opaque with either), a

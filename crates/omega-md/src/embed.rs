@@ -319,7 +319,14 @@ fn set_math(tree: &mut Tree, id: NodeId, math: &SyntaxNode) {
         .and_then(|t| t.strip_suffix(marker))
         .unwrap_or(&text);
     let inner = if display { inner.trim() } else { inner };
-    tree.set_attr(id, "source", inner);
+    // A layout comment on the last line of a displayed equation puts back the
+    // line breaks that were joined to keep the equation in one piece.
+    let restored = if display {
+        crate::math_layout::restore(inner)
+    } else {
+        None
+    };
+    tree.set_attr(id, "source", restored.as_deref().unwrap_or(inner));
     if display {
         tree.set_attr(id, "display", "true");
     }

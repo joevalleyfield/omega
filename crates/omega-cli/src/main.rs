@@ -466,6 +466,9 @@ fn view(args: &[String]) -> ExitCode {
         Ok(source) => {
             let text = match (format, target) {
                 // Pandoc and GFM read `$…$` as math, so they get math in it.
+                (Some(Format::Rst), "md") if flavor == Flavor::Gfm => {
+                    omega_core::Session::open(Rst, source).view(&omega_md::Gfm)
+                }
                 (Some(Format::Rst), "md") if flavor != Flavor::CommonMark => {
                     omega_core::Session::open(Rst, source).view(&omega_md::Pandoc)
                 }

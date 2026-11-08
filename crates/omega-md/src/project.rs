@@ -50,6 +50,7 @@
 use omega_core::{Kind, NodeId, Project, Tree};
 
 use crate::base64;
+use crate::math_layout;
 
 /// The CommonMark projector.
 #[derive(Debug, Default, Clone, Copy)]
@@ -60,11 +61,12 @@ pub struct CommonMark;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Pandoc;
 
-fn write(tree: &Tree, source: &str, dollars: bool) -> String {
+fn write(tree: &Tree, source: &str, dollars: bool, gfm: bool) -> String {
     let writer = Writer {
         tree,
         source,
         dollars,
+        gfm,
     };
     let lines = writer.blocks(&tree.node(tree.root()).children);
     let mut out = lines.join("\n");
@@ -80,7 +82,7 @@ impl Project for CommonMark {
     }
 
     fn project(&self, tree: &Tree, source: &str) -> String {
-        write(tree, source, false)
+        write(tree, source, false, false)
     }
 }
 
@@ -90,7 +92,22 @@ impl Project for Pandoc {
     }
 
     fn project(&self, tree: &Tree, source: &str) -> String {
-        write(tree, source, true)
+        write(tree, source, true, false)
+    }
+}
+
+/// The projector for GFM, which reads math too. A displayed equation keeps to
+/// what GitHub's renderer holds in one piece (see [`display_body`]).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Gfm;
+
+impl Project for Gfm {
+    fn format(&self) -> &'static str {
+        "md"
+    }
+
+    fn project(&self, tree: &Tree, source: &str) -> String {
+        write(tree, source, true, true)
     }
 }
 
@@ -99,6 +116,8 @@ struct Writer<'t> {
     source: &'t str,
     /// Write math with `$` delimiters, and escape a literal `$`.
     dollars: bool,
+    /// Hold a displayed equation to GFM's rules, not Pandoc's.
+    gfm: bool,
 }
 
 impl Writer<'_> {
@@ -358,9 +377,11 @@ impl Writer<'_> {
                 .map(str::to_owned)
                 .collect();
         }
-        if self.dollars && dollar_block_holds(source) {
+        if self.dollars
+            && let Some(body) = display_body(source, self.gfm)
+        {
             let mut out = vec!["$$".to_owned()];
-            out.extend(source.split('\n').map(str::to_owned));
+            out.extend(body);
             out.push("$$".to_owned());
             return out;
         }
@@ -503,36 +524,104 @@ fn dollar_inline_holds(source: &str) -> bool {
         && !source.ends_with('\\')
 }
 
-/// Whether `$$` lines around `source` read back as one displayed equation:
-/// no `$`, no blank line, no line that could start another block.
-fn dollar_block_holds(source: &str) -> bool {
-    !source.trim().is_empty()
-        && !source.contains(['$', '\r'])
-        && source == source.trim()
-        && source.split('\n').all(|line| {
-            let first = line.chars().next();
-            !line.trim().is_empty()
-                && line == line.trim()
-                && !first.is_some_and(|c| {
-                    c.is_ascii_digit()
-                        || matches!(
-                            c,
-                            '#' | '>'
-                                | '-'
-                                | '+'
-                                | '*'
-                                | '`'
-                                | '~'
-                                | '='
-                                | '|'
-                                | '<'
-                                | '_'
-                                | '['
-                                | ':'
-                                | '!'
-                        )
-                })
-        })
+/// The lines between `$$` and `$$` that read back as one displayed equation
+/// with exactly this source, or `None` when the equation has to be carried.
+///
+/// The escapes, in the order README M7 gives: a line a reader would take for
+/// something else (an indented line, and for GFM a line that opens a block)
+/// is joined onto the line before it, and a layout comment on the last line
+/// records the breaks ([`crate::math_layout`]). What cannot be joined, or
+/// would be altered by joining, is carried.
+fn display_body(source: &str, gfm: bool) -> Option<Vec<String>> {
+    if source.contains(['$', '\r', '\t']) || source != source.trim() || source.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = source.split('\n').collect();
+    if lines.iter().any(|l| l.is_empty() || *l != l.trim_end()) {
+        return None;
+    }
+    // The first line follows `$$` and has nothing to join onto.
+    let first = lines[0];
+    let first_opens = if gfm {
+        opens_block(first)
+    } else {
+        // Pandoc's reader keeps a list marker or a heading here, but reads a
+        // line of dashes, equals signs or stars as a rule, an underline or a
+        // table, and a `:` or `~` after the `$$` line as a definition.
+        first
+            .chars()
+            .all(|c| matches!(c, '-' | '=' | '*' | '_' | ' '))
+            || first.starts_with([':', '~'])
+    };
+    if first_opens || lines.last()?.starts_with(math_layout::MARK) {
+        return None;
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut joins: Vec<(usize, usize)> = Vec::new();
+    // Where the last output line starts in the text above the comment.
+    let mut start = 0;
+    for (i, line) in lines.iter().enumerate() {
+        let text = line.trim_start_matches(' ');
+        let indent = line.len() - text.len();
+        if i > 0 && (indent > 0 || (gfm && opens_block(line))) {
+            let last = out.last_mut()?;
+            joins.push((start + last.len(), indent));
+            last.push(' ');
+            last.push_str(text);
+        } else {
+            if let Some(last) = out.last() {
+                start += last.len() + 1;
+            }
+            out.push((*line).to_owned());
+        }
+    }
+    if !joins.is_empty() {
+        if source.contains('%') {
+            return None;
+        }
+        out.push(math_layout::comment(&joins));
+    }
+    // What was written has to read back as the source.
+    let text = out.join("\n");
+    let read_back = math_layout::restore(&text).unwrap_or(text);
+    (read_back == source).then_some(out)
+}
+
+/// Whether a reader that parses block structure first, as GitHub's renderer
+/// does, would start a block at `line`: a list marker, a heading, a quote, a
+/// fence, an HTML block, a thematic break or a setext underline.
+fn opens_block(line: &str) -> bool {
+    let Some(first) = line.chars().next() else {
+        return false;
+    };
+    let after = |n: usize| line[n..].is_empty() || line[n..].starts_with(' ');
+    match first {
+        '#' => {
+            let hashes = line.chars().take_while(|&c| c == '#').count();
+            hashes <= 6 && after(hashes)
+        }
+        '>' => true,
+        '-' | '+' | '*' | '_' => {
+            let thematic = line.chars().filter(|&c| c == first).count() >= 3
+                && line.chars().all(|c| c == first || c == ' ');
+            let marker = first != '_' && after(1);
+            let underline = first == '-' && line.chars().all(|c| c == '-');
+            thematic || marker || underline
+        }
+        '=' => line.chars().all(|c| c == '='),
+        '`' | '~' => line.chars().take_while(|&c| c == first).count() >= 3,
+        '0'..='9' => {
+            let digits = line.chars().take_while(char::is_ascii_digit).count();
+            digits <= 9
+                && matches!(line[digits..].chars().next(), Some('.' | ')'))
+                && after(digits + 1)
+        }
+        '<' => line[1..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')),
+        _ => false,
+    }
 }
 
 /// A block carrier (see the module docs).

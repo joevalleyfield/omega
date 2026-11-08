@@ -20,13 +20,14 @@
 mod base64;
 mod decode;
 mod embed;
+mod math_layout;
 mod project;
 
 use omega_roundtrip::{Format, RoundTrip};
 use panache_parser::ParserOptions;
 
 pub use panache_parser::SyntaxNode;
-pub use project::{CommonMark, Pandoc};
+pub use project::{CommonMark, Gfm, Pandoc};
 
 /// Markdown dialect to parse as. Meaning differs between them, e.g. mixed
 /// bullet characters form one list in Pandoc Markdown but separate lists in

@@ -6,7 +6,7 @@
 #![allow(clippy::single_range_in_vec_init)]
 
 use omega_core::{Embed, Kind, Project, Tree};
-use omega_md::{CommonMark, Flavor, Panache, Pandoc};
+use omega_md::{CommonMark, Flavor, Gfm, Panache, Pandoc};
 use omega_rst::{Rst, RstProjector};
 use proptest::prelude::*;
 
@@ -130,6 +130,81 @@ fn a_dollar_in_text_stays_text() {
     assert_eq!(again.semantic(&md), tree.semantic(source));
 }
 
+fn display_tree(source: &str) -> Tree {
+    let mut tree = Tree::new(0);
+    let root = tree.root();
+    let block = tree.push(root, Kind::Math, vec![0..0]);
+    tree.set_attr(block, "source", source);
+    tree.set_attr(block, "display", "true");
+    tree
+}
+
+fn gfm() -> Panache {
+    Panache::new(Flavor::Gfm)
+}
+
+/// A line the Pandoc flavor would otherwise take for something else stays in
+/// the equation; only an indented line is joined, and the break is recorded
+/// in a LaTeX comment on the last line (README, M7).
+#[test]
+fn pandoc_keeps_lines_that_open_blocks_elsewhere() {
+    for source in [
+        "a\n- b\n= c\n1. d\n# e\n> f",
+        "a\n-\n=",
+        "-x\n+ y",
+        "= a\n- b",
+    ] {
+        let md = Pandoc.project(&display_tree(source), "");
+        assert_eq!(md, format!("$$\n{source}\n$$\n"));
+        assert_eq!(maths(&pandoc().embed(&md), &md), [m(1, source, true)]);
+    }
+    let source = "a\n- b\n= c\n  d";
+    let md = Pandoc.project(&display_tree(source), "");
+    assert_eq!(md, "$$\na\n- b\n= c d\n% omega:layout 9+2\n$$\n");
+    assert_eq!(maths(&pandoc().embed(&md), &md), [m(1, source, true)]);
+}
+
+/// GFM's reference renderer ends an equation at a line that opens a block, so
+/// that line is joined to the one before and the break is recorded.
+#[test]
+fn gfm_joins_lines_that_open_blocks() {
+    let source = "a\n- b\n= c\n1. d";
+    let md = Gfm.project(&display_tree(source), "");
+    assert_eq!(md, "$$\na - b\n= c 1. d\n% omega:layout 1 9\n$$\n");
+    assert_eq!(maths(&gfm().embed(&md), &md), [m(1, source, true)]);
+    // A line that merely starts with the same characters stays where it is.
+    let source = "a\n= b\n-x\n<  y\n2 z\n|w";
+    let md = Gfm.project(&display_tree(source), "");
+    assert_eq!(md, format!("$$\n{source}\n$$\n"));
+}
+
+/// What cannot be reflowed goes to the carrier: a first line that opens a
+/// block, a `%` comment a join would swallow the next line into, a source
+/// that already ends in a layout comment.
+#[test]
+fn what_cannot_be_reflowed_is_carried() {
+    for (view, source) in [
+        (&Gfm as &dyn Project, "- a\nb"),
+        (&Pandoc, "-\nb"),
+        (&Pandoc, "- - -"),
+        (&Pandoc, ":\nb"),
+        (&Gfm, "a % c\n- b"),
+        (&Pandoc, "a\n% omega:layout 1"),
+        (&Gfm, "a\n\n- b"),
+    ] {
+        let md = view.project(&display_tree(source), "");
+        assert!(
+            md.contains("omega:math DISPLAY") || md.contains("omega64:math DISPLAY"),
+            "{source:?} {md}"
+        );
+        assert_eq!(
+            maths(&pandoc().embed(&md), &md),
+            [m(1, source, true)],
+            "{source:?}"
+        );
+    }
+}
+
 fn source_char() -> impl Strategy<Value = char> {
     prop_oneof![
         8 => prop::sample::select(vec!['a', 'b', 'x', '1', '2', '+', '=', '^', '_', '(', ')', '{', '}']),
@@ -177,8 +252,48 @@ fn check(tree: &Tree, view: &dyn Project, back: &dyn Embed) -> Result<(), TestCa
     Ok(())
 }
 
+fn line_source() -> impl Strategy<Value = String> {
+    let start = prop::sample::select(vec![
+        "", "", "", "x", "- ", "-", "= ", "=", "+ ", "* ", "1. ", "2) ", "# ", "> ", "  ", "    ",
+        "```", "~~~", "<div", "< ", "|", "_", "-x", "***", "- - -",
+    ]);
+    let line = (start, "[a-z =+]{0,4}").prop_map(|(s, t)| format!("{s}{t}"));
+    prop::collection::vec(line, 1..6).prop_map(|l| l.join("\n"))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2000))]
+
+    /// The Pandoc flavor needs a carrier for a displayed equation only when a
+    /// character it cannot hold is in it, or its first line is one Pandoc's
+    /// reader takes for a rule, an underline, a table or a definition.
+    #[test]
+    fn pandoc_carries_only_what_it_must(source in line_source()) {
+        let lines: Vec<&str> = source.split('\n').collect();
+        let plain = source == source.trim()
+            && lines.iter().all(|l| !l.is_empty() && *l == l.trim_end())
+            && !lines[0].starts_with(['-', '=', '*', '_', ':', '~', ' ']);
+        if !plain {
+            return Ok(());
+        }
+        let md = Pandoc.project(&display_tree(&source), "");
+        prop_assert!(!md.contains("omega:math") && !md.contains("omega64:"), "{md:?}");
+    }
+
+    /// Lines that open blocks in some reader come back as written, and across.
+    #[test]
+    fn layout_survives(source in line_source()) {
+        let tree = display_tree(&source);
+        check(&tree, &Pandoc, &pandoc())?;
+        check(&tree, &Gfm, &gfm())?;
+        check(&tree, &Gfm, &pandoc())?;
+        let md = Gfm.project(&tree, "");
+        let rst = RstProjector.project(&gfm().embed(&md), &md);
+        prop_assert_eq!(maths(&Rst.embed(&rst), &rst), maths(&tree, ""), "{:?}", rst);
+        let md = Pandoc.project(&Rst.embed(&rst), &rst);
+        prop_assert_eq!(maths(&pandoc().embed(&md), &md), maths(&tree, ""), "{:?}", md);
+    }
+
 
     /// Whatever the source, each projector keeps it (natively or by carrier)
     /// and its own front end reads the same math back.
