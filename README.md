@@ -16,6 +16,9 @@ distinction matters:
 - **decided**: by the user;
 - **observed**: measured or read in code;
 - **proposed**: someone's proposal, not yet accepted;
+- **tentatively decided**: the user accepts it for now. Work may build on it,
+  and it is revisited when evidence or cost argues against it, not before.
+  A proposal that was obvious in retrospect belongs here;
 - **inferred**: follows from decided things, but not separately confirmed;
 - **questioned**: open, needs a decision;
 - **tentative**: may change.
@@ -1290,7 +1293,7 @@ stays unsettled.*
   native analogue (a link target, a class) is represented generically and
   placed where a reader of the other format would take it, heuristically, to
   be that very anchor or annotation.
-  Proposed, following from it: docutils' `.. math::` options are `:class:`
+  *Tentatively decided (user, 2026-11-07), following from it:* docutils' `.. math::` options are `:class:`
   (styling) and `:name:` (a hyperlink target, as on many directives). They are
   attributes of the node (`class`, `name`), not of the formula, and need not
   keep the directive opaque. In Markdown the target is an inline HTML anchor

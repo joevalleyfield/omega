@@ -120,7 +120,8 @@ weakens one is an architecture change and starts in the README.
 
 Carry the concept graph's labels into design docs and task files when the
 distinction matters: **observed**, **decided**, **proposed**, **inferred**,
-**tentative**, **questioned**, **rejected**, **superseded**. Don't let a
+**tentative**, **tentatively decided** (accepted for now by the user; work may
+build on it; revisit on evidence or cost), **questioned**, **rejected**, **superseded**. Don't let a
 proposal harden into a fact by being restated without its label.
 
 ## Task & Commit Discipline
