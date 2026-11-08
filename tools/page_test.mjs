@@ -11,7 +11,7 @@
 //        CHROME=/path/to/chrome overrides the browser lookup.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -302,6 +302,42 @@ test('edits made in one focus are one log entry, and the dock and panes toggle',
   assert(panes.text && panes.cols === '1', `hiding Text leaves one pane, got ${JSON.stringify(panes)}`);
   await evaluate(`document.getElementById('v-preview').click()`);
   assert((await evaluate(`document.querySelectorAll('#rendered .pv').length`)) >= 3, 'the preview renders the blocks');
+});
+
+test('the text pane takes in a change to the file even while it has the focus', async ({ port, file }) => {
+  await loadPage(port);
+  // The caret is in the text pane, as after typing there and sending.
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.focus(); ta.setSelectionRange(3, 3); return true; })()`);
+  appendFileSync(file, '\nAppended by a run.\n');
+  const text = await waitFor('the text pane to show the append', () => evaluate(`(() => {
+    const ta = document.getElementById('text');
+    return ta.value.includes('Appended by a run.') ? { value: ta.value, at: ta.selectionStart, focused: document.activeElement === ta } : null; })()`), 4000);
+  assert(text.focused, 'the pane keeps the focus');
+  assert(text.at === 3, `the caret stays where it was, got ${text.at}`);
+  assert(text.value === DOC + '\nAppended by a run.\n', `unexpected text ${JSON.stringify(text.value)}`);
+});
+
+test('the text pane follows the end of the file when it was scrolled to the end', async ({ port, file }) => {
+  await loadPage(port);
+  const many = Array.from({ length: 80 }, (_, i) => `Line ${i}`).join('\n\n') + '\n';
+  appendFileSync(file, '\n' + many);
+  await waitFor('the long text', () => evaluate(`document.getElementById('text').value.includes('Line 79')`), 4000);
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.scrollTop = ta.scrollHeight; return true; })()`);
+  appendFileSync(file, '\nThe newest line.\n');
+  await waitFor('the newest line', () => evaluate(`document.getElementById('text').value.includes('The newest line.')`), 4000);
+  await sleep(100);
+  const bottom = await evaluate(`(() => { const ta = document.getElementById('text'); return ta.scrollHeight - ta.scrollTop - ta.clientHeight; })()`);
+  assert(bottom <= 4, `the pane should stay at the end, ${bottom}px short`);
+});
+
+test('a change to the file keeps the caret in the block being edited', async ({ port, file }) => {
+  await loadPage(port);
+  await focusLeaf(0, 5);
+  appendFileSync(file, '\nAppended by a run.\n');
+  await waitFor('the appended block', () => evaluate(`document.querySelectorAll('.tree .block').length >= 4`), 4000);
+  await sleep(100);
+  const c = await caretInfo();
+  assert(c && c.text === 'First paragraph.' && c.offset === 5, `the caret stays in its block at 5, got ${JSON.stringify(c)}`);
 });
 
 const mouse = (x, y) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });

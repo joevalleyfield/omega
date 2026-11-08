@@ -478,7 +478,27 @@ let groups = 0;
 
 function syncText() {
   const ta = $('text');
-  if (document.activeElement !== ta && ta.value !== state.text) ta.value = state.text;
+  // The pane takes the document's text unless an edit in it is waiting to be
+  // sent (that edit is the newer text). It does so with the focus too: after
+  // typing in it and sending, the focus stays, and what a run appends must still
+  // show. The caret and selection move with the text around them, and a pane
+  // that was scrolled to the end stays there as the text grows.
+  if (ta.value !== state.text && ta.dataset.dirty !== '1') {
+    const old = ta.value, now = state.text;
+    const atEnd = ta.scrollTop + ta.clientHeight >= ta.scrollHeight - 4;
+    const top = ta.scrollTop;
+    let from = ta.selectionStart, to = ta.selectionEnd;
+    let p = 0;
+    while (p < old.length && p < now.length && old[p] === now[p]) p++;
+    let q = 0;
+    while (q < old.length - p && q < now.length - p && old[old.length - 1 - q] === now[now.length - 1 - q]) q++;
+    const delta = now.length - old.length;
+    const move = i => (i <= p ? i : i >= old.length - q ? i + delta : p);
+    ta.value = now;
+    if (document.activeElement === ta) ta.setSelectionRange(move(from), move(to));
+    ta.scrollTop = atEnd ? ta.scrollHeight : top;
+    $('back').scrollTop = ta.scrollTop;
+  }
   paintSpan(document.activeElement !== ta);
 }
 
@@ -1061,7 +1081,9 @@ async function follow() {
       state = j.state;
       logRun('the file changed on disk', true, j.commands || []);
       say('Followed a change to ' + state.file + '.', true);
-      render(); probe();
+      // A redraw that keeps the caret in the block being edited, since a run
+      // can change the file while you type.
+      rerenderKeepingFocus(null); probe();
     }
   } finally { following = false; }
 }
