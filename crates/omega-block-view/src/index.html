@@ -77,7 +77,7 @@
   <section>
     <div class="panel" id="tools"><h3>Selected block</h3><p class="none">Click a block.</p></div>
     <div class="panel"><h3>Commands</h3><pre id="preview" class="cmd">Hover a drop zone to see the session calls a drop there would make.</pre></div>
-    <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button><button id="send" style="float:right;margin-right:6px" hidden>Send</button></h3><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea></div></div>
+    <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button><button id="send" style="float:right;margin-right:6px" hidden>Send</button><button id="cancel" style="float:right;margin-right:6px" hidden>Cancel</button></h3><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea></div></div>
     <div class="panel"><h3>What ran</h3><div id="log"><p class="none">Each action's session calls are listed here, with what changed in the text.</p></div></div>
   </section>
 </main>
@@ -744,6 +744,9 @@ async function follow() {
     $('send').hidden = !j.send;
     $('send').disabled = j.running;
     $('send').textContent = j.running ? 'Running…' : 'Send';
+    $('cancel').hidden = !j.running;
+    $('cancel').disabled = j.cancelling;
+    $('cancel').textContent = j.cancelling ? 'Cancelling…' : 'Cancel';
     const live = $('live');
     live.hidden = !(j.running && j.preview);
     live.querySelector('pre').textContent = j.preview || '';
@@ -760,6 +763,12 @@ async function follow() {
 }
 // Once a second, and four times that while a run is going, to show it arrive.
 (function tick() { follow().finally(() => setTimeout(tick, wasRunning ? 250 : 1000)); })();
+
+$('cancel').onclick = async () => {
+  const j = await post('/cancel', {});
+  say(j.ok ? 'Cancelling…' : j.message, j.ok);
+  follow();
+};
 
 // Send saves the page's text and runs the command the server was given on
 // the file; what the command appends arrives through follow.

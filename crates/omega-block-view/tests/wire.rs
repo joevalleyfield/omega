@@ -453,6 +453,25 @@ fn the_commands_output_is_a_preview_until_it_ends() {
 }
 
 #[test]
+fn cancel_stops_the_running_command_and_its_children() {
+    // The command starts a child of its own; both must go.
+    let command = "sleep 30 & sleep 30; wait";
+    let server = Server::start_with("send-cancel.md", DOC, &["--send-command", command]);
+    let none = server.request("POST", "/cancel", "");
+    assert!(!ok(&none), "nothing is running yet: {none}");
+    assert!(ok(&server.request("POST", "/send", "")));
+    let cancelled = server.request("POST", "/cancel", "");
+    assert!(ok(&cancelled), "{cancelled}");
+    let twice = server.request("POST", "/cancel", "");
+    assert!(!ok(&twice), "{twice}");
+    let started = std::time::Instant::now();
+    let reply = wait_for_run(&server);
+    assert!(started.elapsed().as_secs() < 5, "stopped promptly");
+    assert!(reply.contains("\"last\":\"cancelled\""), "{reply}");
+    assert_eq!(server.text(), DOC);
+}
+
+#[test]
 fn send_without_a_command_or_with_a_failing_one_says_so() {
     let server = Server::start("send-none.md", DOC);
     let reply = server.request("POST", "/send", "");

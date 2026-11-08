@@ -178,6 +178,7 @@ fn handle<E: Embed + Clone>(
         }
         ("POST", "/follow") => ("200 OK", JSON, follow(session, history, file)),
         ("POST", "/send") => ("200 OK", JSON, send(session, file)),
+        ("POST", "/cancel") => ("200 OK", JSON, cancel(file)),
         ("POST", "/save") => {
             // Somebody else wrote the file since it was last read: saving now
             // would overwrite their text, so the page must follow it first.
@@ -232,6 +233,54 @@ struct Run {
     last: String,
     /// What the command has shown so far of a result still arriving.
     preview: String,
+    /// The command's process (and group), while it runs.
+    pid: Option<u32>,
+    /// Cancel was asked for.
+    cancelling: bool,
+}
+
+/// Ask the running send command to stop: SIGTERM to its process group (the
+/// command is expected to wind down, TOAS's bridge cancels the run on it), and
+/// SIGKILL ten seconds later if it is still going.
+fn cancel(file: &File) -> String {
+    let refuse = |message: &str| format!("{{\"ok\":false,\"message\":{}}}", quote(message));
+    let pid = match file.run.lock() {
+        Ok(mut run) if run.running && run.pid.is_some() && !run.cancelling => {
+            run.cancelling = true;
+            run.pid
+        }
+        Ok(run) if run.cancelling => return refuse("Already cancelling."),
+        _ => return refuse("Nothing is running."),
+    };
+    let Some(pid) = pid else {
+        return refuse("Nothing is running.");
+    };
+    signal_group("TERM", pid);
+    let run = Arc::clone(&file.run);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        if run
+            .lock()
+            .is_ok_and(|run| run.running && run.pid == Some(pid))
+        {
+            signal_group("KILL", pid);
+        }
+    });
+    "{\"ok\":true,\"message\":\"\"}".to_owned()
+}
+
+#[cfg(unix)]
+fn signal_group(signal: &str, pid: u32) {
+    let _ = std::process::Command::new("kill")
+        .args([format!("-{signal}"), "--".to_owned(), format!("-{pid}")])
+        .status();
+}
+
+#[cfg(not(unix))]
+fn signal_group(_signal: &str, pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .status();
 }
 
 /// Run `sh -c COMMAND omega-send FILE`, keeping its standard output as the
@@ -239,15 +288,21 @@ struct Run {
 fn run_command(command: &str, path: &str, run: &Mutex<Run>) -> String {
     use std::process::{Command, Stdio};
     const KEEP: usize = 64 * 1024;
-    let spawned = Command::new("sh")
+    let mut shell = Command::new("sh");
+    shell
         .args(["-c", command, "omega-send", path])
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
+        .stderr(Stdio::piped());
+    // Its own process group, so Cancel reaches whatever the command started.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut shell, 0);
+    let mut child = match shell.spawn() {
         Ok(child) => child,
         Err(e) => return format!("failed: {e}"),
     };
+    if let Ok(mut run) = run.lock() {
+        run.pid = Some(child.id());
+    }
     // Standard error is read on its own thread so neither pipe can fill.
     let stderr = child.stderr.take();
     let errors = std::thread::spawn(move || {
@@ -310,6 +365,7 @@ fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File) -> String {
         run.running = true;
         run.last.clear();
         run.preview.clear();
+        run.cancelling = false;
     }
     let run = Arc::clone(&file.run);
     let path = file.path.to_owned();
@@ -318,7 +374,12 @@ fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File) -> String {
         if let Ok(mut run) = run.lock() {
             run.running = false;
             run.preview.clear();
-            run.last = last;
+            run.pid = None;
+            run.last = if run.cancelling {
+                "cancelled".to_owned()
+            } else {
+                last
+            };
         }
     });
     "{\"ok\":true,\"message\":\"\"}".to_owned()
@@ -337,15 +398,22 @@ fn follow<E: Embed + Clone>(
     file: &mut File,
 ) -> String {
     let (path, format) = (file.path, file.format);
-    let (running, last, preview) = file
+    let (running, last, preview, cancelling) = file
         .run
         .lock()
-        .map(|run| (run.running, run.last.clone(), run.preview.clone()))
+        .map(|run| {
+            (
+                run.running,
+                run.last.clone(),
+                run.preview.clone(),
+                run.cancelling,
+            )
+        })
         .unwrap_or_default();
     let can_send = file.send.is_some();
     let say = |changed: bool, conflict: bool, message: &str, state: &str, calls: &str| {
         format!(
-            "{{\"ok\":{},\"changed\":{changed},\"conflict\":{conflict},\"message\":{},\"commands\":[{calls}],\"send\":{can_send},\"running\":{running},\"last\":{},\"preview\":{},\"state\":{state}}}",
+            "{{\"ok\":{},\"changed\":{changed},\"conflict\":{conflict},\"message\":{},\"commands\":[{calls}],\"send\":{can_send},\"running\":{running},\"cancelling\":{cancelling},\"last\":{},\"preview\":{},\"state\":{state}}}",
             !conflict && message.is_empty(),
             quote(message),
             quote(&last),

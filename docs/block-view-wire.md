@@ -43,7 +43,8 @@ A block in a reply looks like this:
 | `GET /probe` | `ids`, `parent`, `index` | whether the blocks could be dropped into `parent` at gap `index`: `{"ok", "here", "note", "commands"}`; `here` means the drop would change nothing |
 | `POST /op` | `op`, `ids`, more per action, optional `group` | the action's result (below) |
 | `POST /undo` | | the same shape as an action's result |
-| `POST /follow` | | `{"ok", "changed", "conflict", "message", "commands", "send", "running", "last", "state"}`; takes in a change another writer made to the file (below); `state` is null unless `changed`; `send` is whether the server has a send command, `running` whether it is running, `last` how the last run ended (`done`, `done: LINE`, `failed: LINE`), `preview` what the running command has shown so far (below) |
+| `POST /follow` | | `{"ok", "changed", "conflict", "message", "commands", "send", "running", "last", "state"}`; takes in a change another writer made to the file (below); `state` is null unless `changed`; `send` is whether the server has a send command, `running` whether it is running, `cancelling` whether Cancel was asked for, `last` how the last run ended (`cancelled` after a cancel) (`done`, `done: LINE`, `failed: LINE`), `preview` what the running command has shown so far (below) |
+| `POST /cancel` | | `{"ok", "message"}`; asks the running send command to stop (below); refused when nothing is running or it was already asked |
 | `POST /send` | | `{"ok", "message"}`; saves the session text to the file, then runs the send command on it in the background; refused with no command, while a run is going, or if the file changed on disk since it was last read |
 | `POST /save` | | `{"ok", "message"}`; writes the session text to the file, or refuses if the file changed since the server last read or wrote it |
 
@@ -112,6 +113,15 @@ empty again when the run ends; the canonical text arrives through `/follow`. The
 page asks four times a second while a run is going. The server does not know what
 the command is: for a TOAS transcript it is a step that appends the turn's
 result to the file, and the result reaches the page through `/follow`.
+
+## Cancel
+
+`/cancel` sends SIGTERM to the command's process group (the command runs in its
+own), and SIGKILL ten seconds later if it is still going. The command is meant
+to wind down on SIGTERM: TOAS's bridge asks the host to cancel the run and waits
+for it to end, so what is left is the transcript as it was, with no partial
+turn. Whatever way it ends, `last` is `cancelled`. On a platform without process
+groups the server uses `taskkill /T /F` (not tried).
 
 ## Undo
 
