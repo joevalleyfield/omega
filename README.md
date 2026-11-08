@@ -1339,11 +1339,18 @@ unsettled; its own label says how far it is accepted.*
   keeps `= b`, `2 b`, `<`, `|`, `_`, `[`, `:`, `!`, and drops indentation.
   cmark-gfm reads no math, so what it does with the lines is outside its
   language.
-  *Questioned:* L4 keeps trivia until it is released, and a Markdown file
-  has no place for layout the projection reflowed. Reflowing is then a
-  release of the math layout (the user brings the text to canonical form), a
-  lossy view with a named code, or layout that travels with the node; which
-  applies is not decided.
+  *Questioned, narrowed (user, 2026-11-08):* L4 keeps trivia until it is
+  released, and a Markdown file has no place for layout the projection
+  reflowed. That does not make the reflow a loss. The Markdown view is then
+  partial: the layout is held by the referent (Ω's store, or the rST file it
+  came from), as a residual from a style. Only the path rST (math the
+  Markdown flavor cannot take as it stands) → Markdown → rST, with neither
+  the referent nor a style whose layout rule predicts the original, returns a
+  different layout, and that is a named loss. Joining lines is not invertible
+  by itself, so exactness on such a path needs either the stored residual or a
+  style that determines layout from content (a math layout style, not
+  designed yet). Whether to design that style or to keep the residual in Ω
+  is open.
   *Tentatively decided (user, 2026-11-07), following from it:* docutils' `.. math::` options are `:class:`
   (styling) and `:name:` (a hyperlink target, as on many directives). They are
   attributes of the node (`class`, `name`), not of the formula, and need not
