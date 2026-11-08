@@ -304,6 +304,40 @@ test('edits made in one focus are one log entry, and the dock and panes toggle',
   assert((await evaluate(`document.querySelectorAll('#rendered .pv').length`)) >= 3, 'the preview renders the blocks');
 });
 
+const mouse = (x, y) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+const shown = () => evaluate(`[...document.querySelectorAll('.zone.showbar')].map(z => z.dataset.parent + ':' + z.dataset.index)`);
+
+test('one bar shows at a time, nearest the pointer, and it stays on the way to it', async ({ port }) => {
+  await loadPage(port);
+  // The gap after the first paragraph, and the first paragraph's own box.
+  const g = await evaluate(`(() => {
+    const block = [...document.querySelectorAll('.tree .block')].find(b => b.querySelector('.text')?.textContent === 'First paragraph.');
+    const zone = block.nextElementSibling, bar = zone.firstElementChild;
+    const r = bar.getBoundingClientRect(), b = block.getBoundingClientRect();
+    const next = [...document.querySelectorAll('.tree .block')].find(b => b.querySelector('.text')?.textContent === 'Second paragraph.').getBoundingClientRect();
+    return { x: r.left + 40, line: r.top + r.height / 2, inside: b.top + b.height / 2, away: next.top + next.height / 2, id: zone.dataset.parent + ':' + zone.dataset.index };
+  })()`);
+  await mouse(g.x, g.inside);
+  await sleep(120);
+  assert((await shown()).length === 0, `no bar shows with the pointer inside a block, got ${JSON.stringify(await shown())}`);
+  await mouse(g.x, g.line - 6);
+  await sleep(120);
+  let on = await shown();
+  assert(on.length === 1 && on[0] === g.id, `the nearest gap shows alone, got ${JSON.stringify(on)}`);
+  // A little further away than it took to show it: still there.
+  await mouse(g.x, g.line + 11);
+  await sleep(120);
+  on = await shown();
+  assert(on.length === 1 && on[0] === g.id, `the bar stays on the way, got ${JSON.stringify(on)}`);
+  await mouse(g.x, g.away);
+  await sleep(120);
+  assert((await shown()).length === 0, `the bar goes when the pointer is well away, got ${JSON.stringify(await shown())}`);
+  // Selecting draws no bar.
+  await key('j'); await key('j');
+  await sleep(120);
+  assert((await shown()).length === 0, 'the selection shows no bar');
+});
+
 const SECDOC = '# A\n\n## B\n\nb text\n\n## C\n\nc text\n';
 
 test('the + below a section adds a sibling section, and the kind label lists kinds', async ({ port }) => {

@@ -85,15 +85,14 @@
   /* The + bar is one button across the gap, a centred +, drawn over the gap so
      the blocks after it never move. It is taller than the drop zone's landing
      area (18px), so it is easier to hit than a drop is. It is drawn from the
-     point of view of the block you are on: below the block under the pointer,
-     and above and below the selection. */
+     point of view of the pointer: only the gap nearest it shows, and it stays
+     while the pointer is on it. The selection draws none. */
   .zone .addbar { position:absolute; left:0; right:0; top:-12px; height:24px; margin:0; padding:0; display:flex; align-items:center; justify-content:center;
                   border:1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius:6px;
                   background:color-mix(in srgb, var(--accent) 16%, var(--card)); color:var(--accent); font:600 17px/1 system-ui, sans-serif;
                   opacity:0; pointer-events:none; z-index:3; cursor:pointer; transition:opacity .08s; }
   .zone .addbar:hover { background:color-mix(in srgb, var(--accent) 32%, var(--card)); border-color:var(--accent); }
-  .tree .block.hot + .zone .addbar, .tree .block.sel + .zone .addbar, .tree .zone:has(+ .block.sel) .addbar, .tree .zone:hover .addbar,
-  .tree > div > .zone:only-child .addbar, .tree .block.hot > .kids > .zone:only-child .addbar, .tree .block.sel > .kids > .zone:only-child .addbar { opacity:1; pointer-events:auto; }
+  .zone.showbar .addbar, .tree > div > .zone:only-child .addbar { opacity:1; pointer-events:auto; }
   body.dragging .zone .addbar { display:none; }
   .tree .kind { cursor:pointer; border-bottom:1px dotted transparent; }
   .tree .kind:hover { border-bottom-color:var(--muted); }
@@ -876,15 +875,46 @@ async function showKinds(node, anchor) {
 }
 document.addEventListener('click', e => { if (!e.target.closest('#kindmenu')) $('kindmenu').hidden = true; });
 
-// The block under the pointer, the innermost one, is the one whose gap shows.
-let hot = null;
-document.addEventListener('mouseover', e => {
-  const b = e.target.closest && e.target.closest('.tree .block');
-  if (b === hot || (!b && e.target.closest && e.target.closest('.zone'))) return;
-  if (hot) hot.classList.remove('hot');
-  hot = b;
-  if (hot) hot.classList.add('hot');
+// One bar shows at a time: the gap nearest the pointer, within a few pixels
+// of its line and across the bar's width. Where two gaps are that close (the
+// end of a section and the gap after it) the nearer wins, the inner on a tie.
+// Once shown a bar stays while the pointer is on it (it is 24px tall, so
+// 13px from its line), so it never goes away on the way to it. The selection draws none.
+let barZone = null, barPointer = null, barFrame = 0;
+const BAR_START = 8, BAR_STAY = 13;
+function showBar(z) {
+  if (z === barZone) return;
+  if (barZone) barZone.classList.remove('showbar');
+  barZone = z;
+  if (z) z.classList.add('showbar');
+}
+function chooseBar() {
+  barFrame = 0;
+  const p = barPointer;
+  if (!p || document.body.classList.contains('dragging')) { showBar(null); return; }
+  const pane = $('p-blocks').getBoundingClientRect();
+  if (p.x < pane.left || p.x > pane.right || p.y < pane.top || p.y > pane.bottom) { showBar(null); return; }
+  let best = null, bestScore = Infinity;
+  for (const z of document.querySelectorAll('.tree .zone')) {
+    const bar = z.firstElementChild;
+    if (!bar || !bar.classList.contains('addbar')) continue;
+    const r = bar.getBoundingClientRect(), line = r.top + r.height / 2;
+    const reach = z === barZone ? BAR_STAY : BAR_START;
+    const d = Math.abs(p.y - line);
+    if (d > reach || p.x < r.left || p.x > r.right) continue;
+    // Nearer first; on a tie the one indented further in (the inner gap).
+    const score = d * 1000 - r.left;
+    if (score < bestScore) { best = z; bestScore = score; }
+  }
+  showBar(best);
+}
+document.addEventListener('mousemove', e => {
+  barPointer = { x: e.clientX, y: e.clientY };
+  if (!barFrame) barFrame = requestAnimationFrame(chooseBar);
 });
+document.addEventListener('mouseleave', () => { barPointer = null; showBar(null); });
+document.addEventListener('scroll', () => { if (!barFrame) barFrame = requestAnimationFrame(chooseBar); }, true);
+
 const editableOf = id => document.querySelector('.block[data-id="' + CSS.escape(id || '') + '"] .text.editable');
 const blockIds = () => [...document.querySelectorAll('.tree .block')].map(b => b.dataset.id);
 function stepSelection(delta) {
