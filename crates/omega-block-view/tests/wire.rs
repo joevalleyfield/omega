@@ -315,6 +315,80 @@ fn save_writes_the_session_text_to_the_file() {
     );
 }
 
+fn append(server: &Server, text: &str) {
+    use std::io::Write as _;
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&server.file)
+        .unwrap();
+    f.write_all(text.as_bytes()).unwrap();
+}
+
+#[test]
+fn follow_takes_in_a_change_made_to_the_file() {
+    let server = Server::start("follow.md", DOC);
+    let quiet = server.request("POST", "/follow", "");
+    assert!(quiet.contains("\"changed\":false"), "{quiet}");
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    append(&server, "\n## RESULT\n\nDone.\n");
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"changed\":true"), "{reply}");
+    let want = format!("{DOC}\n## RESULT\n\nDone.\n");
+    assert_eq!(server.text(), want);
+    // The blocks that did not change keep their ids.
+    assert_eq!(id_of(&server.get("/state"), "paragraph", 0), first);
+    assert_eq!(undo_steps(&server.get("/state")), 0);
+}
+
+#[test]
+fn follow_keeps_unsaved_edits_when_the_change_is_an_append() {
+    let server = Server::start("follow-edit.md", DOC);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
+    append(&server, "\n## RESULT\n\nDone.\n");
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"changed\":true"), "{reply}");
+    assert_eq!(
+        server.text(),
+        "# Title\n\nMine.\n\nSecond paragraph.\n\n## RESULT\n\nDone.\n"
+    );
+    // Following again finds nothing new, and saving now writes both.
+    let again = server.request("POST", "/follow", "");
+    assert!(again.contains("\"changed\":false"), "{again}");
+    assert!(ok(&server.request("POST", "/save", "")));
+    assert_eq!(
+        std::fs::read_to_string(&server.file).unwrap(),
+        "# Title\n\nMine.\n\nSecond paragraph.\n\n## RESULT\n\nDone.\n"
+    );
+}
+
+#[test]
+fn follow_reports_a_conflict_and_save_refuses_to_overwrite() {
+    let server = Server::start("follow-conflict.md", DOC);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
+    let theirs = "# Title\n\nTheirs.\n\nSecond paragraph.\n";
+    std::fs::write(&server.file, theirs).unwrap();
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":true"), "{reply}");
+    assert_eq!(
+        server.text(),
+        "# Title\n\nMine.\n\nSecond paragraph.\n",
+        "the page's text is untouched"
+    );
+    let save = server.request("POST", "/save", "");
+    assert!(!ok(&save), "{save}");
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), theirs);
+}
+
 #[test]
 fn rst_files_get_the_rst_front_end() {
     let server = Server::start("state.rst", "Title\n=====\n\nA paragraph.\n");

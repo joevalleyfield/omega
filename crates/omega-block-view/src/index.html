@@ -728,6 +728,26 @@ $('save').onclick = async () => {
   say(j.ok ? 'Saved to ' + state.file : j.message, j.ok);
 };
 
+// Follow the file: another writer (an agent appending a result) changes it, and
+// the page takes the change without losing the selection.
+let following = false;
+async function follow() {
+  if (following || !state) return;
+  following = true;
+  try {
+    await settle();
+    const j = await post('/follow', {});
+    if (j.conflict) say(j.message, false);
+    else if (j.changed) {
+      state = j.state;
+      logRun('the file changed on disk', true, j.commands || []);
+      say('Followed a change to ' + state.file + '.', true);
+      render(); probe();
+    }
+  } finally { following = false; }
+}
+setInterval(follow, 1000);
+
 (async () => { state = await (await fetch('/state')).json(); render(); })();
 </script>
 </body>

@@ -128,3 +128,10 @@ Spike details, not findings: a one-request-at-a-time server hung on idle browser
 - Items 2 to 4 above are README questions: V4, V8 and V9; item 8 is V10.
 - Feed the findings into the README "Block view" section (done for the questions below).
 - `.claude/launch.json` was created to attach the browser pane to the spike's servers. It is local tooling; decide whether to keep it.
+
+## Following the file (2026-11-08)
+- decided (user, 2026-11-08): the page follows its file, so a second writer (an agent appending a turn's result to a TOAS transcript) shows up as blocks. Built: `POST /follow` and a guard on `/save` (`docs/block-view-wire.md`, "Following the file"), polled once a second by the page.
+- the rule: no unsaved edits, the session takes the file's text; unsaved edits and the file only grew, the appended text goes after them; otherwise a conflict, and neither side is touched. The text goes in through `write_text`, the smallest replacement, so unchanged blocks keep their ids and the selection stays; undo history is cleared, because an older text would write over what arrived.
+- observed: with `toas-omega/bridge/toas_send.py` appending a shell-turn result to a transcript open in the page, the result turn appeared as a section with a paragraph and a code block within a second, with no reload (checked in the built-in browser). Wire tests cover follow, follow with unsaved edits, and conflict with save refused.
+- open: two edits at the same moment from both writers (the second writer changes text inside a block the user is editing) is a conflict today, and the page only says so.
+

@@ -43,7 +43,8 @@ A block in a reply looks like this:
 | `GET /probe` | `ids`, `parent`, `index` | whether the blocks could be dropped into `parent` at gap `index`: `{"ok", "here", "note", "commands"}`; `here` means the drop would change nothing |
 | `POST /op` | `op`, `ids`, more per action, optional `group` | the action's result (below) |
 | `POST /undo` | | the same shape as an action's result |
-| `POST /save` | | `{"ok", "message"}`; writes the session text to the file |
+| `POST /follow` | | `{"ok", "changed", "conflict", "message", "commands", "state"}`; takes in a change another writer made to the file (below); `state` is null unless `changed` |
+| `POST /save` | | `{"ok", "message"}`; writes the session text to the file, or refuses if the file changed since the server last read or wrote it |
 
 Any other route answers `404`.
 
@@ -80,6 +81,23 @@ the new state.
 server finds what changed between the old and new text and replaces the
 smallest paragraph, code block, rule or title that holds all of it, or the
 document when no single block does. The `commands` in the reply show which.
+
+## Following the file
+
+A second writer, such as an agent appending a turn's result to a transcript,
+can change the file while the page is open. `/follow` compares the file with its
+text as last read or written (the server's idea of what is saved):
+
+- **Unchanged:** nothing happens (`changed` false).
+- **Changed, no unsaved edits:** the session takes the file's text.
+- **Changed by an append, with unsaved edits:** the session keeps its edits and
+  takes the appended text after them.
+- **Changed otherwise, with unsaved edits:** a conflict; neither side is touched
+  and `conflict` is true until the page saves or undoes.
+
+The text is written as the smallest replacement, so blocks that did not change
+keep their ids, and undo history is cleared (an older text would write over what
+arrived). The page asks about once a second.
 
 ## Undo
 

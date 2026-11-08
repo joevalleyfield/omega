@@ -46,6 +46,13 @@ fn main() {
 }
 
 fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, format: &str) {
+    // `disk` is the file's text as last read or written: what "unsaved" is
+    // measured from.
+    let mut file = File {
+        path,
+        format,
+        disk: text.clone(),
+    };
     let mut session = Session::open(embedder.clone(), text);
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(listener) => listener,
@@ -77,8 +84,7 @@ fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, for
             &embedder,
             &mut session,
             &mut history,
-            path,
-            format,
+            &mut file,
         );
     }
 }
@@ -89,9 +95,10 @@ fn handle<E: Embed + Clone>(
     embedder: &E,
     session: &mut Session<E>,
     history: &mut Vec<(String, Vec<usize>, String)>,
-    path: &str,
-    format: &str,
+    file: &mut File,
 ) {
+    let (path, format) = (file.path, file.format);
+    let disk = &mut file.disk;
     let (route, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
     let query = parse_form(query);
     let form = parse_form(&body);
@@ -157,10 +164,21 @@ fn handle<E: Embed + Clone>(
             );
             ("200 OK", JSON, out)
         }
+        ("POST", "/follow") => ("200 OK", JSON, follow(session, history, disk, path, format)),
         ("POST", "/save") => {
-            let message = match std::fs::write(path, session.flush()) {
-                Ok(()) => String::new(),
-                Err(e) => e.to_string(),
+            // Somebody else wrote the file since it was last read: saving now
+            // would overwrite their text, so the page must follow it first.
+            let changed = std::fs::read_to_string(path).is_ok_and(|now| now != *disk);
+            let message = if changed {
+                "The file changed on disk; the page follows it first, then you can save.".to_owned()
+            } else {
+                match std::fs::write(path, session.flush()) {
+                    Ok(()) => {
+                        *disk = session.flush().to_owned();
+                        String::new()
+                    }
+                    Err(e) => e.to_string(),
+                }
             };
             let out = format!(
                 "{{\"ok\":{},\"message\":{}}}",
@@ -179,6 +197,62 @@ fn handle<E: Embed + Clone>(
 }
 
 const JSON: &str = "application/json";
+
+/// The file being edited and what is known of it on disk.
+struct File<'a> {
+    path: &'a str,
+    format: &'a str,
+    /// Its text as last read or written.
+    disk: String,
+}
+
+/// Bring the session up to the file when another writer changed it (an agent
+/// appending a result). With no unsaved edits the session takes the file's
+/// text. With unsaved edits it takes what was appended, if the change is only
+/// an append, and otherwise leaves both alone and reports a conflict. Either
+/// way the text is written as the smallest replacement, so the blocks that
+/// did not change keep their ids and the selection stays. Undo starts over,
+/// because an older text would write over what arrived.
+fn follow<E: Embed + Clone>(
+    session: &mut Session<E>,
+    history: &mut Vec<(String, Vec<usize>, String)>,
+    disk: &mut String,
+    path: &str,
+    format: &str,
+) -> String {
+    let say = |changed: bool, conflict: bool, message: &str, state: &str, calls: &str| {
+        format!(
+            "{{\"ok\":{},\"changed\":{changed},\"conflict\":{conflict},\"message\":{},\"commands\":[{calls}],\"state\":{state}}}",
+            !conflict && message.is_empty(),
+            quote(message)
+        )
+    };
+    let now = match std::fs::read_to_string(path) {
+        Ok(now) => now,
+        Err(e) => return say(false, false, &e.to_string(), "null", ""),
+    };
+    if now == *disk {
+        return say(false, false, "", "null", "");
+    }
+    let mine = session.flush().to_owned();
+    let target = if mine == *disk {
+        now.clone()
+    } else if let Some(added) = now.strip_prefix(disk.as_str()) {
+        format!("{mine}{added}")
+    } else {
+        let message = "The file changed on disk and so did the page; save or undo first.";
+        return say(false, true, message, "null", "");
+    };
+    match write_text(session, &target) {
+        Ok(call) => {
+            *disk = now;
+            history.clear();
+            let state = state(session, path, format, 0);
+            say(true, false, "", &state, &quote(&call))
+        }
+        Err(e) => say(false, false, &why(&e), "null", ""),
+    }
+}
 
 /// The JSON for the result of an action.
 fn reply(ok: bool, message: &str, select: &[String], commands: &[String], state: String) -> String {
