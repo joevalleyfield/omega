@@ -1315,6 +1315,35 @@ unsettled; its own label says how far it is accepted.*
   native analogue (a link target, a class) is represented generically and
   placed where a reader of the other format would take it, heuristically, to
   be that very anchor or annotation.
+  *Decided (user, 2026-11-08): when a math source cannot be written as it
+  stands in a spelling, the escapes are tried in this order: (1) change its
+  layout, (2) a reversible no-op, (3) a carrier.* In math, a line break and
+  the indentation after it are whitespace that LaTeX ignores, so the layout
+  of a source is trivia in this document's sense: a change that leaves the
+  rendering alone. (1) A projection may reflow a source, for example by
+  joining a line that a Markdown reader would take for a list marker or a
+  setext underline onto the line before it, so the equation keeps its native
+  spelling. Whitespace is significant after a `%` comment and inside
+  `\text`, `\mbox` and `\verb`, so reflow does not cross those. (2) A no-op
+  marker that the reader strips and that no source already contains; chosen
+  when built. (3) A carrier, which is a last resort; for the CommonMark and
+  GFM flavors a fence labeled `math` is the proposed shape (not yet checked
+  against Panache).
+  *Observed (2026-11-08), what the refusals in the dollar spelling should
+  follow:* Pandoc's own Markdown reader and Panache's Pandoc flavor keep a
+  `$$` equation through any line start except a lone `-` as the first line
+  (Pandoc reads a table; Panache also breaks on a lone `=`, a deviation from
+  Pandoc under L10). GitHub's renderer, which reads `$$` math, parses block
+  structure first and ends the equation at a line starting `-`, `+`, `*`,
+  `N.`, `#`, `>`, a fence, or a line of only `-` or `=` anywhere in it; it
+  keeps `= b`, `2 b`, `<`, `|`, `_`, `[`, `:`, `!`, and drops indentation.
+  cmark-gfm reads no math, so what it does with the lines is outside its
+  language.
+  *Questioned:* L4 keeps trivia until it is released, and a Markdown file
+  has no place for layout the projection reflowed. Reflowing is then a
+  release of the math layout (the user brings the text to canonical form), a
+  lossy view with a named code, or layout that travels with the node; which
+  applies is not decided.
   *Tentatively decided (user, 2026-11-07), following from it:* docutils' `.. math::` options are `:class:`
   (styling) and `:name:` (a hyperlink target, as on many directives). They are
   attributes of the node (`class`, `name`), not of the formula, and need not
