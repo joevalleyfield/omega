@@ -212,6 +212,13 @@ Chrome over the DevTools protocol, with no npm packages (`scripts/check.sh` runs
 it, and it skips itself when Node or Chrome is missing; `CHROME=` names a
 browser).
 
+Harvest: `python3 tools/harvest.py stats|sample|math-check` reads the user's
+own Claude Code, Codex and Antigravity transcripts and matches Markdown, rST
+and math over them (see `tasks/open/261108-harvest-conversation-examples.md`).
+It is read-only on the transcripts, writes to the ignored `harvest/`, and
+skips sessions about this project unless `--include-omega`. It is not part of
+`scripts/check.sh`.
+
 Dependency candidates: `scripts/fetch-third-party.sh` fetches source-level
 candidates into git-ignored `third_party/` at the pins in
 [docs/dependencies.md](docs/dependencies.md). It's for reading and spikes,
