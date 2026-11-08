@@ -1284,8 +1284,13 @@ stays unsettled.*
   which the Unicode work has already partly entered) are views over the node,
   useful but not foundational. If a document ever holds math in another
   inner language, a `notation` attribute is added then.
-  Unsettled: how `:label:` and `:name:` options on the directive are kept (as attributes, or the
-  directive stays opaque); whether the canonical view rewrites a source into
+  Unsettled: how the directive's options are kept. Docutils' `.. math::`
+  takes only `:class:` (styling) and `:name:` (a hyperlink target, as on
+  many directives); the Sphinx dialect adds `:label:` (a numbered equation
+  that `:eq:` refers to) and `:nowrap:`. Until directive options and targets
+  have a general place in the vocabulary, the directive with an option stays
+  opaque, and `:name:` is likely to be an anchor (Q11) and not a property of
+  the formula. Also unsettled: whether the canonical view rewrites a source into
   `omega-math`'s canonical LaTeX, which drops the spaces around operators
   (`A=2\pi r^2`), and so needs a style before anyone sees it.
 
