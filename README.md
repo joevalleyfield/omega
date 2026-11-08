@@ -161,7 +161,7 @@ document, `=` is byte equality on texts and structural equality on Ω.
 | L8 | Opaque over wrong | A construct Ω can't interpret is an opaque node that round-trips exactly; its semantics are never guessed. | adopted as an invariant | opaque constructs pass L2 and L3 unchanged |
 | L9 | Views don't own truth | Views and editors derive from Ω and write back only through named operations. No view keeps state Ω doesn't record. | adopted as an invariant | per view, write-back goes through the operation API |
 | L10 | Front-end agreement | A front end's structure agrees with its format's reference implementation on the corpus, except documented, deliberate deviations. | decided for rST (docutils is right by definition while self-consistent; where it is inconsistent or ambiguous, follow its spirit and record the deviation). For Markdown, **there is no Markdown** (decided): each flavor is its own format, checked against its own reference where one exists (cmark for CommonMark, cmark-gfm for GFM, Pandoc for Pandoc Markdown). CommonMark is useful but not authoritative for the others; Ω owns the cross-flavor compatibility tests. | rST: `tools/rst_oracle.py`. Markdown: per-flavor oracles, not built yet. |
-| L11 | Notation round trip | For a notation `N`, `decode_N(encode_N(t)) = t` for every tree `t` that `N` can express, so canonical output is always readable back. See [Math expressions](#math-expressions). | proposed | property tests over trees generated for the grammar, plus the corpora; built for LaTeX in `omega-math` |
+| L11 | Notation round trip | For a notation `N`, `decode_N(encode_N(t)) = t` for every tree `t` that `N` can express, so canonical output is always readable back. See [Math expressions](#math-expressions). | tentatively decided (user, 2026-11-07) | property tests over trees generated for the grammar, plus the corpora; built for LaTeX in `omega-math` |
 
 ### Reading L3: views are references
 
@@ -1017,7 +1017,7 @@ while keeping the exactness the opaque node already has.
 
 ### Law
 
-*Proposed.* Added to the table under [Laws](#laws) as L11.
+*Tentatively decided (user, 2026-11-07).* Added to the table under [Laws](#laws) as L11.
 
 For a notation `N`, every tree `t` that `N` can express satisfies
 `decode_N(encode_N(t)) = t`. Together with L5 (for text canonical under `N`,
@@ -1169,8 +1169,8 @@ corpora.*
 
 ### Issues and proposed resolutions
 
-*Proposed. Each item states the issue, then a resolution, and ends with what
-stays unsettled.*
+*Each item states the issue, then a resolution, and ends with what stays
+unsettled; its own label says how far it is accepted.*
 
 - **M1. What a declared name carries.** *Decided (user, 2026-11-03), for now.* The issue is that an author's own
   symbol must be representable without Ω claiming to understand it. A declared
@@ -1190,7 +1190,7 @@ stays unsettled.*
   never alters what an old resolution said. Unsettled: who curates the
   built-in table, and what its first entries are (the inventory of corpus
   spellings in the task decides).
-- **M3. Node identity.** The issue is that editing a formula should leave the
+- **M3. Node identity.** *Tentatively decided (user, 2026-11-07).* The issue is that editing a formula should leave the
   untouched parts with their IDs, and that V2 asks the same thing of
   `retype`. Expression nodes get IDs the way blocks do, and each operation
   states in its expected rows which old IDs survive; the session verifies
@@ -1200,7 +1200,7 @@ stays unsettled.*
   separate operation is worth having wherever it can declare what survives.
   Unsettled: the operation set for expressions (wrap, unwrap, swap operands,
   replace a subtree) beyond what `retype` covers.
-- **M4. How far propagation goes.** The issue is that a declaration elsewhere
+- **M4. How far propagation goes.** *Tentatively decided (user, 2026-11-07).* The issue is that a declaration elsewhere
   (`f` and `g` are functions) can settle an unresolved `∘`, and that a silent
   change of meaning is what choice nodes exist to prevent. Propagation is a
   pinned setting with three values: off, offered (the view proposes the
@@ -1219,7 +1219,7 @@ stays unsettled.*
   resolution is listable and every conflict is reported. Unsettled: how to
   keep this from becoming noise. The proposal is to group reports by symbol
   and scope, one entry that expands to the places it applies.
-- **M5. Decode diagnostics and loss codes.** The issue is that a decode which
+- **M5. Decode diagnostics and loss codes.** *Tentatively decided (user, 2026-11-07).* The issue is that a decode which
   leaves an opaque leaf loses nothing, so L7 does not apply, yet a view needs
   to say it happened. These are two classes sharing one form and one
   registry: *loss codes* are emitted by lossy views (L7), and *read
@@ -1247,7 +1247,7 @@ stays unsettled.*
   *Built (2026-11-07), see [Built so far](#built-so-far):* the extent table
   covers the constructs that have an operand in the tree (roots, fractions,
   scripts); a big operator's operand awaits a node that holds one.
-- **M7. Math in the stage 0 tree.** *Proposed (2026-11-07), not started; that math is a kind of its own is the user's null hypothesis (see below).* The
+- **M7. Math in the stage 0 tree.** *Tentatively decided (user, 2026-11-07).* Not started; that math is a kind of its own is the user's null hypothesis (see below). The
   issue is that both front ends emit an opaque node for math, which
   round-trips but projects only into its own format (or through an inline
   carrier), while the notations in `omega-math` are connected to nothing.
@@ -1301,11 +1301,14 @@ stays unsettled.*
   the classes use the flavor's attribute syntax where it has one (`{#name
   .class}` in Pandoc) and otherwise a generic carrier chosen when built. The
   Sphinx dialect's `:label:` (a numbered equation that `:eq:` refers to) and
-  `:nowrap:` stay opaque until that dialect is defined. Unsettled: which
-  generic carrier holds a class in a flavor with no attribute syntax;
-  whether the canonical view rewrites a source into
-  `omega-math`'s canonical LaTeX, which drops the spaces around operators
-  (`A=2\pi r^2`), and so needs a style before anyone sees it.
+  `:nowrap:` stay opaque until that dialect is defined.
+  *Tentatively decided (user, 2026-11-07), the small questions taken at their
+  obvious defaults, to be revisited only if a real need appears:* a class in
+  a flavor with no attribute syntax is carried by a `<div class="…">` around
+  the equation, which is the HTML a reader would recognize as a class; and a
+  `Math` node's source is never rewritten into `omega-math`'s canonical LaTeX
+  (which drops the spaces around operators) except by an explicit canonical
+  or lint-fix step, since Ω does not normalize as a side effect.
 
 ## Scope of v0
 
