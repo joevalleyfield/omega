@@ -453,6 +453,30 @@ fn the_commands_output_is_a_preview_until_it_ends() {
 }
 
 #[test]
+fn sending_through_a_block_tells_the_command_where_the_result_goes() {
+    // The offset is where the next block starts, in bytes of the saved text.
+    let command = "printf '%s' \"$OMEGA_SEND_AT\" > \"$1.at\"";
+    let server = Server::start_with("send-through.md", DOC, &["--send-command", command]);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.request(
+        "POST",
+        "/send",
+        &format!("ids={first}")
+    )));
+    wait_for_run(&server);
+    let at = std::fs::read_to_string(format!("{}.at", server.file.display())).unwrap();
+    assert_eq!(at, DOC.find("Second").unwrap().to_string());
+    // Without a block there is no offset.
+    assert!(ok(&server.request("POST", "/send", "")));
+    wait_for_run(&server);
+    let at = std::fs::read_to_string(format!("{}.at", server.file.display())).unwrap();
+    assert_eq!(at, "");
+    let bad = server.request("POST", "/send", "ids=nope");
+    assert!(!ok(&bad), "{bad}");
+    let _ = std::fs::remove_file(format!("{}.at", server.file.display()));
+}
+
+#[test]
 fn cancel_stops_the_running_command_and_its_children() {
     // The command starts a child of its own; both must go.
     let command = "sleep 30 & sleep 30; wait";

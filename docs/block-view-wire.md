@@ -45,7 +45,7 @@ A block in a reply looks like this:
 | `POST /undo` | | the same shape as an action's result |
 | `POST /follow` | | `{"ok", "changed", "conflict", "message", "commands", "send", "running", "last", "state"}`; takes in a change another writer made to the file (below); `state` is null unless `changed`; `send` is whether the server has a send command, `running` whether it is running, `cancelling` whether Cancel was asked for, `last` how the last run ended (`cancelled` after a cancel) (`done`, `done: LINE`, `failed: LINE`), `preview` what the running command has shown so far (below) |
 | `POST /cancel` | | `{"ok", "message"}`; asks the running send command to stop (below); refused when nothing is running or it was already asked |
-| `POST /send` | | `{"ok", "message"}`; saves the session text to the file, then runs the send command on it in the background; refused with no command, while a run is going, or if the file changed on disk since it was last read |
+| `POST /send` | optional `ids` | `{"ok", "message"}`; saves the session text to the file, then runs the send command on it in the background; refused with no command, while a run is going, or if the file changed on disk since it was last read |
 | `POST /save` | | `{"ok", "message"}`; writes the session text to the file, or refuses if the file changed since the server last read or wrote it |
 
 Any other route answers `404`.
@@ -113,6 +113,14 @@ empty again when the run ends; the canonical text arrives through `/follow`. The
 page asks four times a second while a run is going. The server does not know what
 the command is: for a TOAS transcript it is a step that appends the turn's
 result to the file, and the result reaches the page through `/follow`.
+
+With `ids` naming a block (the first, if several), the run goes only *through*
+that block: the command gets `OMEGA_SEND_AT`, the byte offset in the saved text
+where the next block starts (the end of the text if none), meaning "do the work
+for the text before this point and put the result here". Without `ids` the
+variable is not set. A result inserted mid-file is not an append, so `/follow`
+takes it in only when the page has no unsaved edits, and otherwise reports a
+conflict.
 
 ## Cancel
 

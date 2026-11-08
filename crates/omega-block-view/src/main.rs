@@ -177,7 +177,7 @@ fn handle<E: Embed + Clone>(
             ("200 OK", JSON, out)
         }
         ("POST", "/follow") => ("200 OK", JSON, follow(session, history, file)),
-        ("POST", "/send") => ("200 OK", JSON, send(session, file)),
+        ("POST", "/send") => ("200 OK", JSON, send(session, file, &get(&form, "ids"))),
         ("POST", "/cancel") => ("200 OK", JSON, cancel(file)),
         ("POST", "/save") => {
             // Somebody else wrote the file since it was last read: saving now
@@ -245,24 +245,27 @@ struct Run {
 fn cancel(file: &File) -> String {
     let refuse = |message: &str| format!("{{\"ok\":false,\"message\":{}}}", quote(message));
     let pid = match file.run.lock() {
-        Ok(mut run) if run.running && run.pid.is_some() && !run.cancelling => {
+        Ok(mut run) if run.running && !run.cancelling => {
             run.cancelling = true;
             run.pid
         }
         Ok(run) if run.cancelling => return refuse("Already cancelling."),
         _ => return refuse("Nothing is running."),
     };
-    let Some(pid) = pid else {
-        return refuse("Nothing is running.");
-    };
-    signal_group("TERM", pid);
+    // Before the command has started there is no process yet; the thread that
+    // starts it looks at `cancelling` as soon as it has one.
+    if let Some(pid) = pid {
+        signal_group("TERM", pid);
+    }
     let run = Arc::clone(&file.run);
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(10));
-        if run
+        let pid = run
             .lock()
-            .is_ok_and(|run| run.running && run.pid == Some(pid))
-        {
+            .ok()
+            .filter(|run| run.running)
+            .and_then(|run| run.pid);
+        if let Some(pid) = pid {
             signal_group("KILL", pid);
         }
     });
@@ -285,7 +288,7 @@ fn signal_group(_signal: &str, pid: u32) {
 
 /// Run `sh -c COMMAND omega-send FILE`, keeping its standard output as the
 /// run's preview while it goes. Returns how it ended.
-fn run_command(command: &str, path: &str, run: &Mutex<Run>) -> String {
+fn run_command(command: &str, path: &str, at: Option<usize>, run: &Mutex<Run>) -> String {
     use std::process::{Command, Stdio};
     const KEEP: usize = 64 * 1024;
     let mut shell = Command::new("sh");
@@ -293,6 +296,9 @@ fn run_command(command: &str, path: &str, run: &Mutex<Run>) -> String {
         .args(["-c", command, "omega-send", path])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(at) = at {
+        shell.env("OMEGA_SEND_AT", at.to_string());
+    }
     // Its own process group, so Cancel reaches whatever the command started.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut shell, 0);
@@ -302,6 +308,9 @@ fn run_command(command: &str, path: &str, run: &Mutex<Run>) -> String {
     };
     if let Ok(mut run) = run.lock() {
         run.pid = Some(child.id());
+        if run.cancelling {
+            signal_group("TERM", child.id());
+        }
     }
     // Standard error is read on its own thread so neither pipe can fill.
     let stderr = child.stderr.take();
@@ -342,11 +351,24 @@ fn run_command(command: &str, path: &str, run: &Mutex<Run>) -> String {
     }
 }
 
+/// Where a result should land when a run goes only through the block named by
+/// `token`: the start of whatever follows it, or the end of the text (a byte
+/// offset into the text). `None` if no such block.
+fn through<E: Embed>(session: &Session<E>, token: &str) -> Option<usize> {
+    let node = session.node(find(session, token)?)?;
+    let end = session.tree().node(node).extent().end;
+    let text = session.flush();
+    let rest = &text[end.min(text.len())..];
+    Some(text.len() - rest.trim_start().len())
+}
+
 /// Save the page's text, then run the send command on the file in the
-/// background (`sh -c COMMAND omega-send FILE`). The command may change the
+/// background (`sh -c COMMAND omega-send FILE`). With `ids` naming a block the
+/// run goes only through it: the command gets the byte offset where the result
+/// should land in `OMEGA_SEND_AT`. The command may change the
 /// file while it runs; `/follow` carries those changes into the page, and its
 /// reply says when the run ends.
-fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File) -> String {
+fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File, ids: &str) -> String {
     let refuse = |message: &str| format!("{{\"ok\":false,\"message\":{}}}", quote(message));
     let Some(command) = file.send.clone() else {
         return refuse("No send command was given (--send-command).");
@@ -357,6 +379,14 @@ fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File) -> String {
     if std::fs::read_to_string(file.path).is_ok_and(|now| now != file.disk) {
         return refuse("The file changed on disk; the page follows it first, then you can send.");
     }
+    let at = if ids.is_empty() {
+        None
+    } else {
+        match through(session, ids.split(',').next().unwrap_or("")) {
+            Some(at) => Some(at),
+            None => return refuse("No such block."),
+        }
+    };
     if let Err(e) = std::fs::write(file.path, session.flush()) {
         return refuse(&e.to_string());
     }
@@ -370,7 +400,7 @@ fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File) -> String {
     let run = Arc::clone(&file.run);
     let path = file.path.to_owned();
     std::thread::spawn(move || {
-        let last = run_command(&command, &path, &run);
+        let last = run_command(&command, &path, at, &run);
         if let Ok(mut run) = run.lock() {
             run.running = false;
             run.preview.clear();

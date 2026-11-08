@@ -77,7 +77,7 @@
   <section>
     <div class="panel" id="tools"><h3>Selected block</h3><p class="none">Click a block.</p></div>
     <div class="panel"><h3>Commands</h3><pre id="preview" class="cmd">Hover a drop zone to see the session calls a drop there would make.</pre></div>
-    <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button><button id="send" style="float:right;margin-right:6px" hidden>Send</button><button id="cancel" style="float:right;margin-right:6px" hidden>Cancel</button></h3><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea></div></div>
+    <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button><button id="send" style="float:right;margin-right:6px" hidden>Send</button><button id="sendhere" style="float:right;margin-right:6px" hidden title="Run only through the selected block; the result lands right after it">Send through block</button><button id="cancel" style="float:right;margin-right:6px" hidden>Cancel</button></h3><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea></div></div>
     <div class="panel"><h3>What ran</h3><div id="log"><p class="none">Each action's session calls are listed here, with what changed in the text.</p></div></div>
   </section>
 </main>
@@ -734,7 +734,7 @@ $('save').onclick = async () => {
 
 // Follow the file: another writer (an agent appending a result) changes it, and
 // the page takes the change without losing the selection.
-let following = false, wasRunning = false;
+let following = false, wasRunning = false, liveAfter = null;
 async function follow() {
   if (following || !state) return;
   following = true;
@@ -743,12 +743,18 @@ async function follow() {
     const j = await post('/follow', {});
     $('send').hidden = !j.send;
     $('send').disabled = j.running;
+    $('sendhere').hidden = !j.send;
+    $('sendhere').disabled = j.running;
     $('send').textContent = j.running ? 'Running…' : 'Send';
     $('cancel').hidden = !j.running;
     $('cancel').disabled = j.cancelling;
     $('cancel').textContent = j.cancelling ? 'Cancelling…' : 'Cancel';
     const live = $('live');
     live.hidden = !(j.running && j.preview);
+    // Where the result will land: after the block the run goes through.
+    const anchor = j.running && liveAfter && document.querySelector('.block[data-id="' + CSS.escape(liveAfter) + '"]');
+    if (anchor) anchor.after(live); else if (live.parentNode !== $('tree').parentNode || live.previousElementSibling !== $('tree')) $('tree').after(live);
+    if (!j.running) liveAfter = null;
     live.querySelector('pre').textContent = j.preview || '';
     if (wasRunning && !j.running && j.last) say('Run ' + j.last + '.', j.last.startsWith('done'));
     wasRunning = j.running;
@@ -763,6 +769,18 @@ async function follow() {
 }
 // Once a second, and four times that while a run is going, to show it arrive.
 (function tick() { follow().finally(() => setTimeout(tick, wasRunning ? 250 : 1000)); })();
+
+// Send through the selected block: the step sees the text only up to it, and
+// the result lands right after it, before the rest of the document.
+$('sendhere').onclick = async () => {
+  if (sel.length !== 1) { say('Select one block to send through.', false); return; }
+  await settle();
+  const j = await post('/send', { ids: sel[0] });
+  say(j.ok ? 'Sent through the selected block; running…' : j.message, j.ok);
+  wasRunning = j.ok;
+  liveAfter = j.ok ? sel[0] : null;
+  follow();
+};
 
 $('cancel').onclick = async () => {
   const j = await post('/cancel', {});
