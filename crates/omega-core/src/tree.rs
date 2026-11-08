@@ -17,6 +17,7 @@ use std::ops::Range;
 /// | `CodeBlock` | `value` (the content), `language` if given |
 /// | `Link` | `target` (only links whose target is written inline; reference-style links are opaque in v0) |
 /// | `OrderedList` | `start` (decimal) |
+/// | `Math` | `source`: the LaTeX as the author wrote it, without delimiters, after the format's own unescaping; `display` (`"true"`) for a displayed equation, absent for inline math |
 /// | `Opaque` | `raw`, when the opaque's exact text differs from its source spans: it arrived in a carrier, or its spans include container prefixes (a Markdown block quote's `> `) that aren't its own |
 ///
 /// Shared decoding conventions, so the same meaning decodes to the same
@@ -60,6 +61,11 @@ pub enum Kind {
     Strong,
     InlineCode,
     Link,
+    /// Math, inline or displayed: LaTeX held as text (the attributes above).
+    /// Inline it is a child of a paragraph or title; displayed it may also
+    /// be a block of its own. The node holds no expression tree: a view
+    /// derives one from `source` (`omega-math`).
+    Math,
     /// A construct outside the vocabulary: its front end (`"md"`, `"rst"`) and
     /// the front end's own name for it (e.g. `"DIRECTIVE"`).
     Opaque {

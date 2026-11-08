@@ -16,5 +16,8 @@ omega-md.workspace = true
 omega-rst.workspace = true
 omega-roundtrip.workspace = true
 
+[dev-dependencies]
+proptest = "1.12"
+
 [lints]
 workspace = true

@@ -58,6 +58,7 @@ impl Project for RstProjector {
             tree,
             source,
             uses_role: false,
+            uses_math_role: false,
         };
         let children = tree.node(tree.root()).children.clone();
         let mut lines = projector.blocks(
@@ -67,8 +68,15 @@ impl Project for RstProjector {
                 depth: 0,
             },
         );
+        let mut head = Vec::new();
         if projector.uses_role {
-            let mut head = vec![carrier::role_declaration("md"), String::new()];
+            head.push(carrier::role_declaration("md"));
+        }
+        if projector.uses_math_role {
+            head.push(carrier::role_declaration("math"));
+        }
+        if !head.is_empty() {
+            head.push(String::new());
             head.append(&mut lines);
             lines = head;
         }
@@ -134,6 +142,32 @@ struct Projector<'a> {
     tree: &'a Tree,
     source: &'a str,
     uses_role: bool,
+    /// Some math was carried inline, so the document declares `omega-math`.
+    uses_math_role: bool,
+}
+
+/// Whether `:math:` can hold `source` so that it reads back as the same text:
+/// one line, with no backquote, no space at either edge and no trailing
+/// backslash (which would escape the closing quote).
+fn role_holds(source: &str) -> bool {
+    !source.is_empty()
+        && !source.contains(['`', '\n', '\r'])
+        && source == source.trim()
+        && !source.ends_with('\\')
+}
+
+/// Whether `.. math::` can hold `source` so that it reads back as the same
+/// text: lines with no blank line between them, none beginning with `:` as
+/// the first (an option), none with trailing space, tabs or a carriage
+/// return, and one with no indentation (the reader removes what they share).
+fn directive_holds(source: &str) -> bool {
+    let lines: Vec<&str> = source.split('\n').collect();
+    !source.trim().is_empty()
+        && lines
+            .iter()
+            .all(|l| !l.trim().is_empty() && *l == l.trim_end() && !l.contains(['\t', '\r']))
+        && !lines[0].trim_start().starts_with(':')
+        && lines.iter().any(|l| !l.starts_with(' '))
 }
 
 fn is_inline(kind: &Kind) -> bool {
@@ -276,6 +310,7 @@ impl Projector<'_> {
                 };
                 (lines, Prev::Other)
             }
+            Kind::Math => (self.math_block(id), Prev::Other),
             // A list item or other container met outside its parent, or a
             // document: render its blocks.
             _ => (
@@ -471,6 +506,19 @@ impl Projector<'_> {
         text.to_owned()
     }
 
+    /// A math node as a block: a `.. math::` directive when it can hold the
+    /// source, otherwise a block carrier.
+    fn math_block(&self, id: NodeId) -> Vec<String> {
+        let source = self.attr(id, "source").unwrap_or("");
+        if directive_holds(source) {
+            let mut lines = vec![".. math::".to_owned(), String::new()];
+            lines.extend(source.split('\n').map(|l| format!("   {l}")));
+            lines
+        } else {
+            carrier::encode_block("math", "DISPLAY", source)
+        }
+    }
+
     fn pieces(&mut self, ids: &[NodeId]) -> Vec<Piece> {
         let mut out: Vec<Piece> = Vec::new();
         for &id in ids {
@@ -503,6 +551,22 @@ impl Projector<'_> {
                         ));
                     }
                 }
+                Kind::Math => {
+                    let source = self.attr(id, "source").unwrap_or("").to_owned();
+                    let display = self.attr(id, "display").is_some();
+                    if !display && role_holds(&source) {
+                        out.push(Piece::Markup(format!(":math:`{source}`"), None));
+                    } else {
+                        // A displayed equation among inline content, or a
+                        // source the role can't hold.
+                        self.uses_math_role = true;
+                        let kind = if display { "DISPLAY" } else { "INLINE" };
+                        out.push(Piece::Markup(
+                            carrier::encode_inline("math", kind, &source),
+                            None,
+                        ));
+                    }
+                }
                 // Blocks among inline content have no place; skip them.
                 _ => {}
             }
@@ -515,6 +579,7 @@ impl Projector<'_> {
         let node = self.tree.node(id);
         match &node.kind {
             Kind::Text | Kind::InlineCode => self.attr(id, "value").unwrap_or("").to_owned(),
+            Kind::Math => self.attr(id, "source").unwrap_or("").to_owned(),
             Kind::HardBreak => "\n".to_owned(),
             Kind::Opaque { .. } => self.tree.raw(id, self.source).into_owned(),
             _ => node.children.iter().map(|&c| self.plain(c)).collect(),

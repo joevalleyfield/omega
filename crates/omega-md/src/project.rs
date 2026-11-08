@@ -11,6 +11,11 @@
 //! - Lists are tight when every item is a single paragraph.
 //! - Text is escaped so it reads back as the same values.
 //!
+//! - **Math:** [`CommonMark`] reads no math, so it carries a `Math` node (see
+//!   below). [`Pandoc`] writes `$…$` and `$$…$$`, which Pandoc and GFM read
+//!   as math, and carries only the source those delimiters cannot hold (a
+//!   `$`, a blank line, space at an edge) the way [`CommonMark`] does.
+//!
 //! **CommonMark+Ω carriers** (all valid CommonMark):
 //! - **Block:** an HTML comment whose first line names the format and kind and
 //!   whose body is the raw text:
@@ -33,6 +38,9 @@
 //!   break, the target is `omega64:FORMAT:KIND` and the text is base64. (An
 //!   inline HTML comment would be invisible, but one at the start of a line
 //!   would open an HTML block.)
+//! - **Math:** the same two forms with the format `math` and the kind
+//!   `INLINE` or `DISPLAY`; the raw text is the LaTeX source
+//!   (`[x^2](omega:math:INLINE)`).
 //! - **Annotations** (Ω-native, on the block right after them):
 //!   `<!-- omega:level N -->` before an `######` heading gives it level
 //!   N > 6; `<!-- omega:enumtype KIND -->` before an ordered list gives it
@@ -47,25 +55,50 @@ use crate::base64;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CommonMark;
 
+/// The projector for the flavors that read `$…$` and `$$…$$` as math (Pandoc
+/// and GFM). Everything else is spelled as [`CommonMark`] spells it.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Pandoc;
+
+fn write(tree: &Tree, source: &str, dollars: bool) -> String {
+    let writer = Writer {
+        tree,
+        source,
+        dollars,
+    };
+    let lines = writer.blocks(&tree.node(tree.root()).children);
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
 impl Project for CommonMark {
     fn format(&self) -> &'static str {
         "md"
     }
 
     fn project(&self, tree: &Tree, source: &str) -> String {
-        let writer = Writer { tree, source };
-        let lines = writer.blocks(&tree.node(tree.root()).children);
-        let mut out = lines.join("\n");
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out
+        write(tree, source, false)
+    }
+}
+
+impl Project for Pandoc {
+    fn format(&self) -> &'static str {
+        "md"
+    }
+
+    fn project(&self, tree: &Tree, source: &str) -> String {
+        write(tree, source, true)
     }
 }
 
 struct Writer<'t> {
     tree: &'t Tree,
     source: &'t str,
+    /// Write math with `$` delimiters, and escape a literal `$`.
+    dollars: bool,
 }
 
 impl Writer<'_> {
@@ -137,6 +170,7 @@ impl Writer<'_> {
             Kind::ListItem => self.blocks(&node.children),
             Kind::CodeBlock => self.code_block(id),
             Kind::ThematicBreak => vec!["---".to_owned()],
+            Kind::Math => self.math_block(id),
             Kind::Opaque { format, kind } => self.opaque_block(id, format, kind),
             // Inline kinds shouldn't appear as blocks; keep their text.
             _ => self.inline(id).lines().map(str::to_owned).collect(),
@@ -247,14 +281,32 @@ impl Writer<'_> {
         block_carrier(format, kind, &raw)
     }
 
+    /// Text as Markdown: escaped, and with `$` escaped where it would open
+    /// math.
+    fn text(&self, value: &str, at_line_start: bool) -> String {
+        let out = escape(value, at_line_start);
+        if self.dollars {
+            out.replace('$', "\\$")
+        } else {
+            out
+        }
+    }
+
     /// Inline children as text (may contain line breaks).
     fn inlines(&self, children: &[NodeId]) -> String {
         let mut out = String::new();
-        for &child in children {
+        for (i, &child) in children.iter().enumerate() {
             let at_line_start = out.is_empty() || out.ends_with('\n');
             if self.tree.node(child).kind == Kind::Text {
                 let value = self.attr(child, "value").unwrap_or("");
-                out.push_str(&escape(value, at_line_start));
+                out.push_str(&self.text(value, at_line_start));
+            } else if self.tree.node(child).kind == Kind::Math {
+                // A closing `$` followed by a digit doesn't close.
+                let digit_next = children.get(i + 1).is_some_and(|&n| {
+                    self.attr(n, "value")
+                        .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+                });
+                out.push_str(&self.math_inline(child, digit_next));
             } else {
                 out.push_str(&self.inline(child));
             }
@@ -265,7 +317,8 @@ impl Writer<'_> {
     fn inline(&self, id: NodeId) -> String {
         let node = self.tree.node(id);
         match &node.kind {
-            Kind::Text => escape(self.attr(id, "value").unwrap_or(""), false),
+            Kind::Text => self.text(self.attr(id, "value").unwrap_or(""), false),
+            Kind::Math => self.math_inline(id, false),
             Kind::Emphasis => format!("*{}*", self.inlines(&node.children)),
             Kind::Strong => format!("**{}**", self.inlines(&node.children)),
             Kind::InlineCode => code_span(self.attr(id, "value").unwrap_or("")),
@@ -281,6 +334,37 @@ impl Writer<'_> {
             }
             _ => self.inlines(&node.children),
         }
+    }
+
+    /// Inline math: `$…$` or `$$…$$` when the flavor reads it and the source
+    /// survives the delimiters, otherwise the carrier.
+    fn math_inline(&self, id: NodeId, digit_next: bool) -> String {
+        let source = self.attr(id, "source").unwrap_or("");
+        let display = self.attr(id, "display").is_some();
+        if self.dollars && !digit_next && dollar_inline_holds(source) {
+            let mark = if display { "$$" } else { "$" };
+            return format!("{mark}{source}{mark}");
+        }
+        inline_carrier("math", if display { "DISPLAY" } else { "INLINE" }, source)
+    }
+
+    /// A math node among blocks: a displayed equation in its own paragraph.
+    fn math_block(&self, id: NodeId) -> Vec<String> {
+        let source = self.attr(id, "source").unwrap_or("");
+        if self.attr(id, "display").is_none() {
+            return self
+                .math_inline(id, false)
+                .lines()
+                .map(str::to_owned)
+                .collect();
+        }
+        if self.dollars && dollar_block_holds(source) {
+            let mut out = vec!["$$".to_owned()];
+            out.extend(source.split('\n').map(str::to_owned));
+            out.push("$$".to_owned());
+            return out;
+        }
+        block_carrier("math", "DISPLAY", source)
     }
 
     fn link(&self, id: NodeId) -> String {
@@ -410,11 +494,58 @@ pub(crate) fn escape(value: &str, at_line_start: bool) -> String {
     out
 }
 
+/// Whether `$source$` reads back as math with exactly this source: nothing
+/// empty, no `$`, no space at an edge, one line, no trailing backslash.
+fn dollar_inline_holds(source: &str) -> bool {
+    !source.is_empty()
+        && !source.contains(['$', '\n', '\r'])
+        && source == source.trim()
+        && !source.ends_with('\\')
+}
+
+/// Whether `$$` lines around `source` read back as one displayed equation:
+/// no `$`, no blank line, no line that could start another block.
+fn dollar_block_holds(source: &str) -> bool {
+    !source.trim().is_empty()
+        && !source.contains(['$', '\r'])
+        && source == source.trim()
+        && source.split('\n').all(|line| {
+            let first = line.chars().next();
+            !line.trim().is_empty()
+                && line == line.trim()
+                && !first.is_some_and(|c| {
+                    c.is_ascii_digit()
+                        || matches!(
+                            c,
+                            '#' | '>'
+                                | '-'
+                                | '+'
+                                | '*'
+                                | '`'
+                                | '~'
+                                | '='
+                                | '|'
+                                | '<'
+                                | '_'
+                                | '['
+                                | ':'
+                                | '!'
+                        )
+                })
+        })
+}
+
 /// A block carrier (see the module docs).
 fn block_carrier(format: &str, kind: &str, raw: &str) -> Vec<String> {
     // `-->` would end the comment early; a lone CR would split a line.
     let lone_cr = raw.split("\r\n").any(|part| part.contains('\r'));
-    if raw.contains("-->") || lone_cr {
+    // Panache ends the comment's first line as a paragraph when a later line
+    // is a setext underline (`=` or `-` alone), so that raw text is encoded.
+    let underline = raw.lines().any(|l| {
+        let l = l.trim();
+        !l.is_empty() && (l.chars().all(|c| c == '=') || l.chars().all(|c| c == '-'))
+    });
+    if raw.contains("-->") || lone_cr || underline {
         let mut out = vec![format!("<!-- omega64:{format} {kind}")];
         let encoded = base64::encode(raw.as_bytes());
         out.extend(
@@ -437,11 +568,22 @@ fn block_carrier(format: &str, kind: &str, raw: &str) -> Vec<String> {
 
 /// An inline carrier (see the module docs).
 fn inline_carrier(format: &str, kind: &str, raw: &str) -> String {
-    if raw.contains(['\n', '\r']) {
+    // Link text loses whitespace at its edges and at the end of a line, and
+    // a tab is not safe in it, so raw text with any of those is encoded.
+    if raw.contains(['\n', '\r', '\t']) || raw != raw.trim() {
         let encoded = base64::encode(raw.as_bytes());
         format!("[{encoded}](omega64:{format}:{kind})")
     } else {
-        format!("[{}](omega:{format}:{kind})", escape(raw, false))
+        // Pandoc and GFM give meaning to `$`, `^`, `~`, `@`, braces and `|`
+        // in text; a backslash removes it in every flavor.
+        let mut text = String::new();
+        for c in escape(raw, false).chars() {
+            if "$^~@{}|".contains(c) {
+                text.push('\\');
+            }
+            text.push(c);
+        }
+        format!("[{text}](omega:{format}:{kind})")
     }
 }
 

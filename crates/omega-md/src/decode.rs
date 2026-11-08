@@ -352,6 +352,8 @@ pub(crate) struct Carried {
 fn known_format(name: &str) -> Option<&'static str> {
     match name {
         "rst" => Some("rst"),
+        // Not a format: math the flavor's own spellings couldn't hold.
+        "math" => Some("math"),
         _ => None,
     }
 }

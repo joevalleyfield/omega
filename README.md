@@ -579,8 +579,8 @@ mismatches.
 | Image | inline | only via `image` directive or a substitution | → rST: a substitution definition (`\|x\| image:: url`) plus a reference, the rST idiom |
 | Hard line break | backslash or two spaces | none inside a paragraph | → rST: a `\|br\|` substitution defined as raw HTML `<br />`, a common rST idiom |
 | Interpreted text / role | none (MyST: `` {role}`text` ``) | native (roles are semantic; opaque in v0) | → MD: MyST role syntax, readable as text plus a code span to CommonMark readers |
-| Inline math | `$…$` in the Pandoc and GFM flavors, none in CommonMark | `:math:` role | *Proposed (M7).* → either: native as a `Math` node. → CommonMark flavor: the existing opaque carrier |
-| Display math | `$$…$$` in the Pandoc and GFM flavors, a ```` ```math ```` fence in GFM | `.. math::` directive | *Proposed (M7).* → either: native as a `Math` node when the directive has one equation and no options |
+| Inline math | `$…$` in the Pandoc and GFM flavors, none in CommonMark | `:math:` role | *Built (M7).* → either: native as a `Math` node. → CommonMark flavor: a carrier |
+| Display math | `$$…$$` in the Pandoc and GFM flavors, a ```` ```math ```` fence in GFM | `.. math::` directive | *Built (M7).* → either: native as a `Math` node when the directive has one equation and no options |
 | Inline target | none | `` _`name` `` | → MD: inline HTML anchor |
 | Escapes | `\` before ASCII punctuation | `\` before any character; `\ ` is a zero-width separator | trivia; each projector escapes for its own format |
 
@@ -939,11 +939,13 @@ section doesn't cover.
 
 *Proposed, 2026-11-03. The user has not accepted this section, though the
 decisions labelled below are theirs. Design record and open fronts:
-`tasks/open/261101-math-expressions.md`. Nothing here is built.*
+`tasks/open/261101-math-expressions.md`. The notations and the `Math` kind
+are built (see Built so far); the rest is not.*
 
-Today every piece of math (`$x^2$`, rST `:math:` and `.. math::`) is an
-opaque node (L8): it round-trips exactly and nothing can be done with it. This
-section says what changes if an expression becomes structure that Ω can
+Until 2026-11-07 every piece of math (`$x^2$`, rST `:math:` and
+`.. math::`) was an opaque node (L8): it round-tripped exactly and nothing
+could be done with it. The two simplest forms are now a `Math` node (M7).
+This section says what changes if an expression becomes structure that Ω can
 re-spell, show in the notation a reader recognizes, and edit by operations,
 while keeping the exactness the opaque node already has.
 
@@ -1162,10 +1164,30 @@ corpora.*
     reader checks the character before a run starts. Working out the group
     rule showed that a numerator which is a bare `)` would be taken for the end
     of a group, so the encoder refuses it.
-- **Not built:** choice nodes (M2, M4), connecting expression nodes to the
-  sessions and to the block view (M3), the residual that records which
-  spelling a document used, and a fallback that writes a tree in the other
-  notation when this one refuses it.
+- **The `Math` kind is built** (M7, observed 2026-11-07): the rST `:math:`
+  role and a `.. math::` directive with one equation and no options, and
+  `$…$` and `$$…$$` in the Pandoc and GFM flavors, become `Math` nodes whose
+  `source` is the LaTeX as written. A paragraph that is only a displayed
+  equation is a block `Math`. Projecting writes each format's own spelling
+  where it holds the source (`omega_md::Pandoc` for `$…$`) and a carrier where
+  it doesn't (`omega_md::CommonMark` always, since CommonMark reads no
+  math): an inline link to `omega:math:INLINE` or `DISPLAY`, a comment
+  `omega:math DISPLAY` in Markdown, and the `:omega-math:` role or a
+  `.. omega:math:DISPLAY` comment in rST. Nothing is dropped. A property test
+  sends arbitrary sources through both projectors and across, and holds at
+  300,000 cases. Findings: the Markdown projector had no case for `Math` and
+  silently dropped it until a view of a real rST file showed the text gone;
+  Pandoc's parser names an HTML comment block `HTML_BLOCK_RAW`, so no block
+  carrier of any format was read in that flavor; a comment whose body has a
+  line of only `=` or `-` was read as a setext heading, so such a body is
+  now encoded; and link text needs backslashes before `$ ^ ~ @ { } |` to be
+  taken as text in Pandoc.
+- **Not built:** choice nodes (M2, M4), the `Math` kind in the block view and
+  its sessions (M3: an expression's own identity and operations), the
+  `name` and `class` options of `.. math::` (it stays opaque with either), a
+  `{#id}` attribute after `$$…$$`, the residual that records which spelling a
+  document used, and a fallback that writes a tree in the other notation when
+  this one refuses it.
 
 ### Issues and proposed resolutions
 
@@ -1247,7 +1269,7 @@ unsettled; its own label says how far it is accepted.*
   *Built (2026-11-07), see [Built so far](#built-so-far):* the extent table
   covers the constructs that have an operand in the tree (roots, fractions,
   scripts); a big operator's operand awaits a node that holds one.
-- **M7. Math in the stage 0 tree.** *Tentatively decided (user, 2026-11-07).* Not started; that math is a kind of its own is the user's null hypothesis (see below). The
+- **M7. Math in the stage 0 tree.** *Tentatively decided (user, 2026-11-07).* First slice built (see Built so far); that math is a kind of its own is the user's null hypothesis (see below). The
   issue is that both front ends emit an opaque node for math, which
   round-trips but projects only into its own format (or through an inline
   carrier), while the notations in `omega-math` are connected to nothing.
@@ -1333,7 +1355,7 @@ unsettled; its own label says how far it is accepted.*
 |---|---|
 | `omega-core` | Ω: stage 0 semantic tree, sessions and IDs; front ends implement its `Embed` |
 | `omega-md` | Markdown front end over `panache-parser` (a fork is expected for a while) |
-| `omega-math` | math expressions: a lossless LaTeX syntax tree, the expression tree it means, and a canonical encoder (not yet connected to the front ends) |
+| `omega-math` | math expressions: a lossless LaTeX syntax tree, the expression tree it means, and a canonical encoder (the front ends hold math as LaTeX text in a `Math` node and do not depend on it) |
 | `omega-rst` | rST front end: own lossless `rowan` parser; `table::structure`; `outline` / `inline_outline` for the oracle |
 | `omega-roundtrip` | round-trip harness and corpus discovery |
 | `omega-cli` | `omega roundtrip`, `tree`, `sem`, `view`, `outline`, `tables`, `inlines` |

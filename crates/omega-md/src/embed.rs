@@ -92,6 +92,7 @@ fn role(node: &SyntaxNode) -> Role {
         Md::EMPHASIS => Role::Map(Kind::Emphasis),
         Md::STRONG => Role::Map(Kind::Strong),
         Md::INLINE_CODE => Role::Map(Kind::InlineCode),
+        Md::INLINE_MATH | Md::DISPLAY_MATH => Role::Map(Kind::Math),
         // Reference-style links need document-wide resolution: opaque in v0.
         Md::LINK if decode::link_target(node).is_some() => Role::Map(Kind::Link),
         Md::AUTO_LINK => Role::Map(Kind::Link),
@@ -143,7 +144,9 @@ fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
 /// An HTML block that is an Ω-native annotation.
 fn annotation(node: &SyntaxNode) -> Option<decode::Annotation> {
     match node.kind() {
-        Md::HTML_BLOCK => decode::decode_annotation(&decode::raw_text(node, false)),
+        Md::HTML_BLOCK | Md::HTML_BLOCK_RAW => {
+            decode::decode_annotation(&decode::raw_text(node, false))
+        }
         _ => None,
     }
 }
@@ -151,15 +154,14 @@ fn annotation(node: &SyntaxNode) -> Option<decode::Annotation> {
 /// Map one CST node under `parent`, by its [`Role`].
 fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
     if let Some(carried) = link_carrier(node) {
-        let id = tree.push(
-            parent,
-            Kind::Opaque {
-                format: carried.format,
-                kind: carried.kind,
-            },
-            vec![span(node)],
-        );
-        tree.set_attr(id, "raw", carried.raw);
+        push_carried(tree, parent, carried, span(node));
+        return;
+    }
+    // A paragraph that is only a displayed equation is the equation, as a
+    // block (rST's `.. math::` is one too).
+    if let Some(math) = sole_display_math(node) {
+        let id = tree.push(parent, Kind::Math, vec![span(node)]);
+        set_math(tree, id, &math);
         return;
     }
     match role(node) {
@@ -179,6 +181,7 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree) {
         Kind::Paragraph => inline(node, id, tree, true),
         Kind::Emphasis | Kind::Strong => inline(node, id, tree, false),
         Kind::InlineCode => tree.set_attr(id, "value", decode::inline_code_value(node)),
+        Kind::Math => set_math(tree, id, node),
         Kind::CodeBlock => {
             let (value, language) = decode::code_block_value(node);
             tree.set_attr(id, "value", value);
@@ -281,6 +284,62 @@ fn link_carrier(node: &SyntaxNode) -> Option<decode::Carried> {
     decode::decode_link_carrier(&target, &value)
 }
 
+/// A decoded carrier: the opaque construct of another format, or math that
+/// the flavor's own spellings could not hold.
+fn push_carried(tree: &mut Tree, parent: NodeId, carried: decode::Carried, at: Range<usize>) {
+    if carried.format == "math" {
+        let id = tree.push(parent, Kind::Math, vec![at]);
+        tree.set_attr(id, "source", carried.raw);
+        if carried.kind == "DISPLAY" {
+            tree.set_attr(id, "display", "true");
+        }
+        return;
+    }
+    let id = tree.push(
+        parent,
+        Kind::Opaque {
+            format: carried.format,
+            kind: carried.kind,
+        },
+        vec![at],
+    );
+    tree.set_attr(id, "raw", carried.raw);
+}
+
+/// The attributes of a `Math` node read from an `INLINE_MATH` or
+/// `DISPLAY_MATH` node: the text between the delimiters, with continuation
+/// lines unindented. Whitespace around a displayed equation is layout and is
+/// trimmed.
+fn set_math(tree: &mut Tree, id: NodeId, math: &SyntaxNode) {
+    let display = math.kind() == Md::DISPLAY_MATH;
+    let text = decode::raw_text(math, true);
+    let marker = if display { "$$" } else { "$" };
+    let inner = text
+        .strip_prefix(marker)
+        .and_then(|t| t.strip_suffix(marker))
+        .unwrap_or(&text);
+    let inner = if display { inner.trim() } else { inner };
+    tree.set_attr(id, "source", inner);
+    if display {
+        tree.set_attr(id, "display", "true");
+    }
+}
+
+/// The `DISPLAY_MATH` of a paragraph that holds nothing else.
+fn sole_display_math(paragraph: &SyntaxNode) -> Option<SyntaxNode> {
+    if !matches!(paragraph.kind(), Md::PARAGRAPH | Md::PLAIN) {
+        return None;
+    }
+    let mut nodes = paragraph.children();
+    let math = nodes.next().filter(|n| n.kind() == Md::DISPLAY_MATH)?;
+    let only_math = nodes.next().is_none();
+    let rest_is_layout = paragraph
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .all(|t| matches!(t.kind(), Md::NEWLINE | Md::WHITESPACE) || decode::is_prefix(t.kind()));
+    (only_math && rest_is_layout).then_some(math)
+}
+
 fn opaque(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
     let inline = node.parent().is_some_and(|p| {
         matches!(
@@ -294,7 +353,8 @@ fn opaque(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
         )
     });
     let raw = decode::raw_text(node, inline);
-    if node.kind() == Md::HTML_BLOCK {
+    // The Pandoc flavor calls an HTML comment block `HTML_BLOCK_RAW`.
+    if matches!(node.kind(), Md::HTML_BLOCK | Md::HTML_BLOCK_RAW) {
         let unprefixed: String = node
             .descendants_with_tokens()
             .filter_map(|e| e.into_token())
@@ -302,15 +362,7 @@ fn opaque(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
             .map(|t| t.text().to_owned())
             .collect();
         if let Some(carried) = decode::decode_carrier(&unprefixed, decode::column(node)) {
-            let id = tree.push(
-                parent,
-                Kind::Opaque {
-                    format: carried.format,
-                    kind: carried.kind,
-                },
-                vec![span(node)],
-            );
-            tree.set_attr(id, "raw", carried.raw);
+            push_carried(tree, parent, carried, span(node));
             return;
         }
     }

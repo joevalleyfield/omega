@@ -424,6 +424,7 @@ fn words<E: Embed>(session: &Session<E>, id: Id) -> String {
         let node = tree.node(n);
         let text = match node.kind {
             Kind::Text | Kind::InlineCode => node.attrs.get("value").cloned(),
+            Kind::Math => node.attrs.get("source").cloned(),
             Kind::Opaque { .. } => Some(tree.raw(n, session.flush()).into_owned()),
             _ => None,
         };

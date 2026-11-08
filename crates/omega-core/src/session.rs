@@ -2623,6 +2623,7 @@ fn insertion_row(rows: &[(Row, NodeId)], pr: usize, index: usize) -> usize {
 fn flat<'a>(rows: impl Iterator<Item = &'a Row>) -> String {
     rows.filter_map(|(_, kind, attrs)| match kind {
         Kind::Text | Kind::InlineCode => attrs.get("value"),
+        Kind::Math => attrs.get("source"),
         Kind::Opaque { .. } => attrs.get("raw"),
         _ => None,
     })

@@ -33,7 +33,12 @@
 use crate::text::{is_blank_char, is_line_special};
 
 /// Formats whose opaque constructs have carriers, as the name Ω uses.
-pub(crate) const FORMATS: &[&str] = &["md"];
+///
+/// `math` is not a format: it carries a [`Kind::Math`](omega_core::Kind::Math)
+/// whose source the native `:math:` role or `.. math::` directive can't hold
+/// (a backquote inside a role, a blank line inside a directive). Its kind is
+/// `INLINE` or `DISPLAY` and its raw text is the LaTeX source.
+pub(crate) const FORMATS: &[&str] = &["md", "math"];
 
 /// A decoded carrier.
 #[derive(Debug, Clone, PartialEq, Eq)]

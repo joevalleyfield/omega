@@ -194,6 +194,28 @@ impl Embedder<'_> {
         dedented(self.source, r.start, r.end, None)
     }
 
+    /// A decoded carrier: the opaque construct of another format, or the
+    /// math that the native spellings could not hold.
+    fn carried(&mut self, parent: NodeId, carried: carrier::Carried, at: Range<usize>) {
+        if carried.format == "math" {
+            let id = self.tree.push(parent, Kind::Math, vec![at]);
+            self.tree.set_attr(id, "source", carried.raw);
+            if carried.kind == "DISPLAY" {
+                self.tree.set_attr(id, "display", "true");
+            }
+            return;
+        }
+        let id = self.tree.push(
+            parent,
+            Kind::Opaque {
+                format: carried.format,
+                kind: carried.kind,
+            },
+            vec![at],
+        );
+        self.tree.set_attr(id, "raw", carried.raw);
+    }
+
     fn opaque(&mut self, parent: NodeId, node: &SyntaxNode, inline: bool) -> NodeId {
         let r = range(node);
         let raw = if inline {
@@ -271,24 +293,26 @@ impl Embedder<'_> {
                     return;
                 }
                 if let Some(carried) = carrier::decode_block(&text) {
-                    let id = self.tree.push(
-                        parent,
-                        Kind::Opaque {
-                            format: carried.format,
-                            kind: carried.kind,
-                        },
-                        vec![r],
-                    );
-                    self.tree.set_attr(id, "raw", carried.raw);
+                    self.carried(parent, carried, r);
                 } else {
                     self.opaque(parent, node, false);
                 }
             }
             DIRECTIVE => {
-                if carrier::is_role_declaration(&self.raw_block(node)) {
+                let raw = self.raw_block(node);
+                if carrier::is_role_declaration(&raw) {
                     return;
                 }
-                self.opaque(parent, node, false);
+                match math_directive_source(&raw) {
+                    Some(source) => {
+                        let id = self.tree.push(parent, Kind::Math, vec![r]);
+                        self.tree.set_attr(id, "source", source);
+                        self.tree.set_attr(id, "display", "true");
+                    }
+                    None => {
+                        self.opaque(parent, node, false);
+                    }
+                }
             }
             _ => {
                 self.opaque(parent, node, false);
@@ -523,30 +547,62 @@ impl Embedder<'_> {
             .iter()
             .filter(|t| t.kind() == INLINE_MARKER)
             .collect();
-        let carried = match (role, ticks.as_slice()) {
-            (Some(role), [open, .., close]) if tokens.first().is_some_and(|t| t.kind() == ROLE) => {
-                let content = &self.source[token_range(open).end..token_range(close).start];
-                carrier::decode_inline(&role, content)
+        let prefixed = tokens.first().is_some_and(|t| t.kind() == ROLE);
+        let content = match ticks.as_slice() {
+            [open, .., close] if prefixed => {
+                Some(&self.source[token_range(open).end..token_range(close).start])
             }
             _ => None,
         };
+        // The `math` role holds LaTeX as written.
+        if let (Some("math"), Some(content)) = (role.as_deref(), content)
+            && !content.trim().is_empty()
+        {
+            let id = self.tree.push(parent, Kind::Math, vec![range(node)]);
+            self.tree.set_attr(id, "source", content);
+            return;
+        }
+        let carried = match (role, content) {
+            (Some(role), Some(content)) => carrier::decode_inline(&role, content),
+            _ => None,
+        };
         match carried {
-            Some(carried) => {
-                let id = self.tree.push(
-                    parent,
-                    Kind::Opaque {
-                        format: carried.format,
-                        kind: carried.kind,
-                    },
-                    vec![range(node)],
-                );
-                self.tree.set_attr(id, "raw", carried.raw);
-            }
+            Some(carried) => self.carried(parent, carried, range(node)),
             None => {
                 self.opaque(parent, node, true);
             }
         }
     }
+}
+
+/// The LaTeX of a `.. math::` directive that holds one equation and no
+/// options, the content indented under the directive line: the lines
+/// without their common indentation. Anything else (options, an argument,
+/// several equations) is `None`, and the directive stays opaque.
+fn math_directive_source(raw: &str) -> Option<String> {
+    let mut lines = raw.lines();
+    let head = lines.next()?;
+    let name = head
+        .strip_prefix("..")?
+        .trim_start()
+        .strip_prefix("math::")?;
+    if !name.trim().is_empty() {
+        return None;
+    }
+    let body: Vec<&str> = lines.collect();
+    let first = body.iter().position(|l| !l.trim().is_empty())?;
+    let body = &body[first..];
+    if body.iter().any(|l| l.trim().is_empty()) || body[0].trim_start().starts_with(':') {
+        return None;
+    }
+    let indent = |l: &str| l.len() - l.trim_start_matches([' ', '\t']).len();
+    let common = body.iter().map(|l| indent(l)).min()?;
+    // The directive's content is indented relative to the marker.
+    if common == 0 || body.iter().any(|l| l.contains('\t')) {
+        return None;
+    }
+    let lines: Vec<&str> = body.iter().map(|l| l[common..].trim_end()).collect();
+    Some(lines.join("\n"))
 }
 
 /// The section level of each top-level block that is an accepted section

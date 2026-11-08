@@ -56,6 +56,16 @@ impl Spec {
         Self::new(Kind::InlineCode).attr("value", value)
     }
 
+    /// Inline math from its LaTeX source.
+    pub fn math(source: &str) -> Self {
+        Self::new(Kind::Math).attr("source", source)
+    }
+
+    /// A displayed equation from its LaTeX source.
+    pub fn display_math(source: &str) -> Self {
+        Self::math(source).attr("display", "true")
+    }
+
     /// A paragraph of one text run.
     pub fn paragraph(text: &str) -> Self {
         Self::paragraph_of(vec![Self::text(text)])
