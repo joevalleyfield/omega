@@ -309,7 +309,7 @@ const SECDOC = '# A\n\n## B\n\nb text\n\n## C\n\nc text\n';
 test('the + below a section adds a sibling section, and the kind label lists kinds', async ({ port }) => {
   await loadPage(port);
   await evaluate(`[...document.querySelectorAll('.tree .row')].find(r => r.querySelector('.text').textContent === 'B').click()`);
-  await evaluate(`document.querySelector('.tree .block.sel').nextElementSibling.querySelector('.addbar button').click()`);
+  await evaluate(`document.querySelector('.tree .block.sel').nextElementSibling.querySelector('.addbar').click()`);
   const s = await waitFor('the new section', async () => {
     const t = await serverState(port);
     return t.text.includes('## ¶') ? t : null;

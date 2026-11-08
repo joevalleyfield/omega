@@ -82,16 +82,18 @@
   body.dragging .zone.here::before { background:color-mix(in srgb, var(--accent) 30%, transparent); }
   body.dragging .zone.hot::before { outline:2px solid var(--fg); }
   .row[draggable=true] { cursor:grab; }
-  /* The + bar overlays a gap, so the blocks after it never move. It is drawn
-     from the point of view of the block you are on: below the block under the
-     pointer, and above and below the selection. */
-  .zone .addbar { position:absolute; left:0; right:0; top:-9px; height:18px; display:flex; align-items:center; gap:6px; opacity:0; pointer-events:none; z-index:3; transition:opacity .08s; }
-  .zone .addbar .line { flex:1; height:2px; border-radius:1px; background:var(--accent); opacity:.55; }
-  .zone .addbar button { pointer-events:none; width:20px; height:18px; padding:0; margin:0 6px 0 0; line-height:1; border-radius:9px; border-color:var(--accent); color:var(--accent); background:var(--card); font-weight:600; }
+  /* The + bar is one button across the gap, a centred +, drawn over the gap so
+     the blocks after it never move. It is taller than the drop zone's landing
+     area (18px), so it is easier to hit than a drop is. It is drawn from the
+     point of view of the block you are on: below the block under the pointer,
+     and above and below the selection. */
+  .zone .addbar { position:absolute; left:0; right:0; top:-12px; height:24px; margin:0; padding:0; display:flex; align-items:center; justify-content:center;
+                  border:1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius:6px;
+                  background:color-mix(in srgb, var(--accent) 16%, var(--card)); color:var(--accent); font:600 17px/1 system-ui, sans-serif;
+                  opacity:0; pointer-events:none; z-index:3; cursor:pointer; transition:opacity .08s; }
+  .zone .addbar:hover { background:color-mix(in srgb, var(--accent) 32%, var(--card)); border-color:var(--accent); }
   .tree .block.hot + .zone .addbar, .tree .block.sel + .zone .addbar, .tree .zone:has(+ .block.sel) .addbar, .tree .zone:hover .addbar,
-  .tree > div > .zone:only-child .addbar, .tree .block.hot > .kids > .zone:only-child .addbar, .tree .block.sel > .kids > .zone:only-child .addbar { opacity:1; }
-  .tree .block.hot + .zone .addbar button, .tree .block.sel + .zone .addbar button, .tree .zone:has(+ .block.sel) .addbar button, .tree .zone:hover .addbar button,
-  .tree > div > .zone:only-child .addbar button, .tree .block.hot > .kids > .zone:only-child .addbar button, .tree .block.sel > .kids > .zone:only-child .addbar button { pointer-events:auto; cursor:pointer; }
+  .tree > div > .zone:only-child .addbar, .tree .block.hot > .kids > .zone:only-child .addbar, .tree .block.sel > .kids > .zone:only-child .addbar { opacity:1; pointer-events:auto; }
   body.dragging .zone .addbar { display:none; }
   .tree .kind { cursor:pointer; border-bottom:1px dotted transparent; }
   .tree .kind:hover { border-bottom-color:var(--muted); }
@@ -247,15 +249,11 @@ function zone(parent, index) {
   z.dataset.index = index;
   // A list's children are its items, which `+` does not add yet.
   if (!/list$/.test(parent.kind)) {
-    const bar = document.createElement('div');
+    const bar = document.createElement('button');
     bar.className = 'addbar';
-    const line = document.createElement('span');
-    line.className = 'line';
-    const plus = document.createElement('button');
-    plus.textContent = '+'; plus.draggable = false;
-    plus.title = 'Add the most likely block here';
-    plus.onclick = e => { e.stopPropagation(); addAt(parent.id, index); };
-    bar.append(line, plus);
+    bar.textContent = '+'; bar.draggable = false;
+    bar.title = 'Add the most likely block here';
+    bar.onclick = e => { e.stopPropagation(); addAt(parent.id, index); };
     z.appendChild(bar);
   }
   z.ondragover = e => {
