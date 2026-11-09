@@ -330,35 +330,56 @@ test('the text pane follows the end of the file when it was scrolled to the end'
   assert(bottom <= 4, `the pane should stay at the end, ${bottom}px short`);
 });
 
-test('a reply arriving is drawn after the text; it follows the end, stays put when scrolled up, and a chip says what is below', async ({ port, file }) => {
+test('a reply arriving is read-only text after the document; the pane follows it from the end or from a caret on the closing marker, and a chip says what is below', async ({ port, file }) => {
   await loadPage(port);
   appendFileSync(file, '\n' + Array.from({ length: 60 }, (_, i) => `Line ${i}`).join('\n\n') + '\n');
   await waitFor('the long text', () => evaluate(`document.getElementById('text').value.includes('Line 59')`), 4000);
-  const grow = n => evaluate(`(() => { arriving = Array.from({ length: ${n} }, (_, i) => 'reply ' + i).join('\\n'); paintSpan(false); return true; })()`);
-  const geo = () => evaluate(`(() => { const ta = document.getElementById('text'); return { top: ta.scrollTop, short: ta.scrollHeight - ta.scrollTop - ta.clientHeight, chip: !document.getElementById('chip').hidden, chipText: document.getElementById('chip').textContent, value: ta.value.length }; })()`);
-  const before = (await geo()).value;
+  const grow = n => evaluate(`(() => { setTail(Array.from({ length: ${n} }, (_, i) => 'reply ' + i).join('\\n')); paintSpan(false); return true; })()`);
+  const geo = () => evaluate(`(() => { const ta = document.getElementById('text'); return { top: ta.scrollTop, short: ta.scrollHeight - ta.scrollTop - ta.clientHeight, chip: !document.getElementById('chip').hidden, chipText: document.getElementById('chip').textContent, doc: doc().length, value: ta.value }; })()`);
+  const docLen = (await geo()).doc;
   await evaluate(`(() => { const ta = document.getElementById('text'); ta.scrollTop = ta.scrollHeight; return true; })()`);
   await sleep(100);
   await grow(10); await sleep(100);
   let g = await geo();
-  assert(g.short <= 4 && !g.chip, `pinned to the end while the reply grows: ${JSON.stringify(g)}`);
+  assert(g.short <= 2 && !g.chip, `pinned to the end while the reply grows: ${JSON.stringify({ ...g, value: '' })}`);
   await grow(30); await sleep(100);
   g = await geo();
-  assert(g.short <= 4, `still pinned at 30 lines: ${JSON.stringify(g)}`);
-  assert(g.value === before, 'the reply is not in the text');
-  assert(await evaluate(`document.getElementById('back').textContent.includes('>>> arriving')`), 'the markers are drawn in the mirror');
-  await evaluate(`(() => { document.getElementById('text').scrollTop = 200; return true; })()`);
+  assert(g.short <= 2, `still pinned at 30 lines: ${g.short}`);
+  assert(g.doc === docLen && g.value.includes('>>> arriving') && g.value.endsWith('<<<'), 'the reply is after the document, between markers');
+  // A wheel-up at the end holds the pane before the scroll has moved far enough to leave it.
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.setSelectionRange(0, 0); ta.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })); return true; })()`);
+  const held = (await geo()).top;
+  await grow(40); await sleep(100);
+  g = await geo();
+  assert(g.top === held && g.short > 2, `a wheel up holds the pane: top ${g.top} (was ${held}), ${g.short}px short`);
+  await evaluate(`document.getElementById('chip').click()`);
+  // Scrolled up: nothing moves, a chip counts.
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.setSelectionRange(0, 0); ta.scrollTop = 200; return true; })()`);
   await sleep(100);
   await grow(60); await sleep(100);
   g = await geo();
   assert(g.top === 200, `scrolled up stays put, not ${g.top}`);
-  assert(g.chip && /30 new lines/.test(g.chipText), `the chip counts what arrived: ${JSON.stringify(g)}`);
+  assert(g.chip && /30 new lines/.test(g.chipText), `the chip counts what arrived: ${g.chipText}`);
+  // It is read only: an edit that reaches into it is refused, a selection and a copy are not.
+  const refused = await evaluate(`(() => { const ta = document.getElementById('text'); ta.focus(); const at = doc().length + 5; ta.setSelectionRange(at, at + 4); const e = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true }); ta.dispatchEvent(e); return e.defaultPrevented; })()`);
+  assert(refused, 'a deletion inside the reply is refused');
+  const allowed = await evaluate(`(() => { const ta = document.getElementById('text'); const at = doc().length; ta.setSelectionRange(at - 3, at - 1); const e = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true }); ta.dispatchEvent(e); return !e.defaultPrevented; })()`);
+  assert(allowed, 'an edit in the document, just before the reply, is allowed');
+  // A caret on the closing marker resumes following.
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.setSelectionRange(ta.value.length, ta.value.length); ta.scrollTop = 200; return true; })()`);
+  await sleep(100);
+  await grow(90); await sleep(100);
+  g = await geo();
+  assert(g.short <= 2, `a caret on the closing marker follows: ${g.short}`);
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.setSelectionRange(0, 0); ta.scrollTop = 200; return true; })()`);
+  await sleep(100);
   await evaluate(`document.getElementById('chip').click()`);
   await sleep(100);
   g = await geo();
-  assert(g.short <= 4 && !g.chip, `the chip jumps to the end and follows: ${JSON.stringify(g)}`);
-  await evaluate(`(() => { arriving = null; paintSpan(false); return true; })()`);
-  assert(await evaluate(`document.getElementById('text').style.paddingBottom === ''`), 'the padding goes when the reply does');
+  assert(g.short <= 2 && !g.chip, `the chip jumps to the end and follows: ${g.short}`);
+  await evaluate(`(() => { setTail(null); paintSpan(false); return true; })()`);
+  g = await geo();
+  assert(g.value.length === docLen && !g.value.includes('arriving'), 'the reply goes when the run ends');
 });
 
 test('a change to the file keeps the caret in the block being edited', async ({ port, file }) => {
