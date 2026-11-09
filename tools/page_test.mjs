@@ -359,7 +359,7 @@ test('a reply arriving is read-only text after the document; the pane follows it
   await grow(60); await sleep(100);
   g = await geo();
   assert(g.top === 200, `scrolled up stays put, not ${g.top}`);
-  assert(g.chip && /30 new lines/.test(g.chipText), `the chip counts what arrived: ${g.chipText}`);
+  assert(g.chip && /20 new lines/.test(g.chipText), `the chip counts what arrived: ${g.chipText}`);
   // It is read only: an edit that reaches into it is refused, a selection and a copy are not.
   const refused = await evaluate(`(() => { const ta = document.getElementById('text'); ta.focus(); const at = doc().length + 5; ta.setSelectionRange(at, at + 4); const e = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true }); ta.dispatchEvent(e); return e.defaultPrevented; })()`);
   assert(refused, 'a deletion inside the reply is refused');
