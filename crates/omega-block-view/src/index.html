@@ -36,7 +36,9 @@
   #rendered code { font:13px ui-monospace, monospace; background:color-mix(in srgb, var(--muted) 14%, transparent); padding:0 3px; border-radius:3px; }
   #rendered pre code { background:none; padding:0; }
   #rendered .pv { border-radius:4px; cursor:pointer; }
-  #rendered .pv.sel { background:var(--sel); outline:2px solid var(--selline); outline-offset:2px; }
+  /* The block the caret is in: a bar in the margin, since selection blue belongs to the blocks pane. */
+  #rendered .pv { position:relative; }
+  #rendered .pv.sel::before { content:''; position:absolute; left:-10px; top:0; bottom:0; width:3px; border-radius:2px; background:var(--selline); }
   #rendered .opaque { color:var(--muted); }
   #dock { flex:none; border-top:1px solid var(--line); background:var(--card); max-height:40vh; display:flex; flex-direction:column; }
   #dock .bar { display:flex; gap:10px; align-items:center; padding:3px 12px; font-size:12px; color:var(--muted); cursor:pointer; user-select:none; }
@@ -61,7 +63,7 @@
   .filetext { position:relative; height:100%; }
   .ft { position:absolute; inset:0; margin:0; padding:8px; width:100%; min-height:0; box-sizing:border-box; border:1px solid var(--line); border-radius:5px; font:12.5px/1.45 ui-monospace, monospace; white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:scroll; scrollbar-gutter:stable; resize:none; }
   #back { color:transparent; overflow:hidden; background:var(--bg); pointer-events:none; }
-  #back mark { background:color-mix(in srgb, var(--accent) 30%, transparent); color:transparent; border-radius:2px; }
+  #back mark { background:color-mix(in srgb, var(--accent) 7%, transparent); color:transparent; box-shadow:-4px 0 0 var(--selline); box-decoration-break:clone; -webkit-box-decoration-break:clone; }
   #text { background:transparent; color:var(--fg); }
   .refused { outline:2px solid var(--bad); }
   .tree .text.editable { cursor:text; outline:none; min-width:2ch; }
