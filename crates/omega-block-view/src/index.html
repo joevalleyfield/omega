@@ -64,6 +64,8 @@
   .ft { position:absolute; inset:0; margin:0; padding:8px; width:100%; min-height:0; box-sizing:border-box; border:1px solid var(--line); border-radius:5px; font:12.5px/1.45 ui-monospace, monospace; white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:scroll; scrollbar-gutter:stable; resize:none; }
   #back { color:transparent; overflow:hidden; background:var(--bg); pointer-events:none; }
   #back mark { background:color-mix(in srgb, var(--accent) 7%, transparent); color:transparent; }
+  #back .arrive { display:block; color:var(--muted); font-style:italic; }
+  #chip { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); z-index:2; font-size:12px; padding:3px 10px; border-radius:12px; box-shadow:0 1px 4px rgba(0,0,0,.35); }
   #back .bar { position:absolute; left:2px; width:3px; border-radius:2px; background:var(--selline); }
   #text { background:transparent; color:var(--fg); }
   .refused { outline:2px solid var(--bad); }
@@ -137,7 +139,7 @@
     <div id="tree" class="tree"></div>
     <div id="live" hidden><span class="tag">ARRIVING (NOT YET IN THE FILE)</span><pre></pre></div>
   </section>
-  <section class="pane filetextpane" id="p-text"><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea></div></section>
+  <section class="pane filetextpane" id="p-text"><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea><button id="chip" hidden title="Jump to the end and follow the reply">↓ streaming</button></div></section>
   <section class="pane" id="p-preview" hidden><div id="rendered"></div></section>
 </main>
 <div id="kindmenu" hidden></div>
@@ -505,17 +507,51 @@ function syncText() {
   paintSpan(document.activeElement !== ta);
 }
 
+// A reply on its way in, drawn after the end of the file text between marker
+// lines. It lives only in the mirror behind the textarea, so it cannot be
+// edited and is not part of the document; the textarea gets bottom padding
+// the height of the tail so the pane can scroll to it. A pane scrolled to
+// the end keeps following as the reply grows; scrolled up, it stays put, and
+// a chip says how much has arrived below.
+let arriving = null, pinned = true, pausedAt = 0;
+function addTail() {
+  const ta = $('text'), back = $('back');
+  if (arriving === null) { ta.style.paddingBottom = ''; return; }
+  const t = document.createElement('span');
+  t.className = 'arrive';
+  t.textContent = '>>> arriving (not yet in the file)\n' + arriving + (arriving.endsWith('\n') ? '' : '\n') + '<<<';
+  back.append(t);
+  ta.style.paddingBottom = (8 + t.offsetHeight) + 'px';
+  if (pinned) ta.scrollTop = ta.scrollHeight;
+  back.scrollTop = ta.scrollTop;
+  chip();
+}
+function tailLines() { return arriving === null ? 0 : arriving.split('\n').length; }
+function chip() {
+  const c = $('chip');
+  c.hidden = arriving === null || pinned;
+  if (!c.hidden) { const n = tailLines() - pausedAt; c.textContent = n > 0 ? '↓ ' + n + ' new line' + (n === 1 ? '' : 's') : '↓ streaming'; }
+}
+$('text').addEventListener('scroll', () => {
+  const ta = $('text'), now = ta.scrollTop + ta.clientHeight >= ta.scrollHeight - 4;
+  if (!now && pinned) pausedAt = tailLines();
+  pinned = now;
+  chip();
+});
+$('chip').onclick = () => { pinned = true; const ta = $('text'); ta.scrollTop = ta.scrollHeight; $('back').scrollTop = ta.scrollTop; chip(); };
+
 // Mark the selected blocks' source in the file text (a mirror behind the
 // textarea carries the mark), and scroll to it if asked.
 function paintSpan(scroll) {
   const ta = $('text'), back = $('back'), v = ta.value;
   const nodes = sel.map(i => byId.get(i)).filter(Boolean);
   back.replaceChildren();
-  if (!nodes.length || v !== state.text) { back.textContent = v + '\n'; back.scrollTop = ta.scrollTop; return; }
+  if (!nodes.length || v !== state.text) { back.textContent = v + '\n'; addTail(); back.scrollTop = ta.scrollTop; return; }
   const from = Math.min(...nodes.map(n => n.from)), to = Math.max(...nodes.map(n => n.to));
   const mark = document.createElement('mark');
   mark.textContent = v.slice(from, to);
   back.append(document.createTextNode(v.slice(0, from)), mark, document.createTextNode(v.slice(to) + '\n'));
+  addTail();
   // One bar down the margin for the whole span, however many lines it wraps to.
   const rects = [...mark.getClientRects()], at = back.getBoundingClientRect().top - back.scrollTop;
   if (rects.length) {
@@ -1088,6 +1124,10 @@ async function follow() {
     if (anchor) anchor.after(live); else if (live.parentNode !== $('tree').parentNode || live.previousElementSibling !== $('tree')) $('tree').after(live);
     if (!j.running) liveAfter = null;
     live.querySelector('pre').textContent = j.preview || '';
+    // A plain Send lands at the end of the file, so its reply streams there too;
+    // a send-through lands mid-document, where the mirror cannot show it.
+    const tail = j.running && !liveAfter && j.preview ? j.preview : null;
+    if (tail !== arriving) { arriving = tail; if (tail === null) pinned = true; paintSpan(false); }
     if (wasRunning && !j.running && j.last) say('Run ' + j.last + '.', j.last.startsWith('done'));
     wasRunning = j.running;
     if (j.conflict) say(j.message, false);

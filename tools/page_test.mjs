@@ -330,6 +330,37 @@ test('the text pane follows the end of the file when it was scrolled to the end'
   assert(bottom <= 4, `the pane should stay at the end, ${bottom}px short`);
 });
 
+test('a reply arriving is drawn after the text; it follows the end, stays put when scrolled up, and a chip says what is below', async ({ port, file }) => {
+  await loadPage(port);
+  appendFileSync(file, '\n' + Array.from({ length: 60 }, (_, i) => `Line ${i}`).join('\n\n') + '\n');
+  await waitFor('the long text', () => evaluate(`document.getElementById('text').value.includes('Line 59')`), 4000);
+  const grow = n => evaluate(`(() => { arriving = Array.from({ length: ${n} }, (_, i) => 'reply ' + i).join('\\n'); paintSpan(false); return true; })()`);
+  const geo = () => evaluate(`(() => { const ta = document.getElementById('text'); return { top: ta.scrollTop, short: ta.scrollHeight - ta.scrollTop - ta.clientHeight, chip: !document.getElementById('chip').hidden, chipText: document.getElementById('chip').textContent, value: ta.value.length }; })()`);
+  const before = (await geo()).value;
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.scrollTop = ta.scrollHeight; return true; })()`);
+  await sleep(100);
+  await grow(10); await sleep(100);
+  let g = await geo();
+  assert(g.short <= 4 && !g.chip, `pinned to the end while the reply grows: ${JSON.stringify(g)}`);
+  await grow(30); await sleep(100);
+  g = await geo();
+  assert(g.short <= 4, `still pinned at 30 lines: ${JSON.stringify(g)}`);
+  assert(g.value === before, 'the reply is not in the text');
+  assert(await evaluate(`document.getElementById('back').textContent.includes('>>> arriving')`), 'the markers are drawn in the mirror');
+  await evaluate(`(() => { document.getElementById('text').scrollTop = 200; return true; })()`);
+  await sleep(100);
+  await grow(60); await sleep(100);
+  g = await geo();
+  assert(g.top === 200, `scrolled up stays put, not ${g.top}`);
+  assert(g.chip && /30 new lines/.test(g.chipText), `the chip counts what arrived: ${JSON.stringify(g)}`);
+  await evaluate(`document.getElementById('chip').click()`);
+  await sleep(100);
+  g = await geo();
+  assert(g.short <= 4 && !g.chip, `the chip jumps to the end and follows: ${JSON.stringify(g)}`);
+  await evaluate(`(() => { arriving = null; paintSpan(false); return true; })()`);
+  assert(await evaluate(`document.getElementById('text').style.paddingBottom === ''`), 'the padding goes when the reply does');
+});
+
 test('a change to the file keeps the caret in the block being edited', async ({ port, file }) => {
   await loadPage(port);
   await focusLeaf(0, 5);
