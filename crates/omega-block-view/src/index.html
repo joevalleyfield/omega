@@ -63,7 +63,8 @@
   .filetext { position:relative; height:100%; }
   .ft { position:absolute; inset:0; margin:0; padding:8px; width:100%; min-height:0; box-sizing:border-box; border:1px solid var(--line); border-radius:5px; font:12.5px/1.45 ui-monospace, monospace; white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:scroll; scrollbar-gutter:stable; resize:none; }
   #back { color:transparent; overflow:hidden; background:var(--bg); pointer-events:none; }
-  #back mark { background:color-mix(in srgb, var(--accent) 7%, transparent); color:transparent; box-shadow:-4px 0 0 var(--selline); box-decoration-break:clone; -webkit-box-decoration-break:clone; }
+  #back mark { background:color-mix(in srgb, var(--accent) 7%, transparent); color:transparent; }
+  #back .bar { position:absolute; left:2px; width:3px; border-radius:2px; background:var(--selline); }
   #text { background:transparent; color:var(--fg); }
   .refused { outline:2px solid var(--bad); }
   .tree .text.editable { cursor:text; outline:none; min-width:2ch; }
@@ -515,9 +516,20 @@ function paintSpan(scroll) {
   const mark = document.createElement('mark');
   mark.textContent = v.slice(from, to);
   back.append(document.createTextNode(v.slice(0, from)), mark, document.createTextNode(v.slice(to) + '\n'));
+  // One bar down the margin for the whole span, however many lines it wraps to.
+  const rects = [...mark.getClientRects()], at = back.getBoundingClientRect().top - back.scrollTop;
+  if (rects.length) {
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    bar.style.top = (rects[0].top - at - 1) + 'px';
+    bar.style.height = (rects[rects.length - 1].bottom - rects[0].top + 2) + 'px';
+    back.append(bar);
+  }
   if (scroll) ta.scrollTop = Math.max(0, mark.offsetTop - ta.clientHeight / 3);
   back.scrollTop = ta.scrollTop;
 }
+
+window.addEventListener('resize', () => { if (state) paintSpan(false); });
 
 function applySel(fromFile) {
   can = {};
