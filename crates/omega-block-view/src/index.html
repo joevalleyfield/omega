@@ -48,7 +48,7 @@
   #dock.open .body { display:block; }
   #dock h3 { margin:6px 0 4px; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
   .tree .block { border:1px solid var(--line); border-radius:6px; background:var(--card); margin:6px 0; }
-  .tree .block.sel { background:var(--sel); border-color:var(--selline); }
+  .tree .block.sel { background:color-mix(in srgb, var(--selline) 8%, transparent); box-shadow:inset 3px 0 0 var(--selline); }
   .tree .row { padding:6px 10px; cursor:pointer; display:flex; gap:8px; align-items:baseline; }
   .tree .kind { font-size:12px; color:var(--muted); min-width:72px; text-transform:uppercase; letter-spacing:.03em; }
   .tree .text { white-space:pre-wrap; overflow-wrap:anywhere; }
