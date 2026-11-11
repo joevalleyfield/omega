@@ -335,13 +335,14 @@ test('a reply arriving is read-only text after the document; the pane follows it
   appendFileSync(file, '\n' + Array.from({ length: 60 }, (_, i) => `Line ${i}`).join('\n\n') + '\n');
   await waitFor('the long text', () => evaluate(`document.getElementById('text').value.includes('Line 59')`), 4000);
   const grow = n => evaluate(`(() => { setTail(Array.from({ length: ${n} }, (_, i) => 'reply ' + i).join('\\n')); paintSpan(false); return true; })()`);
-  const geo = () => evaluate(`(() => { const ta = document.getElementById('text'); return { top: ta.scrollTop, short: ta.scrollHeight - ta.scrollTop - ta.clientHeight, chip: !document.getElementById('chip').hidden, chipText: document.getElementById('chip').textContent, doc: doc().length, value: ta.value }; })()`);
+  const geo = () => evaluate(`(() => { const ta = document.getElementById('text'); return { top: ta.scrollTop, short: ta.scrollHeight - ta.scrollTop - ta.clientHeight, chip: !document.getElementById('chip').hidden && !document.getElementById('chip').classList.contains('on'), chipText: document.getElementById('chip').textContent, doc: doc().length, value: ta.value }; })()`);
   const docLen = (await geo()).doc;
   await evaluate(`(() => { const ta = document.getElementById('text'); ta.scrollTop = ta.scrollHeight; return true; })()`);
   await sleep(100);
   await grow(10); await sleep(100);
   let g = await geo();
   assert(g.short <= 2 && !g.chip, `pinned to the end while the reply grows: ${JSON.stringify({ ...g, value: '' })}`);
+  assert(await evaluate(`(() => { const c = document.getElementById('chip'); return !c.hidden && c.disabled && /following/.test(c.textContent); })()`), 'a following pane shows the following pill');
   await grow(30); await sleep(100);
   g = await geo();
   assert(g.short <= 2, `still pinned at 30 lines: ${g.short}`);
@@ -380,6 +381,32 @@ test('a reply arriving is read-only text after the document; the pane follows it
   await evaluate(`(() => { setTail(null); paintSpan(false); return true; })()`);
   g = await geo();
   assert(g.value.length === docLen && !g.value.includes('arriving'), 'the reply goes when the run ends');
+});
+
+test('a reply sent through a block streams in after it, and the document around it is untouched', async ({ port, file }) => {
+  await loadPage(port);
+  const before = await evaluate(`document.getElementById('text').value`);
+  const at = await evaluate(`byId.get(state.tree.children[0].id).to`);
+  await evaluate(`(() => { setTail('streamed one\\nstreamed two', ${at}); paintSpan(false); return true; })()`);
+  const g = await evaluate(`(() => { const ta = document.getElementById('text'), back = document.getElementById('back'); return { value: ta.value, doc: doc(), tailAt, taH: ta.scrollHeight, backH: back.scrollHeight }; })()`);
+  assert(g.doc === before, 'the document text is what it was');
+  assert(g.tailAt === at && g.value.slice(at).startsWith('\n>>> arriving') || g.value.slice(at).startsWith('>>> arriving'), `the reply sits right after the first block: ${JSON.stringify(g.value.slice(at - 3, at + 40))}`);
+  assert(/<<<\n/.test(g.value) || g.value.slice(at).includes('<<<'), 'a closing marker');
+  assert(Math.abs(g.taH - g.backH) <= 2, `the mirror lays out like the textarea: ${g.taH} against ${g.backH}`);
+  // The page's own follow would see no run and take the reply away: have the server say there is one.
+  await evaluate(`(() => { const orig = post; post = async (u, b) => { const j = await orig(u, b); if (u === '/follow') { j.running = true; j.preview = 'streamed one\\nstreamed two'; } return j; }; return true; })()`);
+  // A change to the file elsewhere keeps the reply where it is, relative to its block.
+  appendFileSync(file, '\nAppended while it streams.\n');
+  await waitFor('the appended text', () => evaluate(`document.getElementById('text').value.includes('Appended while it streams.')`), 4000);
+  const h = await evaluate(`({ tailAt, ok: doc() === state.text })`);
+  assert(h.ok && h.tailAt === at, `the reply stays where it was: ${h.tailAt} against ${at}`);
+  // An edit before it moves it; an edit that reaches into it is refused.
+  const moved = await evaluate(`(() => { const ta = document.getElementById('text'); ta.focus(); ta.setSelectionRange(1, 1); const was = tailAt, len = ta.value.length; const ok = document.execCommand('insertText', false, 'XY'); return { moved: tailAt - was, grew: ta.value.length - len, ok, focused: document.activeElement === ta }; })()`);
+  assert(moved.moved === 2, `typing before the reply moves it by 2, got ${JSON.stringify(moved)}`);
+  const refused = await evaluate(`(() => { const ta = document.getElementById('text'); const a = tailAt + 5; ta.setSelectionRange(a, a + 3); const e = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true }); ta.dispatchEvent(e); return e.defaultPrevented; })()`);
+  assert(refused, 'a deletion inside the reply is refused');
+  await evaluate(`(() => { setTail(null); paintSpan(false); return true; })()`);
+  assert(await evaluate(`!document.getElementById('text').value.includes('arriving') && document.getElementById('text').value.length === doc().length`), 'the reply goes when the run ends');
 });
 
 test('a change to the file keeps the caret in the block being edited', async ({ port, file }) => {

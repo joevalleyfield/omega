@@ -65,6 +65,7 @@
   #back { color:transparent; overflow:hidden; background:var(--bg); pointer-events:none; }
   #back mark { background:color-mix(in srgb, var(--accent) 7%, transparent); color:transparent; }
   #back .arrive { display:block; background:color-mix(in srgb, var(--muted) 14%, transparent); }
+  #chip.on { opacity:.55; pointer-events:none; }
   #chip { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); z-index:2; font-size:12px; padding:3px 10px; border-radius:12px; box-shadow:0 1px 4px rgba(0,0,0,.35); }
   #back .bar { position:absolute; left:2px; width:3px; border-radius:2px; background:var(--selline); }
   #text { background:transparent; color:var(--fg); }
@@ -492,62 +493,82 @@ function syncText() {
     const old = doc(), now = state.text;
     const atEnd = ta.scrollTop + ta.clientHeight >= ta.scrollHeight - 4;
     const top = ta.scrollTop;
-    let from = ta.selectionStart, to = ta.selectionEnd;
     let p = 0;
     while (p < old.length && p < now.length && old[p] === now[p]) p++;
     let q = 0;
     while (q < old.length - p && q < now.length - p && old[old.length - 1 - q] === now[now.length - 1 - q]) q++;
     const delta = now.length - old.length;
     const move = i => (i <= p ? i : i >= old.length - q ? i + delta : p);
-    ta.value = now + tail;
-    if (document.activeElement === ta) ta.setSelectionRange(move(from), move(to));
+    // Positions in the value: before the reply, inside it, or after it.
+    const L = tail.length, at = tailAt;
+    const where = i => (L === 0 || i <= at ? { k: 0, d: i } : i < at + L ? { k: 1, o: i - at } : { k: 2, d: i - L });
+    const sel0 = [where(ta.selectionStart), where(ta.selectionEnd)];
+    const newAt = L ? move(at) : 0;
+    const back = w => (w.k === 0 ? move(w.d) : w.k === 1 ? newAt + w.o : move(w.d) + L);
+    ta.value = L ? now.slice(0, newAt) + tail + now.slice(newAt) : now;
+    tailAt = newAt; valLen = ta.value.length;
+    if (document.activeElement === ta) ta.setSelectionRange(back(sel0[0]), back(sel0[1]));
     ta.scrollTop = atEnd ? ta.scrollHeight : top;
     $('back').scrollTop = ta.scrollTop;
   }
   paintSpan(document.activeElement !== ta);
 }
 
-// A reply on its way in is part of the textarea's value, after the document's
-// text and between marker lines, so it scrolls, takes a caret and selects like
-// any text. It is not the document: `doc()` is the value without it, edits
-// that would touch it are refused, and it goes when the run ends. A pane at
-// the end, or with the caret on the closing marker, follows the reply as it
-// grows; otherwise nothing moves, and a chip says how much has arrived.
-let arriving = null, tail = '', pausedAt = 0, wasFollowing = true, holding = false, lastUp = 0;
-const doc = () => { const v = $('text').value; return v.slice(0, v.length - tail.length); };
-function tailFor(reply) {
+// A reply on its way in is part of the textarea's value, between marker lines
+// where it will land (the end of the file for a Send, after the block for a
+// send-through), so it scrolls, takes a caret and selects like any text. It is
+// not the document: `doc()` is the value without it, edits that would touch
+// it are refused, and it goes when the run ends. A pane at the end, or with
+// the caret on the closing marker, follows the reply as it grows; otherwise
+// nothing moves, and a chip says how much has arrived.
+let arriving = null, tail = '', tailAt = 0, pausedAt = 0, wasFollowing = true, holding = false, lastUp = 0, valLen = 0;
+const doc = () => { const v = $('text').value; return tail === '' ? v : v.slice(0, tailAt) + v.slice(tailAt + tail.length); };
+// `reply` marked off at doc offset `at`: it starts on a line of its own, and
+// the text after it starts on one too.
+function tailFor(reply, at) {
   if (reply === null) return '';
   const d = doc();
-  return (d === '' || d.endsWith('\n') ? '' : '\n') + '>>> arriving (not yet in the file) - read only\n' + reply + (reply.endsWith('\n') ? '' : '\n') + '<<<';
+  const before = d.slice(0, at), after = d.slice(at);
+  return (before === '' || before.endsWith('\n') ? '' : '\n') + '>>> arriving (not yet in the file) - read only\n' +
+    reply + (reply.endsWith('\n') ? '' : '\n') + '<<<' + (after === '' || after.startsWith('\n') ? '' : '\n');
 }
+const closingAt = () => tailAt + tail.lastIndexOf('<<<');
+const onClosing = s => tail !== '' && s >= closingAt() && s <= closingAt() + 3;
 function tailLines() { return tail === '' ? 0 : tail.split('\n').length; }
 function followingTail() {
   const ta = $('text');
   if (tail === '') return true;
-  const onClosing = ta.selectionStart >= ta.value.lastIndexOf('\n') + 1 && ta.selectionStart >= doc().length;
-  return onClosing || (!holding && ta.scrollTop + ta.clientHeight >= ta.scrollHeight - 2);
+  return onClosing(ta.selectionStart) || (!holding && ta.scrollTop + ta.clientHeight >= ta.scrollHeight - 2);
 }
 function chip() {
   const c = $('chip'), f = followingTail();
   if (wasFollowing && !f) pausedAt = tailLines();
   wasFollowing = f;
-  c.hidden = tail === '' || f;
-  if (!c.hidden) { const n = tailLines() - pausedAt; c.textContent = n > 0 ? '↓ ' + n + ' new line' + (n === 1 ? '' : 's') : '↓ streaming'; }
+  c.hidden = tail === '';
+  c.classList.toggle('on', f);
+  c.disabled = f;
+  if (tail !== '') {
+    const n = tailLines() - pausedAt;
+    c.textContent = f ? '● following' : n > 0 ? '↓ ' + n + ' new line' + (n === 1 ? '' : 's') : '↓ streaming';
+  }
 }
-// Put a new tail (or none) after the document text, keeping the caret, the
-// selection and the scroll position unless the pane is following.
-function setTail(reply) {
-  const ta = $('text'), d = doc(), follow = followingTail();
-  const next = tailFor(reply);
+// Put a new tail (or none) into the text, `at` being where it lands when there
+// is none yet. The caret, the selection and the scroll position stay unless the
+// pane is following.
+function setTail(reply, at) {
+  const ta = $('text'), follow = followingTail();
+  const place = tail === '' ? (at === undefined ? doc().length : Math.min(at, doc().length)) : tailAt;
+  const next = tailFor(reply, place);
   if (next === tail) { arriving = reply; return; }
-  const s = ta.selectionStart, e = ta.selectionEnd;
-  const onClosing = tail !== '' && s >= ta.value.lastIndexOf('\n') + 1 && s >= d.length;
+  const s = ta.selectionStart, e = ta.selectionEnd, wasClosing = onClosing(s);
+  const oldAt = tailAt, oldL = tail.length;
   // Only the tail's range is replaced, and the scroll position is left alone
   // unless following: assigning it would cancel a scroll in flight.
-  ta.setRangeText(next, d.length, ta.value.length, 'end');
-  tail = next; arriving = reply;
-  if (onClosing && next !== '') ta.setSelectionRange(ta.value.length, ta.value.length);
-  else ta.setSelectionRange(Math.min(s, ta.value.length), Math.min(e, ta.value.length));
+  const pos = i => (oldL === 0 || i <= oldAt ? i : i < oldAt + oldL ? Math.min(i, place + next.length) : i - oldL + next.length);
+  ta.setRangeText(next, place, place + oldL, 'end');
+  tail = next; tailAt = place; arriving = reply; valLen = ta.value.length;
+  if (wasClosing && next !== '') ta.setSelectionRange(closingAt() + 3, closingAt() + 3);
+  else ta.setSelectionRange(Math.min(pos(s), ta.value.length), Math.min(pos(e), ta.value.length));
   if (follow && next !== '') ta.scrollTop = ta.scrollHeight;
   $('back').scrollTop = ta.scrollTop;
   chip();
@@ -555,15 +576,22 @@ function setTail(reply) {
 // The tail is read only: no edit may reach into it. Moving, selecting and copying are native.
 $('text').addEventListener('beforeinput', e => {
   if (tail === '') return;
-  const ta = $('text'), dl = doc().length;
-  const forward = /Forward/.test(e.inputType) || e.inputType === 'deleteWordForward';
-  if (ta.selectionEnd > dl || (forward && ta.selectionStart === ta.selectionEnd && ta.selectionEnd >= dl)) e.preventDefault();
+  const ta = $('text'), s = ta.selectionStart, en = ta.selectionEnd, end = tailAt + tail.length;
+  const fwd = /Forward/.test(e.inputType), bwd = /Backward/.test(e.inputType), one = s === en;
+  if ((s < end && en > tailAt) || (one && fwd && en === tailAt) || (one && bwd && s === end)) { e.preventDefault(); return; }
+});
+// An edit before the tail moves it.
+$('text').addEventListener('input', () => {
+  const ta = $('text'), delta = ta.value.length - valLen;
+  // The caret after an edit is at its end; before the reply means at or before where the reply started.
+  if (tail !== '' && ta.selectionStart <= tailAt + Math.max(delta, 0)) tailAt += delta;
+  valLen = ta.value.length;
 });
 $('text').addEventListener('drop', e => { if (tail !== '') e.preventDefault(); });
 // Going up on purpose holds the pane where it is, even while the first
 // frames of the scroll are still within reach of the end.
 $('text').addEventListener('wheel', e => { if (e.deltaY < 0) { holding = true; lastUp = performance.now(); } });
-$('text').addEventListener('keydown', e => { if (['PageUp', 'ArrowUp', 'Home'].includes(e.key) || (e.key === 'Home' && e.ctrlKey)) { holding = true; lastUp = performance.now(); } });
+$('text').addEventListener('keydown', e => { if (['PageUp', 'ArrowUp', 'Home'].includes(e.key)) { holding = true; lastUp = performance.now(); } });
 $('text').addEventListener('scroll', () => {
   const ta = $('text');
   if (holding && performance.now() - lastUp > 400 && ta.scrollTop + ta.clientHeight >= ta.scrollHeight - 2) holding = false;
@@ -573,44 +601,57 @@ $('text').addEventListener('click', chip);
 $('text').addEventListener('keyup', chip);
 $('chip').onclick = () => {
   const ta = $('text'); holding = false;
-  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.focus(); ta.setSelectionRange(closingAt() + 3, closingAt() + 3);
   ta.scrollTop = ta.scrollHeight; $('back').scrollTop = ta.scrollTop; chip();
 };
 
-// Mark the selected blocks' source in the file text (a mirror behind the
-// textarea carries the mark), and scroll to it if asked.
-// The reply's region in the mirror: a tinted band behind the textarea's own text.
-function addTail() {
-  const back = $('back');
-  if (tail === '') { back.append(document.createTextNode('\n')); return; }
+// The reply's region in the mirror: a tinted band behind the textarea's own
+// text. The mirror is the document with the marked block(s) and the reply cut
+// in, laid out exactly as the textarea's value is.
+function paintSpan(scroll) {
+  const ta = $('text'), back = $('back'), v = doc();
+  const nodes = sel.map(i => byId.get(i)).filter(Boolean);
+  back.replaceChildren();
+  const marking = nodes.length && v === state.text;
+  const from = marking ? Math.min(...nodes.map(n => n.from)) : 0, to = marking ? Math.max(...nodes.map(n => n.to)) : 0;
+  // Cut points in the document: the marked span's ends and where the reply goes.
+  const cuts = [...new Set([0, v.length, ...(marking ? [from, to] : []), ...(tail !== '' ? [tailAt] : [])])].sort((x, y) => x - y);
+  const marks = [];
+  for (let k = 0; k + 1 < cuts.length || k === 0; k++) {
+    const a = cuts[k], b = cuts[k + 1] === undefined ? a : cuts[k + 1];
+    if (tail !== '' && a === tailAt) addTail(back);
+    if (b > a) {
+      let text = v.slice(a, b);
+      // The reply ends its own line when the text after it began with one.
+      if (tail !== '' && a === tailAt && !tail.endsWith('\n') && text.startsWith('\n')) text = text.slice(1);
+      if (marking && a >= from && b <= to) { const m = document.createElement('mark'); m.textContent = text; back.append(m); marks.push(m); }
+      else back.append(document.createTextNode(text));
+    }
+    if (cuts[k + 1] === undefined) break;
+  }
+  if (tail !== '' && tailAt === v.length && !back.querySelector('.arrive')) addTail(back);
+  if (tail === '' || tailAt < v.length) back.append(document.createTextNode('\n'));
+  // One bar down the margin for the whole span, however many lines it wraps to.
+  if (marks.length) {
+    const rects = marks.flatMap(m => [...m.getClientRects()]), at = back.getBoundingClientRect().top - back.scrollTop;
+    if (rects.length) {
+      const bar = document.createElement('div');
+      bar.className = 'bar';
+      bar.style.top = (Math.min(...rects.map(r => r.top)) - at - 1) + 'px';
+      bar.style.height = (Math.max(...rects.map(r => r.bottom)) - Math.min(...rects.map(r => r.top)) + 2) + 'px';
+      back.append(bar);
+    }
+    if (scroll) ta.scrollTop = Math.max(0, marks[0].offsetTop - ta.clientHeight / 3);
+  }
+  back.scrollTop = ta.scrollTop;
+}
+function addTail(back) {
   const lead = tail.startsWith('\n') ? '\n' : '';
   if (lead) back.append(document.createTextNode(lead));
   const t = document.createElement('span');
   t.className = 'arrive';
   t.textContent = tail.slice(lead.length);
   back.append(t);
-}
-function paintSpan(scroll) {
-  const ta = $('text'), back = $('back'), v = doc();
-  const nodes = sel.map(i => byId.get(i)).filter(Boolean);
-  back.replaceChildren();
-  if (!nodes.length || v !== state.text) { back.textContent = v; addTail(); back.scrollTop = ta.scrollTop; return; }
-  const from = Math.min(...nodes.map(n => n.from)), to = Math.max(...nodes.map(n => n.to));
-  const mark = document.createElement('mark');
-  mark.textContent = v.slice(from, to);
-  back.append(document.createTextNode(v.slice(0, from)), mark, document.createTextNode(v.slice(to)));
-  addTail();
-  // One bar down the margin for the whole span, however many lines it wraps to.
-  const rects = [...mark.getClientRects()], at = back.getBoundingClientRect().top - back.scrollTop;
-  if (rects.length) {
-    const bar = document.createElement('div');
-    bar.className = 'bar';
-    bar.style.top = (rects[0].top - at - 1) + 'px';
-    bar.style.height = (rects[rects.length - 1].bottom - rects[0].top + 2) + 'px';
-    back.append(bar);
-  }
-  if (scroll) ta.scrollTop = Math.max(0, mark.offsetTop - ta.clientHeight / 3);
-  back.scrollTop = ta.scrollTop;
 }
 
 window.addEventListener('resize', () => { if (state) paintSpan(false); });
@@ -789,7 +830,8 @@ $('text').addEventListener('scroll', () => { $('back').scrollTop = $('text').scr
 function selectAtCaret() {
   const ta = $('text');
   if (ta.dataset.dirty === '1' || doc() !== state.text) return;
-  const at = ta.selectionStart;
+  let at = ta.selectionStart;
+  if (tail !== '' && at > tailAt) { if (at < tailAt + tail.length) return; at -= tail.length; }
   let best = null;
   (function walk(n) {
     for (const c of n.children) {
@@ -1172,10 +1214,13 @@ async function follow() {
     if (anchor) anchor.after(live); else if (live.parentNode !== $('tree').parentNode || live.previousElementSibling !== $('tree')) $('tree').after(live);
     if (!j.running) liveAfter = null;
     live.querySelector('pre').textContent = j.preview || '';
-    // A plain Send lands at the end of the file, so its reply streams there too;
-    // a send-through lands mid-document, where the mirror cannot show it.
-    const tail_ = j.running && !liveAfter && j.preview ? j.preview : null;
-    if (tail_ !== arriving) { setTail(tail_); paintSpan(false); }
+    // The reply streams into the text where it will land: the end of the file
+    // for a Send, after the block for a send-through.
+    const reply = j.running && j.preview ? j.preview : null;
+    if (reply !== arriving) {
+      const node = liveAfter && byId.get(liveAfter);
+      setTail(reply, node ? node.to : undefined); paintSpan(false);
+    }
     if (wasRunning && !j.running && j.last) say('Run ' + j.last + '.', j.last.startsWith('done'));
     wasRunning = j.running;
     if (j.conflict) say(j.message, false);
