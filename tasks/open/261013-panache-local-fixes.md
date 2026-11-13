@@ -147,5 +147,6 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
   ```
 
   Not yet reduced further, checked against upstream `main`, or fixed; the user triages and posts upstream. Until then `nested_containers_hold_on_every_document` (`crates/omega-md/tests/omega.rs`) exempts that one document, with this task named as the reason.
+- 2026-11-12: observed: upstream v3.18.0 (`0fefcb26`, panache-parser 0.35.0) fixes all three remaining list-interrupt gaps (#611, #612, #613, closed 2026-11-11; commits `6764249d`, `4ee1d829`, `d0ab49ec`). Checked with `panache parse --to pandoc-ast` at flavor commonmark on the original inputs and on our three fixtures: the blockquote ends the list, `*`/`1.` stay paragraph text, `9. b` after `- # h` is a nested ordered list starting at 9. done: our three local commits dropped; `omega` in `panache-omega` is now exactly `v3.18.0` (old tip: branch `omega-pre-318`), and the `omega-md` pin bumped from `=0.34.2` to `=0.35.0`. `scripts/check.sh` passes. Nothing is stacked locally any more; the `fix/*` branches on the public fork are superseded.
 
 ## Acceptance Evidence
