@@ -18,18 +18,11 @@ fn root() -> PathBuf {
 /// the reason. A law that names a
 /// document here is checked on every other one; the gap is recorded in
 /// `tasks/open/261108-harvest-conversation-examples.md` (Findings).
-const EXEMPT: &[(&str, &str, &str)] = &[
-    (
-        "section_moves",
-        "corpus/md/harvested/",
-        "heading levels: a section moved to the document root takes level 1, and these documents start at ### or ##",
-    ),
-    (
-        "nested_containers",
-        "corpus/md/harvested/antigravity-03.md",
-        "Panache: a fence inside a quote inside a list item gains three spaces (not lossless), see 261013-panache-local-fixes",
-    ),
-];
+const EXEMPT: &[(&str, &str, &str)] = &[(
+    "section_moves",
+    "corpus/md/harvested/",
+    "heading levels: a section moved to the document root takes level 1, and these documents start at ### or ##",
+)];
 
 /// [`documents`] without those a law is exempt on.
 fn documents_for(law: &str) -> Vec<(PathBuf, String)> {
@@ -181,6 +174,93 @@ fn a_write_can_change_how_its_neighbour_parses() {
 fn panache_lossless(source: &str, flavor: Flavor) -> bool {
     std::panic::catch_unwind(|| omega_md::parse(source, flavor).to_string() == source)
         .unwrap_or(false)
+}
+
+/// A fence in a block quote in a list item (and in the other nestings the same
+/// opener got wrong) prints back, in every flavor, with either line ending.
+/// (Panache 0.35.0 repeated the item's indent, or the quote's `>`, in front of
+/// the opening fence, which shifted every later range:
+/// `tasks/closed/261126-fence-in-quoted-list-item.md`.)
+#[test]
+fn a_fence_in_a_quote_in_a_list_item_prints_back() {
+    let sources = [
+        "- a\n  > ```\n",
+        "2. item\n   > quote\n   >\n   > ```\n   > x\n   > ```\n\nafter\n",
+        // Pandoc reads a quote here only after a blank line.
+        "2. item\n\n   > ```\n   > x\n   > ```\n\nafter\n",
+        "- item\n  > ~~~ sh\n  > x\n  > ~~~\n\nafter\n",
+        "- item\n  > ``` math\n  > x\n  > ```\n\nafter\n",
+        "- item\n  > ```\n  > unclosed\n\nafter\n",
+        "- item\n  > ```\n  > ```\n\nafter\n",
+        "- item\n  > > ```\n  > > x\n  > > ```\n\nafter\n",
+        "- item\n  > - b\n  >   ```\n  >   x\n  >   ```\n\nafter\n",
+        "> - ```\n>   x\n>   ```\n\nafter\n",
+        "> - > ```\n>   > x\n>   > ```\n\nafter\n",
+    ];
+    for source in sources {
+        for source in [source.to_owned(), source.replace('\n', "\r\n")] {
+            for flavor in Flavor::ALL {
+                let cst = omega_md::parse(&source, flavor).to_string();
+                assert_eq!(cst, source, "{} {source:?}", flavor.name());
+                Panache::new(flavor)
+                    .embed(&source)
+                    .check(source.len())
+                    .unwrap_or_else(|e| panic!("{} {source:?}: {e}", flavor.name()));
+            }
+        }
+    }
+}
+
+/// The reading is the CommonMark reference's (cmark-gfm, markdown-it-py), and
+/// a write to the fence, or to the paragraph after it, lands there.
+#[test]
+fn a_fence_in_a_quote_in_a_list_item_reads_and_writes_in_place() {
+    let source = "2. item\n   > quote\n   >\n   > ```\n   > x\n   > ```\n\nafter\n";
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let outline: Vec<(usize, Kind)> = session
+            .tree()
+            .outline()
+            .into_iter()
+            .filter(|(_, kind, _)| *kind != Kind::Text)
+            .map(|(depth, kind, _)| (depth, kind))
+            .collect();
+        assert_eq!(
+            outline,
+            [
+                (0, Kind::Document),
+                (1, Kind::OrderedList),
+                (2, Kind::ListItem),
+                (3, Kind::Paragraph),
+                (3, Kind::BlockQuote),
+                (4, Kind::Paragraph),
+                (4, Kind::CodeBlock),
+                (1, Kind::Paragraph),
+            ]
+        );
+        let code = first(&session, &Kind::CodeBlock);
+        let tree = session.tree();
+        let node = session.node(code).unwrap();
+        assert_eq!(
+            tree.node(node).attrs.get("value").map(String::as_str),
+            Some("x\n")
+        );
+        assert_eq!(
+            session.text(code).unwrap(),
+            "```\n   > x\n   > ```\n",
+            "{}",
+            flavor.name()
+        );
+        session.replace(code, "```\n   > y\n   > ```\n").unwrap();
+        let after = *session.tree().preorder().last().unwrap();
+        let after = session.tree().parent(after).unwrap();
+        let after = session.id(after);
+        session.replace(after, "later\n").unwrap();
+        assert_eq!(
+            session.flush(),
+            source.replace('x', "y").replace("after", "later")
+        );
+    }
 }
 
 // Regression tests for Panache bugs fixed in the local fork

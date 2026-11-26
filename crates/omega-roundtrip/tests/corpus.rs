@@ -54,6 +54,13 @@ fn lossy_fails_exactly_the_dirty_files_at_the_right_bytes() {
     assert_eq!(
         mismatches,
         [
+            // The first CRLF, in the second half.
+            (
+                "corpus/md/adversarial/fence-in-quoted-list.md".to_owned(),
+                36,
+                22,
+                358
+            ),
             // CRLF after the first line.
             (
                 "corpus/md/adversarial/mixed-style-crlf.md".to_owned(),

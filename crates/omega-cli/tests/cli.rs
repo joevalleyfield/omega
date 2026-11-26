@@ -33,7 +33,7 @@ fn lossy_exits_one_and_names_the_mismatches() {
     );
     // The adversarial and dirty files, and two harvested messages that end a
     // line in a stray space (`corpus/md/harvested/`), which `lossy` trims.
-    assert!(text.contains("6 mismatched"), "{text}");
+    assert!(text.contains("7 mismatched"), "{text}");
 }
 
 #[test]

@@ -31,6 +31,7 @@ All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
 | 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering |  | [PR #575](https://github.com/jolars/panache/pull/575) (#561) |
 | 09 | `fix/blockquote-after-list` | a blockquote after a list lands inside the list |  | superseded: upstream fixed #562 itself (`0b852ef7`) |
 | 10 | `fix/ordered-list-interrupt-start-in-list-item` | inside an item, a non-`1` or empty list interrupts a paragraph |  | superseded: upstream fixed #563 itself (`2592b04f`) |
+| 11 | none yet (suggested: `fix/fenced-code-in-quote-prefix-repeated`) | a fence quoted in a list item, or on a quoted list marker's line, repeats prefix bytes (lossless parsing broken) |  | not pushed or filed (drafted 2026-11-26) |
 
 Each folder has:
 - `pr.md`, the PR body: summary, demo, tests, notes, and the PR template's
@@ -58,6 +59,14 @@ second merge drops the duplicate):
   on the result: the whole item is one HTML block.
 - 06 with 08: `empty_list_marker_blank_then_block_commonmark`. The fenced
   code's content becomes `code` instead of ` code`.
+
+**11** (2026-11-26) is two commits, based on upstream `main` at `70aa767c`
+(v3.20.0); its folder is `11-fenced-code-in-quote-prefix-repeated/`. Ω builds
+on the same two changes on `v3.18.0`, in `../panache-omega`'s `omega` branch
+(`main` has since changed the opener's signature, so these patches don't apply
+there). No branch is on the public fork and no issue covers it. Task:
+`tasks/closed/261126-fence-in-quoted-list-item.md`. It's authored like the
+others, with a `Co-Authored-By: Claude Sonnet 5.5` trailer.
 
 ## Reproducing a demo
 

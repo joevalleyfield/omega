@@ -3,20 +3,20 @@ FKA:
 AKA: fenced code in a block quote in a list item gains spaces; block view writes at the wrong offset
 Legacy index:
 
-keywords: implementation, active, markdown, panache, correctness, roundtrip
+keywords: implementation, historical, markdown, panache, correctness, roundtrip
 
 Parent: `261011-omega-requirements`
 Depends on:
 Blocks:
 Blocked by:
-Related: `261013-panache-local-fixes`, `261108-harvest-conversation-examples`, `261018-block-view-skeleton`
+Related: `261013-panache-local-fixes`, `261108-harvest-conversation-examples`, `261018-block-view-skeleton`, `261126-lossy-markdown-parses`
 
 # A fenced code block in a quote in a list item prints back as written
 
 In the CommonMark and GFM flavors, ordinary Markdown (a code fence quoted inside a list item) does not print back, which breaks laws L1 and L2. It was found in real agent chat output (`corpus/md/harvested/antigravity-03.md`).
 
 ## Current Reality
-Measured 2026-11-26 on `panache-parser` 0.35.0 (`panache-omega` at `v3.18.0`, `0fefcb26`).
+As found, before the fix. Measured 2026-11-26 on `panache-parser` 0.35.0 (`panache-omega` at `v3.18.0`, `0fefcb26`).
 
 - observed: smallest form `- a\n  > ```\n` (11 bytes). The reported 56-byte input gives a 59-byte CST: `CODE_BLOCK` starts with a `LINE_PREFIX` that repeats the list indent already emitted in front of `>`.
 - observed: `omega sem` (CommonMark, GFM) fails with `NodeId(9) Paragraph [53..59] is not inside its parent Document [0..56]`.
@@ -61,6 +61,8 @@ A fence inside a quote inside a list item prints back byte for byte in all three
 - risk: other lossy shapes stay (the probe finds many that are not about fences). Each can reach the block view the same way. They are listed under Open Fronts.
 
 ## Evidence
+Closed 2026-11-26: the fence opener is fixed in the fork (two local commits), the reported input and its variants print back, and the `nested_containers` exemption is gone; all eight criteria met (results below).
+
 Acceptance criteria:
 1. The reported input, and these variants, print back exactly in all three flavors: bullet and ordered markers; backtick, tilde and math fences; closed, unclosed and empty; LF and CRLF; one and two quote levels; quote > list and quote > list > quote with the fence on the marker line. Pinned by parser golden fixtures and `omega-md` tests that fail before the fix.
 2. In the probe, the only fenced inputs still lossy are ones whose cause is not the fence opener, each named under Open Fronts. No tree that was lossless before changes.
@@ -71,10 +73,42 @@ Acceptance criteria:
 7. `scripts/check.sh` passes and `omega roundtrip panache:{commonmark,gfm,pandoc}` is exact.
 8. Whether Ω should refuse a tree that does not print back is decided or written up as a proposal.
 
+### Results (observed, 2026-11-26)
+Fix: `panache-omega` `omega` = `v3.18.0` + `2d816eb7` (list indent) + `364a3313` (marker line); old tip `omega-pre-1126`.
+
+1. Met. New golden cases `fenced_code_in_list_item_blockquote_commonmark` and `fenced_code_on_quoted_list_marker_line_commonmark` failed the losslessness check before their commit (+9 and +4 bytes). New `omega-md` tests `a_fence_in_a_quote_in_a_list_item_prints_back` (11 shapes, LF and CRLF, three flavors) and `…_reads_and_writes_in_place`, and the corpus file `corpus/md/adversarial/fence-in-quoted-list.md`. Run against unpatched `v3.18.0`, those two, `every_document_flushes_unchanged_and_is_well_formed` and `nested_containers…` failed.
+2. Met. Probe: 3506 of 26,622 parses lossy before, 2216 after. 1290 went from lossy to lossless; no lossless parse changed its tree. All 324 fenced inputs still lossy start with two list markers on line 1, a bug paragraphs have too. Same totals on upstream `main` with the ported patches.
+3. Met. `omega sem` on the reported file: CommonMark and GFM give list, item, [paragraph, quote [paragraph, code `x`]], paragraph. Pandoc gives `InlineCode`, as `pandoc -f markdown` does. Of the probe's CommonMark and GFM parses made lossless, 954 match cmark-gfm in block structure and code text; the other 78 are GFM ```` ``` math ```` fences, which cmark-gfm doesn't treat as math (see the follow-on for their `source`).
+4. Met. Exemption removed; `nested: inserts 559/563, nodes 2793/2815, moves 643/848`.
+5. Met, over HTTP, on temp copies, on the reported file, a copy with trailing blank lines and a CRLF copy: blocks show their own text and each text replacement lands in the block it names. Structural actions were all run and their output read. Two (delete or move the item's first paragraph) write `2.    > quote…`, which Panache reads as intended and CommonMark does not: the lossless-but-wrong reading in the follow-on, not this bug. The page itself was only exercised by `tools/page_test.mjs`, not viewed with this file.
+6. Met. Panache's `cargo check`, `test`, `clippy` and `fmt` commands: on `v3.18.0`, 7047 passed before and 7049 after (0 failed, 10 ignored); on upstream `main` `70aa767c`, 7205 before and 7207 after. `git am --keep-cr` of the draft's patches reproduces the validated tree.
+7. Met. `scripts/check.sh` passes, including the headless-Chrome page tests; `omega roundtrip panache:{commonmark,gfm,pandoc}` exact on every Markdown file.
+8. Met: proposal below.
+
 ## Decisions
 - decided (2026-11-26, engineer): its own task, not a progress bullet in `261013`, because it breaks L1/L2 and has its own acceptance criteria.
+- decided (engineer): fix the parser, not `omega-md`. Two commits, one behavior each, as upstream wants: the list indent repeated on a continuation line (the reported bug), and the quote's `>` repeated on a list marker's line (with the quote, list, quote ordering). Both are in `prepare_fence_open_line`.
+- rejected: taking the whole opening line from `StrippedLines::dispatch_tail` whenever the innermost container is a quote. It reads well, but it broke `- > - text` shapes that the two small deletions fix, and changed trees that were already lossless. It is used only for the one ordering the scalar strip can't express.
+- decided (engineer): the new corpus file avoids a fence info string, a code line starting with a space and a blank line ending a code block. An rST literal block keeps none of these, so each made md→rst→md change the meaning for a reason unrelated to nesting. No `KNOWN` entry was added. Unit tests and parser fixtures cover the info string.
+- decided (engineer): the refusal guard below is **not built**. It changes `omega-core`'s front-end contract and needs a choice about what a user sees.
+
+### Proposal: refuse a tree that does not print back (proposed, not built)
+Why it matters (observed here): the session keeps the source text, so saving without editing is exact, but every span comes from the front end's concrete tree. If that tree doesn't print back, views show the wrong text and writes splice the wrong bytes, with no error. This fix closes one route. Others are open today (`261126-lossy-markdown-parses`).
+
+What a complete guard needs:
+- **The front end must report it.** Only it has the concrete tree. `Tree::check` isn't enough: a reordering keeps the length (`- item\n  h\n  ===\n`), and a tree that drops bytes can still pass because the root is forced to `0..len` (`- - > q\n`). Comparing the concrete tree's text with the source needs no second parse inside `embed`.
+- **`omega-core` must check it at open and before every commit**, since an edit can produce a bad shape mid-session. That makes `Embed` or `Session::open` fallible and gives writes a new refusal. A check only where the block view opens the file would miss the writes.
+- Debug builds of `panache-parser` panic on some of these inputs before any comparison, so the front end also has to catch that.
+- Sequencing: `toas-omega` holds unlanded `omega-core` changes.
+
+Options for a file that fails at open: (a) refuse, naming the first line and column that differ; (b) open it read-only; (c) show the whole document, or the smallest top-level block that fails, as one opaque node that can't be edited inside. In each, a write whose result would fail is refused and changes nothing.
+
+**An idea of mine:** (a), with the write refusal. It is the smallest, can't show wrong text, and (c) can be added later without changing what (a) promised.
+
+This guard would not catch a parse that is lossless and wrong (see the follow-on).
 
 ## Open Fronts
+Moved to `261126-lossy-markdown-parses`: parses that still lose or reorder bytes, one lossless but wrong reading, the guard proposal, and two smaller findings. Draft 11 is the user's to post or not.
 
 ## Next Actions
-- Failing golden fixtures and `omega-md` tests, then the fix.
+None.

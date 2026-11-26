@@ -12,6 +12,9 @@
    as written, and `omega sem` rejects the file. Why first: it breaks L2, the
    law everything else rests on, on ordinary Markdown, and the only record was
    a progress note in `261013-panache-local-fixes` and a test exemption.
+   *Resolved 2026-11-26 (`261126-fence-in-quoted-list-item`), pending PM
+   review. Other shapes still break byte-exactness and can make the block view
+   save an edit in the wrong place: `261126-lossy-markdown-parses`.*
 
 **Waiting on the user:**
 
@@ -36,7 +39,6 @@
 - **[`261018-block-view-skeleton`]** A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as...
 - **[`261101-math-expressions`]** An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N...
 - **[`261108-harvest-conversation-examples`]** A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),...
-- **[`261126-fence-in-quoted-list-item`]** A fence inside a quote inside a list item prints back byte for byte in all three flavors, reads as the reference reads it, and the block view shows an...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -55,7 +57,6 @@
   - `261018-block-view-skeleton`: A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as... (depends on `261014-structured-operations`; related `261014-block-view-readme`, `261016-section-moves`, `261011-spatial-world-view`)
   - `261101-math-expressions`: An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N... (related `261018-block-view-skeleton`, `261015-operation-spelling-style`, `261011-style-scope-policy`)
   - `261108-harvest-conversation-examples`: A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),... (related `261101-math-expressions`)
-  - `261126-fence-in-quoted-list-item`: A fence inside a quote inside a list item prints back byte for byte in all three flavors, reads as the reference reads it, and the block view shows an... (related `261013-panache-local-fixes`, `261108-harvest-conversation-examples`, `261018-block-view-skeleton`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -67,6 +68,7 @@
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261126-fence-in-quoted-list-item`]** Closed 2026-11-26: the fence opener is fixed in the fork (two local commits), the reported input and its variants print 
 - **[`261014-structured-operations`]** Closed 2026-10-15. Commits (jj), in order: `8bac0353` laws and delete; `c737693c` insert and move; `633aebc5` split and 
 - **[`261012-rst-tabs-inside-lines`]** - `tab_after_bar` un-ignored and passing; `tests/tabs.rs` has a case per marker (bullet, enumerator, field, option, `..`
 - **[`261012-rst-tables`]** - Oracle 14/14 (or every remaining divergence documented); tests pass; `scripts/check.sh`; operator check of `omega tree
@@ -76,5 +78,4 @@
 - **[`261012-cross-format-projection`]** - Unit tests per projector: each vocabulary construct spelled in default style; escaping; carriers encode and decode exa
 - **[`261011-scaffold-rust-workspace`]** Build, test, clippy and fmt all pass on the empty workspace; `cargo llvm-cov` reports 66.67% regions, and `omega` prints
 - **[`261011-scaffold-project-disciplines`]** Workboard sync ran cleanly: 4 open, 0 inbox, 1 closed, tree rooted at `261011-omega-requirements`.
-- **[`261011-rst-sections`]** Oracle: **28/1121 blocks** match before first divergence (from 0); every remaining first divergence is a construct owned
 <!-- WORKBOARD:CLOSED:END -->

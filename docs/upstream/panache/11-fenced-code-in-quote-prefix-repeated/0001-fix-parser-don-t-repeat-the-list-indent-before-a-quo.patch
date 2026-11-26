@@ -1,0 +1,250 @@
+From 2fe61b28dd70cb06aec943e5cdc5565924bad82b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 26 Nov 2026 11:06:42 -0500
+Subject: [PATCH 1/2] fix(parser): don't repeat the list indent before a quoted
+ fence
+
+A fenced code block in a blockquote inside a list item, with the quote opening on a continuation line, gained a second copy of the item's indent before its opening fence: `- item\n  > ```\n` printed back as `- item\n  >   ```\n`, so the tree was no longer lossless and every later range was shifted. The core has already emitted the opening line's `>` markers and the indent in front of them, but the fence opener flushed that indent as a `LINE_PREFIX` again when it stripped the markers. It now only skips it. Math fences share the opener and are fixed too.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../src/parser/blocks/code_blocks.rs          |  22 +--
+ .../input.md                                  |  22 +++
+ .../parser-options.toml                       |   1 +
+ .../tests/golden_parser_cases.rs              |   1 +
+ ...de_in_list_item_blockquote_commonmark.snap | 136 ++++++++++++++++++
+ 5 files changed, 171 insertions(+), 11 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/fenced_code_in_list_item_blockquote_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/fenced_code_in_list_item_blockquote_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_fenced_code_in_list_item_blockquote_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/blocks/code_blocks.rs b/crates/panache-parser/src/parser/blocks/code_blocks.rs
+index 2df5f540..c24f43e5 100644
+--- a/crates/panache-parser/src/parser/blocks/code_blocks.rs
++++ b/crates/panache-parser/src/parser/blocks/code_blocks.rs
+@@ -563,22 +563,22 @@ fn prepare_fence_open_line<'a>(
+         }
+     };
+ 
+-    let do_strip_bq =
+-        |builder: &mut GreenNodeBuilder<'static>, s: &mut &'a str, pending: &mut Option<usize>| {
+-            if bq_depth == 0 {
+-                return;
+-            }
+-            let current_offset = source_line.len() - s.len();
+-            flush_ws(builder, pending, current_offset);
+-            *s = strip_n_blockquote_markers(s, bq_depth);
+-        };
++    // The core has already emitted the opening line's `>` markers, and any
++    // list indent in front of them, so neither is emitted again here.
++    let do_strip_bq = |s: &mut &'a str, pending: &mut Option<usize>| {
++        if bq_depth == 0 {
++            return;
++        }
++        *pending = None;
++        *s = strip_n_blockquote_markers(s, bq_depth);
++    };
+ 
+     if bq_outer_of_list(prefix) {
+-        do_strip_bq(builder, &mut s, &mut pending_ws_start);
++        do_strip_bq(&mut s, &mut pending_ws_start);
+         do_strip_list(&mut s, &mut pending_ws_start);
+     } else {
+         do_strip_list(&mut s, &mut pending_ws_start);
+-        do_strip_bq(builder, &mut s, &mut pending_ws_start);
++        do_strip_bq(&mut s, &mut pending_ws_start);
+     }
+ 
+     let content_indent = prefix.content_indent();
+diff --git a/crates/panache-parser/tests/fixtures/cases/fenced_code_in_list_item_blockquote_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/fenced_code_in_list_item_blockquote_commonmark/input.md
+new file mode 100644
+index 00000000..e77e1366
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/fenced_code_in_list_item_blockquote_commonmark/input.md
+@@ -0,0 +1,22 @@
++2. item
++   > quote
++   >
++   > ```
++   > x
++   > ```
++
++- item
++  > ~~~ sh
++  > x
++  > ~~~
++
++- item
++  > > ```
++  > > x
++  > > ```
++
++- item
++  > ```
++  > unclosed
++
++after
+diff --git a/crates/panache-parser/tests/fixtures/cases/fenced_code_in_list_item_blockquote_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/fenced_code_in_list_item_blockquote_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/fenced_code_in_list_item_blockquote_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 76eef575..b4c842b9 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -866,6 +866,7 @@ golden_test_cases!(
+     fenced_code,
+     fenced_code_in_definition,
+     fenced_code_in_list_blockquote,
++    fenced_code_in_list_item_blockquote_commonmark,
+     fenced_code_quarto,
+     fenced_code_unclosed_commonmark,
+     fenced_code_unclosed_pandoc,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_fenced_code_in_list_item_blockquote_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_fenced_code_in_list_item_blockquote_commonmark.snap
+new file mode 100644
+index 00000000..704186df
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_fenced_code_in_list_item_blockquote_commonmark.snap
+@@ -0,0 +1,136 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..154
++  LIST@0..49
++    LIST_ITEM@0..49
++      LIST_MARKER@0..2 "2."
++      WHITESPACE@2..3 " "
++      PLAIN@3..8
++        TEXT@3..7 "item"
++        NEWLINE@7..8 "\n"
++      BLOCK_QUOTE@8..49
++        WHITESPACE@8..11 "   "
++        BLOCK_QUOTE_MARKER@11..12 ">"
++        WHITESPACE@12..13 " "
++        PARAGRAPH@13..19
++          TEXT@13..18 "quote"
++          NEWLINE@18..19 "\n"
++        WHITESPACE@19..22 "   "
++        BLOCK_QUOTE_MARKER@22..23 ">"
++        BLANK_LINE@23..24
++          BLANK_LINE@23..24 "\n"
++        WHITESPACE@24..27 "   "
++        BLOCK_QUOTE_MARKER@27..28 ">"
++        WHITESPACE@28..29 " "
++        CODE_BLOCK@29..49
++          CODE_FENCE_OPEN@29..33
++            CODE_FENCE_MARKER@29..32 "```"
++            NEWLINE@32..33 "\n"
++          CODE_CONTENT@33..40
++            LINE_PREFIX@33..36 "   "
++            LINE_PREFIX@36..37 ">"
++            LINE_PREFIX@37..38 " "
++            TEXT@38..39 "x"
++            NEWLINE@39..40 "\n"
++          LINE_PREFIX@40..43 "   "
++          LINE_PREFIX@43..44 ">"
++          LINE_PREFIX@44..45 " "
++          CODE_FENCE_CLOSE@45..49
++            CODE_FENCE_MARKER@45..48 "```"
++            NEWLINE@48..49 "\n"
++  BLANK_LINE@49..50
++    BLANK_LINE@49..50 "\n"
++  LIST@50..147
++    LIST_ITEM@50..82
++      LIST_MARKER@50..51 "-"
++      WHITESPACE@51..52 " "
++      PLAIN@52..57
++        TEXT@52..56 "item"
++        NEWLINE@56..57 "\n"
++      BLOCK_QUOTE@57..82
++        WHITESPACE@57..59 "  "
++        BLOCK_QUOTE_MARKER@59..60 ">"
++        WHITESPACE@60..61 " "
++        CODE_BLOCK@61..82
++          CODE_FENCE_OPEN@61..68
++            CODE_FENCE_MARKER@61..64 "~~~"
++            WHITESPACE@64..65 " "
++            CODE_INFO@65..67
++              CODE_LANGUAGE@65..67 "sh"
++            NEWLINE@67..68 "\n"
++          CODE_CONTENT@68..74
++            LINE_PREFIX@68..70 "  "
++            LINE_PREFIX@70..71 ">"
++            LINE_PREFIX@71..72 " "
++            TEXT@72..73 "x"
++            NEWLINE@73..74 "\n"
++          LINE_PREFIX@74..76 "  "
++          LINE_PREFIX@76..77 ">"
++          LINE_PREFIX@77..78 " "
++          CODE_FENCE_CLOSE@78..82
++            CODE_FENCE_MARKER@78..81 "~~~"
++            NEWLINE@81..82 "\n"
++    BLANK_LINE@82..83
++      BLANK_LINE@82..83 "\n"
++    LIST_ITEM@83..118
++      LIST_MARKER@83..84 "-"
++      WHITESPACE@84..85 " "
++      PLAIN@85..90
++        TEXT@85..89 "item"
++        NEWLINE@89..90 "\n"
++      BLOCK_QUOTE@90..118
++        WHITESPACE@90..92 "  "
++        BLOCK_QUOTE_MARKER@92..93 ">"
++        WHITESPACE@93..94 " "
++        BLOCK_QUOTE@94..118
++          BLOCK_QUOTE_MARKER@94..95 ">"
++          WHITESPACE@95..96 " "
++          CODE_BLOCK@96..118
++            CODE_FENCE_OPEN@96..100
++              CODE_FENCE_MARKER@96..99 "```"
++              NEWLINE@99..100 "\n"
++            CODE_CONTENT@100..108
++              LINE_PREFIX@100..102 "  "
++              LINE_PREFIX@102..103 ">"
++              LINE_PREFIX@103..104 " "
++              LINE_PREFIX@104..105 ">"
++              LINE_PREFIX@105..106 " "
++              TEXT@106..107 "x"
++              NEWLINE@107..108 "\n"
++            LINE_PREFIX@108..110 "  "
++            LINE_PREFIX@110..111 ">"
++            LINE_PREFIX@111..112 " "
++            LINE_PREFIX@112..113 ">"
++            LINE_PREFIX@113..114 " "
++            CODE_FENCE_CLOSE@114..118
++              CODE_FENCE_MARKER@114..117 "```"
++              NEWLINE@117..118 "\n"
++    BLANK_LINE@118..119
++      BLANK_LINE@118..119 "\n"
++    LIST_ITEM@119..147
++      LIST_MARKER@119..120 "-"
++      WHITESPACE@120..121 " "
++      PLAIN@121..126
++        TEXT@121..125 "item"
++        NEWLINE@125..126 "\n"
++      BLOCK_QUOTE@126..147
++        WHITESPACE@126..128 "  "
++        BLOCK_QUOTE_MARKER@128..129 ">"
++        WHITESPACE@129..130 " "
++        CODE_BLOCK@130..147
++          CODE_FENCE_OPEN@130..134
++            CODE_FENCE_MARKER@130..133 "```"
++            NEWLINE@133..134 "\n"
++          CODE_CONTENT@134..147
++            LINE_PREFIX@134..136 "  "
++            LINE_PREFIX@136..137 ">"
++            LINE_PREFIX@137..138 " "
++            TEXT@138..146 "unclosed"
++            NEWLINE@146..147 "\n"
++  BLANK_LINE@147..148
++    BLANK_LINE@147..148 "\n"
++  PARAGRAPH@148..154
++    TEXT@148..153 "after"
++    NEWLINE@153..154 "\n"
+-- 
+2.54.0
+
