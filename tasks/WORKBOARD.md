@@ -15,7 +15,8 @@
    settled its rules (README, "Locked blocks"; two are for the first version
    only); it is not built. A spike
    found the checks cheap but not sufficient alone, so lock edges also need a
-   blank line (decided). Next is an implementation task.
+   blank line (decided). The implementation task is `261126-locked-blocks`:
+   four slices, starting with the core opening such files safely.
    One cause, a multi-line setext heading in a list item, is fixed.
    Measuring how often the known shapes occur in harvested messages needs no
    further decision and should guide which parser causes to fix.
@@ -32,6 +33,9 @@ Markdown round trips).
   and core commits (2026-11-08 to 11-11) that are not on the default line,
   which has since moved. Until they are integrated, block-view work on the
   default line (`261018-block-view-skeleton`) risks conflicting with it.
+  `261126-locked-blocks` asks whether it lands before the first slice: a trial
+  merge conflicted only in the README and this file; the merged code wasn't
+  built.
 - **README "Block view"** is still proposed (`261014-block-view-readme`).
 - **Stage 1 styles** have no task. They block `261015-operation-spelling-style`,
   and the Status table lists styles and loss codes as not implemented.
@@ -49,6 +53,7 @@ Markdown round trips).
 - **[`261018-block-view-skeleton`]** A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as...
 - **[`261101-math-expressions`]** An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N...
 - **[`261108-harvest-conversation-examples`]** A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),...
+- **[`261126-locked-blocks`]** A file with text the front end can't read faithfully opens. That text is one or more locked blocks, and the rest works as before. No write acts on pos...
 - **[`261126-lossy-markdown-parses`]** No Markdown input loses or reorders bytes, and none that does can reach a write.
 <!-- WORKBOARD:NOW:END -->
 
@@ -68,6 +73,7 @@ Markdown round trips).
   - `261018-block-view-skeleton`: A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as... (depends on `261014-structured-operations`; related `261014-block-view-readme`, `261016-section-moves`, `261011-spatial-world-view`)
   - `261101-math-expressions`: An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N... (related `261018-block-view-skeleton`, `261015-operation-spelling-style`, `261011-style-scope-policy`)
   - `261108-harvest-conversation-examples`: A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),... (related `261101-math-expressions`)
+  - `261126-locked-blocks`: A file with text the front end can't read faithfully opens. That text is one or more locked blocks, and the rest works as before. No write acts on pos... (related `261126-lossy-markdown-parses`, `261126-fence-in-quoted-list-item`, `261018-block-view-skeleton`)
   - `261126-lossy-markdown-parses`: No Markdown input loses or reorders bytes, and none that does can reach a write. (related `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `261018-block-view-skeleton`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 

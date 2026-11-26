@@ -155,5 +155,5 @@ To be set per follow-on.
 ## Next Actions
 - ~~Describe the locked block in the README before code.~~ Drafted 2026-11-26 (README, "Locked blocks"), and its choices settled with the user the same day. The draft was held until the setext panic it reached through the corpus move law was fixed.
 - ~~Spike the boundary check.~~ Done 2026-11-26 (Investigations, "Spike: finding a safe boundary").
-- Open the implementation follow-on with acceptance criteria. The blank-line rule is decided (2026-11-26).
+- ~~Open the implementation follow-on with acceptance criteria.~~ Opened 2026-11-26: `261126-locked-blocks`. Parser causes stay here.
 - Triage: measure the shapes over harvested messages before picking parser fixes.
