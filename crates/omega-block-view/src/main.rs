@@ -7,6 +7,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 
 use omega_core::{Embed, Enclose, Id, Kind, NodeId, Retype, Session, WriteError};
 use omega_md::Panache;
@@ -30,15 +31,18 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut path = None;
     let mut port = 7878u16;
+    let mut send = None;
     while let Some(arg) = args.next() {
         if arg == "--port" {
             port = args.next().and_then(|p| p.parse().ok()).unwrap_or(port);
+        } else if arg == "--send-command" {
+            send = args.next();
         } else {
             path = Some(arg);
         }
     }
     let Some(path) = path else {
-        eprintln!("usage: omega-block-view FILE.md|FILE.rst [--port N]");
+        eprintln!("usage: omega-block-view FILE.md|FILE.rst [--port N] [--send-command CMD]");
         std::process::exit(2);
     };
     let text = match std::fs::read_to_string(&path) {
@@ -49,13 +53,29 @@ fn main() {
         }
     };
     if path.ends_with(".rst") {
-        serve(Rst, &path, text, port, "rst");
+        serve(Rst, &path, text, port, "rst", send);
     } else {
-        serve(Panache::default(), &path, text, port, "md");
+        serve(Panache::default(), &path, text, port, "md", send);
     }
 }
 
-fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, format: &str) {
+fn serve<E: Embed + Clone>(
+    embedder: E,
+    path: &str,
+    text: String,
+    port: u16,
+    format: &str,
+    send: Option<String>,
+) {
+    // `disk` is the file's text as last read or written: what "unsaved" is
+    // measured from.
+    let mut file = File {
+        path,
+        format,
+        disk: text.clone(),
+        send,
+        run: Arc::new(Mutex::new(Run::default())),
+    };
     let mut session = Session::open(embedder.clone(), text);
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(listener) => listener,
@@ -93,8 +113,7 @@ fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, for
             &embedder,
             &mut session,
             &mut history,
-            path,
-            format,
+            &mut file,
         );
     }
 }
@@ -110,9 +129,9 @@ fn handle<E: Embed + Clone>(
     embedder: &E,
     session: &mut Session<E>,
     history: &mut Vec<(String, Vec<usize>, String)>,
-    path: &str,
-    format: &str,
+    file: &mut File,
 ) {
+    let (path, format) = (file.path, file.format);
     let (route, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
     let query = parse_form(query);
     let form = parse_form(&body);
@@ -178,10 +197,23 @@ fn handle<E: Embed + Clone>(
             );
             ("200 OK", JSON, out)
         }
+        ("POST", "/follow") => ("200 OK", JSON, follow(session, history, file)),
+        ("POST", "/send") => ("200 OK", JSON, send(session, file, &get(&form, "ids"))),
+        ("POST", "/cancel") => ("200 OK", JSON, cancel(file)),
         ("POST", "/save") => {
-            let message = match std::fs::write(path, session.flush()) {
-                Ok(()) => String::new(),
-                Err(e) => e.to_string(),
+            // Somebody else wrote the file since it was last read: saving now
+            // would overwrite their text, so the page must follow it first.
+            let changed = std::fs::read_to_string(path).is_ok_and(|now| now != file.disk);
+            let message = if changed {
+                "The file changed on disk; the page follows it first, then you can save.".to_owned()
+            } else {
+                match std::fs::write(path, session.flush()) {
+                    Ok(()) => {
+                        file.disk = session.flush().to_owned();
+                        String::new()
+                    }
+                    Err(e) => e.to_string(),
+                }
             };
             let out = format!(
                 "{{\"ok\":{},\"message\":{}}}",
@@ -225,6 +257,271 @@ fn allowed(request: &Request, port: u16) -> bool {
 }
 
 const JSON: &str = "application/json";
+
+/// The file being edited and what is known of it on disk.
+struct File<'a> {
+    path: &'a str,
+    format: &'a str,
+    /// Its text as last read or written.
+    disk: String,
+    /// The shell command the Send action runs, if one was given.
+    send: Option<String>,
+    run: Arc<Mutex<Run>>,
+}
+
+/// The send command's progress: running now, what it shows of the result so
+/// far, and how the last one ended. Its standard output is the preview: text
+/// to show after the document until the run ends, where a form feed (U+000C)
+/// clears what came before it. It is not document text.
+#[derive(Default)]
+struct Run {
+    running: bool,
+    last: String,
+    /// What the command has shown so far of a result still arriving.
+    preview: String,
+    /// The command's process (and group), while it runs.
+    pid: Option<u32>,
+    /// Cancel was asked for.
+    cancelling: bool,
+}
+
+/// Ask the running send command to stop: SIGTERM to its process group (the
+/// command is expected to wind down, TOAS's bridge cancels the run on it), and
+/// SIGKILL ten seconds later if it is still going.
+fn cancel(file: &File) -> String {
+    let refuse = |message: &str| format!("{{\"ok\":false,\"message\":{}}}", quote(message));
+    let pid = match file.run.lock() {
+        Ok(mut run) if run.running && !run.cancelling => {
+            run.cancelling = true;
+            run.pid
+        }
+        Ok(run) if run.cancelling => return refuse("Already cancelling."),
+        _ => return refuse("Nothing is running."),
+    };
+    // Before the command has started there is no process yet; the thread that
+    // starts it looks at `cancelling` as soon as it has one.
+    if let Some(pid) = pid {
+        signal_group("TERM", pid);
+    }
+    let run = Arc::clone(&file.run);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        let pid = run
+            .lock()
+            .ok()
+            .filter(|run| run.running)
+            .and_then(|run| run.pid);
+        if let Some(pid) = pid {
+            signal_group("KILL", pid);
+        }
+    });
+    "{\"ok\":true,\"message\":\"\"}".to_owned()
+}
+
+#[cfg(unix)]
+fn signal_group(signal: &str, pid: u32) {
+    let _ = std::process::Command::new("kill")
+        .args([format!("-{signal}"), "--".to_owned(), format!("-{pid}")])
+        .status();
+}
+
+#[cfg(not(unix))]
+fn signal_group(_signal: &str, pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .status();
+}
+
+/// Run `sh -c COMMAND omega-send FILE`, keeping its standard output as the
+/// run's preview while it goes. Returns how it ended.
+fn run_command(command: &str, path: &str, at: Option<usize>, run: &Mutex<Run>) -> String {
+    use std::process::{Command, Stdio};
+    const KEEP: usize = 64 * 1024;
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", command, "omega-send", path])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(at) = at {
+        shell.env("OMEGA_SEND_AT", at.to_string());
+    }
+    // Its own process group, so Cancel reaches whatever the command started.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut shell, 0);
+    let mut child = match shell.spawn() {
+        Ok(child) => child,
+        Err(e) => return format!("failed: {e}"),
+    };
+    if let Ok(mut run) = run.lock() {
+        run.pid = Some(child.id());
+        if run.cancelling {
+            signal_group("TERM", child.id());
+        }
+    }
+    // Standard error is read on its own thread so neither pipe can fill.
+    let stderr = child.stderr.take();
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut pipe) = stderr {
+            let _ = pipe.read_to_string(&mut text);
+        }
+        text
+    });
+    let mut shown: Vec<u8> = Vec::new();
+    if let Some(mut pipe) = child.stdout.take() {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = pipe.read(&mut buf) {
+            shown.extend_from_slice(&buf[..n]);
+            if let Some(clear) = shown.iter().rposition(|&b| b == 0x0c) {
+                shown.drain(..=clear);
+            }
+            if shown.len() > KEEP {
+                shown.drain(..shown.len() - KEEP);
+            }
+            if let Ok(mut run) = run.lock() {
+                run.preview = String::from_utf8_lossy(&shown).into_owned();
+            }
+        }
+    }
+    let status = child.wait();
+    let stderr = errors.join().unwrap_or_default();
+    let line = stderr.lines().last().unwrap_or("").trim().to_owned();
+    match (status.as_ref().is_ok_and(|s| s.success()), line.is_empty()) {
+        (true, true) => "done".to_owned(),
+        (true, false) => format!("done: {line}"),
+        (false, true) => format!(
+            "failed ({})",
+            status.map_or_else(|e| e.to_string(), |s| s.to_string())
+        ),
+        (false, false) => format!("failed: {line}"),
+    }
+}
+
+/// Where a result should land when a run goes only through the block named by
+/// `token`: the start of whatever follows it, or the end of the text (a byte
+/// offset into the text). `None` if no such block.
+fn through<E: Embed>(session: &Session<E>, token: &str) -> Option<usize> {
+    let node = session.node(find(session, token)?)?;
+    let end = session.tree().node(node).extent().end;
+    let text = session.flush();
+    let rest = &text[end.min(text.len())..];
+    Some(text.len() - rest.trim_start().len())
+}
+
+/// Save the page's text, then run the send command on the file in the
+/// background (`sh -c COMMAND omega-send FILE`). With `ids` naming a block the
+/// run goes only through it: the command gets the byte offset where the result
+/// should land in `OMEGA_SEND_AT`. The command may change the
+/// file while it runs; `/follow` carries those changes into the page, and its
+/// reply says when the run ends.
+fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File, ids: &str) -> String {
+    let refuse = |message: &str| format!("{{\"ok\":false,\"message\":{}}}", quote(message));
+    let Some(command) = file.send.clone() else {
+        return refuse("No send command was given (--send-command).");
+    };
+    if file.run.lock().is_ok_and(|run| run.running) {
+        return refuse("A run is still going.");
+    }
+    if std::fs::read_to_string(file.path).is_ok_and(|now| now != file.disk) {
+        return refuse("The file changed on disk; the page follows it first, then you can send.");
+    }
+    let at = if ids.is_empty() {
+        None
+    } else {
+        match through(session, ids.split(',').next().unwrap_or("")) {
+            Some(at) => Some(at),
+            None => return refuse("No such block."),
+        }
+    };
+    if let Err(e) = std::fs::write(file.path, session.flush()) {
+        return refuse(&e.to_string());
+    }
+    file.disk = session.flush().to_owned();
+    if let Ok(mut run) = file.run.lock() {
+        run.running = true;
+        run.last.clear();
+        run.preview.clear();
+        run.cancelling = false;
+    }
+    let run = Arc::clone(&file.run);
+    let path = file.path.to_owned();
+    std::thread::spawn(move || {
+        let last = run_command(&command, &path, at, &run);
+        if let Ok(mut run) = run.lock() {
+            run.running = false;
+            run.preview.clear();
+            run.pid = None;
+            run.last = if run.cancelling {
+                "cancelled".to_owned()
+            } else {
+                last
+            };
+        }
+    });
+    "{\"ok\":true,\"message\":\"\"}".to_owned()
+}
+
+/// Bring the session up to the file when another writer changed it (an agent
+/// appending a result). With no unsaved edits the session takes the file's
+/// text. With unsaved edits it takes what was appended, if the change is only
+/// an append, and otherwise leaves both alone and reports a conflict. Either
+/// way the text is written as the smallest replacement, so the blocks that
+/// did not change keep their ids and the selection stays. Undo starts over,
+/// because an older text would write over what arrived.
+fn follow<E: Embed + Clone>(
+    session: &mut Session<E>,
+    history: &mut Vec<(String, Vec<usize>, String)>,
+    file: &mut File,
+) -> String {
+    let (path, format) = (file.path, file.format);
+    let (running, last, preview, cancelling) = file
+        .run
+        .lock()
+        .map(|run| {
+            (
+                run.running,
+                run.last.clone(),
+                run.preview.clone(),
+                run.cancelling,
+            )
+        })
+        .unwrap_or_default();
+    let can_send = file.send.is_some();
+    let say = |changed: bool, conflict: bool, message: &str, state: &str, calls: &str| {
+        format!(
+            "{{\"ok\":{},\"changed\":{changed},\"conflict\":{conflict},\"message\":{},\"commands\":[{calls}],\"send\":{can_send},\"running\":{running},\"cancelling\":{cancelling},\"last\":{},\"preview\":{},\"state\":{state}}}",
+            !conflict && message.is_empty(),
+            quote(message),
+            quote(&last),
+            quote(&preview)
+        )
+    };
+    let now = match std::fs::read_to_string(path) {
+        Ok(now) => now,
+        Err(e) => return say(false, false, &e.to_string(), "null", ""),
+    };
+    if now == file.disk {
+        return say(false, false, "", "null", "");
+    }
+    let mine = session.flush().to_owned();
+    let target = if mine == file.disk {
+        now.clone()
+    } else if let Some(added) = now.strip_prefix(file.disk.as_str()) {
+        format!("{mine}{added}")
+    } else {
+        let message = "The file changed on disk and so did the page; save or undo first.";
+        return say(false, true, message, "null", "");
+    };
+    match write_text(session, &target) {
+        Ok(call) => {
+            file.disk = now;
+            history.clear();
+            let state = state(session, path, format, 0);
+            say(true, false, "", &state, &quote(&call))
+        }
+        Err(e) => say(false, false, &why(&e), "null", ""),
+    }
+}
 
 /// The JSON for the result of an action.
 fn reply(ok: bool, message: &str, select: &[String], commands: &[String], state: String) -> String {
@@ -1324,6 +1621,9 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             commands: vec![format!("enclose({list}, {with})")],
         });
     }
+    if op == "add" {
+        return add_at(session, form);
+    }
     if op == "dissolve" {
         let [one] = selected.as_slice() else {
             return Err("Select one quote, list or section to dissolve.".to_owned());
@@ -1519,6 +1819,84 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
 
 /// Run an action. A group action is first run on a scratch copy of the
 /// document, so it either happens completely or not at all.
+/// The text a block gets when it has to hold some to exist: a synthetic mark
+/// that is not words, selected on creation so typing replaces it.
+const PLACEHOLDER: &str = "\u{b6}";
+
+/// Add the most probable legal block at a gap (child `index` of `parent`):
+/// the kind of the block above it, then of the one below, then a paragraph,
+/// each tried on the document itself (a refused write changes nothing) until
+/// one is legal. A section can go where nothing but sections follow; a
+/// paragraph where no section comes before it.
+fn add_at<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome, String> {
+    let parent = find(session, &get(form, "parent")).ok_or("That container no longer exists.")?;
+    let node = session
+        .node(parent)
+        .ok_or("That container no longer exists.")?;
+    let index: usize = get(form, "index").parse().map_err(|_| "bad position")?;
+    let kids = session.tree().node(node).children.clone();
+    let kind_of = |n: NodeId| {
+        if is_section(session, n) {
+            "section"
+        } else {
+            "paragraph"
+        }
+    };
+    let mut order: Vec<&str> = Vec::new();
+    if let Some(&above) = index.checked_sub(1).and_then(|i| kids.get(i)) {
+        order.push(kind_of(above));
+    }
+    if let Some(&below) = kids.get(index) {
+        order.push(kind_of(below));
+    }
+    order.push("paragraph");
+    let mut seen = Vec::new();
+    order.retain(|k| {
+        let fresh = !seen.contains(k);
+        seen.push(*k);
+        fresh
+    });
+    let mut refusal = String::new();
+    for kind in order {
+        let made = if kind == "section" {
+            session
+                .insert_section(parent, index, PLACEHOLDER)
+                .map(|id| {
+                    (
+                        id,
+                        format!(
+                            "insert_section(#{}, {index}, {PLACEHOLDER:?})",
+                            token(parent)
+                        ),
+                    )
+                })
+        } else {
+            session
+                .insert_source(parent, index, PLACEHOLDER)
+                .map(|ids| {
+                    (
+                        ids[0],
+                        format!(
+                            "insert_source(#{}, {index}, {PLACEHOLDER:?})",
+                            token(parent)
+                        ),
+                    )
+                })
+        };
+        match made {
+            Ok((id, command)) => {
+                return Ok(Outcome {
+                    select: vec![token(id)],
+                    note: format!("Added a {kind}."),
+                    commands: vec![command],
+                });
+            }
+            Err(e) => refusal = why(&e),
+        }
+    }
+    Err(refusal)
+}
+
 fn run<E: Embed + Clone>(
     embedder: &E,
     session: &mut Session<E>,
@@ -1617,6 +1995,9 @@ fn can<E: Embed + Clone>(embedder: &E, session: &Session<E>, ids: &str) -> Strin
         ("h1", try_op(&[("op", "retype"), ("to", "heading:1")])),
         ("h2", try_op(&[("op", "retype"), ("to", "heading:2")])),
         ("h3", try_op(&[("op", "retype"), ("to", "heading:3")])),
+        ("h4", try_op(&[("op", "retype"), ("to", "heading:4")])),
+        ("h5", try_op(&[("op", "retype"), ("to", "heading:5")])),
+        ("h6", try_op(&[("op", "retype"), ("to", "heading:6")])),
     ];
     let body: Vec<String> = list
         .iter()

@@ -72,7 +72,7 @@ another site's page. Other programs on the same computer can still use it
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (114 files in all). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
-| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
+| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
 | Styles, loss codes | Specified below; not implemented. |
@@ -840,6 +840,7 @@ or a list item.
 | `move_block(id, container, index)` | moves a block, adjusting its line prefixes for the new container (`> `, a list item's indent). A section moves whole, with its subsections, and takes the level its new place gives it (one below its new parent), every heading in it moving by the same amount. A block moved into a list becomes an item, and an item moved anywhere else becomes plain blocks. | nothing. The block and its contents keep their IDs. |
 | `enclose(ids, with)` | wraps neighbouring blocks in a new container: `Quote` (one quote around all), `Item` (one list with one item holding all), or `List` (one list, an item for each). Sections and list items can't be wrapped. rST spells a quote as indentation. | the wrapper's ID. The wrapped blocks keep theirs. |
 | `enclose_section(ids, title)` | puts neighbouring blocks under a new heading with that text. The blocks must be the last blocks of their section or the document (a section runs to the next heading, so blocks after them would be pulled in). The new level is that of the subsections that follow, or one deeper than the section they are in. | the new section's ID. The blocks keep theirs. |
+| `insert_section(container, index, title)` | adds a new, empty section at child `index` of the document or a section (a section's title is child 0, so its blocks start at 1). Nothing but sections may follow the place, or they would be pulled into the new one. Its level is that of the section just before the place, else of the one just after, else one below the container (1 for the document). A title that is empty, has a line break or that the format would read as anything but plain text is refused. | the new section's ID. Every other node keeps its ID. |
 | `dissolve(id)` | unwraps a quote, a list or a section and keeps what it held where it was: a quote's blocks lose the `> `, each item of a list becomes its blocks, a section's heading goes and its blocks and subsections stay. It undoes `enclose` and `enclose_section`. A section can only dissolve if its blocks still read as its parent's, so no section may come before it among its parent's subsections. | the container (for a list its items, for a section its title) is gone. Everything else keeps its ID. |
 | `nest_item(id)` | makes a list item a child of the item before it: the last item of that item's last list, or the first of a new list at its end (a new numbered list starts at 1). Reading order stays. | nothing. Every node keeps its ID (a new list node appears when the item before had no list). |
 | `unnest_item(id)` | makes a nested item a sibling of the item it is in, right after it. The items after it in its list come along as its children, since that is the one place they can stay in reading order; they join the item's own last list when it has one. It works when the list ends its item, because anything after the list would be reordered. | nothing. Every node keeps its ID (an emptied list goes). |
@@ -914,6 +915,33 @@ whole file text beside it. There is no separate edit box.
   undo step (V3), however many pauses there were. Add paragraph puts a
   placeholder paragraph after the block, with its text selected so typing
   replaces it.
+
+### Adding blocks
+
+*Decided (user, 2026-11-08) for the model; proposed for the rest. Not built in
+the page yet; the operation underneath, `insert_section`, is.*
+
+- **Places.** A block can be added inside, outside, above or below another, and
+  each is a gap, a container and an index (the same places a drop can land).
+  Two descriptions name one gap: inside a parent at its end is the gap below its
+  last child, and above one sibling is below the one before it. The page draws a
+  gap from the point of view of the block you are on, so the bar for it sits
+  outside that block, below it or above it. Select the last paragraph of a
+  section and the bar below it is the end of that section; select the section
+  and the bar below it is a sibling section. Only one is shown at a time, and an
+  empty container shows its inside.
+- **The bar overlays the gap**, so the siblings after it do not move.
+- **`+` adds the most probable legal block** for that gap, and the kind
+  selector on the block's label lists every kind that is legal there, for
+  switching. A candidate is tried on a scratch copy as a drop is, and the first
+  that is legal wins. The rule to start with: the kind of the block above, then
+  the one below, then a paragraph. *Proposed:* later the rule reads evidence
+  from the document (the sibling sections it already has, for example).
+- **Placeholders.** A block that needs text to exist gets a synthetic one,
+  `¶`, and only where the format needs it: a paragraph always, a section's
+  title where the format can't hold an empty one (rST). A placeholder is
+  selected on creation so typing replaces it. `insert_section` itself never
+  invents one: it is given a non-empty title, as `enclose_section` is.
 
 ### Drag and drop
 

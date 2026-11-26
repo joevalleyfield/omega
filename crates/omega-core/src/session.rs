@@ -1339,6 +1339,114 @@ impl<E: Embed> Session<E> {
             .ok_or(WriteError::Inexpressible(first_id))
     }
 
+    /// Add a new section with the text `title`, and no blocks, as child `index`
+    /// of `parent` (the document or a section; a section's title is child 0, so
+    /// its blocks start at 1), and return its ID. A section runs to the next
+    /// heading of its level or higher, so nothing but sections may follow the
+    /// place, or what follows would be pulled in: that is refused with
+    /// [`WriteError::Inexpressible`]. The level is that of the section just
+    /// before the place, else of the one just after, else one below `parent`
+    /// (1 for the document). Every existing node keeps its ID.
+    ///
+    /// The heading is written by the front end ([`Embed::heading_spellings`]) and
+    /// the result is checked like the other writes. A title that is empty, has
+    /// a line break, or that the format reads as anything but plain text is
+    /// refused: a caller that needs a placeholder supplies one.
+    pub fn insert_section(
+        &mut self,
+        parent: Id,
+        index: usize,
+        title: &str,
+    ) -> Result<Id, WriteError> {
+        let p = self.node(parent).ok_or(WriteError::UnknownId(parent))?;
+        if !matches!(
+            self.tree.node(p).kind,
+            Kind::Document | Kind::Section { .. }
+        ) {
+            return Err(WriteError::NotAContainer(parent));
+        }
+        let title = title.trim();
+        if title.is_empty() || title.contains('\n') {
+            return Err(WriteError::Inexpressible(parent));
+        }
+        let kids = self.tree.node(p).children.clone();
+        if index < self.first_block(p) || index > kids.len() {
+            return Err(WriteError::BadIndex(parent));
+        }
+        let level_of = |n: NodeId| match self.tree.node(n).kind {
+            Kind::Section { level } => Some(level),
+            _ => None,
+        };
+        if kids[index..].iter().any(|&k| level_of(k).is_none()) {
+            return Err(WriteError::Inexpressible(parent));
+        }
+        let level = kids[..index]
+            .iter()
+            .rev()
+            .find_map(|&k| level_of(k))
+            .or_else(|| kids.get(index).and_then(|&k| level_of(k)))
+            .unwrap_or(match self.tree.node(p).kind {
+                Kind::Section { level } => level + 1,
+                _ => 1,
+            });
+        let texts: Vec<String> = self
+            .embedder
+            .heading_spellings(&self.tree, &self.source, level, title)
+            .into_iter()
+            .flat_map(|spelled| {
+                let src = if spelled.ends_with('\n') {
+                    spelled
+                } else {
+                    format!("{spelled}\n")
+                };
+                self.insertions(&kids, index, &src, "", false)
+                    .into_iter()
+                    .map(|(at, text)| splice(&self.source, &(at..at), &text))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let rows = self.rows();
+        let mut items = outline_items(&rows);
+        let dest = match kids.get(index) {
+            Some(&next) => items
+                .iter()
+                .position(|item| item.rows()[0].1 == Some(next))
+                .ok_or(WriteError::Inexpressible(parent))?,
+            None => match self.tree.node(p).kind {
+                Kind::Section { level: above } => {
+                    let heading = items
+                        .iter()
+                        .position(|item| item.rows()[0].1 == Some(p))
+                        .ok_or(WriteError::Inexpressible(parent))?;
+                    heading
+                        + 1
+                        + items[heading + 1..]
+                            .iter()
+                            .take_while(|item| !matches!(item, Item::Heading(l, _) if *l <= above))
+                            .count()
+                }
+                _ => items.len(),
+            },
+        };
+        let text_attrs = BTreeMap::from([("value".to_owned(), title.to_owned())]);
+        items.insert(
+            dest,
+            Item::Heading(
+                level,
+                vec![
+                    ((0, Kind::Section { level }, BTreeMap::new()), None),
+                    ((1, Kind::Title, BTreeMap::new()), None),
+                    ((2, Kind::Text, text_attrs), None),
+                ],
+            ),
+        );
+        let expected = renest(&rows[0], items);
+        let new = self.realize(parent, texts, expected)?;
+        new.first()
+            .map(|&(_, id)| id)
+            .ok_or(WriteError::Inexpressible(parent))
+    }
+
     /// Take the section `id` names out of the section it is in. It becomes a
     /// peer just above that parent, with its subsections, and every heading in
     /// it moves up by the same number of levels (so a level-2 section under a

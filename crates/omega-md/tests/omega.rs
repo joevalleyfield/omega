@@ -1552,6 +1552,117 @@ fn enclosing_as_a_section_holds_on_every_document() {
     );
 }
 
+/// Adding a section at a gap holds the law on every document, or is refused.
+#[test]
+fn inserting_a_section_holds_on_every_document() {
+    use omega_core::laws;
+    let (mut asked, mut done) = (0, 0);
+    for (path, text) in documents() {
+        let probe = Session::open(Panache::default(), text.clone());
+        let tree = probe.tree();
+        let mut gaps = Vec::new();
+        for n in tree.preorder() {
+            if !matches!(tree.node(n).kind, Kind::Document | Kind::Section { .. }) {
+                continue;
+            }
+            let start = usize::from(matches!(tree.node(n).kind, Kind::Section { .. }));
+            for index in start..=tree.node(n).children.len() {
+                gaps.push((probe.id(n), index));
+            }
+        }
+        let step = (gaps.len() / 16).max(1);
+        for (parent, index) in gaps.into_iter().step_by(step) {
+            let mut session = Session::open(Panache::default(), text.clone());
+            let ok = laws::insert_section(&mut session, parent, index, "Added")
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            asked += 1;
+            done += usize::from(ok);
+        }
+    }
+    eprintln!("section insertions {done}/{asked}");
+    assert!(
+        done * 10 >= asked,
+        "only {done} of {asked} section insertions happened"
+    );
+}
+
+/// A new section goes where it takes nothing with it: between sections and at
+/// the end of one, at the level of its neighbour, and not among the blocks.
+#[test]
+fn insert_section_adds_a_sibling_or_a_child_where_it_can() {
+    let first = |s: &Session<Panache>, text: &str| {
+        s.tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| {
+                matches!(s.tree().node(n).kind, Kind::Section { .. }) && section_title(s, n) == text
+            })
+            .map(|n| s.id(n))
+            .unwrap()
+    };
+    let doc = "# A\n\n## B\n\ntext in B\n\n## C\n\ntext in C\n";
+    // After section B, as its sibling, before C.
+    let mut s = Session::open(Panache::default(), doc.to_owned());
+    let a = first(&s, "A");
+    let id = s.insert_section(a, 2, "New").unwrap();
+    assert_eq!(
+        s.flush(),
+        "# A\n\n## B\n\ntext in B\n\n## New\n\n## C\n\ntext in C\n"
+    );
+    assert!(s.node(id).is_some());
+    // At the end of section C, as a subsection of it.
+    let mut s = Session::open(Panache::default(), doc.to_owned());
+    let c = first(&s, "C");
+    s.insert_section(c, 2, "Sub").unwrap();
+    assert_eq!(
+        s.flush(),
+        "# A\n\n## B\n\ntext in B\n\n## C\n\ntext in C\n\n### Sub\n"
+    );
+    // After the last section of the document, as a sibling of A.
+    let mut s = Session::open(Panache::default(), doc.to_owned());
+    let root = s.id(s.tree().root());
+    s.insert_section(root, 1, "Z").unwrap();
+    assert_eq!(
+        s.flush(),
+        "# A\n\n## B\n\ntext in B\n\n## C\n\ntext in C\n\n# Z\n"
+    );
+    // Among the blocks of a section it would take the blocks below with it.
+    let mut s = Session::open(Panache::default(), "# A\n\none\n\ntwo\n".to_owned());
+    let a = first(&s, "A");
+    assert!(s.insert_section(a, 1, "Mid").is_err());
+    assert_eq!(s.flush(), "# A\n\none\n\ntwo\n");
+    // But after the last block it is fine.
+    s.insert_section(a, 3, "End").unwrap();
+    assert_eq!(s.flush(), "# A\n\none\n\ntwo\n\n## End\n");
+    // An empty document takes a level 1 section.
+    let mut s = Session::open(Panache::default(), String::new());
+    let root = s.id(s.tree().root());
+    s.insert_section(root, 0, "First").unwrap();
+    assert_eq!(s.flush(), "# First\n");
+    // Titles that are not one line of text are refused.
+    for bad in ["", "  ", "two\nlines"] {
+        let mut s = Session::open(Panache::default(), doc.to_owned());
+        let a = first(&s, "A");
+        assert!(s.insert_section(a, 2, bad).is_err(), "{bad:?}");
+        assert_eq!(s.flush(), doc);
+    }
+}
+
+fn section_title(s: &Session<Panache>, n: omega_core::NodeId) -> String {
+    let tree = s.tree();
+    tree.node(n)
+        .children
+        .first()
+        .map(|&t| {
+            tree.node(t)
+                .children
+                .iter()
+                .map(|&c| tree.node(c).attrs.get("value").cloned().unwrap_or_default())
+                .collect::<String>()
+        })
+        .unwrap_or_default()
+}
+
 /// The last blocks of a section go under a new heading, at the level of the
 /// subsections that follow or one deeper; blocks with more blocks after them
 /// can't (the section would take those too).

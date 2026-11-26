@@ -1307,6 +1307,73 @@ fn enclose_section_wraps_the_last_blocks() {
     );
 }
 
+/// Adding a section at a gap holds the law on every rST document, or is refused.
+#[test]
+fn inserting_a_section_holds_on_every_rst_document() {
+    use omega_core::laws;
+    let (mut asked, mut done) = (0, 0);
+    for (path, text) in corpus() {
+        let probe = Session::open(Rst, text.clone());
+        let tree = probe.tree();
+        let mut gaps = Vec::new();
+        for n in tree.preorder() {
+            if !matches!(tree.node(n).kind, Kind::Document | Kind::Section { .. }) {
+                continue;
+            }
+            let start = usize::from(matches!(tree.node(n).kind, Kind::Section { .. }));
+            for index in start..=tree.node(n).children.len() {
+                gaps.push((probe.id(n), index));
+            }
+        }
+        let step = (gaps.len() / 16).max(1);
+        for (parent, index) in gaps.into_iter().step_by(step) {
+            let mut session = Session::open(Rst, text.clone());
+            let ok = laws::insert_section(&mut session, parent, index, "Added")
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            asked += 1;
+            done += usize::from(ok);
+        }
+    }
+    eprintln!("section insertions {done}/{asked}");
+    assert!(
+        done * 10 >= asked,
+        "only {done} of {asked} section insertions happened"
+    );
+}
+
+/// A new rST section is written in the document's own adornment for its level.
+#[test]
+fn insert_section_uses_the_documents_adornments() {
+    let doc = "Top\n===\n\nSub\n---\n\ntext\n\nNext\n----\n\nmore\n";
+    let mut s = Session::open(Rst, doc.to_owned());
+    let top = s
+        .tree()
+        .preorder()
+        .into_iter()
+        .find(|&n| matches!(s.tree().node(n).kind, Kind::Section { level: 1 }))
+        .map(|n| s.id(n))
+        .unwrap();
+    // Between Sub and Next, a sibling at their level.
+    s.insert_section(top, 2, "Added").unwrap();
+    assert_eq!(
+        s.flush(),
+        "Top\n===\n\nSub\n---\n\ntext\n\nAdded\n-----\n\nNext\n----\n\nmore\n"
+    );
+    // A sibling of Top, after everything.
+    let root = s.id(s.tree().root());
+    s.insert_section(root, 1, "Last").unwrap();
+    assert!(
+        s.flush().ends_with("more\n\nLast\n====\n"),
+        "{:?}",
+        s.flush()
+    );
+    // Among the blocks of a section it would take the blocks below with it.
+    let mut s = Session::open(Rst, "Title\n=====\n\none\n\ntwo\n".to_owned());
+    let t = s.id(s.tree().preorder()[1]);
+    assert!(s.insert_section(t, 1, "Mid").is_err());
+    assert_eq!(s.flush(), "Title\n=====\n\none\n\ntwo\n");
+}
+
 /// Numbered lists stay numbered in order, which rST requires, when items
 /// arrive, leave or reorder.
 #[test]

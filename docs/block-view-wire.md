@@ -67,7 +67,10 @@ A block in a reply looks like this:
 | `GET /probe` | `ids`, `parent`, `index` | whether the blocks could be dropped into `parent` at gap `index`: `{"ok", "here", "note", "commands"}`; `here` means the drop would change nothing |
 | `POST /op` | `op`, `ids`, more per action, optional `group` | the action's result (below) |
 | `POST /undo` | | the same shape as an action's result |
-| `POST /save` | | `{"ok", "message"}`; writes the session text to the file |
+| `POST /follow` | | `{"ok", "changed", "conflict", "message", "commands", "send", "running", "last", "state"}`; takes in a change another writer made to the file (below); `state` is null unless `changed`; `send` is whether the server has a send command, `running` whether it is running, `cancelling` whether Cancel was asked for, `last` how the last run ended (`cancelled` after a cancel) (`done`, `done: LINE`, `failed: LINE`), `preview` what the running command has shown so far (below) |
+| `POST /cancel` | | `{"ok", "message"}`; asks the running send command to stop (below); refused when nothing is running or it was already asked |
+| `POST /send` | optional `ids` | `{"ok", "message"}`; saves the session text to the file, then runs the send command on it in the background; refused with no command, while a run is going, or if the file changed on disk since it was last read |
+| `POST /save` | | `{"ok", "message"}`; writes the session text to the file, or refuses if the file changed since the server last read or wrote it |
 
 Any other route answers `404`.
 
@@ -94,8 +97,9 @@ the new state.
 | `dissolve` | | unwrap a quote, list, item or section |
 | `merge` | | join with the next paragraph |
 | `split` | `caret` (UTF-16 units into the trimmed text) or `at` (byte offset into the whole text) | cut a block in two |
-| `retype` | `to` = `paragraph` or `heading:N` | change the kind of a leaf |
+| `retype` | `to` = `paragraph` or `heading:N` | change the kind of a leaf, or turn a section into a paragraph; a section's level changes with `out` and `in` |
 | `insert_after` | `text` | add source text after the block |
+| `add` | `parent`, `index` (no `ids`) | add the most probable legal block at a gap: child `index` of `parent` (a section's title is child 0). It tries the kind of the block above, then of the one below, then a paragraph, and keeps the first that is legal; a section goes where nothing but sections follow. The new block's text is `¶` (U+00B6), selected in the result so typing replaces it |
 | `replace` | `text` | rewrite one block; blank lines around it are kept |
 | `title` | `text` | rewrite a section's title, lengthening its underline or overline if needed |
 | `text` | `text` | write the whole file text |
@@ -104,6 +108,53 @@ the new state.
 server finds what changed between the old and new text and replaces the
 smallest paragraph, code block, rule or title that holds all of it, or the
 document when no single block does. The `commands` in the reply show which.
+
+## Following the file
+
+A second writer, such as an agent appending a turn's result to a transcript,
+can change the file while the page is open. `/follow` compares the file with its
+text as last read or written (the server's idea of what is saved):
+
+- **Unchanged:** nothing happens (`changed` false).
+- **Changed, no unsaved edits:** the session takes the file's text.
+- **Changed by an append, with unsaved edits:** the session keeps its edits and
+  takes the appended text after them.
+- **Changed otherwise, with unsaved edits:** a conflict; neither side is touched
+  and `conflict` is true until the page saves or undoes.
+
+The text is written as the smallest replacement, so blocks that did not change
+keep their ids, and undo history is cleared (an older text would write over what
+arrived). The page asks about once a second.
+
+## Send
+
+`omega-block-view FILE --send-command CMD` gives the server one command, run as
+`sh -c CMD omega-send FILE` (so `$1` is the file) with its output dropped and
+its last line of standard error kept as `last`. Its standard output is the
+**preview**: text for the page to show after the document while the run goes
+(an answer arriving word by word), where a form feed (U+000C) clears what came
+before it, and kept at most 64 KiB. The preview is not document text and is
+empty again when the run ends; the canonical text arrives through `/follow`. The
+page asks four times a second while a run is going. The server does not know what
+the command is: for a TOAS transcript it is a step that appends the turn's
+result to the file, and the result reaches the page through `/follow`.
+
+With `ids` naming a block (the first, if several), the run goes only *through*
+that block: the command gets `OMEGA_SEND_AT`, the byte offset in the saved text
+where the next block starts (the end of the text if none), meaning "do the work
+for the text before this point and put the result here". Without `ids` the
+variable is not set. A result inserted mid-file is not an append, so `/follow`
+takes it in only when the page has no unsaved edits, and otherwise reports a
+conflict.
+
+## Cancel
+
+`/cancel` sends SIGTERM to the command's process group (the command runs in its
+own), and SIGKILL ten seconds later if it is still going. The command is meant
+to wind down on SIGTERM: TOAS's bridge asks the host to cancel the run and waits
+for it to end, so what is left is the transcript as it was, with no partial
+turn. Whatever way it ends, `last` is `cancelled`. On a platform without process
+groups the server uses `taskkill /T /F` (not tried).
 
 ## Undo
 

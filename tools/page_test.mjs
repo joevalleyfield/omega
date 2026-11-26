@@ -11,7 +11,7 @@
 //        CHROME=/path/to/chrome overrides the browser lookup.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -174,7 +174,7 @@ const clickButton = label => evaluate(`(() => {
 // ---- the tests ----
 
 const tests = [];
-const test = (name, fn) => tests.push({ name, fn });
+const test = (name, fn, doc) => tests.push({ name, fn, doc });
 
 test('typing with pauses in one block is one undo step, another block a second', async ({ port }) => {
   await loadPage(port);
@@ -220,7 +220,7 @@ test('Escape drops an uncommitted edit', async ({ port }) => {
   await focusLeaf(0, 5);
   await type('Z');
   await key('Escape');
-  await sleep(1000); // longer than the pause that would have committed it
+  await sleep(2000); // longer than the pause that would have committed it
   const s = await serverState(port);
   assert(s.text === DOC, `Escape should leave the file alone, got ${JSON.stringify(s.text)}`);
   assert(s.undo === 0, 'nothing should be on the undo list');
@@ -230,16 +230,16 @@ test('Escape drops an uncommitted edit', async ({ port }) => {
 test('Add paragraph inserts a selected placeholder that typing replaces', async ({ port }) => {
   await loadPage(port);
   await evaluate(`(() => { const b = [...document.querySelectorAll('.tree .block')].find(b => b.querySelector('.text')?.textContent === 'First paragraph.'); b.querySelector('.row').click(); })()`);
-  await waitFor('the Add paragraph button', () => clickButton('Add paragraph after'));
+  await waitFor('the Add paragraph button', () => clickButton('Add below'));
   const c = await waitFor('the placeholder selected', async () => {
     const i = await caretInfo();
-    return i && i.text === 'New paragraph' && i.selected === 'New paragraph' ? i : null;
+    return i && i.text === '¶' && i.selected === '¶' ? i : null;
   });
-  assert(c.selected === 'New paragraph', 'the placeholder should be selected');
+  assert(c.selected === '¶', 'the placeholder should be selected');
   await type('Hello');
   await waitFor('the typed text to commit', async () => {
     const s = await serverState(port);
-    return s.text.includes('Hello') && !s.text.includes('New paragraph') ? s : null;
+    return s.text.includes('Hello') && !s.text.includes('¶') ? s : null;
   });
   let s = await serverState(port);
   assert(s.undo === 2, `the insert and the typing are two steps, got ${s.undo}`);
@@ -250,6 +250,240 @@ test('Add paragraph inserts a selected placeholder that typing replaces', async 
   assert(await clickButton('Undo'), 'no Undo button the second time');
   s = await waitFor('second undo', async () => { const t = await serverState(port); return t.undo === 0 ? t : null; });
   assert(s.text === DOC, `undo should remove the paragraph, got ${JSON.stringify(s.text)}`);
+});
+
+test('j and k walk the blocks, and o adds a paragraph in place that typing fills', async ({ port }) => {
+  await loadPage(port);
+  await key('j'); await key('j');
+  const picked = await evaluate(`sel.length === 1 && byId.get(sel[0]).text`);
+  assert(picked === 'First paragraph.', `j twice should select the first paragraph, got ${JSON.stringify(picked)}`);
+  await key('k'); await key('j');
+  assert((await evaluate(`byId.get(sel[0]).text`)) === 'First paragraph.', 'k then j comes back');
+  await key('o');
+  const c = await waitFor('the placeholder selected', async () => {
+    const i = await caretInfo();
+    return i && i.text === '¶' && i.selected === '¶' ? i : null;
+  });
+  assert(c, 'o should leave the placeholder selected for typing');
+  await type('Mid');
+  await waitFor('the typed text to commit', async () => {
+    const t = await serverState(port);
+    return t.text.includes('Mid') && !t.text.includes('¶') ? t : null;
+  });
+  const s = await serverState(port);
+  assert(s.text === '# Title\n\nFirst paragraph.\n\nMid\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
+});
+
+test('plain keys are held back while an action is in flight, not run as commands', async ({ port }) => {
+  await loadPage(port);
+  await key('j'); await key('j');
+  // `o` starts an action; `x` right after must not delete the new block.
+  await key('o'); await key('x');
+  await waitFor('the placeholder selected', async () => (await caretInfo())?.text === '¶');
+  await sleep(300);
+  const s = await serverState(port);
+  assert(s.text === '# Title\n\nFirst paragraph.\n\n¶\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
+});
+
+test('edits made in one focus are one log entry, and the dock and panes toggle', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 5);
+  await type('A');
+  await waitFor('the first commit', async () => (await serverState(port)).text.includes('FirstA'));
+  await type('B');
+  await waitFor('the second commit', async () => (await serverState(port)).text.includes('FirstAB'));
+  const log = await evaluate(`({ n: runLog.length, count: runLog[0].count, last: document.getElementById('docklast').textContent })`);
+  assert(log.n === 1 && log.count === 2, `one entry for two commits, got ${JSON.stringify(log)}`);
+  await evaluate('document.activeElement.blur()');
+  await evaluate(`document.getElementById('dockbar').click()`);
+  assert(await evaluate(`document.getElementById('dock').classList.contains('open')`), 'the dock opens');
+  await evaluate(`document.getElementById('v-text').click()`);
+  const panes = await evaluate(`({ text: document.getElementById('p-text').hidden, cols: document.getElementById('panes').style.getPropertyValue('--cols') })`);
+  assert(panes.text && panes.cols === '1', `hiding Text leaves one pane, got ${JSON.stringify(panes)}`);
+  await evaluate(`document.getElementById('v-preview').click()`);
+  assert((await evaluate(`document.querySelectorAll('#rendered .pv').length`)) >= 3, 'the preview renders the blocks');
+});
+
+test('the text pane takes in a change to the file even while it has the focus', async ({ port, file }) => {
+  await loadPage(port);
+  // The caret is in the text pane, as after typing there and sending.
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.focus(); ta.setSelectionRange(3, 3); return true; })()`);
+  appendFileSync(file, '\nAppended by a run.\n');
+  const text = await waitFor('the text pane to show the append', () => evaluate(`(() => {
+    const ta = document.getElementById('text');
+    return ta.value.includes('Appended by a run.') ? { value: ta.value, at: ta.selectionStart, focused: document.activeElement === ta } : null; })()`), 4000);
+  assert(text.focused, 'the pane keeps the focus');
+  assert(text.at === 3, `the caret stays where it was, got ${text.at}`);
+  assert(text.value === DOC + '\nAppended by a run.\n', `unexpected text ${JSON.stringify(text.value)}`);
+});
+
+test('the text pane follows the end of the file when it was scrolled to the end', async ({ port, file }) => {
+  await loadPage(port);
+  const many = Array.from({ length: 80 }, (_, i) => `Line ${i}`).join('\n\n') + '\n';
+  appendFileSync(file, '\n' + many);
+  await waitFor('the long text', () => evaluate(`document.getElementById('text').value.includes('Line 79')`), 4000);
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.scrollTop = ta.scrollHeight; return true; })()`);
+  appendFileSync(file, '\nThe newest line.\n');
+  await waitFor('the newest line', () => evaluate(`document.getElementById('text').value.includes('The newest line.')`), 4000);
+  await sleep(100);
+  const bottom = await evaluate(`(() => { const ta = document.getElementById('text'); return ta.scrollHeight - ta.scrollTop - ta.clientHeight; })()`);
+  assert(bottom <= 4, `the pane should stay at the end, ${bottom}px short`);
+});
+
+test('a reply arriving is read-only text after the document; the pane follows it from the end or from a caret on the closing marker, and a chip says what is below', async ({ port, file }) => {
+  await loadPage(port);
+  appendFileSync(file, '\n' + Array.from({ length: 60 }, (_, i) => `Line ${i}`).join('\n\n') + '\n');
+  await waitFor('the long text', () => evaluate(`document.getElementById('text').value.includes('Line 59')`), 4000);
+  const grow = n => evaluate(`(() => { setTail(Array.from({ length: ${n} }, (_, i) => 'reply ' + i).join('\\n')); paintSpan(false); return true; })()`);
+  const geo = () => evaluate(`(() => { const ta = document.getElementById('text'); return { top: ta.scrollTop, short: ta.scrollHeight - ta.scrollTop - ta.clientHeight, chip: !document.getElementById('chip').hidden && !document.getElementById('chip').classList.contains('on'), chipText: document.getElementById('chip').textContent, doc: doc().length, value: ta.value }; })()`);
+  const docLen = (await geo()).doc;
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.scrollTop = ta.scrollHeight; return true; })()`);
+  await sleep(100);
+  await grow(10); await sleep(100);
+  let g = await geo();
+  assert(g.short <= 2 && !g.chip, `pinned to the end while the reply grows: ${JSON.stringify({ ...g, value: '' })}`);
+  assert(await evaluate(`(() => { const c = document.getElementById('chip'); return !c.hidden && c.disabled && /following/.test(c.textContent); })()`), 'a following pane shows the following pill');
+  await grow(30); await sleep(100);
+  g = await geo();
+  assert(g.short <= 2, `still pinned at 30 lines: ${g.short}`);
+  assert(g.doc === docLen && g.value.includes('>>> arriving') && g.value.endsWith('<<<'), 'the reply is after the document, between markers');
+  // A wheel-up at the end holds the pane before the scroll has moved far enough to leave it.
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.setSelectionRange(0, 0); ta.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })); return true; })()`);
+  const held = (await geo()).top;
+  await grow(40); await sleep(100);
+  g = await geo();
+  assert(g.top === held && g.short > 2, `a wheel up holds the pane: top ${g.top} (was ${held}), ${g.short}px short`);
+  await evaluate(`document.getElementById('chip').click()`);
+  // Scrolled up: nothing moves, a chip counts.
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.setSelectionRange(0, 0); ta.scrollTop = 200; return true; })()`);
+  await sleep(100);
+  await grow(60); await sleep(100);
+  g = await geo();
+  assert(g.top === 200, `scrolled up stays put, not ${g.top}`);
+  assert(g.chip && /20 new lines/.test(g.chipText), `the chip counts what arrived: ${g.chipText}`);
+  // It is read only: an edit that reaches into it is refused, a selection and a copy are not.
+  const refused = await evaluate(`(() => { const ta = document.getElementById('text'); ta.focus(); const at = doc().length + 5; ta.setSelectionRange(at, at + 4); const e = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true }); ta.dispatchEvent(e); return e.defaultPrevented; })()`);
+  assert(refused, 'a deletion inside the reply is refused');
+  const allowed = await evaluate(`(() => { const ta = document.getElementById('text'); const at = doc().length; ta.setSelectionRange(at - 3, at - 1); const e = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true }); ta.dispatchEvent(e); return !e.defaultPrevented; })()`);
+  assert(allowed, 'an edit in the document, just before the reply, is allowed');
+  // A caret on the closing marker resumes following.
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.setSelectionRange(ta.value.length, ta.value.length); ta.scrollTop = 200; return true; })()`);
+  await sleep(100);
+  await grow(90); await sleep(100);
+  g = await geo();
+  assert(g.short <= 2, `a caret on the closing marker follows: ${g.short}`);
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.setSelectionRange(0, 0); ta.scrollTop = 200; return true; })()`);
+  await sleep(100);
+  await evaluate(`document.getElementById('chip').click()`);
+  await sleep(100);
+  g = await geo();
+  assert(g.short <= 2 && !g.chip, `the chip jumps to the end and follows: ${g.short}`);
+  await evaluate(`(() => { setTail(null); paintSpan(false); return true; })()`);
+  g = await geo();
+  assert(g.value.length === docLen && !g.value.includes('arriving'), 'the reply goes when the run ends');
+});
+
+test('a reply sent through a block streams in after it, and the document around it is untouched', async ({ port, file }) => {
+  await loadPage(port);
+  const before = await evaluate(`document.getElementById('text').value`);
+  const at = await evaluate(`byId.get(state.tree.children[0].id).to`);
+  await evaluate(`(() => { setTail('streamed one\\nstreamed two', ${at}); paintSpan(false); return true; })()`);
+  const g = await evaluate(`(() => { const ta = document.getElementById('text'), back = document.getElementById('back'); return { value: ta.value, doc: doc(), tailAt, taH: ta.scrollHeight, backH: back.scrollHeight }; })()`);
+  assert(g.doc === before, 'the document text is what it was');
+  assert(g.tailAt === at && g.value.slice(at).startsWith('\n>>> arriving') || g.value.slice(at).startsWith('>>> arriving'), `the reply sits right after the first block: ${JSON.stringify(g.value.slice(at - 3, at + 40))}`);
+  assert(/<<<\n/.test(g.value) || g.value.slice(at).includes('<<<'), 'a closing marker');
+  assert(Math.abs(g.taH - g.backH) <= 2, `the mirror lays out like the textarea: ${g.taH} against ${g.backH}`);
+  // The page's own follow would see no run and take the reply away: have the server say there is one.
+  await evaluate(`(() => { const orig = post; post = async (u, b) => { const j = await orig(u, b); if (u === '/follow') { j.running = true; j.preview = 'streamed one\\nstreamed two'; } return j; }; return true; })()`);
+  // A change to the file elsewhere keeps the reply where it is, relative to its block.
+  appendFileSync(file, '\nAppended while it streams.\n');
+  await waitFor('the appended text', () => evaluate(`document.getElementById('text').value.includes('Appended while it streams.')`), 4000);
+  const h = await evaluate(`({ tailAt, ok: doc() === state.text })`);
+  assert(h.ok && h.tailAt === at, `the reply stays where it was: ${h.tailAt} against ${at}`);
+  // An edit before it moves it; an edit that reaches into it is refused.
+  const moved = await evaluate(`(() => { const ta = document.getElementById('text'); ta.focus(); ta.setSelectionRange(1, 1); const was = tailAt, len = ta.value.length; const ok = document.execCommand('insertText', false, 'XY'); return { moved: tailAt - was, grew: ta.value.length - len, ok, focused: document.activeElement === ta }; })()`);
+  assert(moved.moved === 2, `typing before the reply moves it by 2, got ${JSON.stringify(moved)}`);
+  const refused = await evaluate(`(() => { const ta = document.getElementById('text'); const a = tailAt + 5; ta.setSelectionRange(a, a + 3); const e = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true }); ta.dispatchEvent(e); return e.defaultPrevented; })()`);
+  assert(refused, 'a deletion inside the reply is refused');
+  await evaluate(`(() => { setTail(null); paintSpan(false); return true; })()`);
+  assert(await evaluate(`!document.getElementById('text').value.includes('arriving') && document.getElementById('text').value.length === doc().length`), 'the reply goes when the run ends');
+});
+
+test('a change to the file keeps the caret in the block being edited', async ({ port, file }) => {
+  await loadPage(port);
+  await focusLeaf(0, 5);
+  appendFileSync(file, '\nAppended by a run.\n');
+  await waitFor('the appended block', () => evaluate(`document.querySelectorAll('.tree .block').length >= 4`), 4000);
+  await sleep(100);
+  const c = await caretInfo();
+  assert(c && c.text === 'First paragraph.' && c.offset === 5, `the caret stays in its block at 5, got ${JSON.stringify(c)}`);
+});
+
+const mouse = (x, y) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+const shown = () => evaluate(`[...document.querySelectorAll('.zone.showbar')].map(z => z.dataset.parent + ':' + z.dataset.index)`);
+
+test('one bar shows at a time, nearest the pointer, and it stays on the way to it', async ({ port }) => {
+  await loadPage(port);
+  // The gap after the first paragraph, and the first paragraph's own box.
+  const g = await evaluate(`(() => {
+    const block = [...document.querySelectorAll('.tree .block')].find(b => b.querySelector('.text')?.textContent === 'First paragraph.');
+    const zone = block.nextElementSibling, bar = zone.firstElementChild;
+    const r = bar.getBoundingClientRect(), b = block.getBoundingClientRect();
+    const next = [...document.querySelectorAll('.tree .block')].find(b => b.querySelector('.text')?.textContent === 'Second paragraph.').getBoundingClientRect();
+    return { x: r.left + 40, line: r.top + r.height / 2, inside: b.top + b.height / 2, away: next.top + next.height / 2, id: zone.dataset.parent + ':' + zone.dataset.index };
+  })()`);
+  await mouse(g.x, g.inside);
+  await sleep(120);
+  assert((await shown()).length === 0, `no bar shows with the pointer inside a block, got ${JSON.stringify(await shown())}`);
+  await mouse(g.x, g.line - 6);
+  await sleep(120);
+  let on = await shown();
+  assert(on.length === 1 && on[0] === g.id, `the nearest gap shows alone, got ${JSON.stringify(on)}`);
+  // A little further away than it took to show it: still there.
+  await mouse(g.x, g.line + 11);
+  await sleep(120);
+  on = await shown();
+  assert(on.length === 1 && on[0] === g.id, `the bar stays on the way, got ${JSON.stringify(on)}`);
+  await mouse(g.x, g.away);
+  await sleep(120);
+  assert((await shown()).length === 0, `the bar goes when the pointer is well away, got ${JSON.stringify(await shown())}`);
+  // Selecting draws no bar.
+  await key('j'); await key('j');
+  await sleep(120);
+  assert((await shown()).length === 0, 'the selection shows no bar');
+});
+
+const SECDOC = '# A\n\n## B\n\nb text\n\n## C\n\nc text\n';
+
+test('the + below a section adds a sibling section, and the kind label lists kinds', async ({ port }) => {
+  await loadPage(port);
+  await evaluate(`[...document.querySelectorAll('.tree .row')].find(r => r.querySelector('.text').textContent === 'B').click()`);
+  await evaluate(`document.querySelector('.tree .block.sel').nextElementSibling.querySelector('.addbar').click()`);
+  const s = await waitFor('the new section', async () => {
+    const t = await serverState(port);
+    return t.text.includes('## ¶') ? t : null;
+  });
+  assert(s.text === '# A\n\n## B\n\nb text\n\n## ¶\n\n## C\n\nc text\n', `unexpected text ${JSON.stringify(s.text)}`);
+  const c = await waitFor('the placeholder selected', async () => (await caretInfo())?.selected === '¶');
+  assert(c, 'the new section title should be selected for typing');
+  await key('Escape');
+  await evaluate(`document.querySelector('.tree .block.sel .kind').click()`);
+  const items = await waitFor('the kind menu', () => evaluate(`(() => {
+    const m = document.getElementById('kindmenu');
+    const b = [...m.querySelectorAll('button')];
+    return !m.hidden && b.length === 3 ? b.map(x => x.textContent + (x.disabled ? ' off' : '')) : null; })()`));
+  assert(items[0] === 'Paragraph' && /out/.test(items[1]) && /in/.test(items[2]), `a section's kinds are Paragraph, out and in, got ${JSON.stringify(items)}`);
+}, SECDOC);
+
+test('O adds the most likely block above the selection', async ({ port }) => {
+  await loadPage(port);
+  await key('j'); await key('j');
+  await key('O');
+  const s = await waitFor('the block above', async () => {
+    const t = await serverState(port);
+    return t.text.includes('¶') ? t : null;
+  });
+  assert(s.text === '# Title\n\n¶\n\nFirst paragraph.\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
 });
 
 function assert(ok, message) { if (!ok) throw new Error(message); }
@@ -263,8 +497,9 @@ const servers = [];
 try {
   chrome = await startChrome(dir);
   page = chrome;
-  for (const { name, fn } of tests) {
-    const server = await startServer(dir, 'doc.md', DOC);
+  for (const t of tests) {
+    const { name, fn } = t;
+    const server = await startServer(dir, 'doc.md', t.doc ?? DOC);
     servers.push(server);
     try {
       await fn(server);

@@ -12,13 +12,43 @@
             --sel:#22304a; --selline:#7aa2f0; --bad:#ff8b80; --ok:#7fd091; --accent:#7aa2f0; }
   }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui, sans-serif; }
-  header { padding:10px 16px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
-  header b { font-size:16px; } header span { color:var(--muted); }
-  main { display:grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap:16px; padding:16px; }
-  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui, sans-serif; display:flex; flex-direction:column; overflow:hidden; }
+  header { padding:6px 12px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center; flex-wrap:wrap; flex:none; background:var(--bg); }
+  header b { font-size:15px; } header .file { color:var(--muted); font-size:12px; max-width:28ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left; }
+  header button, #toolbar button { margin:0; padding:3px 9px; }
+  header .grp { display:inline-flex; gap:4px; align-items:center; }
+  header label { font-size:12px; color:var(--muted); display:inline-flex; gap:3px; align-items:center; cursor:pointer; }
+  #status { margin:0 0 0 auto; min-height:0; font-size:13px; max-width:50ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #toolbar { flex:none; padding:5px 12px; border-bottom:1px solid var(--line); background:var(--card); display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; min-height:34px; }
+  #toolbar .group { margin:0; display:inline-flex; gap:3px; align-items:center; flex-wrap:wrap; }
+  #toolbar .gtitle { min-width:0; margin-right:3px; font-size:11px; }
+  #toolbar p { margin:0; font-size:13px; }
+  main { flex:1; min-height:0; display:grid; gap:0; grid-template-columns:repeat(var(--cols,2), minmax(0,1fr)); }
+  .pane { overflow:auto; padding:12px; min-width:0; border-right:1px solid var(--line); position:relative; }
+  .pane:last-child { border-right:0; }
+  .pane[hidden] { display:none; }
+  .pane.filetextpane { padding:8px; overflow:hidden; }
+  #rendered { font-family:Georgia, 'Times New Roman', serif; font-size:15.5px; line-height:1.55; max-width:70ch; }
+  #rendered h1, #rendered h2, #rendered h3, #rendered h4, #rendered h5, #rendered h6 { font-family:system-ui, sans-serif; line-height:1.25; margin:1.1em 0 .4em; }
+  #rendered p { margin:.5em 0; } #rendered pre { margin:.6em 0; padding:8px 10px; background:var(--card); border:1px solid var(--line); border-radius:5px; max-height:none; }
+  #rendered blockquote { margin:.6em 0; padding-left:12px; border-left:3px solid var(--line); color:var(--muted); }
+  #rendered code { font:13px ui-monospace, monospace; background:color-mix(in srgb, var(--muted) 14%, transparent); padding:0 3px; border-radius:3px; }
+  #rendered pre code { background:none; padding:0; }
+  #rendered .pv { border-radius:4px; cursor:pointer; }
+  /* The block the caret is in: a bar in the margin, since selection blue belongs to the blocks pane. */
+  #rendered .pv { position:relative; }
+  #rendered .pv.sel::before { content:''; position:absolute; left:-10px; top:0; bottom:0; width:3px; border-radius:2px; background:var(--selline); }
+  #rendered .opaque { color:var(--muted); }
+  #dock { flex:none; border-top:1px solid var(--line); background:var(--card); max-height:40vh; display:flex; flex-direction:column; }
+  #dock .bar { display:flex; gap:10px; align-items:center; padding:3px 12px; font-size:12px; color:var(--muted); cursor:pointer; user-select:none; }
+  #dock .bar button { margin:0; padding:1px 7px; font-size:12px; }
+  #dock .last { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #dock .body { overflow:auto; padding:4px 12px 10px; display:none; }
+  #dock.open .body { display:block; }
+  #dock h3 { margin:6px 0 4px; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
   .tree .block { border:1px solid var(--line); border-radius:6px; background:var(--card); margin:6px 0; }
-  .tree .block.sel { background:var(--sel); border-color:var(--selline); }
+  .tree .block.sel { background:color-mix(in srgb, var(--selline) 8%, transparent); box-shadow:inset 3px 0 0 var(--selline); }
   .tree .row { padding:6px 10px; cursor:pointer; display:flex; gap:8px; align-items:baseline; }
   .tree .kind { font-size:12px; color:var(--muted); min-width:72px; text-transform:uppercase; letter-spacing:.03em; }
   .tree .text { white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -30,19 +60,25 @@
   button:disabled { opacity:.4; cursor:not-allowed; }
   button:not(:disabled):hover { border-color:var(--accent); }
   textarea { width:100%; min-height:90px; font:13px ui-monospace, monospace; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:6px; }
-  .filetext { position:relative; height:46vh; }
+  .filetext { position:relative; height:100%; }
   .ft { position:absolute; inset:0; margin:0; padding:8px; width:100%; min-height:0; box-sizing:border-box; border:1px solid var(--line); border-radius:5px; font:12.5px/1.45 ui-monospace, monospace; white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:scroll; scrollbar-gutter:stable; resize:none; }
   #back { color:transparent; overflow:hidden; background:var(--bg); pointer-events:none; }
-  #back mark { background:color-mix(in srgb, var(--accent) 30%, transparent); color:transparent; border-radius:2px; }
+  #back mark { background:color-mix(in srgb, var(--accent) 7%, transparent); color:transparent; }
+  #back .arrive { display:block; background:color-mix(in srgb, var(--muted) 14%, transparent); }
+  #chip.on { opacity:.55; pointer-events:none; }
+  #chip { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); z-index:2; font-size:12px; padding:3px 10px; border-radius:12px; box-shadow:0 1px 4px rgba(0,0,0,.35); }
+  #back .bar { position:absolute; left:2px; width:3px; border-radius:2px; background:var(--selline); }
   #text { background:transparent; color:var(--fg); }
   .refused { outline:2px solid var(--bad); }
   .tree .text.editable { cursor:text; outline:none; min-width:2ch; }
   .tree .text.editable:focus { background:color-mix(in srgb, var(--accent) 10%, transparent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); border-radius:3px; }
   .tree .text.editable.refused { box-shadow:0 0 0 2px var(--bad); }
   pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font:12.5px/1.45 ui-monospace, monospace; max-height:46vh; overflow:auto; }
-  #status { min-height:1.4em; margin:0 0 10px; }
   #status.bad { color:var(--bad); } #status.ok { color:var(--ok); }
   .none { color:var(--muted); }
+  #live { border:1px dashed var(--selline); border-radius:6px; margin:6px 0; padding:8px 10px; background:var(--card); }
+  #live .tag { font-size:11px; letter-spacing:.06em; color:var(--accent); }
+  #live pre { margin:4px 0 0; white-space:pre-wrap; font:inherit; max-height:none; }
   /* Drop zones: a thin slot in every gap, live only while dragging. */
   .zone { position:relative; height:0; }
   .zone::before { content:''; position:absolute; left:0; right:0; top:-9px; height:18px; display:none; border-radius:4px; }
@@ -52,6 +88,28 @@
   body.dragging .zone.here::before { background:color-mix(in srgb, var(--accent) 30%, transparent); }
   body.dragging .zone.hot::before { outline:2px solid var(--fg); }
   .row[draggable=true] { cursor:grab; }
+  /* The + bar is one button across the gap, a centred +, drawn over the gap so
+     the blocks after it never move. It is taller than the drop zone's landing
+     area (18px), so it is easier to hit than a drop is. It is drawn from the
+     point of view of the pointer: only the gap nearest it shows, and it stays
+     while the pointer is on it. The selection draws none. */
+  .zone .addbar { position:absolute; left:0; right:0; top:-12px; height:24px; margin:0; padding:0; display:flex; align-items:center; justify-content:center;
+                  border:1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius:6px;
+                  background:color-mix(in srgb, var(--accent) 16%, var(--card)); color:var(--accent); font:600 17px/1 system-ui, sans-serif;
+                  opacity:0; pointer-events:none; z-index:3; cursor:pointer; transition:opacity .08s; }
+  .zone .addbar:hover { background:color-mix(in srgb, var(--accent) 32%, var(--card)); border-color:var(--accent); }
+  .zone.showbar .addbar, .tree > div > .zone:only-child .addbar { opacity:1; pointer-events:auto; }
+  body.dragging .zone .addbar { display:none; }
+  .tree .kind { cursor:pointer; border-bottom:1px dotted transparent; }
+  .tree .kind:hover { border-bottom-color:var(--muted); }
+  #kindmenu { position:fixed; z-index:20; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:4px; display:flex; flex-direction:column; box-shadow:0 6px 20px rgba(0,0,0,.2); }
+  #kindmenu[hidden] { display:none; }
+  #kindmenu button { margin:1px 0; text-align:left; border-color:transparent; }
+  #help { position:fixed; inset:0; background:color-mix(in srgb, var(--bg) 80%, transparent); display:flex; align-items:center; justify-content:center; z-index:10; }
+  #help[hidden] { display:none; }
+  #help .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 18px; max-width:620px; max-height:85vh; overflow:auto; box-shadow:0 8px 30px rgba(0,0,0,.25); }
+  #help h3 { margin:0 0 8px; font-size:14px; } #help h4 { margin:12px 0 4px; font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  #help dl { display:grid; grid-template-columns:auto 1fr; gap:3px 14px; margin:0; font-size:13px; } #help dt { font-family:ui-monospace, monospace; color:var(--accent); } #help dd { margin:0; }
   pre.cmd { max-height:none; color:var(--muted); font-size:12px; }
   #log .entry { border-top:1px solid var(--line); padding:6px 0; font-size:12px; }
   #log .entry b { font-weight:600; } #log .entry.refused b { color:var(--bad); }
@@ -64,19 +122,39 @@
 </style>
 </head>
 <body>
-<header><b>Block view</b><span id="file"></span><button id="undo" disabled>Undo</button><span class="legend">drag a block: <i style="background:color-mix(in srgb, var(--ok) 45%, transparent)"></i>allowed <i style="background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--bad) 35%, transparent) 0 6px, transparent 6px 12px)"></i>refused <i style="background:color-mix(in srgb, var(--accent) 30%, transparent)"></i>where it was</span></header>
-<main>
-  <section>
-    <p id="status"></p>
+<header>
+  <b>Block view</b><span class="file" id="file"></span>
+  <span class="grp"><button id="undo" disabled title="Undo (u)">Undo</button></span>
+  <span class="grp">
+    <button id="send" hidden title="Save, then run one step on the whole file (Ctrl/Cmd+Enter)">Send</button>
+    <button id="sendhere" hidden title="Run only through the selected block; the result lands right after it (Ctrl/Cmd+Shift+Enter)">Send through block</button>
+    <button id="cancel" hidden title="Stop the running step (Esc while running)">Cancel</button>
+    <button id="save" title="Write the text to the file (Ctrl/Cmd+S)">Save</button>
+  </span>
+  <span class="grp views"><label><input type="checkbox" id="v-blocks" checked>Blocks</label><label><input type="checkbox" id="v-text" checked>Text</label><label><input type="checkbox" id="v-preview">Preview</label></span>
+  <span id="status"></span>
+</header>
+<div id="toolbar"><p class="none">Click a block.</p></div>
+<main id="panes">
+  <section class="pane" id="p-blocks">
     <div id="tree" class="tree"></div>
+    <div id="live" hidden><span class="tag">ARRIVING (NOT YET IN THE FILE)</span><pre></pre></div>
   </section>
-  <section>
-    <div class="panel" id="tools"><h3>Selected block</h3><p class="none">Click a block.</p></div>
-    <div class="panel"><h3>Commands</h3><pre id="preview" class="cmd">Hover a drop zone to see the session calls a drop there would make.</pre></div>
-    <div class="panel"><h3>File text <button id="save" style="float:right">Save to file</button></h3><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea></div></div>
-    <div class="panel"><h3>What ran</h3><div id="log"><p class="none">Each action's session calls are listed here, with what changed in the text.</p></div></div>
-  </section>
+  <section class="pane filetextpane" id="p-text"><div class="filetext"><div id="back" class="ft"></div><textarea id="text" class="ft" spellcheck="false"></textarea><button id="chip" hidden title="Jump to the end and follow the reply">↓ streaming</button></div></section>
+  <section class="pane" id="p-preview" hidden><div id="rendered"></div></section>
 </main>
+<div id="kindmenu" hidden></div>
+<div id="help" hidden><div class="card"><h3>Keys <span class="none" style="font-weight:normal">(press ? or Esc to close)</span></h3>
+<h4>Move around</h4><dl><dt>j k ↓ ↑</dt><dd>select the next or previous block</dd><dt>Enter  i</dt><dd>edit the block's text (Esc stops, discarding what is not yet saved)</dd><dt>Esc</dt><dd>cancel a running step; otherwise deselect</dd></dl>
+<h4>Change the document</h4><dl><dt>o  O</dt><dd>add the most likely block below or above the block, ready to type</dd><dt>x  Del</dt><dd>delete the block</dd><dt>J K</dt><dd>move the block down or up among its siblings</dd><dt>&gt; &lt;</dt><dd>in (join the block before) or out (leave its section, quote or item)</dd><dt>1 2 3  0</dt><dd>make it a heading of that level, or a paragraph</dd><dt>m</dt><dd>pick up and move with the arrow keys; Enter drops, Esc puts down</dd><dt>u</dt><dd>undo</dd></dl>
+<h4>Run</h4><dl><dt>Ctrl/Cmd+Enter</dt><dd>send: save, then run one step</dd><dt>Ctrl/Cmd+Shift+Enter</dt><dd>send through the selected block</dd><dt>Ctrl/Cmd+S</dt><dd>save to the file</dd></dl></div></div>
+<footer id="dock">
+  <div class="bar" id="dockbar"><span id="docktoggle">▸</span><b>What ran</b><span class="last" id="docklast">nothing yet</span><button id="dockclear" title="Clear the log">Clear</button></div>
+  <div class="body">
+    <h3>Commands (hover a drop place while dragging)</h3><pre id="preview" class="cmd">Hover a drop zone to see the session calls a drop there would make.</pre>
+    <h3>Log</h3><div id="log"><p class="none">Each action's session calls are listed here, with what changed in the text.</p></div>
+  </div>
+</footer>
 <script>
 let state = null, sel = [], can = {}, parentOf = new Map(), byId = new Map();
 const $ = id => document.getElementById(id);
@@ -128,15 +206,24 @@ function textDiff(a, b) {
   return out;
 }
 
-function logRun(title, ok, commands, diff) {
-  runLog.unshift({ title, ok, commands, diff });
-  runLog.length = Math.min(runLog.length, 8);
+function logRun(title, ok, commands, diff, group, base) {
+  // Edits made in one focus are one entry, updated as they continue: what
+  // shows is the whole change since the focus began, not each pause in typing.
+  const head = runLog[0];
+  if (group && ok && head && head.group === group && head.ok) {
+    head.count++; head.title = title; head.commands = commands;
+    head.diff = base !== undefined ? textDiff(head.base, state.text) : diff;
+  } else {
+    runLog.unshift({ title, ok, commands, diff, group, base, count: 1, at: new Date() });
+  }
+  runLog.length = Math.min(runLog.length, 40);
+  const clock = d => d.toTimeString().slice(0, 8);
   const el = $('log');
   el.replaceChildren(...runLog.map(r => {
     const d = document.createElement('div');
     d.className = 'entry' + (r.ok ? '' : ' refused');
     const b = document.createElement('b');
-    b.textContent = r.ok ? r.title : 'Refused: ' + r.title;
+    b.textContent = clock(r.at) + '  ' + (r.ok ? r.title : 'Refused: ' + r.title) + (r.count > 1 ? '  (' + r.count + ' edits)' : '');
     d.appendChild(b);
     if (r.commands.length) {
       const pre = document.createElement('pre');
@@ -156,6 +243,8 @@ function logRun(title, ok, commands, diff) {
     }
     return d;
   }));
+  const first = runLog[0];
+  $('docklast').textContent = runLog.length + ' · ' + (first.ok ? first.title : 'Refused: ' + first.title);
 }
 
 function zone(parent, index) {
@@ -163,6 +252,15 @@ function zone(parent, index) {
   z.className = 'zone';
   z.dataset.parent = parent.id;
   z.dataset.index = index;
+  // A list's children are its items, which `+` does not add yet.
+  if (!/list$/.test(parent.kind)) {
+    const bar = document.createElement('button');
+    bar.className = 'addbar';
+    bar.textContent = '+'; bar.draggable = false;
+    bar.title = 'Add the most likely block here';
+    bar.onclick = e => { e.stopPropagation(); addAt(parent.id, index); };
+    z.appendChild(bar);
+  }
   z.ondragover = e => {
     if (!drag) return;
     // A zone not yet checked is checked now; a drop is allowed meanwhile and
@@ -201,6 +299,8 @@ function draw(node) {
     const kind = document.createElement('span');
     kind.className = 'kind';
     kind.textContent = node.kind === 'section' ? 'section ' + node.level : node.kind;
+    kind.title = 'Change the kind of this block';
+    kind.onclick = e => { e.stopPropagation(); showKinds(node, kind); };
     const text = document.createElement('span');
     text.className = 'text';
     text.textContent = node.text;
@@ -296,13 +396,34 @@ function nearest(ok, here, test) {
   return c[0];
 }
 
+// Run keys work wherever the focus is; settle() (in the buttons) saves an
+// edit in progress first.
+document.addEventListener('keydown', e => {
+  if (!(e.metaKey || e.ctrlKey)) return;
+  if (e.key === 'Enter') { e.preventDefault(); (e.shiftKey ? $('sendhere') : $('send')).click(); }
+  else if (e.key === 's') { e.preventDefault(); $('save').click(); }
+});
+
 document.addEventListener('keydown', async e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.isContentEditable || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
   const k = e.key;
+  if (busy) { e.preventDefault(); return; }
   if (!drag) {
-    if (k === 'm') { e.preventDefault(); startMove(); }
+    if (k === 'Escape' && !$('kindmenu').hidden) { $('kindmenu').hidden = true; return; }
+    if (k === 'Escape' && !$('help').hidden) { $('help').hidden = true; return; }
+    if (k === '?') { e.preventDefault(); help(); }
+    else if (k === 'm') { e.preventDefault(); startMove(); }
     else if (k === 'u') { e.preventDefault(); if (!$('undo').disabled) $('undo').click(); }
-    else if (k === 'Escape' && sel.length) { sel = []; can = {}; render(); }
+    else if (k === 'j' || k === 'ArrowDown') { e.preventDefault(); stepSelection(1); }
+    else if (k === 'k' || k === 'ArrowUp') { e.preventDefault(); stepSelection(-1); }
+    else if (k === 'Enter' || k === 'i') { e.preventDefault(); if (!editSelected() && sel.length === 1) { const n = byId.get(sel[0]); if (n && n.children.length) { sel = [n.children[0].id]; applySel(false); } } }
+    else if (k === 'o') { e.preventDefault(); addBelow(); }
+    else if (k === 'O') { e.preventDefault(); addAbove(); }
+    else if (k in keyOps && sel.length) { e.preventDefault(); act({ ids: sel.join(','), ...keyOps[k] }); }
+    else if (k === 'Escape') {
+      if (!$('cancel').hidden && !$('cancel').disabled) $('cancel').click();
+      else if (sel.length) { sel = []; can = {}; render(); }
+    }
     return;
   }
   if (!cursor) { if (k === 'Escape') endDrag(); return; }
@@ -363,29 +484,182 @@ let groups = 0;
 
 function syncText() {
   const ta = $('text');
-  if (document.activeElement !== ta && ta.value !== state.text) ta.value = state.text;
+  // The pane takes the document's text unless an edit in it is waiting to be
+  // sent (that edit is the newer text). It does so with the focus too: after
+  // typing in it and sending, the focus stays, and what a run appends must still
+  // show. The caret and selection move with the text around them, and a pane
+  // that was scrolled to the end stays there as the text grows.
+  if (doc() !== state.text && ta.dataset.dirty !== '1') {
+    const old = doc(), now = state.text;
+    const atEnd = ta.scrollTop + ta.clientHeight >= ta.scrollHeight - 4;
+    const top = ta.scrollTop;
+    let p = 0;
+    while (p < old.length && p < now.length && old[p] === now[p]) p++;
+    let q = 0;
+    while (q < old.length - p && q < now.length - p && old[old.length - 1 - q] === now[now.length - 1 - q]) q++;
+    const delta = now.length - old.length;
+    const move = i => (i <= p ? i : i >= old.length - q ? i + delta : p);
+    // Positions in the value: before the reply, inside it, or after it.
+    const L = tail.length, at = tailAt;
+    const where = i => (L === 0 || i <= at ? { k: 0, d: i } : i < at + L ? { k: 1, o: i - at } : { k: 2, d: i - L });
+    const sel0 = [where(ta.selectionStart), where(ta.selectionEnd)];
+    const newAt = L ? move(at) : 0;
+    const back = w => (w.k === 0 ? move(w.d) : w.k === 1 ? newAt + w.o : move(w.d) + L);
+    ta.value = L ? now.slice(0, newAt) + tail + now.slice(newAt) : now;
+    tailAt = newAt; valLen = ta.value.length;
+    if (document.activeElement === ta) ta.setSelectionRange(back(sel0[0]), back(sel0[1]));
+    ta.scrollTop = atEnd ? ta.scrollHeight : top;
+    $('back').scrollTop = ta.scrollTop;
+  }
   paintSpan(document.activeElement !== ta);
 }
 
-// Mark the selected blocks' source in the file text (a mirror behind the
-// textarea carries the mark), and scroll to it if asked.
+// A reply on its way in is part of the textarea's value, between marker lines
+// where it will land (the end of the file for a Send, after the block for a
+// send-through), so it scrolls, takes a caret and selects like any text. It is
+// not the document: `doc()` is the value without it, edits that would touch
+// it are refused, and it goes when the run ends. A pane at the end, or with
+// the caret on the closing marker, follows the reply as it grows; otherwise
+// nothing moves, and a chip says how much has arrived.
+let arriving = null, tail = '', tailAt = 0, pausedAt = 0, wasFollowing = true, holding = false, lastUp = 0, valLen = 0;
+const doc = () => { const v = $('text').value; return tail === '' ? v : v.slice(0, tailAt) + v.slice(tailAt + tail.length); };
+// `reply` marked off at doc offset `at`: it starts on a line of its own, and
+// the text after it starts on one too.
+function tailFor(reply, at) {
+  if (reply === null) return '';
+  const d = doc();
+  const before = d.slice(0, at), after = d.slice(at);
+  return (before === '' || before.endsWith('\n') ? '' : '\n') + '>>> arriving (not yet in the file) - read only\n' +
+    reply + (reply.endsWith('\n') ? '' : '\n') + '<<<' + (after === '' || after.startsWith('\n') ? '' : '\n');
+}
+const closingAt = () => tailAt + tail.lastIndexOf('<<<');
+const onClosing = s => tail !== '' && s >= closingAt() && s <= closingAt() + 3;
+function tailLines() { return tail === '' ? 0 : tail.split('\n').length; }
+function followingTail() {
+  const ta = $('text');
+  if (tail === '') return true;
+  return onClosing(ta.selectionStart) || (!holding && ta.scrollTop + ta.clientHeight >= ta.scrollHeight - 2);
+}
+function chip() {
+  const c = $('chip'), f = followingTail();
+  if (wasFollowing && !f) pausedAt = tailLines();
+  wasFollowing = f;
+  c.hidden = tail === '';
+  c.classList.toggle('on', f);
+  c.disabled = f;
+  if (tail !== '') {
+    const n = tailLines() - pausedAt;
+    c.textContent = f ? '● following' : n > 0 ? '↓ ' + n + ' new line' + (n === 1 ? '' : 's') : '↓ streaming';
+  }
+}
+// Put a new tail (or none) into the text, `at` being where it lands when there
+// is none yet. The caret, the selection and the scroll position stay unless the
+// pane is following.
+function setTail(reply, at) {
+  const ta = $('text'), follow = followingTail();
+  const place = tail === '' ? (at === undefined ? doc().length : Math.min(at, doc().length)) : tailAt;
+  const next = tailFor(reply, place);
+  if (next === tail) { arriving = reply; return; }
+  const s = ta.selectionStart, e = ta.selectionEnd, wasClosing = onClosing(s);
+  const oldAt = tailAt, oldL = tail.length;
+  // Only the tail's range is replaced, and the scroll position is left alone
+  // unless following: assigning it would cancel a scroll in flight.
+  const pos = i => (oldL === 0 || i <= oldAt ? i : i < oldAt + oldL ? Math.min(i, place + next.length) : i - oldL + next.length);
+  ta.setRangeText(next, place, place + oldL, 'end');
+  tail = next; tailAt = place; arriving = reply; valLen = ta.value.length;
+  if (wasClosing && next !== '') ta.setSelectionRange(closingAt() + 3, closingAt() + 3);
+  else ta.setSelectionRange(Math.min(pos(s), ta.value.length), Math.min(pos(e), ta.value.length));
+  if (follow && next !== '') ta.scrollTop = ta.scrollHeight;
+  $('back').scrollTop = ta.scrollTop;
+  chip();
+}
+// The tail is read only: no edit may reach into it. Moving, selecting and copying are native.
+$('text').addEventListener('beforeinput', e => {
+  if (tail === '') return;
+  const ta = $('text'), s = ta.selectionStart, en = ta.selectionEnd, end = tailAt + tail.length;
+  const fwd = /Forward/.test(e.inputType), bwd = /Backward/.test(e.inputType), one = s === en;
+  if ((s < end && en > tailAt) || (one && fwd && en === tailAt) || (one && bwd && s === end)) { e.preventDefault(); return; }
+});
+// An edit before the tail moves it.
+$('text').addEventListener('input', () => {
+  const ta = $('text'), delta = ta.value.length - valLen;
+  // The caret after an edit is at its end; before the reply means at or before where the reply started.
+  if (tail !== '' && ta.selectionStart <= tailAt + Math.max(delta, 0)) tailAt += delta;
+  valLen = ta.value.length;
+});
+$('text').addEventListener('drop', e => { if (tail !== '') e.preventDefault(); });
+// Going up on purpose holds the pane where it is, even while the first
+// frames of the scroll are still within reach of the end.
+$('text').addEventListener('wheel', e => { if (e.deltaY < 0) { holding = true; lastUp = performance.now(); } });
+$('text').addEventListener('keydown', e => { if (['PageUp', 'ArrowUp', 'Home'].includes(e.key)) { holding = true; lastUp = performance.now(); } });
+$('text').addEventListener('scroll', () => {
+  const ta = $('text');
+  if (holding && performance.now() - lastUp > 400 && ta.scrollTop + ta.clientHeight >= ta.scrollHeight - 2) holding = false;
+  chip();
+});
+$('text').addEventListener('click', chip);
+$('text').addEventListener('keyup', chip);
+$('chip').onclick = () => {
+  const ta = $('text'); holding = false;
+  ta.focus(); ta.setSelectionRange(closingAt() + 3, closingAt() + 3);
+  ta.scrollTop = ta.scrollHeight; $('back').scrollTop = ta.scrollTop; chip();
+};
+
+// The reply's region in the mirror: a tinted band behind the textarea's own
+// text. The mirror is the document with the marked block(s) and the reply cut
+// in, laid out exactly as the textarea's value is.
 function paintSpan(scroll) {
-  const ta = $('text'), back = $('back'), v = ta.value;
+  const ta = $('text'), back = $('back'), v = doc();
   const nodes = sel.map(i => byId.get(i)).filter(Boolean);
   back.replaceChildren();
-  if (!nodes.length || v !== state.text) { back.textContent = v + '\n'; back.scrollTop = ta.scrollTop; return; }
-  const from = Math.min(...nodes.map(n => n.from)), to = Math.max(...nodes.map(n => n.to));
-  const mark = document.createElement('mark');
-  mark.textContent = v.slice(from, to);
-  back.append(document.createTextNode(v.slice(0, from)), mark, document.createTextNode(v.slice(to) + '\n'));
-  if (scroll) ta.scrollTop = Math.max(0, mark.offsetTop - ta.clientHeight / 3);
+  const marking = nodes.length && v === state.text;
+  const from = marking ? Math.min(...nodes.map(n => n.from)) : 0, to = marking ? Math.max(...nodes.map(n => n.to)) : 0;
+  // Cut points in the document: the marked span's ends and where the reply goes.
+  const cuts = [...new Set([0, v.length, ...(marking ? [from, to] : []), ...(tail !== '' ? [tailAt] : [])])].sort((x, y) => x - y);
+  const marks = [];
+  for (let k = 0; k + 1 < cuts.length || k === 0; k++) {
+    const a = cuts[k], b = cuts[k + 1] === undefined ? a : cuts[k + 1];
+    if (tail !== '' && a === tailAt) addTail(back);
+    if (b > a) {
+      let text = v.slice(a, b);
+      // The reply ends its own line when the text after it began with one.
+      if (tail !== '' && a === tailAt && !tail.endsWith('\n') && text.startsWith('\n')) text = text.slice(1);
+      if (marking && a >= from && b <= to) { const m = document.createElement('mark'); m.textContent = text; back.append(m); marks.push(m); }
+      else back.append(document.createTextNode(text));
+    }
+    if (cuts[k + 1] === undefined) break;
+  }
+  if (tail !== '' && tailAt === v.length && !back.querySelector('.arrive')) addTail(back);
+  if (tail === '' || tailAt < v.length) back.append(document.createTextNode('\n'));
+  // One bar down the margin for the whole span, however many lines it wraps to.
+  if (marks.length) {
+    const rects = marks.flatMap(m => [...m.getClientRects()]), at = back.getBoundingClientRect().top - back.scrollTop;
+    if (rects.length) {
+      const bar = document.createElement('div');
+      bar.className = 'bar';
+      bar.style.top = (Math.min(...rects.map(r => r.top)) - at - 1) + 'px';
+      bar.style.height = (Math.max(...rects.map(r => r.bottom)) - Math.min(...rects.map(r => r.top)) + 2) + 'px';
+      back.append(bar);
+    }
+    if (scroll) ta.scrollTop = Math.max(0, marks[0].offsetTop - ta.clientHeight / 3);
+  }
   back.scrollTop = ta.scrollTop;
 }
+function addTail(back) {
+  const lead = tail.startsWith('\n') ? '\n' : '';
+  if (lead) back.append(document.createTextNode(lead));
+  const t = document.createElement('span');
+  t.className = 'arrive';
+  t.textContent = tail.slice(lead.length);
+  back.append(t);
+}
+
+window.addEventListener('resize', () => { if (state) paintSpan(false); });
 
 function applySel(fromFile) {
   can = {};
   document.querySelectorAll('.block').forEach(b => b.classList.toggle('sel', sel.includes(b.dataset.id)));
-  tools(); probe(); paintSpan(!fromFile);
+  tools(); probe(); paintSpan(!fromFile); reveal(true);
 }
 
 // Where the caret last was in a block's text (a button click moves focus away).
@@ -430,7 +704,7 @@ function makeEditable(el, node, row) {
   el.addEventListener('input', () => {
     el.dataset.dirty = '1'; el.classList.remove('refused');
     clearTimeout(el._t);
-    el._t = setTimeout(() => commitBlock(el, false), 700);
+    el._t = setTimeout(() => commitBlock(el, false), 1500);
   });
   el.addEventListener('blur', () => { row.draggable = true; clearTimeout(el._t); commitBlock(el, true); });
   el.addEventListener('keydown', e => {
@@ -439,7 +713,6 @@ function makeEditable(el, node, row) {
       el.dataset.dirty = ''; el.textContent = byId.get(node.id)?.text ?? node.text; el.classList.remove('refused');
       el.blur(); return;
     }
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); commitBlock(el, false); return; }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && getSelection().isCollapsed) {
       const down = e.key === 'ArrowDown', at = caretOffset(el);
       if (down ? at !== el.textContent.length : at !== 0) return;
@@ -467,7 +740,7 @@ async function doCommitBlock(el, leaving) {
   const isTitle = byId.get(id)?.kind === 'section';
   const j = await post('/op', { ids: id, op: isTitle ? 'title' : 'replace', text, group: el.dataset.group || '' });
   state = j.state;
-  logRun(j.ok ? (isTitle ? 'edited a heading' : 'edited a block') : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
+  logRun(j.ok ? (isTitle ? 'edited a heading' : 'edited a block') : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null, el.dataset.group || '', was);
   if (!j.ok) {
     say(j.message, false);
     if (leaving) { reindex(); render(); say('Put back what it was: ' + j.message, false); }
@@ -525,13 +798,13 @@ function commitFile(leaving) {
 async function doCommitFile(leaving) {
   const ta = $('text');
   if (ta.dataset.dirty !== '1') return;
-  const text = ta.value;
+  const text = doc();
   ta.dataset.dirty = '';
   if (text === state.text) { paintSpan(false); return; }
   const was = state.text;
   const j = await post('/op', { ids: state.tree.id, op: 'text', text, group: ta.dataset.group || '' });
   state = j.state;
-  logRun(j.ok ? 'edited the file text' : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
+  logRun(j.ok ? 'edited the file text' : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null, ta.dataset.group || '', was);
   if (!j.ok) {
     say(j.message, false);
     if (leaving) { reindex(); render(); } else { ta.classList.add('refused'); ta.dataset.dirty = '1'; reindex(); }
@@ -548,7 +821,7 @@ $('text').addEventListener('input', () => {
   ta.dataset.dirty = '1'; ta.classList.remove('refused');
   paintSpan(false);
   clearTimeout(ta._t);
-  ta._t = setTimeout(() => commitFile(false), 700);
+  ta._t = setTimeout(() => commitFile(false), 1500);
 });
 $('text').addEventListener('focus', () => { $('text').dataset.group = 'g' + (++groups); });
 $('text').addEventListener('blur', () => commitFile(true));
@@ -556,8 +829,9 @@ $('text').addEventListener('scroll', () => { $('back').scrollTop = $('text').scr
 // A caret in the file text selects the block it is in.
 function selectAtCaret() {
   const ta = $('text');
-  if (ta.dataset.dirty === '1' || ta.value !== state.text) return;
-  const at = ta.selectionStart;
+  if (ta.dataset.dirty === '1' || doc() !== state.text) return;
+  let at = ta.selectionStart;
+  if (tail !== '' && at > tailAt) { if (at < tailAt + tail.length) return; at -= tail.length; }
   let best = null;
   (function walk(n) {
     for (const c of n.children) {
@@ -581,12 +855,60 @@ async function settle() {
 
 function render() {
   byId.clear(); parentOf.clear(); index(state.tree, null);
-  $('file').textContent = state.file + ' (' + state.format + ')';
+  $('file').textContent = state.file;
+  $('file').title = state.file + ' (' + state.format + ')';
   $('tree').replaceChildren(draw(state.tree));
   syncText();
   $('undo').disabled = !(state.undo > 0);
   sel = sel.filter(id => byId.has(id));
   tools();
+  renderPreview();
+  reveal(false);
+}
+
+// The panes scroll on their own, but follow the selection: the block, its
+// source in the text and its rendering are brought into view together.
+function reveal(all) {
+  const id = sel[0];
+  document.querySelectorAll('#rendered .pv.sel').forEach(e => e.classList.remove('sel'));
+  if (!id) return;
+  const rendered = document.querySelector('#rendered .pv[data-id="' + CSS.escape(id) + '"]');
+  if (rendered) { rendered.classList.add('sel'); if (all !== false) rendered.scrollIntoView({ block: 'nearest' }); }
+  const block = document.querySelector('.tree .block[data-id="' + CSS.escape(id) + '"]');
+  if (block && all !== false) block.scrollIntoView({ block: 'nearest' });
+}
+
+// A rendering of the document from its blocks: headings, paragraphs with the
+// common inline marks, code, quotes and lists. Markdown only; an rST document
+// shows its blocks as text.
+function inlineHtml(text) {
+  const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let h = esc(text);
+  h = h.replace(/`([^`]+)`/g, '<code>$1</code>');
+  h = h.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
+  h = h.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>');
+  return h;
+}
+function previewNode(n) {
+  const md = state.format === 'md';
+  const mk = (tag, cls) => { const e = document.createElement(tag); e.className = 'pv ' + (cls || ''); e.dataset.id = n.id; e.onclick = ev => { ev.stopPropagation(); pick(n.id, false); }; return e; };
+  const kids = parent => { for (const c of n.children) parent.appendChild(previewNode(c)); return parent; };
+  switch (n.kind) {
+    case 'section': { const e = mk('h' + Math.min(6, Math.max(1, n.level))); e.innerHTML = md ? inlineHtml(n.text) : ''; if (!md) e.textContent = n.text; const f = document.createDocumentFragment(); f.append(e); for (const c of n.children) f.appendChild(previewNode(c)); return f; }
+    case 'paragraph': { const e = mk('p'); if (md) e.innerHTML = inlineHtml(n.text); else e.textContent = n.text; return e; }
+    case 'code': { const e = mk('pre'); const lines = n.text.split('\n'); if (/^(```|~~~)/.test(lines[0])) lines.shift(); if (/^(```|~~~)/.test(lines[lines.length - 1] || '')) lines.pop(); const c = document.createElement('code'); c.textContent = lines.join('\n'); e.appendChild(c); return e; }
+    case 'quote': return kids(mk('blockquote'));
+    case 'bullet list': return kids(mk('ul'));
+    case 'ordered list': return kids(mk('ol'));
+    case 'item': return kids(mk('li'));
+    case 'rule': return mk('hr');
+    default: { if (n.container) return kids(mk('div')); const e = mk('pre', 'opaque'); e.textContent = n.text; return e; }
+  }
+}
+function renderPreview() {
+  if ($('p-preview').hidden) return;
+  const root = $('rendered');
+  root.replaceChildren(...state.tree.children.map(previewNode));
 }
 
 // A click selects one block; shift-click extends to the clicked sibling.
@@ -629,14 +951,22 @@ function group(title, ...buttons) {
   return g;
 }
 
+// While an action is in flight, plain keys are held back, not run as commands:
+// the caret has not reached the block they were typed for (after `o`, the new
+// paragraph's text). The keys typed in that moment are dropped.
+let busy = false;
 async function act(params) {
-  await settle();
-  const j = await post('/op', params);
-  state = j.state;
-  if (j.ok) sel = j.select;
-  logRun(j.ok ? (j.message || params.op) : j.message, j.ok, j.commands || []);
-  say(j.ok ? (j.message ? 'Done: ' + j.message + '.' : 'Done.') : j.message, j.ok);
-  render(); probe();
+  busy = true;
+  try {
+    await settle();
+    const j = await post('/op', params);
+    state = j.state;
+    if (j.ok) sel = j.select;
+    logRun(j.ok ? (j.message || params.op) : j.message, j.ok, j.commands || []);
+    say(j.ok ? (j.message ? 'Done: ' + j.message + '.' : 'Done.') : j.message, j.ok);
+    render(); probe(); reveal(true);
+    return j;
+  } finally { busy = false; }
 }
 
 $('undo').onclick = async () => {
@@ -650,17 +980,136 @@ $('undo').onclick = async () => {
   render(); probe();
 };
 
+// Add the most probable legal block at a gap (the server picks its kind from
+// the neighbours and tries each until one is legal); a block that needs text
+// to exist gets a placeholder, selected so typing replaces it.
+async function addAt(parentId, index) {
+  const j = await act({ op: 'add', parent: parentId, index });
+  if (!j || !j.ok) return;
+  const el = editableOf(sel[0]);
+  if (el) {
+    el.focus();
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }
+}
+// A gap named from the block you are on: below it or above it, in its parent.
+function addBeside(below) {
+  if (!sel.length) { say('Select a block first.', false); return; }
+  const id = below ? sel[sel.length - 1] : sel[0];
+  const parent = parentOf.get(id);
+  const at = parent && parent.children.findIndex(c => c.id === id);
+  if (!parent || at < 0) return;
+  return addAt(parent.id, parent.offset + at + (below ? 1 : 0));
+}
+const addBelow = () => addBeside(true), addAbove = () => addBeside(false);
+
+// The kind label lists the kinds the block can be switched to; the ones that
+// would be refused are greyed, with the reason.
+async function showKinds(node, anchor) {
+  if (!(sel.length === 1 && sel[0] === node.id)) { sel = [node.id]; applySel(false); }
+  const found = await (await fetch('/can?ids=' + encodeURIComponent(node.id))).json();
+  can = found; tools();
+  const menu = $('kindmenu');
+  menu.replaceChildren();
+  // A leaf is switched among paragraph and the heading levels. A section is
+  // switched to a paragraph (its heading goes), or to the level above or below
+  // by Out and In, which is how a section's level changes.
+  const entries = node.kind === 'section'
+    ? [['Paragraph', 'paragraph', { op: 'retype', to: 'paragraph' }],
+       ['Section ' + (node.level - 1) + ' (out)', 'out', { op: 'out' }],
+       ['Section ' + (node.level + 1) + ' (in)', 'in', { op: 'in' }]]
+    : [['Paragraph', 'paragraph', { op: 'retype', to: 'paragraph' }],
+       ...[1, 2, 3, 4, 5, 6].map(n => ['Heading ' + n, 'h' + n, { op: 'retype', to: 'heading:' + n }])];
+  for (const [label, key, params] of entries) {
+    const b = document.createElement('button');
+    const c = found[key];
+    b.textContent = label; b.disabled = !(c && c.ok); b.title = c ? c.note : '';
+    b.onclick = () => { menu.hidden = true; act({ ids: node.id, ...params }); };
+    menu.appendChild(b);
+  }
+  const rc = anchor.getBoundingClientRect();
+  menu.style.left = rc.left + 'px'; menu.style.top = rc.bottom + 4 + 'px';
+  menu.hidden = false;
+}
+document.addEventListener('click', e => { if (!e.target.closest('#kindmenu')) $('kindmenu').hidden = true; });
+
+// One bar shows at a time: the gap nearest the pointer, within a few pixels
+// of its line and across the bar's width. Where two gaps are that close (the
+// end of a section and the gap after it) the nearer wins, the inner on a tie.
+// Once shown a bar stays while the pointer is on it (it is 24px tall, so
+// 13px from its line), so it never goes away on the way to it. The selection draws none.
+let barZone = null, barPointer = null, barFrame = 0;
+const BAR_START = 8, BAR_STAY = 13;
+function showBar(z) {
+  if (z === barZone) return;
+  if (barZone) barZone.classList.remove('showbar');
+  barZone = z;
+  if (z) z.classList.add('showbar');
+}
+function chooseBar() {
+  barFrame = 0;
+  const p = barPointer;
+  if (!p || document.body.classList.contains('dragging')) { showBar(null); return; }
+  const pane = $('p-blocks').getBoundingClientRect();
+  if (p.x < pane.left || p.x > pane.right || p.y < pane.top || p.y > pane.bottom) { showBar(null); return; }
+  let best = null, bestScore = Infinity;
+  for (const z of document.querySelectorAll('.tree .zone')) {
+    const bar = z.firstElementChild;
+    if (!bar || !bar.classList.contains('addbar')) continue;
+    const r = bar.getBoundingClientRect(), line = r.top + r.height / 2;
+    const reach = z === barZone ? BAR_STAY : BAR_START;
+    const d = Math.abs(p.y - line);
+    if (d > reach || p.x < r.left || p.x > r.right) continue;
+    // Nearer first; on a tie the one indented further in (the inner gap).
+    const score = d * 1000 - r.left;
+    if (score < bestScore) { best = z; bestScore = score; }
+  }
+  showBar(best);
+}
+document.addEventListener('mousemove', e => {
+  barPointer = { x: e.clientX, y: e.clientY };
+  if (!barFrame) barFrame = requestAnimationFrame(chooseBar);
+});
+document.addEventListener('mouseleave', () => { barPointer = null; showBar(null); });
+document.addEventListener('scroll', () => { if (!barFrame) barFrame = requestAnimationFrame(chooseBar); }, true);
+
+const editableOf = id => document.querySelector('.block[data-id="' + CSS.escape(id || '') + '"] .text.editable');
+const blockIds = () => [...document.querySelectorAll('.tree .block')].map(b => b.dataset.id);
+function stepSelection(delta) {
+  const all = blockIds();
+  if (!all.length) return;
+  const at = sel.length ? all.indexOf(sel[sel.length - 1]) : -1;
+  sel = [all[Math.max(0, Math.min(all.length - 1, at + delta))]];
+  applySel(false);
+}
+function editSelected() {
+  const el = sel.length === 1 && editableOf(sel[0]);
+  if (!el) return false;
+  el.focus(); setCaret(el, el.textContent.length);
+  return true;
+}
+// What a plain key does to the selected blocks.
+const keyOps = {
+  J: { op: 'down' }, K: { op: 'up' }, '>': { op: 'in' }, '<': { op: 'out' },
+  1: { op: 'retype', to: 'heading:1' }, 2: { op: 'retype', to: 'heading:2' }, 3: { op: 'retype', to: 'heading:3' },
+  0: { op: 'retype', to: 'paragraph' }, x: { op: 'delete' }, Delete: { op: 'delete' },
+};
+const help = () => { $('help').hidden = !$('help').hidden; };
+$('help').onclick = () => { $('help').hidden = true; };
+
 function tools() {
-  const p = $('tools');
+  const p = $('toolbar');
   p.replaceChildren();
-  const h = document.createElement('h3');
-  h.textContent = sel.length > 1 ? sel.length + ' blocks selected' : 'Selected block';
-  p.appendChild(h);
   if (!sel.length) {
     const n = document.createElement('p'); n.className = 'none';
-    n.textContent = 'Click a block to select it, or its text to edit it there. Shift-click another block to select the ones between. Press m to move with the arrow keys (u undoes).';
+    n.textContent = 'Click a block to select it, or its text to edit it there. Shift-click extends. Press ? for the keys.';
     p.appendChild(n); return;
   }
+  const h = document.createElement('span');
+  h.className = 'gtitle'; h.textContent = sel.length > 1 ? sel.length + ' blocks' : 'Block';
+  p.appendChild(h);
   const op = (params) => () => act({ ids: sel.join(','), ...params });
   const one = sel.length === 1 ? byId.get(sel[0]) : null;
   p.append(
@@ -697,18 +1146,8 @@ function tools() {
           const second = document.querySelector('.block[data-id="' + CSS.escape(sel[0] || '') + '"] .text.editable');
           if (second) { second.focus(); setCaret(second, 0); }
         }, 'Cut this paragraph in two at the caret.'),
-        button('Add paragraph after', null, async () => {
-          // A paragraph needs some text to exist: it is added with a placeholder,
-          // selected, so typing replaces it.
-          await act({ ids: sel.join(','), op: 'insert_after', text: 'New paragraph' });
-          const el = document.querySelector('.block[data-id="' + CSS.escape(sel[0] || '') + '"] .text.editable');
-          if (el) {
-            el.focus();
-            const r = document.createRange();
-            r.selectNodeContents(el);
-            const s = getSelection(); s.removeAllRanges(); s.addRange(r);
-          }
-        }, 'Add a paragraph after this block, ready to type over.')));
+        button('Add below', null, addBelow, 'Add the most likely block below this one (o)'),
+        button('Add above', null, addAbove, 'Add the most likely block above this one (O)')));
   }
   const hint = document.createElement('p');
   hint.id = 'hint'; hint.className = 'none'; hint.textContent = ' ';
@@ -728,7 +1167,105 @@ $('save').onclick = async () => {
   say(j.ok ? 'Saved to ' + state.file : j.message, j.ok);
 };
 
-(async () => { state = await (await fetch('/state')).json(); render(); })();
+// The log dock: one line when closed, the whole log when open.
+function remember(key, value) { try { localStorage.setItem('blockview.' + key, value); } catch {} }
+function recall(key, fallback) { try { const v = localStorage.getItem('blockview.' + key); return v === null ? fallback : v; } catch { return fallback; } }
+function setDock(open) { $('dock').classList.toggle('open', open); $('docktoggle').textContent = open ? '▾' : '▸'; remember('dock', open ? '1' : '0'); }
+$('dockbar').onclick = e => { if (e.target.id !== 'dockclear') setDock(!$('dock').classList.contains('open')); };
+$('dockclear').onclick = () => { runLog.length = 0; $('log').replaceChildren(); $('docklast').textContent = 'nothing yet'; };
+setDock(recall('dock', '0') === '1');
+
+// Which panes show: blocks, text, preview. Each scrolls on its own.
+function setViews() {
+  const on = { blocks: $('v-blocks').checked, text: $('v-text').checked, preview: $('v-preview').checked };
+  if (!on.blocks && !on.text && !on.preview) { on.blocks = true; $('v-blocks').checked = true; }
+  $('p-blocks').hidden = !on.blocks; $('p-text').hidden = !on.text; $('p-preview').hidden = !on.preview;
+  $('panes').style.setProperty('--cols', Object.values(on).filter(Boolean).length);
+  remember('views', JSON.stringify(on));
+  if (state) { renderPreview(); reveal(true); paintSpan(true); }
+}
+for (const k of ['blocks', 'text', 'preview']) $('v-' + k).onchange = setViews;
+try { const v = JSON.parse(recall('views', 'null')); if (v) { $('v-blocks').checked = v.blocks; $('v-text').checked = v.text; $('v-preview').checked = v.preview; } } catch {}
+setViews();
+
+// Follow the file: another writer (an agent appending a result) changes it, and
+// the page takes the change without losing the selection.
+let following = false, wasRunning = false, liveAfter = null, runStart = 0;
+async function follow() {
+  if (following || !state) return;
+  following = true;
+  try {
+    await settle();
+    const j = await post('/follow', {});
+    $('send').hidden = !j.send;
+    $('send').disabled = j.running;
+    $('sendhere').hidden = !j.send;
+    $('sendhere').disabled = j.running;
+    if (j.running && !runStart) runStart = Date.now();
+    if (!j.running) runStart = 0;
+    $('send').textContent = j.running ? 'Running… ' + Math.round((Date.now() - runStart) / 1000) + 's' : 'Send';
+    $('cancel').hidden = !j.running;
+    $('cancel').disabled = j.cancelling;
+    $('cancel').textContent = j.cancelling ? 'Cancelling…' : 'Cancel';
+    const live = $('live');
+    live.hidden = !(j.running && j.preview);
+    // Where the result will land: after the block the run goes through.
+    const anchor = j.running && liveAfter && document.querySelector('.block[data-id="' + CSS.escape(liveAfter) + '"]');
+    if (anchor) anchor.after(live); else if (live.parentNode !== $('tree').parentNode || live.previousElementSibling !== $('tree')) $('tree').after(live);
+    if (!j.running) liveAfter = null;
+    live.querySelector('pre').textContent = j.preview || '';
+    // The reply streams into the text where it will land: the end of the file
+    // for a Send, after the block for a send-through.
+    const reply = j.running && j.preview ? j.preview : null;
+    if (reply !== arriving) {
+      const node = liveAfter && byId.get(liveAfter);
+      setTail(reply, node ? node.to : undefined); paintSpan(false);
+    }
+    if (wasRunning && !j.running && j.last) say('Run ' + j.last + '.', j.last.startsWith('done'));
+    wasRunning = j.running;
+    if (j.conflict) say(j.message, false);
+    else if (j.changed) {
+      state = j.state;
+      logRun('the file changed on disk', true, j.commands || []);
+      say('Followed a change to ' + state.file + '.', true);
+      // A redraw that keeps the caret in the block being edited, since a run
+      // can change the file while you type.
+      rerenderKeepingFocus(null); probe();
+    }
+  } finally { following = false; }
+}
+// Once a second, and four times that while a run is going, to show it arrive.
+(function tick() { follow().finally(() => setTimeout(tick, wasRunning ? 250 : 1000)); })();
+
+// Send through the selected block: the step sees the text only up to it, and
+// the result lands right after it, before the rest of the document.
+$('sendhere').onclick = async () => {
+  if (sel.length !== 1) { say('Select one block to send through.', false); return; }
+  await settle();
+  const j = await post('/send', { ids: sel[0] });
+  say(j.ok ? 'Sent through the selected block; running…' : j.message, j.ok);
+  wasRunning = j.ok;
+  liveAfter = j.ok ? sel[0] : null;
+  follow();
+};
+
+$('cancel').onclick = async () => {
+  const j = await post('/cancel', {});
+  say(j.ok ? 'Cancelling…' : j.message, j.ok);
+  follow();
+};
+
+// Send saves the page's text and runs the command the server was given on
+// the file; what the command appends arrives through follow.
+$('send').onclick = async () => {
+  await settle();
+  const j = await post('/send', {});
+  say(j.ok ? 'Sent; running…' : j.message, j.ok);
+  wasRunning = j.ok;
+  follow();
+};
+
+(async () => { state = await (await fetch('/state')).json(); render(); follow(); })();
 </script>
 </body>
 </html>

@@ -20,6 +20,10 @@ struct Server {
 
 impl Server {
     fn start(name: &str, text: &str) -> Server {
+        Server::start_with(name, text, &[])
+    }
+
+    fn start_with(name: &str, text: &str, extra: &[&str]) -> Server {
         let file = std::env::temp_dir().join(format!("omega-wire-{}-{name}", std::process::id()));
         std::fs::write(&file, text).unwrap();
         // A port found free by binding to 0 can be taken before the server
@@ -33,6 +37,7 @@ impl Server {
             let mut child = Command::new(env!("CARGO_BIN_EXE_omega-block-view"))
                 .arg(&file)
                 .args(["--port", &port.to_string()])
+                .args(extra)
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap();
@@ -442,6 +447,271 @@ fn save_writes_the_session_text_to_the_file() {
         std::fs::read_to_string(&server.file).unwrap(),
         "# Title\n\nSaved.\n\nSecond paragraph.\n"
     );
+}
+
+fn append(server: &Server, text: &str) {
+    use std::io::Write as _;
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&server.file)
+        .unwrap();
+    f.write_all(text.as_bytes()).unwrap();
+}
+
+#[test]
+fn follow_takes_in_a_change_made_to_the_file() {
+    let server = Server::start("follow.md", DOC);
+    let quiet = server.request("POST", "/follow", "");
+    assert!(quiet.contains("\"changed\":false"), "{quiet}");
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    append(&server, "\n## RESULT\n\nDone.\n");
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"changed\":true"), "{reply}");
+    let want = format!("{DOC}\n## RESULT\n\nDone.\n");
+    assert_eq!(server.text(), want);
+    // The blocks that did not change keep their ids.
+    assert_eq!(id_of(&server.get("/state"), "paragraph", 0), first);
+    assert_eq!(undo_steps(&server.get("/state")), 0);
+}
+
+#[test]
+fn follow_keeps_unsaved_edits_when_the_change_is_an_append() {
+    let server = Server::start("follow-edit.md", DOC);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
+    append(&server, "\n## RESULT\n\nDone.\n");
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"changed\":true"), "{reply}");
+    assert_eq!(
+        server.text(),
+        "# Title\n\nMine.\n\nSecond paragraph.\n\n## RESULT\n\nDone.\n"
+    );
+    // Following again finds nothing new, and saving now writes both.
+    let again = server.request("POST", "/follow", "");
+    assert!(again.contains("\"changed\":false"), "{again}");
+    assert!(ok(&server.request("POST", "/save", "")));
+    assert_eq!(
+        std::fs::read_to_string(&server.file).unwrap(),
+        "# Title\n\nMine.\n\nSecond paragraph.\n\n## RESULT\n\nDone.\n"
+    );
+}
+
+#[test]
+fn follow_reports_a_conflict_and_save_refuses_to_overwrite() {
+    let server = Server::start("follow-conflict.md", DOC);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
+    let theirs = "# Title\n\nTheirs.\n\nSecond paragraph.\n";
+    std::fs::write(&server.file, theirs).unwrap();
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":true"), "{reply}");
+    assert_eq!(
+        server.text(),
+        "# Title\n\nMine.\n\nSecond paragraph.\n",
+        "the page's text is untouched"
+    );
+    let save = server.request("POST", "/save", "");
+    assert!(!ok(&save), "{save}");
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), theirs);
+}
+
+/// Wait until `/follow` reports the send command is no longer running.
+fn wait_for_run(server: &Server) -> String {
+    for _ in 0..100 {
+        let reply = server.request("POST", "/follow", "");
+        if reply.contains("\"running\":false") {
+            return reply;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("the send command did not finish");
+}
+
+#[test]
+fn send_saves_the_page_then_runs_the_command_on_the_file() {
+    let command = "printf '\\n## RESULT\\n\\nDone.\\n' >> \"$1\"";
+    let server = Server::start_with("send.md", DOC, &["--send-command", command]);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
+    let sent = server.request("POST", "/send", "");
+    assert!(ok(&sent), "{sent}");
+    // The page's edit was saved before the command saw the file.
+    let reply = wait_for_run(&server);
+    assert!(reply.contains("\"send\":true"), "{reply}");
+    assert!(reply.contains("\"last\":\"done"), "{reply}");
+    let want = "# Title\n\nMine.\n\nSecond paragraph.\n\n## RESULT\n\nDone.\n";
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), want);
+    // What the command appended reached the page by following.
+    assert_eq!(server.text(), want);
+}
+
+#[test]
+fn the_commands_output_is_a_preview_until_it_ends() {
+    // A form feed clears what came before it.
+    let command = "printf one; sleep 0.3; printf '\\ftwo'; sleep 1";
+    let server = Server::start_with("send-preview.md", DOC, &["--send-command", command]);
+    assert!(ok(&server.request("POST", "/send", "")));
+    let mut seen = Vec::new();
+    for _ in 0..100 {
+        let reply = server.request("POST", "/follow", "");
+        let preview = string_after(&reply, "\"preview\":");
+        if !preview.is_empty() && seen.last() != Some(&preview) {
+            seen.push(preview);
+        }
+        if reply.contains("\"running\":false") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(seen, ["one", "two"]);
+    let after = wait_for_run(&server);
+    assert!(after.contains("\"preview\":\"\""), "{after}");
+    assert_eq!(server.text(), DOC, "a preview is not document text");
+}
+
+/// The token of the nth block of a kind with the given text, in the state.
+fn id_with_text(state: &str, kind: &str, text: &str) -> String {
+    assert!(
+        state.contains(&format!("\"kind\":\"{kind}\"")),
+        "no {kind} block"
+    );
+    let needle = format!("\"text\":\"{text}\"");
+    let found = state
+        .find(&needle)
+        .unwrap_or_else(|| panic!("no block with text {text:?}"));
+    let head = &state[..found];
+    let id_at = head.rfind("\"id\":\"").unwrap() + 6;
+    let rest = &head[id_at..];
+    rest[..rest.find('"').unwrap()].to_owned()
+}
+
+#[test]
+fn add_puts_the_most_probable_legal_block_at_a_gap() {
+    let doc = "# A\n\n## B\n\nb\n\n## C\n\nc\n";
+    let server = Server::start("add-gap.md", doc);
+    let state = server.get("/state");
+    let a = id_with_text(&state, "section", "A");
+    // After the section B, among sections: a sibling section.
+    let reply = server.op(&[("op", "add"), ("parent", &a), ("index", "2")]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(
+        server.text(),
+        "# A\n\n## B\n\nb\n\n## \u{b6}\n\n## C\n\nc\n"
+    );
+    // At the end, after the last section: another sibling section.
+    let reply = server.op(&[("op", "add"), ("parent", &a), ("index", "4")]);
+    assert!(ok(&reply), "{reply}");
+    assert!(
+        server.text().ends_with("c\n\n## \u{b6}\n"),
+        "{}",
+        server.text()
+    );
+    // After a paragraph, inside its section: a paragraph.
+    let b = id_with_text(&server.get("/state"), "section", "B");
+    let reply = server.op(&[("op", "add"), ("parent", &b), ("index", "2")]);
+    assert!(ok(&reply), "{reply}");
+    assert!(
+        server.text().contains("## B\n\nb\n\n\u{b6}\n"),
+        "{}",
+        server.text()
+    );
+    assert!(reply.contains("Added a paragraph."), "{reply}");
+}
+
+#[test]
+fn add_among_the_blocks_of_a_section_is_a_paragraph_and_a_bad_gap_is_refused() {
+    let server = Server::start("add-para.md", DOC);
+    let title = id_with_text(&server.get("/state"), "section", "Title");
+    // Between the two paragraphs: a paragraph, though a section was the first guess for neither.
+    assert!(ok(&server.op(&[
+        ("op", "add"),
+        ("parent", &title),
+        ("index", "2")
+    ])));
+    assert_eq!(
+        server.text(),
+        "# Title\n\nFirst paragraph.\n\n\u{b6}\n\nSecond paragraph.\n"
+    );
+    let bad = server.op(&[("op", "add"), ("parent", &title), ("index", "99")]);
+    assert!(!ok(&bad), "{bad}");
+    let none = server.op(&[("op", "add"), ("parent", "nope"), ("index", "0")]);
+    assert!(!ok(&none), "{none}");
+}
+
+#[test]
+fn sending_through_a_block_tells_the_command_where_the_result_goes() {
+    // The offset is where the next block starts, in bytes of the saved text.
+    let command = "printf '%s' \"$OMEGA_SEND_AT\" > \"$1.at\"";
+    let server = Server::start_with("send-through.md", DOC, &["--send-command", command]);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.request(
+        "POST",
+        "/send",
+        &format!("ids={first}")
+    )));
+    wait_for_run(&server);
+    let at = std::fs::read_to_string(format!("{}.at", server.file.display())).unwrap();
+    assert_eq!(at, DOC.find("Second").unwrap().to_string());
+    // Without a block there is no offset.
+    assert!(ok(&server.request("POST", "/send", "")));
+    wait_for_run(&server);
+    let at = std::fs::read_to_string(format!("{}.at", server.file.display())).unwrap();
+    assert_eq!(at, "");
+    let bad = server.request("POST", "/send", "ids=nope");
+    assert!(!ok(&bad), "{bad}");
+    let _ = std::fs::remove_file(format!("{}.at", server.file.display()));
+}
+
+#[test]
+fn cancel_stops_the_running_command_and_its_children() {
+    // The command starts a child of its own; both must go.
+    let command = "sleep 30 & sleep 30; wait";
+    let server = Server::start_with("send-cancel.md", DOC, &["--send-command", command]);
+    let none = server.request("POST", "/cancel", "");
+    assert!(!ok(&none), "nothing is running yet: {none}");
+    assert!(ok(&server.request("POST", "/send", "")));
+    let cancelled = server.request("POST", "/cancel", "");
+    assert!(ok(&cancelled), "{cancelled}");
+    let twice = server.request("POST", "/cancel", "");
+    assert!(!ok(&twice), "{twice}");
+    let started = std::time::Instant::now();
+    let reply = wait_for_run(&server);
+    assert!(started.elapsed().as_secs() < 5, "stopped promptly");
+    assert!(reply.contains("\"last\":\"cancelled\""), "{reply}");
+    assert_eq!(server.text(), DOC);
+}
+
+#[test]
+fn send_without_a_command_or_with_a_failing_one_says_so() {
+    let server = Server::start("send-none.md", DOC);
+    let reply = server.request("POST", "/send", "");
+    assert!(!ok(&reply), "{reply}");
+    assert!(
+        server
+            .request("POST", "/follow", "")
+            .contains("\"send\":false")
+    );
+    let failing = Server::start_with(
+        "send-fail.md",
+        DOC,
+        &["--send-command", "echo broken >&2; exit 3"],
+    );
+    assert!(ok(&failing.request("POST", "/send", "")));
+    let reply = wait_for_run(&failing);
+    assert!(reply.contains("\"last\":\"failed: broken\""), "{reply}");
+    assert_eq!(failing.text(), DOC);
 }
 
 #[test]
