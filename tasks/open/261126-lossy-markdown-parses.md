@@ -76,21 +76,20 @@ To be set per follow-on.
   - inferred: a run of adjacent affected blocks is locked as one stretch; unaffected blocks stay open, so separate failures lock separately.
   - inferred: a later block whose reported position is merely shifted by an earlier failure is not affected on that account, if its text can be verified against the source.
   - open: the test for "affected".
+- **decided (user, 2026-11-26): the lock goes in `omega-core`**, not only in the block view. Asked which, the user answered: "In the core."
 - **proposed** (assistant, 2026-11-26; ideas for how to build it, none accepted):
   - To find the affected stretch, start with the top-level block that holds the failure. Take its text from the source and check that the text around it parses faithfully with the same structure. Where a neighbouring block fails that check, take it into the stretch.
-  - Apply it where `omega-core` builds the document, so command-line writes are covered too. The block view then shows a locked block. A lock applied only on screen would leave the shifted positions underneath. The user's wording names the block view, so this placement needs their agreement.
+  - Apply the lock where `omega-core` builds the document, so command-line writes are covered too. The block view then shows a locked block.
   - Recheck after every write. A text edit that makes a failing shape is accepted and that block locks. A structural write that can't produce its intended result is still refused.
   - Keep a locked block's verbatim text editable as a whole, so the source can be fixed and the block unlocks once it parses faithfully.
   - A parser panic leaves no tree to compare. At first, catch it and show the whole file as one verbatim block.
 - observed: detecting the failure still means comparing the front end's concrete tree with the source (`Tree::check` can't see a reordering or every dropped byte). No form of this catches a parse that is lossless and wrong.
-- inferred: building it in `omega-core` changes the front-end contract, where `toas-omega` has unlanded work. Per AGENTS.md, an architecture or behaviour change starts in the README.
+- inferred: the lock changes the front-end contract, where `toas-omega` has unlanded work. Per AGENTS.md, an architecture or behaviour change starts in the README.
 
 ## Open Fronts
-- Whether the lock belongs in `omega-core` or only in the block view.
 - The test for "affected", including two failures in one file.
 - Which causes to fix first. **An idea of mine:** the lock, then `- - > q` and the setext heading, because those two are in the CommonMark flavor the block view uses.
 
 ## Next Actions
-- User: confirm where the lock is applied.
-- Then describe the locked block in the README before code, and test the cases the boundary probe left out.
+- Describe the locked block in the README before code, and test the cases the boundary probe left out.
 - Triage: measure the shapes over harvested messages before picking parser fixes.
