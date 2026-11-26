@@ -67,6 +67,7 @@ A block in a reply looks like this:
 | `GET /probe` | `ids`, `parent`, `index` | whether the blocks could be dropped into `parent` at gap `index`: `{"ok", "here", "note", "commands"}`; `here` means the drop would change nothing |
 | `POST /op` | `op`, `ids`, more per action, optional `group` | the action's result (below) |
 | `POST /undo` | | the same shape as an action's result |
+| `POST /take` | | as `/undo`; takes the file's version in a conflict (below) |
 | `POST /follow` | | `{"ok", "changed", "conflict", "message", "commands", "send", "running", "last", "state"}`; takes in a change another writer made to the file (below); `state` is null unless `changed`; `send` is whether the server has a send command, `running` whether it is running, `cancelling` whether Cancel was asked for, `last` how the last run ended (`cancelled` after a cancel) (`done`, `done: LINE`, `failed: LINE`), `preview` what the running command has shown so far (below) |
 | `POST /cancel` | | `{"ok", "message"}`; asks the running send command to stop (below); refused when nothing is running or it was already asked |
 | `POST /send` | optional `ids` | `{"ok", "message"}`; saves the session text to the file, then runs the send command on it in the background; refused with no command, while a run is going, or if the file changed on disk since it was last read |
@@ -118,13 +119,25 @@ text as last read or written (the server's idea of what is saved):
 - **Unchanged:** nothing happens (`changed` false).
 - **Changed, no unsaved edits:** the session takes the file's text.
 - **Changed by an append, with unsaved edits:** the session keeps its edits and
-  takes the appended text after them.
+  takes the appended text after them. Undo history stays, and each older text
+  gets the appended text too, so undoing an edit doesn't drop what arrived.
 - **Changed otherwise, with unsaved edits:** a conflict; neither side is touched
-  and `conflict` is true until the page saves or undoes.
+  and `conflict` is true until the page takes the file's version (`/take`,
+  below) or undoes all its edits. Saving is refused while it lasts.
 
 The text is written as the smallest replacement, so blocks that did not change
-keep their ids, and undo history is cleared (an older text would write over what
-arrived). The page asks about once a second.
+keep their ids. When the session takes the file's text on its own, undo history
+is cleared (an older text would write over what arrived). It is also cleared
+after an append if the older texts and the saved one don't end the same way, in
+a newline or not, since the appended text could join a line. The page asks about
+once a second.
+
+`POST /take` reads the file and gives the session its text, replacing any
+unsaved edits. It changes no file. The page's text from before becomes one more
+undo step, with the earlier steps under it, so Undo brings it back; saving it
+then replaces the file's text. If the file is as last read or written, `/take`
+is refused. The reply has the fields of `/undo`'s. The page shows a button for
+it while there is a conflict.
 
 ## Send
 

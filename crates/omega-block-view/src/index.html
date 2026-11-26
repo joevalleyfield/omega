@@ -129,6 +129,7 @@
     <button id="send" hidden title="Save, then run one step on the whole file (Ctrl/Cmd+Enter)">Send</button>
     <button id="sendhere" hidden title="Run only through the selected block; the result lands right after it (Ctrl/Cmd+Shift+Enter)">Send through block</button>
     <button id="cancel" hidden title="Stop the running step (Esc while running)">Cancel</button>
+    <button id="take" hidden title="The file and the page both changed: use the file's text. Undo brings yours back">Take the file's version</button>
     <button id="save" title="Write the text to the file (Ctrl/Cmd+S)">Save</button>
   </span>
   <span class="grp views"><label><input type="checkbox" id="v-blocks" checked>Blocks</label><label><input type="checkbox" id="v-text" checked>Text</label><label><input type="checkbox" id="v-preview">Preview</label></span>
@@ -1002,6 +1003,18 @@ $('undo').onclick = async () => {
   render(); probe();
 };
 
+// The way out of a conflict. The page's text stays one Undo away.
+$('take').onclick = async () => {
+  await settle();
+  const was = state.text;
+  const j = await post('/take', {});
+  state = j.state;
+  if (j.ok) { sel = []; $('take').hidden = true; }
+  logRun(j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
+  say(j.message, j.ok);
+  render(); probe();
+};
+
 // Add the most probable legal block at a gap (the server picks its kind from
 // the neighbours and tries each until one is legal); a block that needs text
 // to exist gets a placeholder, selected so typing replaces it.
@@ -1245,6 +1258,7 @@ async function follow() {
     }
     if (wasRunning && !j.running && j.last) say('Run ' + j.last + '.', j.last.startsWith('done'));
     wasRunning = j.running;
+    $('take').hidden = !j.conflict;
     if (j.conflict) say(j.message, false);
     else if (j.changed) {
       state = j.state;

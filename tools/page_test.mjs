@@ -409,6 +409,24 @@ test('a reply sent through a block streams in after it, and the document around 
   assert(await evaluate(`!document.getElementById('text').value.includes('arriving') && document.getElementById('text').value.length === doc().length`), 'the reply goes when the run ends');
 });
 
+test('a conflict shows a button that takes the file\'s version, and Undo brings the page\'s back', async ({ port, file }) => {
+  await loadPage(port);
+  assert(await evaluate(`document.getElementById('take').hidden`), 'no button without a conflict');
+  await focusLeaf(0, 'First paragraph.'.length);
+  await type(' Mine.');
+  await evaluate('document.activeElement.blur()');
+  await waitFor('the commit', async () => (await serverState(port)).text.includes('Mine.'));
+  const theirs = '# Title\n\nTheirs.\n';
+  writeFileSync(file, theirs);
+  await waitFor('the button', () => evaluate(`!document.getElementById('take').hidden`), 4000);
+  await evaluate(`document.getElementById('take').click()`);
+  await waitFor('the file\'s text in the page', () => evaluate(`state.text === ${JSON.stringify(theirs)} && doc() === state.text`), 4000);
+  await waitFor('the button to go', () => evaluate(`document.getElementById('take').hidden`), 4000);
+  assert(readFileSync(file, 'utf8') === theirs, 'taking changes no file');
+  assert(await clickButton('Undo'), 'no Undo button');
+  await waitFor('the page\'s text back', async () => (await serverState(port)).text.includes('First paragraph. Mine.'));
+});
+
 test('a change to the file keeps the caret in the block being edited', async ({ port, file }) => {
   await loadPage(port);
   await focusLeaf(0, 5);

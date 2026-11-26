@@ -993,6 +993,13 @@ If the view sends an operation with an ID that no longer exists, the session
 refuses it (observed: `UnknownId`), so an out-of-date click can't change the
 wrong block.
 
+*Built in the skeleton, proposed (assistant, 2026-11-26):* when another writer
+only appended and the page has unsaved edits, the edits stay, with their undo
+steps. When the file and the page have both changed in other ways, neither is
+touched, and the page offers to **take the file's version**. That is one undo
+step: Undo brings the page's text back, and saving it then replaces the file's.
+Nothing is written to the file until the user saves or sends.
+
 ### How new text is written
 
 - **Now** (observed). New blocks are written in a default form: `-` bullets and

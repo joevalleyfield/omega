@@ -197,6 +197,7 @@ fn handle<E: Embed + Clone>(
             );
             ("200 OK", JSON, out)
         }
+        ("POST", "/take") => ("200 OK", JSON, take(session, history, file)),
         ("POST", "/follow") => ("200 OK", JSON, follow(session, history, file)),
         ("POST", "/send") => ("200 OK", JSON, send(session, file, &get(&form, "ids"))),
         ("POST", "/cancel") => ("200 OK", JSON, cancel(file)),
@@ -205,7 +206,7 @@ fn handle<E: Embed + Clone>(
             // would overwrite their text, so the page must follow it first.
             let changed = std::fs::read_to_string(path).is_ok_and(|now| now != file.disk);
             let message = if changed {
-                "The file changed on disk; the page follows it first, then you can save.".to_owned()
+                "The file changed on disk; the page follows it first, then you can save. In a conflict, take the file's version or undo your edits.".to_owned()
             } else {
                 match std::fs::write(path, session.flush()) {
                     Ok(()) => {
@@ -469,8 +470,9 @@ fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File, ids: &str) -> S
 /// text. With unsaved edits it takes what was appended, if the change is only
 /// an append, and otherwise leaves both alone and reports a conflict. Either
 /// way the text is written as the smallest replacement, so the blocks that
-/// did not change keep their ids and the selection stays. Undo starts over,
-/// because an older text would write over what arrived.
+/// did not change keep their ids and the selection stays. Taking the file's
+/// text starts undo over, because an older text would write over what arrived.
+/// Merging an append keeps it, with what arrived added to each older text.
 fn follow<E: Embed + Clone>(
     session: &mut Session<E>,
     history: &mut Vec<(String, Vec<usize>, String)>,
@@ -507,23 +509,71 @@ fn follow<E: Embed + Clone>(
         return say(false, false, "", "null", "");
     }
     let mine = session.flush().to_owned();
+    let mut appended = None;
     let target = if mine == file.disk {
         now.clone()
     } else if let Some(added) = now.strip_prefix(file.disk.as_str()) {
+        appended = Some(added.to_owned());
         format!("{mine}{added}")
     } else {
-        let message = "The file changed on disk and so did the page; save or undo first.";
+        let message = "The file changed on disk and so did the page; take the file's version or undo your edits.";
         return say(false, true, message, "null", "");
     };
     match write_text(session, &target) {
         Ok(call) => {
+            // An older text gets what arrived too, unless it ends differently
+            // from the saved one, where the new text could join its last line.
+            let newline = file.disk.ends_with('\n');
+            match appended {
+                Some(added) if history.iter().all(|h| h.0.ends_with('\n') == newline) => {
+                    for step in history.iter_mut() {
+                        step.0.push_str(&added);
+                    }
+                }
+                _ => history.clear(),
+            }
             file.disk = now;
-            history.clear();
-            let state = state(session, path, format, 0);
+            let state = state(session, path, format, history.len());
             say(true, false, "", &state, &quote(&call))
         }
         Err(e) => say(false, false, &why(&e), "null", ""),
     }
+}
+
+/// Give the session the file's text in place of the page's, the way out of a
+/// conflict. The page's text becomes one more undo step, so neither is lost.
+/// The file is not written.
+fn take<E: Embed + Clone>(
+    session: &mut Session<E>,
+    history: &mut Vec<(String, Vec<usize>, String)>,
+    file: &mut File,
+) -> String {
+    let before = session.flush().to_owned();
+    let result = match std::fs::read_to_string(file.path) {
+        Err(e) => Err(e.to_string()),
+        Ok(now) if now == file.disk => Err("The file hasn't changed.".to_owned()),
+        Ok(now) => match write_text(session, &now) {
+            Ok(call) => {
+                if before != now {
+                    history.push((before, Vec::new(), String::new()));
+                }
+                file.disk = now;
+                Ok(call)
+            }
+            Err(e) => Err(why(&e)),
+        },
+    };
+    let (ok, message, commands) = match result {
+        Ok(call) => (
+            true,
+            "Took the file's version. Undo brings yours back; saving then replaces the file's."
+                .to_owned(),
+            vec![call],
+        ),
+        Err(message) => (false, message, Vec::new()),
+    };
+    let state = state(session, file.path, file.format, history.len());
+    reply(ok, &message, &[], &commands, state)
 }
 
 /// The JSON for the result of an action.

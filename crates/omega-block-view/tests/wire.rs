@@ -490,6 +490,15 @@ fn follow_keeps_unsaved_edits_when_the_change_is_an_append() {
         server.text(),
         "# Title\n\nMine.\n\nSecond paragraph.\n\n## RESULT\n\nDone.\n"
     );
+    // The edit can still be undone, and what arrived stays.
+    assert_eq!(undo_steps(&server.get("/state")), 1);
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), format!("{DOC}\n## RESULT\n\nDone.\n"));
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
     // Following again finds nothing new, and saving now writes both.
     let again = server.request("POST", "/follow", "");
     assert!(again.contains("\"changed\":false"), "{again}");
@@ -521,6 +530,59 @@ fn follow_reports_a_conflict_and_save_refuses_to_overwrite() {
     let save = server.request("POST", "/save", "");
     assert!(!ok(&save), "{save}");
     assert_eq!(std::fs::read_to_string(&server.file).unwrap(), theirs);
+}
+
+#[test]
+fn a_conflict_can_be_left_by_taking_the_files_version_and_undo_brings_the_pages_back() {
+    let server = Server::start("follow-take.md", DOC);
+    let nothing = server.request("POST", "/take", "");
+    assert!(!ok(&nothing), "the file hasn't changed: {nothing}");
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
+    let mine = server.text();
+    let theirs = "# Title\n\nTheirs.\n\nSecond paragraph.\n";
+    std::fs::write(&server.file, theirs).unwrap();
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":true"), "{reply}");
+    let taken = server.request("POST", "/take", "");
+    assert!(ok(&taken), "{taken}");
+    assert_eq!(server.text(), theirs);
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), theirs);
+    let after = server.request("POST", "/follow", "");
+    assert!(after.contains("\"conflict\":false"), "{after}");
+    assert_eq!(undo_steps(&server.get("/state")), 2);
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), mine);
+    // The user's own text can now replace the file's, by saving.
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), theirs);
+    assert!(ok(&server.request("POST", "/save", "")));
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), mine);
+}
+
+#[test]
+fn a_rewrite_after_a_merged_append_can_be_left_by_undoing() {
+    let server = Server::start("follow-append-rewrite.md", DOC);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
+    append(&server, "\nAppended.\n");
+    server.request("POST", "/follow", "");
+    let theirs = "# Title\n\nRewritten.\n";
+    std::fs::write(&server.file, theirs).unwrap();
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":true"), "{reply}");
+    assert!(ok(&server.undo()), "there is still something to undo");
+    // With no unsaved edit left, the page takes the file's text.
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"changed\":true"), "{reply}");
+    assert_eq!(server.text(), theirs);
 }
 
 /// Wait until `/follow` reports the send command is no longer running.
