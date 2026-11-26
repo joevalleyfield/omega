@@ -676,12 +676,25 @@ fn sending_through_a_block_tells_the_command_where_the_result_goes() {
 
 #[test]
 fn cancel_stops_the_running_command_and_its_children() {
-    // The command starts a child of its own; both must go.
-    let command = "sleep 30 & sleep 30; wait";
+    // The command starts children of its own; all must go. It says when they
+    // are up: a SIGTERM that arrives while a shell is starting a child can miss
+    // that child, which then lasts until the SIGKILL.
+    let command = "sleep 30 & sleep 30 & touch \"$1.up\"; wait";
     let server = Server::start_with("send-cancel.md", DOC, &["--send-command", command]);
+    let up = std::path::PathBuf::from(format!("{}.up", server.file.display()));
+    let _ = std::fs::remove_file(&up);
     let none = server.request("POST", "/cancel", "");
     assert!(!ok(&none), "nothing is running yet: {none}");
     assert!(ok(&server.request("POST", "/send", "")));
+    for _ in 0..100 {
+        if up.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(up.exists(), "the command did not start");
+    // Let `touch` exit, so the shell is only waiting.
+    std::thread::sleep(std::time::Duration::from_millis(200));
     let cancelled = server.request("POST", "/cancel", "");
     assert!(ok(&cancelled), "{cancelled}");
     let twice = server.request("POST", "/cancel", "");
@@ -691,6 +704,26 @@ fn cancel_stops_the_running_command_and_its_children() {
     assert!(started.elapsed().as_secs() < 5, "stopped promptly");
     assert!(reply.contains("\"last\":\"cancelled\""), "{reply}");
     assert_eq!(server.text(), DOC);
+    let _ = std::fs::remove_file(&up);
+}
+
+#[test]
+fn cancels_delayed_kill_leaves_a_later_run_alone() {
+    let server = Server::start_with(
+        "send-cancel-later.md",
+        DOC,
+        &["--send-command", "exec sleep 30"],
+    );
+    assert!(ok(&server.request("POST", "/send", "")));
+    assert!(ok(&server.request("POST", "/cancel", "")));
+    wait_for_run(&server);
+    assert!(ok(&server.request("POST", "/send", "")));
+    // Past the ten seconds after which the first run would have been killed.
+    std::thread::sleep(std::time::Duration::from_millis(10_800));
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"running\":true"), "{reply}");
+    assert!(ok(&server.request("POST", "/cancel", "")));
+    wait_for_run(&server);
 }
 
 #[test]

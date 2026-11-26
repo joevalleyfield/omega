@@ -150,7 +150,10 @@ conflict.
 ## Cancel
 
 `/cancel` sends SIGTERM to the command's process group (the command runs in its
-own), and SIGKILL ten seconds later if it is still going. The command is meant
+own), and SIGKILL ten seconds later if that same run is still going; a run
+started in the meantime is left alone. A SIGTERM that arrives while a shell is
+starting a child can miss that child (seen in 2 of 1500 tries with `sh`), and
+the run then lasts until the SIGKILL. The command is meant
 to wind down on SIGTERM: TOAS's bridge asks the host to cancel the run and waits
 for it to end, so what is left is the transcript as it was, with no partial
 turn. Whatever way it ends, `last` is `cancelled`. On a platform without process

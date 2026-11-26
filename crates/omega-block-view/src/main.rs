@@ -275,6 +275,8 @@ struct File<'a> {
 /// clears what came before it. It is not document text.
 #[derive(Default)]
 struct Run {
+    /// Which run this is, counting from the first.
+    number: u64,
     running: bool,
     last: String,
     /// What the command has shown so far of a result still arriving.
@@ -287,13 +289,13 @@ struct Run {
 
 /// Ask the running send command to stop: SIGTERM to its process group (the
 /// command is expected to wind down, TOAS's bridge cancels the run on it), and
-/// SIGKILL ten seconds later if it is still going.
+/// SIGKILL ten seconds later if that same run is still going.
 fn cancel(file: &File) -> String {
     let refuse = |message: &str| format!("{{\"ok\":false,\"message\":{}}}", quote(message));
-    let pid = match file.run.lock() {
+    let (number, pid) = match file.run.lock() {
         Ok(mut run) if run.running && !run.cancelling => {
             run.cancelling = true;
-            run.pid
+            (run.number, run.pid)
         }
         Ok(run) if run.cancelling => return refuse("Already cancelling."),
         _ => return refuse("Nothing is running."),
@@ -309,7 +311,7 @@ fn cancel(file: &File) -> String {
         let pid = run
             .lock()
             .ok()
-            .filter(|run| run.running)
+            .filter(|run| run.running && run.number == number)
             .and_then(|run| run.pid);
         if let Some(pid) = pid {
             signal_group("KILL", pid);
@@ -438,6 +440,7 @@ fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File, ids: &str) -> S
     }
     file.disk = session.flush().to_owned();
     if let Ok(mut run) = file.run.lock() {
+        run.number += 1;
         run.running = true;
         run.last.clear();
         run.preview.clear();
