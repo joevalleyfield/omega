@@ -109,5 +109,6 @@ To be set per follow-on.
 - Which causes to fix first. The setext heading is fixed. **An idea of mine:** the lock, then `- - > q`, because it is in the CommonMark flavor the block view uses.
 
 ## Next Actions
-- Describe the locked block in the README before code, and test the cases the boundary probe left out.
+- ~~Describe the locked block in the README before code.~~ Drafted 2026-11-26 (README, "Locked blocks"); its proposed and questioned items await the user. The draft was held until the setext panic it reached through the corpus move law was fixed.
+- Test the cases the boundary probe left out.
 - Triage: measure the shapes over harvested messages before picking parser fixes.

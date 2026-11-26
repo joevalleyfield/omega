@@ -29,7 +29,7 @@ An unlabelled sentence is explanation, not a new commitment.
 
 1. [Status](#status)
 2. [Vocabulary](#vocabulary)
-3. [The model](#the-model)
+3. [The model](#the-model) (including [locked blocks](#locked-blocks))
 4. [Laws](#laws) (including [views as references](#reading-l3-views-are-references) and [sessions](#sessions))
 5. [Trivia and styles](#trivia-and-styles) and [document choices](#document-choices-flavor-readers-style)
 6. [Escape hatches and the mismatch matrix](#escape-hatches-and-the-mismatch-matrix)
@@ -64,7 +64,7 @@ it on a copy or a file under version control.
 
 | Piece | State |
 |---|---|
-| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 97/97 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`); on such a file the block view can crash, show wrong text or save an edit in the wrong place. Some CommonMark misreadings that do print back are also known. See `tasks/open/261126-lossy-markdown-parses.md`. |
+| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 97/97 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`); on such a file the block view can crash, show wrong text or save an edit in the wrong place. Some CommonMark misreadings that do print back are also known. The planned containment is [locked blocks](#locked-blocks), not built. See `tasks/open/261126-lossy-markdown-parses.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (114 files in all). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
@@ -158,6 +158,70 @@ proposal): build Ω in two stages, so the laws hold from the first commit.
 Reason: the two front ends already give lossless CSTs. Stage 0 turns them into
 Ω's trivia layer with no new representation to get wrong, and keeps the style
 machinery out of the critical path.
+
+### Locked blocks
+
+*Not built (2026-11-26).*
+
+A front end can be wrong about its own text: its concrete syntax tree doesn't
+print back as the source. That is a defect in the front end, which breaks L2
+there and is to be fixed there. Until it is, Ω must not act on what such a
+tree says about the affected text, because the positions it reports can be
+wrong, and a write made from them can change the wrong bytes.
+
+**Decided** (user, 2026-11-26):
+
+- **Refuse to descend, not to admit.** Such a file still opens. The affected
+  text becomes an opaque block of verbatim source, and Ω doesn't look inside
+  it (L8, opaque over wrong). Refusing the whole file is too broad.
+- **The lock covers only the affected text:** the failing block, or
+  consecutive affected blocks. It does not mean the failing block's whole
+  section.
+- **The lock is in the core** (`omega-core`), not in one view. The block view
+  shows what the core gives it.
+
+**Inferred** from those decisions:
+
+- A locked block's text is the source's own bytes, not the tree's printing of
+  them.
+- A run of adjacent affected blocks is one locked block. Failures with
+  unaffected blocks between them lock separately, and those blocks stay open.
+- A later block isn't affected only because an earlier failure shifted the
+  position reported for it, if its text can be verified against the source.
+
+**Proposed** (not accepted):
+
+- **Finding the affected text.** Start with the top-level block that holds the
+  failure. Check that the text around it parses faithfully, with the same
+  structure, and take in each neighbouring block that fails the check, up to
+  the whole file.
+- **After a write.** The check runs on every read, writes included. A text
+  edit that makes a failing shape is accepted, and the text locks. A structural
+  write that can't produce the result it was meant to is refused, as any is.
+- **Repair.** A locked block's verbatim text can be replaced as a whole, so
+  the user can fix the source. It unlocks once it parses faithfully. Nothing
+  inside it can be addressed on its own.
+- **A parser that panics** leaves no tree to compare. When it panics reading
+  the document, at first the whole file is one locked block. When it panics on
+  a text a write is only trying, that text is rejected and nothing locks.
+
+**Questioned:**
+
+- What makes a block *affected*. Where the tree's text first differs from the
+  source locates a failure, but not by itself where its effects end.
+- Whether a locked block can be a block nested in a list item or quote, or
+  only a top-level one.
+- Whether a locked block can be moved and deleted whole, as other opaque
+  blocks can.
+- What a locked block becomes in a view in another format.
+- What the user is told about why a block is locked.
+
+**What it doesn't cover:** a parse that prints back exactly and still
+misreads the text. Finding that needs a reference to compare with (L10), and
+Markdown has no structural oracle yet.
+
+*Observed* (2026-11-26): the inputs known to fail, and a first probe of where
+their damage stops, are in `tasks/open/261126-lossy-markdown-parses.md`.
 
 ## Laws
 
@@ -698,6 +762,9 @@ move along two separate axes, and the view keeps them separate:
   opened (L8). Observed: `delete` and `move` accept any block, opaque ones
   included. The corpus tests try `delete` on every kind of node but `move`
   mostly on paragraphs, so moving opaque blocks has had less testing.
+- **Text the front end can't read faithfully will show as a locked block**
+  (decided, not built; see [Locked blocks](#locked-blocks), which also lists
+  what is still open about editing or moving one).
 - **After every write the view reads the tree again** (proposed). Changing one
   block can change how the next one parses. In rST, a paragraph that now ends
   in `::` turns the block after it into a literal block. So the view can't

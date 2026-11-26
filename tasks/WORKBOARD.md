@@ -12,8 +12,9 @@
    the file, `omega sem` accepts it without complaint, and the block view can
    save an edit in the wrong place. The user's direction is to lock the failing
    part as an opaque verbatim block and not to refuse the file; the lock goes in
-   `omega-core`, covers only the affected blocks, and is not built. Next is its
-   description in the README.
+   `omega-core`, covers only the affected blocks, and is not built. It is
+   drafted in the README ("Locked blocks"), where the proposed and
+   questioned items await the user.
    One cause, a multi-line setext heading in a list item, is fixed.
    Measuring how often the known shapes occur in harvested messages needs no
    further decision and should guide which parser causes to fix.
