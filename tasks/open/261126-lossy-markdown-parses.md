@@ -23,6 +23,17 @@ When the tree doesn't print back, the session still holds the true source, so sa
 - `- - > quoted text\n\nafter\n` plus a dozen blank lines (all flavors): the CST drops bytes. The block view shows a paragraph reading `uoted` where `after` should be, and replacing that paragraph's text with `uotedZ` rewrites line 1 to `- - > quotedZ text`. Without enough bytes after the last block, shifted spans can instead run past the end and panic the server.
 - `- item\n  h\n  ===\n` (CommonMark, GFM): a debug build panics in `panache-parser` (`setext_heading` returned `Yes` while content is open), which kills the block view at startup. The release parser returns a tree of the same length with bytes reordered, so `Tree::check` can't catch it. (Release block view not run.)
 
+### A debug build also panics during an ordinary move
+- observed (2026-11-26): in a three-line nested list taken from the README (a bullet item with a two-line paragraph, holding a child item with a one-line paragraph), moving the child's paragraph to index 0 of the outer list panics a debug build in `panache-parser` (`setext_heading` returned `Yes` while content is open). A release build refuses the same move (`not moved: Inexpressible`) and prints no document. Input, one line per bullet below, indented as shown:
+
+      - **Inline carrier:** a link to `omega:FORMAT:KIND` whose text is the raw
+        text escaped as Markdown, e.g. ``[:ref:`x`](omega:rst:INTERPRETED_TEXT)``.
+        - Unlike an inline HTML comment, it's safe at the start of a line (a comment
+
+  Command: `omega move FILE ROW 1 0`, where `ROW` is the last `Paragraph` row of `omega sem FILE`.
+  - inferred: the session tries a candidate spelling with the setext-in-item shape, so the input file itself is well-formed to the parser (`omega sem` accepts it). A parse that panics on a candidate should refuse that candidate.
+- observed: `moves_that_convert_hold_on_every_document` (`crates/omega-md/tests/omega.rs`) picks its moves by position in each document, the README included. So an unrelated README edit can make it try this move and fail `scripts/check.sh`. It did so for a draft README section on 2026-11-26.
+
 ### Smallest lossy input found per cause (causes not yet analyzed)
 | Flavors | Input |
 |---|---|
