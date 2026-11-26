@@ -81,6 +81,44 @@ Two separate things: fix each parser cause in the fork (one upstream-shaped chan
 - Run the print-back comparison over all harvested messages and the user's documents.
 - Property test: generate nested containers around blocks and assert print-back, with known causes excluded by name.
 
+### Spike: finding a safe boundary (2026-11-26)
+A throwaway Rust prototype over `panache-parser` (`906418a4`), kept outside the repo; what follows is enough to rebuild it.
+
+**Method tried.** It works on the concrete tree's top-level blocks, compared by kinds and token texts without positions. A stretch *passes* if, parsed apart, it prints back and gives exactly those blocks.
+1. Prefix: the longest run of leading blocks whose text matches the source, ends at a line start and passes.
+2. Suffix: the same from the end, without overlapping the prefix.
+3. Between them: in order, the longest runs of blocks whose text is found in the source at line starts and passes (this keeps two failures apart).
+4. Everything else locks; blank lines at a lock's edges stay outside. A panic on the whole text locks the file.
+
+Variants: **alone** parses the bare stretch; **context** adds the document's link definition lines after a stretch containing `[`, and a placeholder paragraph before any stretch that isn't at the start; **list guard** is context plus: after a blank line, don't start an open stretch with an indented line or list item when the last unindented line before it is a list item; **blank-line** is the list guard plus: a lock edge needs a blank line beside it and no indented line next (ends of the file excepted).
+
+**Reference.** markdown-it-py 3.0.0 (`commonmark`; for GFM with tables and strikethrough, so not task lists or alerts). A boundary that falls inside one of its top-level blocks is a *cut*. Pandoc had no reference. observed: cmark-gfm's `--sourcepos` is wrong for setext headings (the heading's end reaches into the next block), so it can't be used for this.
+
+**Observed, context needed.** Parsed alone, a stretch differs from the same text in place when it uses a link defined elsewhere (all three flavors), for GFM text starting with `---`, and for a Pandoc `%` title block or a definition term. With link definitions far from their use, *alone* locked more than the reference's blocks in 198 of 400 CommonMark documents; *context* in none.
+
+**Observed, generated documents** (up to 400 per row and flavor, small, ASCII).
+- Seven known failing shapes (five lossy in CommonMark, six in GFM), blank lines between blocks, one or two failures: *context* locked exactly the reference's blocks in every CommonMark and GFM document. Two failures made two locks in 367 and 379 of 400 (second seed).
+- Same shapes, no blank line beside the failure: *context* made no CommonMark cut and 6 or 7 GFM cuts (two seeds). All the 7 inspected were a list that continues past a blank line: the damaged tree and the separate parse ended it early alike. The *list guard* took them to 1 (first seed) and 0 (second), and made two-failure documents lock more than needed in about 1 in 10.
+- **Passing the checks is not enough.** With 150 random failing shapes per flavor, *context* cut 2 to 12 CommonMark and 52 to 90 GFM documents (of about 360 to 400 per row). Open stretches also differed from the reference without a cut in up to 22. The list guard barely helped. Causes seen on shrinking: a paragraph's lazy continuation, an HTML block, an unclosed code fence, and in GFM most often text continuing the quote under an indented `[!NOTE]` line (`>   [!NOTE]`). Each time the damaged parse ends a construct early, and the separate parse of what follows agrees.
+- *Blank-line* on the same random shapes: no cuts except 3 CommonMark and 2 GFM documents in the two-failure row (the three of each inspected involve a fence or `<div>` left open across blank lines), and one open stretch differing without a cut.
+- Cost of *blank-line* against *context*, mean share of non-space characters locked: seven shapes with blank lines, 30–31% to 35–38%; without a blank line beside the failure, 37% to 63–65%, with 73 of 346 CommonMark documents locked whole (28 under *context*). The documents are a few blocks each, so these shares say little about long ones.
+
+**Observed, real documents.** The 98 Markdown files found in the repo, four known shapes inserted at a blank line, 234 cases per flavor (CommonMark, GFM):
+
+| | context | blank-line |
+|---|---|---|
+| share locked, median / 90th percentile (CommonMark) | 0.3% / 9.9% | 0.4% / 18.2% |
+| share locked, median / 90th percentile (GFM) | 0.3% / 12.8% | 0.5% / 23.9% |
+| locked beyond the reference's blocks, 90th percentile, characters (CM / GFM) | 0 / 0 | 370 / 488 |
+| whole file locked (each flavor) | 0 | 2 |
+| cuts | 0 | 0 |
+
+A release build took 3 parses and under 10 ms at most, with the 109 KB README among the files.
+
+**Not shown.** Insertion at blank lines with four shapes favours both rules on real documents. Random shapes are not a measure of how often real text fails. The reference check compares block kinds and nesting, not inline content. Pandoc's boundaries are unchecked beyond covering the inserted shape (random Pandoc shapes were often only partly locked, which without a reference can't be judged). Debug-build panics on trial parses, footnote and other cross-references beyond link definitions, CRLF, and nested failures weren't studied.
+
+**proposed** (assistant; needs the user): adopt *context* plus the *blank-line* rule as part of "passes the checks". It trades larger locks, much larger where blank lines are scarce, for far fewer open blocks that are wrong. **untested idea:** also run a lock to the end of the file while it holds an unclosed fence or HTML block, for the remaining cuts.
+
 ## Models / Forecasts / Risks
 - risk: the user opens a real document with one of these shapes in the block view and saves a wrong edit. Until the lock or another guard exists, the README's advice (use a copy or version control) is the protection.
 
@@ -115,5 +153,6 @@ To be set per follow-on.
 
 ## Next Actions
 - ~~Describe the locked block in the README before code.~~ Drafted 2026-11-26 (README, "Locked blocks"), and its choices settled with the user the same day. The draft was held until the setext panic it reached through the corpus move law was fixed.
-- Spike the boundary check, including the cases the boundary probe left out, then open the implementation follow-on with acceptance criteria.
+- ~~Spike the boundary check.~~ Done 2026-11-26 (Investigations, "Spike: finding a safe boundary").
+- User: decide on the blank-line rule. Then open the implementation follow-on with acceptance criteria.
 - Triage: measure the shapes over harvested messages before picking parser fixes.

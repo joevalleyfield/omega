@@ -260,8 +260,13 @@ parser's own assertion can return a bad tree instead.
 misreads the text. Finding that needs a reference to compare with (L10), and
 Markdown has no structural oracle yet.
 
-*Observed* (2026-11-26): the inputs known to fail, and a first probe of where
-their damage stops, are in `tasks/open/261126-lossy-markdown-parses.md`.
+*Observed* (2026-11-26): a throwaway spike found that parsing a stretch apart,
+with the document's link definitions, is cheap, but that passing this check is
+not enough. Where the damaged parse ends a paragraph, list or other block too
+early, the separate parse can agree with it. Allowing a lock's edge only beside
+a blank line removed nearly all such errors, at the cost of larger locks.
+Whether to require that is open. The inputs known to fail and the measurements
+are in `tasks/open/261126-lossy-markdown-parses.md`.
 
 ## Laws
 
