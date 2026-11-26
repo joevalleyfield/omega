@@ -7,17 +7,24 @@
 
 *PM cycle, 2026-11-26.*
 
-1. **Restore byte-exactness where it is known to break.** In CommonMark and
-   GFM, a fenced code block in a block quote in a list item does not print back
-   as written, and `omega sem` rejects the file. Why first: it breaks L2, the
-   law everything else rests on, on ordinary Markdown, and the only record was
-   a progress note in `261013-panache-local-fixes` and a test exemption.
-   *Resolved 2026-11-26 (`261126-fence-in-quoted-list-item`), pending PM
-   review. Other shapes still break byte-exactness and can make the block view
-   save an edit in the wrong place: `261126-lossy-markdown-parses`.*
+1. **Keep a bad parse from reaching a write** (`261126-lossy-markdown-parses`).
+   Why first: on `- - > quoted text` the CommonMark tree covers only part of
+   the file, `omega sem` accepts it without complaint, and the block view can
+   save an edit in the wrong place. It waits on the guard decision below;
+   measuring how often the known shapes occur in harvested messages needs no
+   decision and should guide which parser causes to fix.
+
+Done this cycle: a fence quoted in a list item prints back
+(`261126-fence-in-quoted-list-item`; PM reran `scripts/check.sh` and the
+Markdown round trips).
 
 **Waiting on the user:**
 
+- **The guard.** Should Ω refuse a file, and any write, whose concrete tree
+  does not print back? It changes `omega-core`'s front-end contract. Proposal:
+  `261126-fence-in-quoted-list-item`.
+- **Upstream draft 11** (`docs/upstream/panache/`) is the user's to post or
+  not.
 - **Unlanded block-view work.** The `toas-omega` jj workspace holds block-view
   and core commits (2026-11-08 to 11-11) that are not on the default line,
   which has since moved. Until they are integrated, block-view work on the

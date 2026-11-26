@@ -18,6 +18,7 @@ Some operations write text that Ω has to choose the form of: a described node, 
 ## Current Reality
 - observed (2026-10-15): `Session::insert_node` spells a described block with the document's own projector, and `Session::retype` with `Embed::heading_spellings`. Both use a default spelling (Markdown `-` bullets and `#` headings; rST's own adornment for a level). Each result is checked, so a spelling either reads back correctly or is refused.
 - observed: styles (README, "Trivia and styles") are specified, not implemented. Stage 0 holds trivia as the source text itself, so a written node carries no residual record; the text it was written as is the record.
+- observed (2026-11-26): in a CRLF document, `omega move` can write bare LF line endings among the CRLF ones, so the result has mixed endings. Seen on a plain file too, so it is not specific to any parser bug: `- one\r\n- two\r\n\r\nmid\r\n\r\nafter\r\n`, moving the first list to child 1 of the document, prints `mid\r\n\r\n- one\r\n- two\r\n\nafter\r\n`. The write is accepted. Line endings are trivia, so a written separator should follow the document's. Cause not investigated.
 - observed: the writes refuse in some cases for want of a spelling, named in `261014-structured-operations` (Progress) and listed below.
 
 ## Desired Reality
