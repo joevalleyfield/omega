@@ -16,6 +16,16 @@ const PAGE: &str = include_str!("index.html");
 
 type Form = Vec<(String, String)>;
 
+/// What is read of a request. The `Host` and `Origin` headers are kept, every
+/// one of them, to decide whether it is answered ([`allowed`]).
+struct Request {
+    method: String,
+    target: String,
+    hosts: Vec<String>,
+    origins: Vec<String>,
+    body: String,
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut path = None;
@@ -54,6 +64,8 @@ fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, for
             std::process::exit(2);
         }
     };
+    // The port in use, which `--port 0` leaves to the system.
+    let port = listener.local_addr().map_or(port, |address| address.port());
     println!("serving {path} at http://127.0.0.1:{port}/");
     // Browsers open connections that send nothing for a while, so each
     // request is read on its own thread. Only this thread touches the session.
@@ -71,6 +83,10 @@ fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, for
     // The document's text before each change, newest last, for Undo.
     let mut history: Vec<(String, Vec<usize>, String)> = Vec::new();
     for (stream, request) in rx {
+        if !allowed(&request, port) {
+            respond(stream, "403 Forbidden", "text/plain", "forbidden");
+            continue;
+        }
         handle(
             stream,
             request,
@@ -84,8 +100,13 @@ fn serve<E: Embed + Clone>(embedder: E, path: &str, text: String, port: u16, for
 }
 
 fn handle<E: Embed + Clone>(
-    mut stream: TcpStream,
-    (method, target, body): (String, String, String),
+    stream: TcpStream,
+    Request {
+        method,
+        target,
+        body,
+        ..
+    }: Request,
     embedder: &E,
     session: &mut Session<E>,
     history: &mut Vec<(String, Vec<usize>, String)>,
@@ -171,11 +192,36 @@ fn handle<E: Embed + Clone>(
         }
         _ => ("404 Not Found", "text/plain", "not found".to_owned()),
     };
+    respond(stream, status, kind, &out);
+}
+
+fn respond(mut stream: TcpStream, status: &str, kind: &str, out: &str) {
     let _ = write!(
         stream,
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
         out.len()
     );
+}
+
+/// Whether a request is answered (`docs/block-view-wire.md`, "Which requests
+/// it answers"). A browser lets any page send requests to `127.0.0.1`, so the
+/// request has to be addressed to this server by one of its own names (not a
+/// name another site points here), and a `POST` that says where it comes from
+/// has to come from the page at that address.
+fn allowed(request: &Request, port: u16) -> bool {
+    let [host] = request.hosts.as_slice() else {
+        return false;
+    };
+    let own = ["127.0.0.1", "localhost"].iter().any(|name| {
+        host.eq_ignore_ascii_case(&format!("{name}:{port}"))
+            || (port == 80 && host.eq_ignore_ascii_case(name))
+    });
+    let own_origin = match request.origins.as_slice() {
+        [] => true,
+        [origin] => origin.eq_ignore_ascii_case(&format!("http://{host}")),
+        _ => false,
+    };
+    own && (request.method != "POST" || own_origin)
 }
 
 const JSON: &str = "application/json";
@@ -202,7 +248,7 @@ fn positions_of<E: Embed>(session: &Session<E>, tokens: &[String]) -> Vec<usize>
         .collect()
 }
 
-fn read_request(stream: &TcpStream) -> Option<(String, String, String)> {
+fn read_request(stream: &TcpStream) -> Option<Request> {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;
@@ -210,6 +256,7 @@ fn read_request(stream: &TcpStream) -> Option<(String, String, String)> {
     let method = parts.next()?.to_owned();
     let target = parts.next()?.to_owned();
     let mut length = 0usize;
+    let (mut hosts, mut origins) = (Vec::new(), Vec::new());
     loop {
         let mut header = String::new();
         reader.read_line(&mut header).ok()?;
@@ -217,15 +264,26 @@ fn read_request(stream: &TcpStream) -> Option<(String, String, String)> {
         if header.is_empty() {
             break;
         }
-        if let Some((name, value)) = header.split_once(':')
-            && name.eq_ignore_ascii_case("content-length")
-        {
-            length = value.trim().parse().unwrap_or(0);
+        if let Some((name, value)) = header.split_once(':') {
+            let value = value.trim();
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.parse().unwrap_or(0);
+            } else if name.eq_ignore_ascii_case("host") {
+                hosts.push(value.to_owned());
+            } else if name.eq_ignore_ascii_case("origin") {
+                origins.push(value.to_owned());
+            }
         }
     }
     let mut body = vec![0u8; length];
     reader.read_exact(&mut body).ok()?;
-    Some((method, target, String::from_utf8_lossy(&body).into_owned()))
+    Some(Request {
+        method,
+        target,
+        hosts,
+        origins,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    })
 }
 
 fn parse_form(raw: &str) -> Form {

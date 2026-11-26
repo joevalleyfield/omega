@@ -33,6 +33,13 @@ The server listens on `127.0.0.1` and checks neither `Host` nor `Origin`, and as
 - inferred: a web page open in the same browser can send such requests while the server runs. With `--send-command` pointing at an agent, the page chooses the text the agent acts on. A DNS rebinding attack could also read replies.
 - not tested: whether a current browser's local-network protections stop a public page from reaching the server. The server shouldn't depend on them.
 
+**Fixed on the default line** (2026-11-26, user asked for this first). The server now requires its own `Host` on every request, and refuses a `POST` whose `Origin` isn't that address (`docs/block-view-wire.md`, "Which requests it answers"). A `POST` with no `Origin` is still accepted, for scripts and tests; there is no token (the assistant's choice: a program on the same computer isn't kept out).
+- observed: two new wire tests failed before the fix and pass with it; a third checks that the server's own addresses are accepted.
+- observed in the built-in browser: the view's own page edited and saved; from a page on another local port, four `fetch` requests and a form post got `403`, and the file kept only the own page's edit.
+- observed on a scratch merge of the fix with `553feac8`, since removed (conflicts only in the README and workboard, resolved as before): `scripts/check.sh` passed on a second run, 819 tests and 15 page tests. With a foreign `Origin`, `/send`, `/cancel` and `/follow` got `403` and the send command didn't run.
+- observed: on the first run there, `cancel_stops_the_running_command_and_its_children` failed ("the send command did not finish", a 5 s wait). It passed 10 times alone, 10 times with the wire tests, and in the second full run. **Cause not found.** Its command starts a child process, and it is cancelled at once.
+- The `toas-omega` workspace itself, and the saved merge `trslrknk`, don't have the fix: don't run a build of either with `--send-command`.
+
 ### 2. The preview runs script from the document (serious; new)
 `inlineHtml` builds HTML from a paragraph's or heading's text. It escapes `&`, `<` and `>` but not quotes, and takes any link target.
 - observed: a link target containing a quote added an `onmouseover` attribute, and hovering the link ran its script.
@@ -69,7 +76,7 @@ The command gets its own process group, so that Cancel can signal it.
 The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the user.
 
 ## Gap Analysis
-Findings 1 and 2 decide whether Send is safe to use at all. 1 also needs a fix on the default line.
+Findings 1 and 2 decide whether Send is safe to use at all. 1 is fixed on the default line, which has no Send; 2 is open.
 
 ## Known Facts / Assumptions / Unknowns
 - unknown: whether the user runs this block view with `--send-command` today.
@@ -82,8 +89,8 @@ Done for this review: see Findings. The reproduction scripts were throwaways; ea
 - risk: fixing 1 without 2 leaves script in the page, which sends requests that pass any origin check.
 
 ## Transformations
-All **proposed** (assistant), none made:
-1. Accept only a `Host` of `127.0.0.1:PORT` or `localhost:PORT`. For every `POST`, require the page's own `Origin`, or a token made at startup and sent in a custom header; decide what other local clients (the wire tests, scripts) then send.
+All **proposed** (assistant). Only 1 is made, as described under finding 1:
+1. (made) Accept only a `Host` of `127.0.0.1:PORT` or `localhost:PORT`. For every `POST`, require the page's own `Origin`, or a token made at startup and sent in a custom header; decide what other local clients (the wire tests, scripts) then send.
 2. Build the preview from DOM nodes, not HTML strings, and allow only `http`, `https`, `mailto` and relative link targets.
 3. Give each run a number, and let the timer kill only the run it was started for.
 4. Give a conflict a real way out (keep the page's text aside, or an explicit choice of side), and keep undo across a merged append or say that it is gone.
@@ -91,17 +98,17 @@ All **proposed** (assistant), none made:
 6. Stop the run when the server stops, or say that it keeps going.
 7. Correct both documents.
 
-**An idea of mine:** fix 1 on the default line first, then land `toas-omega` together with fixes for 2 to 4. 1 is exposed today, and 2 to 4 can run the command or lose a run or an edit.
+**An idea of mine:** with 1 fixed, land `toas-omega` together with fixes for 2 to 4, which can run the command or lose a run or an edit.
 
 ## Evidence
 For closure: a test per fixed finding. For 1 and 2, requests with a foreign `Origin` or `Host` are refused, and the two link payloads render as inert.
 
 ## Decisions
-- The user asked for this review before landing (2026-11-26). Whether and when to land, and which fixes come first, are open.
+- The user asked for this review before landing (2026-11-26), then for finding 1 to be fixed on the default line. Whether and when to land, and the order of the other fixes, are open.
 
 ## Open Fronts
 - Landing order against `261126-locked-blocks` slice 1.
 
 ## Next Actions
-- The user decides which findings to fix before landing.
-- Until 1 and 2 are fixed: don't use `--send-command` on a machine that is also browsing, or with documents from others.
+- The user decides which of 2 to 7 to fix before landing.
+- Until a build has the fixes for both 1 and 2: don't use `--send-command` on a machine that is also browsing, or with documents from others.

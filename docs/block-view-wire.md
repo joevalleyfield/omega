@@ -12,6 +12,30 @@ the session and keeps no state besides the session and its undo history. Request
 bodies are `application/x-www-form-urlencoded`; replies are JSON, except the
 page itself.
 
+## Which requests it answers
+
+A browser lets any page send requests to `127.0.0.1`, so listening only there
+doesn't keep other sites out. With `PORT` the port it listens on, the server
+checks two headers before it looks at a request:
+
+- **`Host`**, on every request: there must be exactly one, `127.0.0.1:PORT` or
+  `localhost:PORT` (the name in any case). This refuses a page that reached the
+  server through a host name of its own (DNS rebinding).
+- **`Origin`**, on a `POST`: if present, it must be `http://` followed by the
+  same request's `Host`. Browsers send it with a `POST`, so another site's page
+  is refused, as is `null`. A `POST` without it is accepted, so scripts and
+  tests don't have to send one.
+
+At port 80, where browsers leave the port out, the bare names are accepted too.
+A refused request gets `403 Forbidden` as plain text, without any of the
+document, and changes nothing. Reaching the server under another name or port,
+through a tunnel or proxy, say, is refused.
+
+**What this doesn't stop:** other programs on the computer, other users'
+included, and anything that can run script in the page itself. There is no
+password or token. A `GET` changes nothing, and the server sends no header that
+would let another site's page read a reply.
+
 ## Blocks and ids
 
 A block is named by an *id token*, a decimal string the server issues in its

@@ -38,8 +38,8 @@ Markdown round trips).
   `scripts/check.sh`. It is kept as jj `trslrknk`, not landed. The review
   (`261126-toas-omega-review`) found that the preview runs script from the
   document, and that the server accepts other sites' requests, which with
-  `--send-command` can run it. The second is partly true of the default line
-  too: such a request can rewrite and save the file.
+  `--send-command` can run it. The second is now fixed on the default line;
+  the preview and the other bugs are open.
 - **README "Block view"** is still proposed (`261014-block-view-readme`).
 - **Stage 1 styles** have no task. They block `261015-operation-spelling-style`,
   and the Status table lists styles and loss codes as not implemented.

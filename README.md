@@ -60,7 +60,10 @@ writes.
 
 `cargo run -q -p omega-block-view -- FILE` serves the experimental
 [block view](#block-view) of a file. It saves its changes to that file, so try
-it on a copy or a file under version control.
+it on a copy or a file under version control. It listens only on `127.0.0.1`,
+and refuses requests addressed to another host name and changes posted by
+another site's page. Other programs on the same computer can still use it
+([which requests it answers](docs/block-view-wire.md#which-requests-it-answers)).
 
 | Piece | State |
 |---|---|

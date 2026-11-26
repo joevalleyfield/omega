@@ -50,10 +50,17 @@ impl Server {
     }
 
     fn request(&self, method: &str, target: &str, body: &str) -> String {
+        let host = format!("Host: 127.0.0.1:{}", self.port);
+        self.request_with(&[host], method, target, body)
+    }
+
+    /// A request with exactly these header lines (and `Content-Length`).
+    fn request_with(&self, headers: &[String], method: &str, target: &str, body: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        let headers: String = headers.iter().map(|h| format!("{h}\r\n")).collect();
         write!(
             stream,
-            "{method} {target} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {target} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
@@ -172,6 +179,128 @@ fn state_shows_the_file_its_format_and_the_blocks() {
         2,
         "{state}"
     );
+}
+
+/// The `POST`s that change the document or the file, as a body that would
+/// replace the whole text.
+fn changing_posts(server: &Server) -> [(&'static str, String); 3] {
+    let root = id_of(&server.get("/state"), "document", 0);
+    let replace_all = format!("op=text&ids={root}&text=Overwritten.%0A");
+    [
+        ("/op", replace_all),
+        ("/undo", String::new()),
+        ("/save", String::new()),
+    ]
+}
+
+/// One unsaved edit, so that `/undo` and `/save` would both have an effect.
+fn with_an_unsaved_edit(server: &Server) -> String {
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    let reply = server.op(&[("op", "replace"), ("ids", &first), ("text", "Edited.")]);
+    assert!(ok(&reply), "{reply}");
+    server.text()
+}
+
+#[test]
+fn another_sites_post_changes_nothing() {
+    let server = Server::start("origin.md", DOC);
+    let before = with_an_unsaved_edit(&server);
+    let port = server.port;
+    let host = format!("Host: 127.0.0.1:{port}");
+    for origin in [
+        "http://evil.example".to_owned(),
+        "null".to_owned(),
+        format!("https://127.0.0.1:{port}"),
+        format!("http://127.0.0.1:{}", port.wrapping_add(1)),
+        // The server's other name is another origin than the one addressed.
+        format!("http://localhost:{port}"),
+        format!("http://127.0.0.1:{port}.evil.example"),
+    ] {
+        for (route, body) in changing_posts(&server) {
+            let headers = [
+                host.clone(),
+                format!("Origin: {origin}"),
+                "Content-Type: text/plain".to_owned(),
+            ];
+            let reply = server.request_with(&headers, "POST", route, &body);
+            assert!(
+                reply.starts_with("HTTP/1.1 403"),
+                "{origin} {route}: {reply}"
+            );
+            assert!(!reply.contains("paragraph"), "{origin} {route}: {reply}");
+        }
+    }
+    // A second Origin doesn't get a foreign one through.
+    let (route, body) = &changing_posts(&server)[0];
+    let headers = [
+        host.clone(),
+        format!("Origin: http://127.0.0.1:{port}"),
+        "Origin: http://evil.example".to_owned(),
+    ];
+    let reply = server.request_with(&headers, "POST", route, body);
+    assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+    assert_eq!(server.text(), before);
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), DOC);
+}
+
+#[test]
+fn a_request_for_another_host_is_refused() {
+    let server = Server::start("host.md", DOC);
+    let before = with_an_unsaved_edit(&server);
+    let port = server.port;
+    let own = format!("Host: 127.0.0.1:{port}");
+    let cases: [Vec<String>; 7] = [
+        vec![],
+        vec!["Host: evil.example".to_owned()],
+        vec![format!("Host: evil.example:{port}")],
+        vec!["Host: localhost".to_owned()],
+        vec![format!("Host: 127.0.0.1:{}", port.wrapping_add(1))],
+        vec![own.clone(), "Host: evil.example".to_owned()],
+        // The page and its Origin agree, under a name that isn't ours.
+        vec![
+            format!("Host: evil.example:{port}"),
+            format!("Origin: http://evil.example:{port}"),
+        ],
+    ];
+    let posts = changing_posts(&server);
+    for headers in cases {
+        for target in ["/", "/state", "/can?ids=0"] {
+            let reply = server.request_with(&headers, "GET", target, "");
+            assert!(
+                reply.starts_with("HTTP/1.1 403"),
+                "{headers:?} {target}: {reply}"
+            );
+            assert!(
+                !reply.contains("paragraph"),
+                "{headers:?} {target}: {reply}"
+            );
+        }
+        for (route, body) in &posts {
+            let reply = server.request_with(&headers, "POST", route, body);
+            assert!(
+                reply.starts_with("HTTP/1.1 403"),
+                "{headers:?} {route}: {reply}"
+            );
+        }
+    }
+    assert_eq!(server.text(), before);
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), DOC);
+}
+
+#[test]
+fn the_pages_own_requests_are_accepted_under_either_name() {
+    let server = Server::start("own.md", DOC);
+    let port = server.port;
+    for name in ["127.0.0.1", "localhost", "LocalHost"] {
+        let headers = [
+            format!("Host: {name}:{port}"),
+            format!("Origin: http://{name}:{port}"),
+        ];
+        let state = server.request_with(&headers[..1], "GET", "/state", "");
+        assert!(state.starts_with("HTTP/1.1 200"), "{name}: {state}");
+        let reply = server.request_with(&headers, "POST", "/save", "");
+        assert!(ok(&reply), "{name}: {reply}");
+    }
 }
 
 #[test]
