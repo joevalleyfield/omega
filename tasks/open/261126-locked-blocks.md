@@ -50,7 +50,7 @@ Observed 2026-11-26, jj `ywynwxoq` (Git `931dbca5`):
 Observed 2026-11-26, read-only: the `toas-omega` workspace (head `b49c0468`, work dated 11-08 to 11-11) has commits that are not on the default line.
 - A trial merge with `de6b1db1`, in a scratch workspace since removed, had conflicts in `README.md` (one Status row beside another: both kept) and `tasks/WORKBOARD.md` (one header: the default line's text kept). The rest merged without conflicts.
 - On the merged tree `scripts/check.sh` passed: 816 tests passed, 0 failed, 3 ignored; identity round trip 115/115; rST oracle self-test; 15 page tests. The default line alone had 802 tests and 4 page tests. The scratch workspace needed links to `../panache-omega` and the ignored `third_party/`.
-- The resolved merge is kept as jj `trslrknk`, on no bookmark; neither line was moved. It was not tried in a browser by hand, and the workspace's changes were not reviewed.
+- The resolved merge is kept as jj `trslrknk`, on no bookmark; neither line was moved. The review of the workspace's changes, and what it found, is in `261126-toas-omega-review`.
 - Since the fork point the default line has changed no code in `omega-core` or the block view, so the two lines' code changes there don't meet. That will end with slice 1.
 - The `toas-omega` working files matched `553feac8`: nothing unrecorded was left out.
 - It adds `Session::insert_section`, a new write that the lock rules must cover.
