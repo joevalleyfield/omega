@@ -21,9 +21,9 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **The locked block's shape.** What it covers, and whether the lock belongs in
-  `omega-core` or only in the block view (`261126-lossy-markdown-parses`,
-  Decisions).
+- **Where the lock goes.** In `omega-core` or only in the block view. Its
+  extent is decided: the failing block, or consecutive affected blocks
+  (`261126-lossy-markdown-parses`, Decisions).
 - **Upstream draft 11** (`docs/upstream/panache/`) is the user's to post or
   not.
 - **Unlanded block-view work.** The `toas-omega` jj workspace holds block-view
