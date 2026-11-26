@@ -23,7 +23,14 @@ When the tree doesn't print back, the session still holds the true source, so sa
 - `- - > quoted text\n\nafter\n` plus a dozen blank lines (all flavors): the CST drops bytes. The block view shows a paragraph reading `uoted` where `after` should be, and replacing that paragraph's text with `uotedZ` rewrites line 1 to `- - > quotedZ text`. Without enough bytes after the last block, shifted spans can instead run past the end and panic the server.
 - `- item\n  h\n  ===\n` (CommonMark, GFM): a debug build panics in `panache-parser` (`setext_heading` returned `Yes` while content is open), which kills the block view at startup. The release parser returns a tree of the same length with bytes reordered, so `Tree::check` can't catch it. (Release block view not run.)
 
-### A debug build also panics during an ordinary move
+### Fixed: setext heading in a list item
+- done (2026-11-26, user asked for this first): `panache-omega` `906418a4` folds a multi-line setext heading in a list item. The lookahead matched on the paragraph's last line while earlier lines were buffered; it now steps aside, and the underline folds the whole buffer. This covers the move panic below, `- item\n  h\n  ===\n`, and also `> 2. ---\n>    a: 1\n>    ---\n\nafter\n`, which now prints back. Where this task's older entries list those as failing, they describe the parser before this commit.
+- observed: `omega-md` tests `a_multi_line_setext_heading_in_a_list_item_prints_back` and `a_move_that_would_leave_a_setext_underline_is_refused` panic on `364a3313` and pass on `906418a4`. The move is refused and leaves the document unchanged.
+- observed: Panache's `check`, `test`, `clippy` and `fmt` pass: 7050 tests on the fork and 7206 on upstream `main` (`70aa767c`) with the ported patch; 0 failed, 10 ignored. On upstream, a first version of the patch failed `vitepress_heading_regressions` (it labelled the underline's indent so that the formatter moved it); fixed before commit.
+- observed: over 698,000 generated parses (three flavors, LF and CRLF), 4,296 CommonMark and GFM panics became lossless, nothing became lossy or began to panic, and 8 Pandoc panics and 1,828 lossy parses are unchanged.
+- observed, compared with cmark-gfm's headings (level, text, nesting): of 1,588 changed parses that were already lossless, 1,292 now match and 296 still differ as before; none that matched before differs now. Of the former panics, 3,820 match and **476 don't**: they used to panic (debug) and now read **lossless but wrong**, which no print-back guard or lock catches. Causes seen: an ATX heading or HTML block directly above an underline folded into a setext heading (outside a list this happened already: `# h\n-\n`, `a\n<div>\n-\n`); an underline indented four or more source columns but fewer from the item's content column, not recognised; some blank-marker-line items with lazy lines. The counts are over generated inputs and say nothing about real documents.
+
+### A debug build also panics during an ordinary move (fixed, see above)
 - observed (2026-11-26): in a three-line nested list taken from the README (a bullet item with a two-line paragraph, holding a child item with a one-line paragraph), moving the child's paragraph to index 0 of the outer list panics a debug build in `panache-parser` (`setext_heading` returned `Yes` while content is open). A release build refuses the same move (`not moved: Inexpressible`) and prints no document. Input, one line per bullet below, indented as shown:
 
       - **Inline carrier:** a link to `omega:FORMAT:KIND` whose text is the raw
@@ -99,7 +106,7 @@ To be set per follow-on.
 
 ## Open Fronts
 - The test for "affected", including two failures in one file.
-- Which causes to fix first. **An idea of mine:** the lock, then `- - > q` and the setext heading, because those two are in the CommonMark flavor the block view uses.
+- Which causes to fix first. The setext heading is fixed. **An idea of mine:** the lock, then `- - > q`, because it is in the CommonMark flavor the block view uses.
 
 ## Next Actions
 - Describe the locked block in the README before code, and test the cases the boundary probe left out.

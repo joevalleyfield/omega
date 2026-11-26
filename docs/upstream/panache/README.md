@@ -32,6 +32,7 @@ All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
 | 09 | `fix/blockquote-after-list` | a blockquote after a list lands inside the list |  | superseded: upstream fixed #562 itself (`0b852ef7`) |
 | 10 | `fix/ordered-list-interrupt-start-in-list-item` | inside an item, a non-`1` or empty list interrupts a paragraph |  | superseded: upstream fixed #563 itself (`2592b04f`) |
 | 11 | none yet (suggested: `fix/fenced-code-in-quote-prefix-repeated`) | a fence quoted in a list item, or on a quoted list marker's line, repeats prefix bytes (lossless parsing broken) |  | not pushed or filed (drafted 2026-11-26) |
+| 12 | none yet (suggested: `fix/multiline-setext-in-list-item`) | a setext heading of two or more lines in a list item panics a debug build and reorders bytes |  | not pushed or filed (drafted 2026-11-26) |
 
 Each folder has:
 - `pr.md`, the PR body: summary, demo, tests, notes, and the PR template's
@@ -67,6 +68,12 @@ on the same two changes on `v3.18.0`, in `../panache-omega`'s `omega` branch
 there). No branch is on the public fork and no issue covers it. Task:
 `tasks/closed/261126-fence-in-quoted-list-item.md`. It's authored like the
 others, with a `Co-Authored-By: Claude Sonnet 5.5` trailer.
+
+**12** (2026-11-26) is one commit, based on upstream `main` at `70aa767c`;
+its folder is `12-multiline-setext-in-list-item/`. Ω builds on the same change
+on `v3.18.0`, after 11, in `../panache-omega`'s `omega` branch (the tip before
+it is `omega-pre-setext-fold`). Its `demo.md` panics an unpatched debug build.
+Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 ## Reproducing a demo
 

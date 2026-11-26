@@ -263,6 +263,58 @@ fn a_fence_in_a_quote_in_a_list_item_reads_and_writes_in_place() {
     }
 }
 
+/// A setext underline under a list item's paragraph of two or more lines makes
+/// the whole paragraph a heading, and prints back. (Panache emitted the last
+/// line as a heading ahead of the buffered ones: a panic in a debug build,
+/// reordered bytes in a release build,
+/// `tasks/open/261126-lossy-markdown-parses.md`.)
+#[test]
+fn a_multi_line_setext_heading_in_a_list_item_prints_back() {
+    let sources = [
+        "- item\n  h\n  ===\n",
+        "- item\n  h\n  -\n",
+        "1. a\n   b\n   c\n   ---\n   after\n",
+        "> - a\n>   b\n>   ===\n",
+        "-\n  b\n  ===\n",
+        "-\n  b\n  c\n  ===\n",
+    ];
+    for source in sources {
+        for source in [source.to_owned(), source.replace('\n', "\r\n")] {
+            for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+                let tree = omega_md::parse(&source, flavor);
+                assert_eq!(tree.to_string(), source, "{} {source:?}", flavor.name());
+                let dump = format!("{tree:#?}");
+                assert_eq!(
+                    dump.matches("SETEXT_HEADING_UNDERLINE@").count(),
+                    // The token sits in a node of the same name.
+                    2,
+                    "{} {source:?}:\n{dump}",
+                    flavor.name()
+                );
+                Panache::new(flavor)
+                    .embed(&source)
+                    .check(source.len())
+                    .unwrap_or_else(|e| panic!("{} {source:?}: {e}", flavor.name()));
+            }
+        }
+    }
+}
+
+/// A move whose trial text has that shape (a bare `-` left under a two-line
+/// paragraph) is refused and changes nothing.
+#[test]
+fn a_move_that_would_leave_a_setext_underline_is_refused() {
+    let source = "- **Inline carrier:** a link whose text is the raw\n  text escaped as Markdown.\n  - Unlike an inline HTML comment, it's safe at the start of a line (a comment\n";
+    let mut session = Session::open(Panache::default(), source.to_owned());
+    let nodes = session.tree().preorder();
+    let kind = |n: &omega_core::NodeId| session.tree().node(*n).kind.clone();
+    let child = *nodes.iter().rfind(|n| kind(n) == Kind::Paragraph).unwrap();
+    let outer = *nodes.iter().find(|n| kind(n) == Kind::BulletList).unwrap();
+    let (child, outer) = (session.id(child), session.id(outer));
+    assert!(session.move_block(child, outer, 0).is_err());
+    assert_eq!(session.flush(), source);
+}
+
 // Regression tests for Panache bugs fixed in the local fork
 // (`tasks/open/261013-panache-local-fixes.md`). Each was pinned as a known
 // deviation while `omega-md` built on upstream Panache.

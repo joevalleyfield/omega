@@ -1,0 +1,544 @@
+From 190eff6280e6b9f6f375ac78da48a270cf8df74c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 26 Nov 2026 12:21:30 -0500
+Subject: [PATCH] fix(parser): fold a multi-line setext heading in a list item
+
+In the CommonMark dialect, a setext underline below a list item's paragraph of two or more lines broke losslessness: the dispatcher's lookahead matched on the paragraph's last line and emitted a heading for it while the earlier lines were still buffered in the item. A debug build panicked on the interrupt assertion, and a release build reordered bytes. The same happened to an item whose marker line is blank.
+
+The lookahead now steps aside while an item's paragraph is open, so other block starts keep their turn, and the underline folds the whole buffered paragraph into the heading. Buffered content that isn't a paragraph is emitted before a new setext heading. Pandoc-markdown reads these shapes differently and is unchanged.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../src/parser/block_dispatcher.rs            |  12 ++
+ .../src/parser/blocks/tests/blockquotes.rs    |   7 +
+ crates/panache-parser/src/parser/core.rs      |  13 ++
+ .../src/parser/core/blockquotes.rs            |   1 +
+ .../src/parser/core/list_items.rs             |  86 +++++++++++--
+ .../src/parser/utils/list_item_buffer.rs      |  32 ++++-
+ .../input.md                                  |  26 ++++
+ .../parser-options.toml                       |   1 +
+ .../tests/golden_parser_cases.rs              |   1 +
+ ...ext_multiline_in_list_item_commonmark.snap | 121 ++++++++++++++++++
+ 10 files changed, 288 insertions(+), 12 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_setext_multiline_in_list_item_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/block_dispatcher.rs b/crates/panache-parser/src/parser/block_dispatcher.rs
+index 550b4bc0..3e93ae14 100644
+--- a/crates/panache-parser/src/parser/block_dispatcher.rs
++++ b/crates/panache-parser/src/parser/block_dispatcher.rs
+@@ -190,6 +190,10 @@ pub(crate) struct BlockContext<'a> {
+     /// this alongside [`Self::paragraph_open`].
+     pub list_item_content_open: bool,
+ 
++    /// Whether that buffered content is an open paragraph (and not, say, a
++    /// buffered heading).
++    pub list_item_paragraph_open: bool,
++
+     /// Backtick runs buffered into the innermost open paragraph (or list item)
+     /// that are still waiting for a closer.
+     ///
+@@ -3184,6 +3188,14 @@ impl BlockParser for SetextHeadingParser {
+             return None;
+         }
+ 
++        // A list item's open paragraph is still buffered, so the heading is
++        // folded when its underline arrives. Matching on the last text line
++        // here would emit it ahead of the buffered lines.
++        if ctx.config.dialect == crate::options::Dialect::CommonMark && ctx.list_item_paragraph_open
++        {
++            return None;
++        }
++
+         let next_line = ctx.next_line?;
+ 
+         {
+diff --git a/crates/panache-parser/src/parser/blocks/tests/blockquotes.rs b/crates/panache-parser/src/parser/blocks/tests/blockquotes.rs
+index 71e4ac9c..2133e5e8 100644
+--- a/crates/panache-parser/src/parser/blocks/tests/blockquotes.rs
++++ b/crates/panache-parser/src/parser/blocks/tests/blockquotes.rs
+@@ -561,6 +561,7 @@ fn dispatcher_blockquote_detection() {
+         open_code_span_openers: Vec::new(),
+         paragraph_open: false,
+         list_item_content_open: false,
++        list_item_paragraph_open: false,
+         next_line: None,
+         open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
+         restricted_ordered_sublist: false,
+@@ -607,6 +608,7 @@ fn dispatcher_blockquote_requires_blank_before() {
+         open_code_span_openers: Vec::new(),
+         paragraph_open: false,
+         list_item_content_open: false,
++        list_item_paragraph_open: false,
+         next_line: None,
+         open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
+         restricted_ordered_sublist: false,
+@@ -659,6 +661,7 @@ fn dispatcher_blockquote_payload_basic() {
+         open_code_span_openers: Vec::new(),
+         paragraph_open: false,
+         list_item_content_open: false,
++        list_item_paragraph_open: false,
+         next_line: None,
+         open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
+         restricted_ordered_sublist: false,
+@@ -708,6 +711,7 @@ fn dispatcher_blockquote_payload_nested_requires_blank() {
+         open_code_span_openers: Vec::new(),
+         paragraph_open: false,
+         list_item_content_open: false,
++        list_item_paragraph_open: false,
+         next_line: None,
+         open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
+         restricted_ordered_sublist: false,
+@@ -755,6 +759,7 @@ fn dispatcher_blockquote_ignored_inside_blockquote() {
+         open_code_span_openers: Vec::new(),
+         paragraph_open: false,
+         list_item_content_open: false,
++        list_item_paragraph_open: false,
+         next_line: None,
+         open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
+         restricted_ordered_sublist: false,
+@@ -798,6 +803,7 @@ fn dispatcher_blockquote_payload_nested_with_blank() {
+         open_code_span_openers: Vec::new(),
+         paragraph_open: false,
+         list_item_content_open: false,
++        list_item_paragraph_open: false,
+         next_line: None,
+         open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
+         restricted_ordered_sublist: false,
+@@ -845,6 +851,7 @@ fn dispatcher_blockquote_payload_nested_after_blank_line() {
+         open_code_span_openers: Vec::new(),
+         paragraph_open: false,
+         list_item_content_open: false,
++        list_item_paragraph_open: false,
+         next_line: None,
+         open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
+         restricted_ordered_sublist: false,
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index f47d32a3..594207c3 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -624,6 +624,7 @@ impl<'a> Parser<'a> {
+             open_code_span_openers: Vec::new(),
+             paragraph_open: false,
+             list_item_content_open: false,
++            list_item_paragraph_open: false,
+             next_line: self.lines.get(self.pos + 1).map(|line| prefix.strip(line)),
+             open_alpha_hint: lists::OpenListHint::None,
+             restricted_ordered_sublist: false,
+@@ -837,6 +838,7 @@ impl<'a> Parser<'a> {
+                 open_code_span_openers: self.open_code_span_openers(),
+                 paragraph_open: self.is_paragraph_open(),
+                 list_item_content_open: self.is_list_item_content_open(),
++                list_item_paragraph_open: self.is_list_item_paragraph_open(),
+                 next_line: if self.pos + 1 < self.lines.len() {
+                     Some(self.lines[self.pos + 1])
+                 } else {
+@@ -1994,6 +1996,7 @@ impl<'a> Parser<'a> {
+                             open_code_span_openers: self.open_code_span_openers(),
+                             paragraph_open: self.is_paragraph_open(),
+                             list_item_content_open: self.is_list_item_content_open(),
++                            list_item_paragraph_open: self.is_list_item_paragraph_open(),
+                             next_line: if self.pos + 1 < self.lines.len() {
+                                 Some(self.lines[self.pos + 1])
+                             } else {
+@@ -2276,6 +2279,7 @@ impl<'a> Parser<'a> {
+             open_code_span_openers: self.open_code_span_openers(),
+             paragraph_open: self.is_paragraph_open(),
+             list_item_content_open: self.is_list_item_content_open(),
++            list_item_paragraph_open: self.is_list_item_paragraph_open(),
+             next_line,
+             open_alpha_hint: lists::open_list_hint_at_indent(
+                 &self.containers,
+@@ -2633,6 +2637,15 @@ impl<'a> Parser<'a> {
+                         return LineDispatch::consumed(1);
+                     }
+ 
++                    // Content buffered in a list item that isn't a paragraph
++                    // (a heading, say) ends before a new setext heading.
++                    if parser_name == "setext_heading"
++                        && self.config.dialect == crate::options::Dialect::CommonMark
++                        && self.is_list_item_content_open()
++                    {
++                        self.emit_list_item_buffer_if_needed();
++                    }
++
+                     debug_assert!(
+                         !self.is_paragraph_open() && !self.is_list_item_content_open(),
+                         "block parser `{parser_name}` returned `Yes` while a paragraph or \
+diff --git a/crates/panache-parser/src/parser/core/blockquotes.rs b/crates/panache-parser/src/parser/core/blockquotes.rs
+index 8c1ec77b..ad12b466 100644
+--- a/crates/panache-parser/src/parser/core/blockquotes.rs
++++ b/crates/panache-parser/src/parser/core/blockquotes.rs
+@@ -339,6 +339,7 @@ impl<'a> Parser<'a> {
+             open_code_span_openers: self.open_code_span_openers(),
+             paragraph_open: self.is_paragraph_open(),
+             list_item_content_open: self.is_list_item_content_open(),
++            list_item_paragraph_open: self.is_list_item_paragraph_open(),
+             next_line: (self.pos + 1 < self.lines.len())
+                 .then(|| count_blockquote_markers(self.lines[self.pos + 1]).1),
+             open_alpha_hint: lists::open_list_hint_at_indent(
+diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
+index 1c71b651..7682966e 100644
+--- a/crates/panache-parser/src/parser/core/list_items.rs
++++ b/crates/panache-parser/src/parser/core/list_items.rs
+@@ -964,13 +964,14 @@ impl<'a> Parser<'a> {
+     /// post-marker text; by the time `  ---` reaches the dispatcher, the
+     /// candidate text line is already inside the buffer rather than the line
+     /// stream. This helper bridges that gap: when the innermost container is a
+-    /// `ListItem` with a single buffered text segment and the current
++    /// `ListItem` with a buffered text and the current
+     /// (list-item-content-stripped) line is a setext underline, emit the
+     /// folded heading directly and clear the buffer.
+     ///
+-    /// Multi-line setext (multiple buffered text segments) is *not* handled
+-    /// here because Pandoc-markdown disagrees with CommonMark on whether
+-    /// `- Foo\n  Bar\n  ---\n` forms a setext heading.
++    /// A multi-line text is folded only in the CommonMark dialect, and only
++    /// while the buffer is an open paragraph, because Pandoc-markdown
++    /// disagrees with CommonMark on whether `- Foo\n  Bar\n  ---\n` forms a
++    /// setext heading.
+     pub(super) fn try_fold_list_item_buffer_into_setext(
+         &mut self,
+         content: &str,
+@@ -983,12 +984,26 @@ impl<'a> Parser<'a> {
+         else {
+             return None;
+         };
+-        let text_line = buffer.sole_text_segment()?;
+-        if buffer.buffered_line_count() != 1 {
++        let content_col = *content_col;
++        let single_line = buffer
++            .sole_text_segment()
++            .filter(|_| buffer.buffered_line_count() == 1);
++        if single_line.is_none()
++            && (self.config.dialect != crate::options::Dialect::CommonMark
++                || !buffer.has_open_paragraph(content_col))
++        {
+             return None;
+         }
++        // A blank marker line comes before the paragraph, not inside it. With
++        // one line after it, the dispatcher's lookahead has already decided.
++        let blank_marker_line = (single_line.is_none() && buffer.buffered_line_count() > 2)
++            .then(|| buffer.split_blank_marker_line(&self.containers.gobble_chain()))
++            .flatten();
++        let text_line = match &blank_marker_line {
++            Some(_) => buffer.second_text()?,
++            None => single_line.or_else(|| buffer.first_text())?,
++        };
+ 
+-        let content_col = *content_col;
+         let (underline_indent_cols, _) = leading_indent(content);
+         if underline_indent_cols < content_col {
+             return None;
+@@ -996,6 +1011,17 @@ impl<'a> Parser<'a> {
+ 
+         let lines = [text_line, content];
+         try_parse_setext_heading(&lines, 0)?;
++        // A definition on the first line isn't a paragraph's text.
++        if single_line.is_none()
++            && self.config.extensions.reference_links
++            && crate::parser::blocks::reference_links::try_parse_reference_definition_with_options(
++                text_line.trim_start(),
++                self.config,
++            )
++            .is_some()
++        {
++            return None;
++        }
+ 
+         let (text_no_newline, _) = strip_newline(text_line);
+         if text_no_newline.trim().is_empty() {
+@@ -1005,13 +1031,47 @@ impl<'a> Parser<'a> {
+             return None;
+         }
+ 
+-        let text_owned = text_line.to_string();
+-        let markers = buffer.trailing_blockquote_markers();
++        let text_owned = single_line.map(str::to_string);
++        // Under a multi-line paragraph the item's indent is a line prefix, as
++        // on the paragraph's own continuation lines; the formatter relies on it.
++        let item_indent = if single_line.is_none() {
++            content
++                .bytes()
++                .take(content_col)
++                .take_while(|&b| b == b' ')
++                .count()
++        } else {
++            0
++        };
++        let (marker_line, paragraph) = match blank_marker_line {
++            Some((line, rest)) => (Some(line.to_string()), Some(rest)),
++            None => (
++                None,
++                text_owned
++                    .is_none()
++                    .then(|| buffer.to_paragraph_buffer(&self.containers.gobble_chain())),
++            ),
++        };
++        // A multi-line paragraph buffer already holds its markers in place.
++        let markers = if paragraph.is_some() {
++            Vec::new()
++        } else {
++            buffer.trailing_blockquote_markers()
++        };
+         if let Some(Container::ListItem { buffer, .. }) = self.containers.stack.last_mut() {
+             buffer.clear();
+         }
++        if let Some(line) = marker_line {
++            self.builder.start_node(SyntaxKind::PLAIN.into());
++            self.builder.token(SyntaxKind::NEWLINE.into(), &line);
++            self.builder.finish_node();
++        }
+         self.builder.start_node(SyntaxKind::HEADING.into());
+-        emit_setext_heading_text(&mut self.builder, &text_owned, self.config);
++        if let Some(text) = text_owned {
++            emit_setext_heading_text(&mut self.builder, &text, self.config);
++        } else if let Some(paragraph) = paragraph {
++            paragraph.emit_setext_heading_text(&mut self.builder, self.config);
++        }
+         for (leading_spaces, has_trailing_space) in markers {
+             blockquotes::emit_one_line_prefix_marker(
+                 &mut self.builder,
+@@ -1019,7 +1079,11 @@ impl<'a> Parser<'a> {
+                 has_trailing_space,
+             );
+         }
+-        emit_setext_underline(&mut self.builder, content);
++        if item_indent > 0 {
++            self.builder
++                .token(SyntaxKind::LINE_PREFIX.into(), &content[..item_indent]);
++        }
++        emit_setext_underline(&mut self.builder, &content[item_indent..]);
+         self.builder.finish_node();
+         Some(LineDispatch::consumed(1))
+     }
+diff --git a/crates/panache-parser/src/parser/utils/list_item_buffer.rs b/crates/panache-parser/src/parser/utils/list_item_buffer.rs
+index e5a14779..b5ff93c5 100644
+--- a/crates/panache-parser/src/parser/utils/list_item_buffer.rs
++++ b/crates/panache-parser/src/parser/utils/list_item_buffer.rs
+@@ -220,6 +220,16 @@ impl ListItemBuffer {
+     /// before that line's text reaches the block dispatcher, so "the
+     /// buffer holds exactly one line so far" cannot be answered by
+     /// counting segments.
++    pub(crate) fn second_text(&self) -> Option<&str> {
++        self.segments
++            .iter()
++            .filter_map(|segment| match segment {
++                ListItemContent::Text(text) => Some(text.as_str()),
++                _ => None,
++            })
++            .nth(1)
++    }
++
+     pub(crate) fn sole_text_segment(&self) -> Option<&str> {
+         let text = self.first_text()?;
+         self.segments[1..]
+@@ -462,8 +472,28 @@ impl ListItemBuffer {
+     /// column: the buffered lines are raw source, so an enclosing footnote
+     /// definition's or outer item's share has not been taken off them yet.
+     pub(crate) fn to_paragraph_buffer(&self, gobble: &[usize]) -> ParagraphBuffer {
++        self.paragraph_buffer_from(gobble, false)
++    }
++
++    /// For an item whose marker line is blank, that line and the buffer of
++    /// the paragraph that starts on the next one.
++    pub(crate) fn split_blank_marker_line(
++        &self,
++        gobble: &[usize],
++    ) -> Option<(&str, ParagraphBuffer)> {
++        let Some(ListItemContent::Text(first)) = self.segments.first() else {
++            return None;
++        };
++        if !is_blank_line(first) {
++            return None;
++        }
++        let mut rest = self.clone();
++        rest.segments.remove(0);
++        Some((first, rest.paragraph_buffer_from(gobble, true)))
++    }
++
++    fn paragraph_buffer_from(&self, gobble: &[usize], mut at_line_start: bool) -> ParagraphBuffer {
+         let mut paragraph_buffer = ParagraphBuffer::new();
+-        let mut at_line_start = false;
+         for segment in &self.segments {
+             match segment {
+                 ListItemContent::Text(text) => {
+diff --git a/crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/input.md
+new file mode 100644
+index 00000000..0d5ba9b6
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/input.md
+@@ -0,0 +1,26 @@
++- a
++  b
++  ===
++
++- c
++  d
++  -
++
++- e
++  f
++  g
++  ---
++  after
++
++> - h
++>   i
++>   ===
++
++- # j
++  k
++  ---
++
++-
++  l
++  m
++  ===
+diff --git a/crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 76eef575..dec8feb9 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -943,6 +943,7 @@ golden_test_cases!(
+     setext_headings,
+     setext_after_setext_multiline_paragraph_pandoc,
+     setext_heading_in_list_item_commonmark,
++    setext_multiline_in_list_item_commonmark,
+     setext_heading_in_quoted_list_item_commonmark,
+     setext_heading_in_quoted_list_item_pandoc,
+     setext_mid_paragraph_no_blank_before_header,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_setext_multiline_in_list_item_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_setext_multiline_in_list_item_commonmark.snap
+new file mode 100644
+index 00000000..f2948947
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_setext_multiline_in_list_item_commonmark.snap
+@@ -0,0 +1,121 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..109
++  LIST@0..54
++    LIST_ITEM@0..14
++      LIST_MARKER@0..1 "-"
++      WHITESPACE@1..2 " "
++      HEADING@2..14
++        HEADING_CONTENT@2..7
++          TEXT@2..3 "a"
++          NEWLINE@3..4 "\n"
++          LINE_PREFIX@4..6 "  "
++          TEXT@6..7 "b"
++        NEWLINE@7..8 "\n"
++        LINE_PREFIX@8..10 "  "
++        SETEXT_HEADING_UNDERLINE@10..13
++          SETEXT_HEADING_UNDERLINE@10..13 "==="
++        NEWLINE@13..14 "\n"
++    BLANK_LINE@14..15
++      BLANK_LINE@14..15 "\n"
++    LIST_ITEM@15..27
++      LIST_MARKER@15..16 "-"
++      WHITESPACE@16..17 " "
++      HEADING@17..27
++        HEADING_CONTENT@17..22
++          TEXT@17..18 "c"
++          NEWLINE@18..19 "\n"
++          LINE_PREFIX@19..21 "  "
++          TEXT@21..22 "d"
++        NEWLINE@22..23 "\n"
++        LINE_PREFIX@23..25 "  "
++        SETEXT_HEADING_UNDERLINE@25..26
++          SETEXT_HEADING_UNDERLINE@25..26 "-"
++        NEWLINE@26..27 "\n"
++    BLANK_LINE@27..28
++      BLANK_LINE@27..28 "\n"
++    LIST_ITEM@28..54
++      LIST_MARKER@28..29 "-"
++      WHITESPACE@29..30 " "
++      HEADING@30..46
++        HEADING_CONTENT@30..39
++          TEXT@30..31 "e"
++          NEWLINE@31..32 "\n"
++          LINE_PREFIX@32..34 "  "
++          TEXT@34..35 "f"
++          NEWLINE@35..36 "\n"
++          LINE_PREFIX@36..38 "  "
++          TEXT@38..39 "g"
++        NEWLINE@39..40 "\n"
++        LINE_PREFIX@40..42 "  "
++        SETEXT_HEADING_UNDERLINE@42..45
++          SETEXT_HEADING_UNDERLINE@42..45 "---"
++        NEWLINE@45..46 "\n"
++      PLAIN@46..54
++        TEXT@46..53 "  after"
++        NEWLINE@53..54 "\n"
++  BLANK_LINE@54..55
++    BLANK_LINE@54..55 "\n"
++  BLOCK_QUOTE@55..75
++    BLOCK_QUOTE_MARKER@55..56 ">"
++    WHITESPACE@56..57 " "
++    LIST@57..75
++      LIST_ITEM@57..75
++        LIST_MARKER@57..58 "-"
++        WHITESPACE@58..59 " "
++        HEADING@59..75
++          HEADING_CONTENT@59..66
++            TEXT@59..60 "h"
++            NEWLINE@60..61 "\n"
++            LINE_PREFIX@61..62 ">"
++            LINE_PREFIX@62..63 " "
++            TEXT@63..66 "  i"
++          NEWLINE@66..67 "\n"
++          LINE_PREFIX@67..68 ">"
++          LINE_PREFIX@68..69 " "
++          LINE_PREFIX@69..71 "  "
++          SETEXT_HEADING_UNDERLINE@71..74
++            SETEXT_HEADING_UNDERLINE@71..74 "==="
++          NEWLINE@74..75 "\n"
++  BLANK_LINE@75..76
++    BLANK_LINE@75..76 "\n"
++  LIST@76..109
++    LIST_ITEM@76..92
++      LIST_MARKER@76..77 "-"
++      WHITESPACE@77..78 " "
++      HEADING@78..82
++        ATX_HEADING_MARKER@78..79
++          ATX_HEADING_MARKER@78..79 "#"
++        WHITESPACE@79..80 " "
++        HEADING_CONTENT@80..81
++          TEXT@80..81 "j"
++        NEWLINE@81..82 "\n"
++      HEADING@82..92
++        WHITESPACE@82..84 "  "
++        HEADING_CONTENT@84..85
++          TEXT@84..85 "k"
++        NEWLINE@85..86 "\n"
++        LINE_PREFIX@86..88 "  "
++        SETEXT_HEADING_UNDERLINE@88..91
++          SETEXT_HEADING_UNDERLINE@88..91 "---"
++        NEWLINE@91..92 "\n"
++    BLANK_LINE@92..93
++      BLANK_LINE@92..93 "\n"
++    LIST_ITEM@93..109
++      LIST_MARKER@93..94 "-"
++      PLAIN@94..95
++        NEWLINE@94..95 "\n"
++      HEADING@95..109
++        LINE_PREFIX@95..97 "  "
++        HEADING_CONTENT@97..102
++          TEXT@97..98 "l"
++          NEWLINE@98..99 "\n"
++          LINE_PREFIX@99..101 "  "
++          TEXT@101..102 "m"
++        NEWLINE@102..103 "\n"
++        LINE_PREFIX@103..105 "  "
++        SETEXT_HEADING_UNDERLINE@105..108
++          SETEXT_HEADING_UNDERLINE@105..108 "==="
++        NEWLINE@108..109 "\n"
