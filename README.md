@@ -42,20 +42,35 @@ An unlabelled sentence is explanation, not a new commitment.
 
 ## Status
 
-*Observed, 2026-10-12.*
+*Observed, 2026-11-26.*
 
 Both front ends produce lossless concrete syntax trees, and both embed into
 Ω's stage 0 semantic tree (`omega-core`), with sessions and structured
 writes.
 
+**What you can run today** (`cargo run -q -p omega-cli -- …`; run it with
+`--help` for every command):
+
+- `sem FILE` and `tree FILE` show a `.md` or `.rst` file's semantic tree and
+  lossless syntax tree;
+- `view --as md|rst FILE` prints it as viewed in the other format;
+- `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
+  checked write and print the resulting document;
+- `roundtrip ADAPTER` measures byte-exact fidelity.
+
+`cargo run -q -p omega-block-view -- FILE` serves the experimental
+[block view](#block-view) of a file. It saves its changes to that file, so try
+it on a copy or a file under version control.
+
 | Piece | State |
 |---|---|
-| Markdown front end (`omega-md`, on `panache-parser` 0.32.0) | Byte-exact on 45/45 corpus Markdown files in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. One known deviation (a backslash hard break before CRLF parses as text), under the user's triage. |
-| rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; table cell contents and tabs inside lines are open follow-ons. |
-| Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (62 files) and the project's own documents. |
+| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 21/21 corpus Markdown files, and 89/89 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. One known break of L2: in CommonMark and GFM, a fenced code block in a block quote in a list item does not print back as written, and `omega sem` rejects the file (observed 2026-11-26). |
+| rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
+| Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (38 files) and the project's own documents (106 files in all). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
+| Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
 | Styles, loss codes | Specified below; not implemented. |
 

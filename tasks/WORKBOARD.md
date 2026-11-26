@@ -1,7 +1,27 @@
 # Ω Workboard
 
-> **Status:** Inception — design and prior-art evaluation
-> **Last Sync:** 2026-11-12
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes and cross-format views are built; styles and loss codes are not
+> **Last Sync:** 2026-11-26
+
+## Current Focus (manual triage)
+
+*PM cycle, 2026-11-26.*
+
+1. **Restore byte-exactness where it is known to break.** In CommonMark and
+   GFM, a fenced code block in a block quote in a list item does not print back
+   as written, and `omega sem` rejects the file. Why first: it breaks L2, the
+   law everything else rests on, on ordinary Markdown, and the only record was
+   a progress note in `261013-panache-local-fixes` and a test exemption.
+
+**Waiting on the user:**
+
+- **Unlanded block-view work.** The `toas-omega` jj workspace holds block-view
+  and core commits (2026-11-08 to 11-11) that are not on the default line,
+  which has since moved. Until they are integrated, block-view work on the
+  default line (`261018-block-view-skeleton`) risks conflicting with it.
+- **README "Block view"** is still proposed (`261014-block-view-readme`).
+- **Stage 1 styles** have no task. They block `261015-operation-spelling-style`,
+  and the Status table lists styles and loss codes as not implemented.
 
 ## 0. Focus Queue
 
@@ -10,9 +30,9 @@
 - **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω... ⚠️ Stale
 - **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document. ⚠️ Stale
 - **[`261013-panache-local-fixes`]** One local branch per bug, based on upstream `main`, each passing Panache's full validation command and containing: a golden parser fixture (and snapsh...
-- **[`261014-block-view-readme`]** A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown...
-- **[`261015-operation-spelling-style`]** A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ...
-- **[`261016-section-moves`]** A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w...
+- **[`261014-block-view-readme`]** A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown... ⚠️ Stale
+- **[`261015-operation-spelling-style`]** A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ... ⚠️ Stale
+- **[`261016-section-moves`]** A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w... ⚠️ Stale
 - **[`261018-block-view-skeleton`]** A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as...
 - **[`261101-math-expressions`]** An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N...
 - **[`261108-harvest-conversation-examples`]** A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),...

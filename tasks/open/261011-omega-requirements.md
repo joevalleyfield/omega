@@ -19,6 +19,7 @@ Requirements parent for Ω: define what Ω is, the laws it must satisfy, and how
 - observed: the idea and its rationale are captured in `omega-one-pager.md` and `concept-graph.md` (founding session, 2026-10-11).
 - observed (2026-10-12): `README.md` is the contract (first draft): status, vocabulary, the four layers with a staged construction, laws L1–L10 with status and test story, trivia and styles, escape hatches with a draft CommonMark × rST mismatch matrix, a loss-code scheme, v0 scope, architecture, and open questions Q1–Q10.
 - observed: both front ends produce lossless CSTs (Markdown 45/45 byte-exact in three flavors; rST 17/17 byte-exact and matching docutils on blocks, tables and inlines). `omega-core` is still empty.
+- observed (2026-11-26), superseding the line above and the Gap Analysis below where they differ: `omega-core` holds the stage 0 semantic tree, sessions and checked writes, and both formats project into each other; `README.md` "Status" is the current account. Stage 1 styles and loss codes are specified and not implemented, and have no follow-on task.
 - observed: prior-art survey found no existing implementation of a lossless, multi-format, trivia-preserving representation (READMEs only; see the one-pager).
 
 ## Desired Reality
