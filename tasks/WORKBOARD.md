@@ -10,9 +10,10 @@
 1. **Keep a bad parse from reaching a write** (`261126-lossy-markdown-parses`).
    Why first: on `- - > quoted text` the CommonMark tree covers only part of
    the file, `omega sem` accepts it without complaint, and the block view can
-   save an edit in the wrong place. It waits on the guard decision below;
-   measuring how often the known shapes occur in harvested messages needs no
-   decision and should guide which parser causes to fix.
+   save an edit in the wrong place. The user's direction is to lock the failing
+   part as an opaque verbatim block and not to refuse the file; it is not built.
+   Measuring how often the known shapes occur in harvested messages needs no
+   further decision and should guide which parser causes to fix.
 
 Done this cycle: a fence quoted in a list item prints back
 (`261126-fence-in-quoted-list-item`; PM reran `scripts/check.sh` and the
@@ -20,9 +21,9 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **The guard.** Should Ω refuse a file, and any write, whose concrete tree
-  does not print back? It changes `omega-core`'s front-end contract. Proposal:
-  `261126-fence-in-quoted-list-item`.
+- **The locked block's shape.** What it covers, and whether the lock belongs in
+  `omega-core` or only in the block view (`261126-lossy-markdown-parses`,
+  Decisions).
 - **Upstream draft 11** (`docs/upstream/panache/`) is the user's to post or
   not.
 - **Unlanded block-view work.** The `toas-omega` jj workspace holds block-view
@@ -41,7 +42,7 @@ Markdown round trips).
 - **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document. ⚠️ Stale
 - **[`261013-panache-local-fixes`]** One local branch per bug, based on upstream `main`, each passing Panache's full validation command and containing: a golden parser fixture (and snapsh...
 - **[`261014-block-view-readme`]** A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown... ⚠️ Stale
-- **[`261015-operation-spelling-style`]** A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ... ⚠️ Stale
+- **[`261015-operation-spelling-style`]** A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ...
 - **[`261016-section-moves`]** A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w... ⚠️ Stale
 - **[`261018-block-view-skeleton`]** A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as...
 - **[`261101-math-expressions`]** An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N...

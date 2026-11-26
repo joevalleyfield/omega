@@ -1,6 +1,6 @@
 Filed as: 261126-lossy-markdown-parses
 FKA:
-AKA: Markdown that does not print back; block view writes at the wrong offset; refuse an unfaithful tree
+AKA: Markdown that does not print back; block view writes at the wrong offset; refuse an unfaithful tree; locked verbatim block; refuse to descend
 Legacy index:
 
 keywords: implementation, inception, markdown, panache, correctness, roundtrip
@@ -47,29 +47,46 @@ When the tree doesn't print back, the session still holds the true source, so sa
 No Markdown input loses or reorders bytes, and none that does can reach a write.
 
 ## Gap Analysis
-Two separate things: fix each parser cause in the fork (one upstream-shaped change each, as in `261013`), and decide whether Ω refuses a tree that doesn't print back, so the next unknown cause fails loudly.
+Two separate things: fix each parser cause in the fork (one upstream-shaped change each, as in `261013`), and keep Ω from descending into a part whose tree doesn't print back, so the next unknown cause is contained and visible (see Decisions).
 
 ## Known Facts / Assumptions / Unknowns
 - observed: the corpus has none of these shapes, so `roundtrip panache:*` stays exact.
 - unknown: how often real documents hit them. The harvest tool (`261108`) could measure it by comparing each message's parse with its source.
 
 ## Investigations
+- observed (2026-11-26), boundary probe: four failing shapes (`- - > quoted text`; a setext heading in a list item; `> 2. ---` / `>    a: 1` / `>    ---`; `> - - pre` / `>` / `>     # h`), each between headings and paragraphs and separated from them by blank lines; release build, CommonMark only, throwaway script.
+  - In all four, the first difference between the source and the tree's text fell inside the one top-level list or quote that held the shape, and the ending text matched.
+  - The text before the shape and the text after it each printed back when parsed alone.
+  - Where the tree dropped bytes (12 for the first shape, 2 for the fourth), the reported positions of later blocks were shifted by that much. So a locked block can't take its bounds from the tree's positions alone.
+  - inferred: locking one top-level block looks feasible for these shapes. Four shapes don't show it works in general.
+  - not tested: blocks with no blank line between them; the GFM and Pandoc flavors; link reference definitions used from elsewhere in the file; whether the neighbours keep the same structure when parsed alone (only print-back was compared); a parser panic.
 - Run the print-back comparison over all harvested messages and the user's documents.
 - Property test: generate nested containers around blocks and assert print-back, with known causes excluded by name.
 
 ## Models / Forecasts / Risks
-- risk: the user opens a real document with one of these shapes in the block view and saves a wrong edit. Until a guard exists, the README's advice (use a copy or version control) is the protection.
+- risk: the user opens a real document with one of these shapes in the block view and saves a wrong edit. Until the lock or another guard exists, the README's advice (use a copy or version control) is the protection.
 
 ## Evidence
 To be set per follow-on.
 
 ## Decisions
-- **proposed** (not built; needs the user): the guard in `261126-fence-in-quoted-list-item`, "Proposal: refuse a tree that does not print back". In short: the front end reports whether its concrete tree prints back, and `omega-core` refuses such a file at open and such a write before committing it. It changes `omega-core`'s contract, where `toas-omega` has unlanded work. **An idea of mine:** refuse (rather than open read-only or show opaque blocks), because it is the smallest rule that can't show wrong text.
+- **direction (user, 2026-11-26), not built:** refusing the whole file is too broad. In the user's words: "We could make the section an opaque verbatim markdown block while in block view -- refuse to descend rather than refuse to admit." This sets aside the assistant's recommendation to refuse (option (a) in `261126-fence-in-quoted-list-item`, "Proposal: refuse a tree that does not print back").
+  - inferred: it applies L8, opaque over wrong, to a part the front end can't read faithfully.
+  - open: what "the section" covers. The assistant read it as the failing stretch of Markdown, which the user has not confirmed. An Ω section is a heading and everything under it, so under a single top-level heading that could be nearly the whole file.
+- **proposed** (assistant, 2026-11-26; ideas for how to build it, none accepted):
+  - Lock the smallest block that can be verified, starting with the top-level block that holds the failure. Take its text from the source, check that the text around it parses faithfully with the same structure, and widen, up to the whole file, if it doesn't.
+  - Apply it where `omega-core` builds the document, so command-line writes are covered too. The block view then shows a locked block. A lock applied only on screen would leave the shifted positions underneath. The user's wording names the block view, so this placement needs their agreement.
+  - Recheck after every write. A text edit that makes a failing shape is accepted and that block locks. A structural write that can't produce its intended result is still refused.
+  - Keep a locked block's verbatim text editable as a whole, so the source can be fixed and the block unlocks once it parses faithfully.
+  - A parser panic leaves no tree to compare. At first, catch it and show the whole file as one verbatim block.
+- observed: detecting the failure still means comparing the front end's concrete tree with the source (`Tree::check` can't see a reordering or every dropped byte). No form of this catches a parse that is lossless and wrong.
+- inferred: building it in `omega-core` changes the front-end contract, where `toas-omega` has unlanded work. Per AGENTS.md, an architecture or behaviour change starts in the README.
 
 ## Open Fronts
-- The guard decision.
-- Which causes to fix first. **An idea of mine:** the guard, then `- - > q` and the setext heading, because those two are in the CommonMark flavor the block view uses.
+- What "the section" covers, and whether the lock belongs in `omega-core` or only in the block view.
+- Which causes to fix first. **An idea of mine:** the lock, then `- - > q` and the setext heading, because those two are in the CommonMark flavor the block view uses.
 
 ## Next Actions
-- User: decide the guard (and what a refused file looks like).
+- User: confirm what a locked block covers and where the lock is applied.
+- Then describe the locked block in the README before code, and test the cases the boundary probe left out.
 - Triage: measure the shapes over harvested messages before picking parser fixes.
