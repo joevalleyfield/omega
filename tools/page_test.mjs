@@ -486,6 +486,54 @@ test('O adds the most likely block above the selection', async ({ port }) => {
   assert(s.text === '# Title\n\n¶\n\nFirst paragraph.\n\nSecond paragraph.\n', `unexpected text ${JSON.stringify(s.text)}`);
 });
 
+// Text that tries to run script from the preview: each payload would set
+// `window.ran` if the page read it as markup or followed it as a link.
+const HOSTILE = [
+  '# Hostile [h](javascript:window.ran=1)',
+  '[hover](http://a.invalid/"onmouseover="window.ran=2)',
+  '[run](javascript:window.ran=3) [caps](JavaScript:window.ran=4) [data](data:text/html,x) [file](file:///etc/hosts)',
+  '<img src=x onerror="window.ran=5"> **<b onclick=x>**',
+  '[web](http://a.invalid/p) [tls](https://a.invalid/) [mail](mailto:a@a.invalid) [rel](other.md#part)',
+  '**bold [in](x.md)** and *slanted* and `**literal** [no](y.md)` [`code`](z.md)',
+].join('\n\n') + '\n';
+
+test('the preview shows hostile text as text: no handlers, no script links, no elements from the document', async ({ port }) => {
+  await loadPage(port);
+  await evaluate(`document.getElementById('v-preview').click()`);
+  await waitFor('the preview', () => evaluate(`document.querySelectorAll('#rendered .pv').length >= 6`));
+  const r = await evaluate(`(() => {
+    const root = document.getElementById('rendered');
+    const els = [...root.querySelectorAll('*')];
+    for (const a of root.querySelectorAll('a')) {
+      a.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      if (/^\s*(javascript|data|file):/i.test(a.getAttribute('href'))) a.click();
+    }
+    return {
+      handlers: els.flatMap(e => e.getAttributeNames().filter(n => n.startsWith('on'))),
+      links: [...root.querySelectorAll('a')].map(a => a.textContent + ' ' + a.getAttribute('href')),
+      tags: [...new Set(els.map(e => e.tagName))].sort(),
+      strong: [...root.querySelectorAll('strong')].map(e => e.textContent),
+      em: [...root.querySelectorAll('em')].map(e => e.textContent),
+      code: [...root.querySelectorAll('code')].map(e => e.textContent),
+      text: root.textContent,
+    };
+  })()`);
+  await sleep(300); // a javascript: link runs in a later task
+  assert((await evaluate('window.ran')) === undefined, `script from the document ran: ${await evaluate('window.ran')}`);
+  assert(r.handlers.length === 0, `handler attributes in the preview: ${r.handlers}`);
+  const allowed = ['A', 'CODE', 'EM', 'H1', 'P', 'STRONG'];
+  assert(r.tags.every(t => allowed.includes(t)), `unexpected elements: ${r.tags}`);
+  const want = [
+    'hover http://a.invalid/"onmouseover="window.ran=2',
+    'web http://a.invalid/p', 'tls https://a.invalid/', 'mail mailto:a@a.invalid', 'rel other.md#part',
+    'in x.md', 'code z.md',
+  ];
+  assert(JSON.stringify(r.links) === JSON.stringify(want), `unexpected links ${JSON.stringify(r.links)}`);
+  assert(r.text.includes('[run](javascript:window.ran=3)') && r.text.includes('<img src=x'), `refused links and tags stay as text: ${r.text}`);
+  assert(r.strong.includes('bold in') && r.em.includes('slanted'), `marks still render: ${r.strong} / ${r.em}`);
+  assert(r.code.includes('**literal** [no](y.md)') && r.code.includes('code'), `code spans keep their text: ${r.code}`);
+}, HOSTILE);
+
 function assert(ok, message) { if (!ok) throw new Error(message); }
 
 // ---- run ----

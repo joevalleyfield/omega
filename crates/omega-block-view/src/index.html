@@ -881,21 +881,43 @@ function reveal(all) {
 // A rendering of the document from its blocks: headings, paragraphs with the
 // common inline marks, code, quotes and lists. Markdown only; an rST document
 // shows its blocks as text.
-function inlineHtml(text) {
-  const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  let h = esc(text);
-  h = h.replace(/`([^`]+)`/g, '<code>$1</code>');
-  h = h.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
-  h = h.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>');
-  return h;
+// The text comes from the document, so none of it is ever read as HTML: the
+// inline marks are built as elements and their text is set (README, "Preview").
+const INLINE = /`([^`]+)`|\*\*([^*]+)\*\*|(?<=^|[\s(])\*([^*\s][^*]*)\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
+// Judged as the browser resolves it; a relative target takes the base's http.
+function safeLink(target) {
+  try { return ['http:', 'https:', 'mailto:'].includes(new URL(target, 'http://relative.invalid/').protocol); }
+  catch { return false; }
+}
+function inlineNodes(text) {
+  const nodes = [];
+  const el = (tag, children) => { const e = document.createElement(tag); e.append(...children); return e; };
+  let done = 0;
+  for (const m of text.matchAll(INLINE)) {
+    const [whole, code, strong, em, label, target] = m;
+    // A refused link is left in the text that follows.
+    if (target !== undefined && !safeLink(target)) continue;
+    nodes.push(text.slice(done, m.index));
+    done = m.index + whole.length;
+    if (code !== undefined) nodes.push(el('code', [code]));
+    else if (strong !== undefined) nodes.push(el('strong', inlineNodes(strong)));
+    else if (em !== undefined) nodes.push(el('em', inlineNodes(em)));
+    else {
+      const a = el('a', inlineNodes(label));
+      a.setAttribute('href', target);
+      nodes.push(a);
+    }
+  }
+  nodes.push(text.slice(done));
+  return nodes;
 }
 function previewNode(n) {
   const md = state.format === 'md';
   const mk = (tag, cls) => { const e = document.createElement(tag); e.className = 'pv ' + (cls || ''); e.dataset.id = n.id; e.onclick = ev => { ev.stopPropagation(); pick(n.id, false); }; return e; };
   const kids = parent => { for (const c of n.children) parent.appendChild(previewNode(c)); return parent; };
   switch (n.kind) {
-    case 'section': { const e = mk('h' + Math.min(6, Math.max(1, n.level))); e.innerHTML = md ? inlineHtml(n.text) : ''; if (!md) e.textContent = n.text; const f = document.createDocumentFragment(); f.append(e); for (const c of n.children) f.appendChild(previewNode(c)); return f; }
-    case 'paragraph': { const e = mk('p'); if (md) e.innerHTML = inlineHtml(n.text); else e.textContent = n.text; return e; }
+    case 'section': { const e = mk('h' + Math.min(6, Math.max(1, n.level))); if (md) e.append(...inlineNodes(n.text)); else e.textContent = n.text; const f = document.createDocumentFragment(); f.append(e); for (const c of n.children) f.appendChild(previewNode(c)); return f; }
+    case 'paragraph': { const e = mk('p'); if (md) e.append(...inlineNodes(n.text)); else e.textContent = n.text; return e; }
     case 'code': { const e = mk('pre'); const lines = n.text.split('\n'); if (/^(```|~~~)/.test(lines[0])) lines.shift(); if (/^(```|~~~)/.test(lines[lines.length - 1] || '')) lines.pop(); const c = document.createElement('code'); c.textContent = lines.join('\n'); e.appendChild(c); return e; }
     case 'quote': return kids(mk('blockquote'));
     case 'bullet list': return kids(mk('ul'));

@@ -916,6 +916,16 @@ whole file text beside it. There is no separate edit box.
   placeholder paragraph after the block, with its text selected so typing
   replaces it.
 
+### Preview
+
+*Safety rule proposed (assistant, 2026-11-26).* The preview pane draws a
+Markdown document's blocks, with code spans, bold, italic and links. The text
+may come from someone else, an agent included, so **none of it is read as
+HTML**: the page builds the elements itself and sets their text. A link
+becomes a link only if its target is relative or its scheme is `http`,
+`https` or `mailto`, judged as the browser would resolve it. Any other link
+stays as the text it was written as.
+
 ### Adding blocks
 
 *Decided (user, 2026-11-08) for the model; proposed for the rest. Not built in
