@@ -203,6 +203,13 @@ wrong, and a write made from them can change the wrong bytes.
   exactly and have the structure it has in the whole document, positions aside.
   Otherwise the lock widens, and where no safe boundary can be found the whole
   file is locked.
+- **Where a lock may begin and end.** Only beside a blank line, except at the
+  start or end of the file. At either edge of a lock, the next line that isn't
+  blank may not be indented. Nor may it be a list item, past a blank line, when
+  the last unindented line before the edge is one. Passing the checks isn't
+  enough without this: a damaged parse can end a block too early, and the
+  separate parse can agree with it. The rule makes some locks larger and doesn't
+  remove every such error.
 - **An edit that makes a failing shape.** A text edit is accepted: the text is
   kept and the affected blocks lock. A move, split or other change that
   promises a structure is rejected if it can't produce it. A text that a write
@@ -242,11 +249,13 @@ wrong, and a write made from them can change the wrong bytes.
 
 **Questioned:**
 
-- How to find a safe boundary, when the positions the front end reports can't
-  be trusted.
-- How to compare a stretch parsed alone with the whole document when its links
-  use definitions elsewhere. Parsing it with the document's definitions is an
-  untested idea.
+- How to find candidate boundaries when the positions the front end reports
+  can't be trusted. A spike tried one way.
+- How to rule out the boundary errors left after the blank-line rule, such as
+  code or HTML left open across blank lines.
+- How to compare a stretch parsed alone with the whole document when it depends
+  on text elsewhere. Parsing it with the document's link definitions worked in
+  the spike (proposed). Other cross-references weren't tried.
 - How often these rules lock more than they need to.
 - The set of cause codes.
 - What the rST marker must record so that the verbatim block gives back the
@@ -260,13 +269,12 @@ parser's own assertion can return a bad tree instead.
 misreads the text. Finding that needs a reference to compare with (L10), and
 Markdown has no structural oracle yet.
 
-*Observed* (2026-11-26): a throwaway spike found that parsing a stretch apart,
-with the document's link definitions, is cheap, but that passing this check is
-not enough. Where the damaged parse ends a paragraph, list or other block too
-early, the separate parse can agree with it. Allowing a lock's edge only beside
-a blank line removed nearly all such errors, at the cost of larger locks.
-Whether to require that is open. The inputs known to fail and the measurements
-are in `tasks/open/261126-lossy-markdown-parses.md`.
+*Observed* (2026-11-26): a throwaway spike found the separate parse cheap with
+the document's link definitions. In generated cases the blank-line rule removed
+nearly all lock edges that fell inside a reference parser's block; those
+inspected among the rest had code or HTML left open across blank lines. The
+inputs known to fail, the method and the measurements are in
+`tasks/open/261126-lossy-markdown-parses.md`.
 
 ## Laws
 

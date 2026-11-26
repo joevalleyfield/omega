@@ -117,7 +117,7 @@ A release build took 3 parses and under 10 ms at most, with the 109 KB README am
 
 **Not shown.** Insertion at blank lines with four shapes favours both rules on real documents. Random shapes are not a measure of how often real text fails. The reference check compares block kinds and nesting, not inline content. Pandoc's boundaries are unchecked beyond covering the inserted shape (random Pandoc shapes were often only partly locked, which without a reference can't be judged). Debug-build panics on trial parses, footnote and other cross-references beyond link definitions, CRLF, and nested failures weren't studied.
 
-**proposed** (assistant; needs the user): adopt *context* plus the *blank-line* rule as part of "passes the checks". It trades larger locks, much larger where blank lines are scarce, for far fewer open blocks that are wrong. **untested idea:** also run a lock to the end of the file while it holds an unclosed fence or HTML block, for the remaining cuts.
+Outcome: the user adopted the *blank-line* rule (Decisions). It trades larger locks, much larger where blank lines are scarce, for far fewer open blocks that are wrong. *Context* (link definitions and the placeholder paragraph) is how the spike ran the separate parse; it is **proposed** as the method and wasn't put to the user on its own. **untested idea:** also run a lock to the end of the file while it holds an unclosed fence or HTML block, for the remaining cuts.
 
 ## Models / Forecasts / Risks
 - risk: the user opens a real document with one of these shapes in the block view and saves a wrong edit. Until the lock or another guard exists, the README's advice (use a copy or version control) is the protection.
@@ -141,6 +141,7 @@ To be set per follow-on.
   6. rST view: decided. A visible verbatim block with a hidden marker.
   7. Explanation: decided. "A is good." A label, details and stable cause codes.
   8. Parser panic: *tentatively decided*, for the first version: "A is fine." Lock the whole file.
+- **decided (user, 2026-11-26): lock edges need a blank line.** Asked whether lock boundaries should require an adjacent blank line, after the spike below: "Yes, require it." It is the spike's *blank-line* variant, with its checks on a following indented line or list item (README "Locked blocks", "Where a lock may begin and end"). The assistant recommended it: extra locked text over wrong blocks left open.
 - **decided (user, 2026-11-26), beyond locked blocks:** "That creates an interesting corollary to opaque carriers.  I continue to believe these should be rare and treated as a smell in Omega to route out every time we're forced into one."
   - the assistant's reading of the corollary, **not confirmed**: keeping content recoverable isn't enough if readers can't see it. observed: a heading in a list item is opaque to Ω, and the rST view stores it in a comment, so a rendered page doesn't show it.
 - **proposed** (assistant, 2026-11-26): leave existing carriers as they are in the locked-block work, and track them separately, each with why it exists and what would remove the need.
@@ -154,5 +155,5 @@ To be set per follow-on.
 ## Next Actions
 - ~~Describe the locked block in the README before code.~~ Drafted 2026-11-26 (README, "Locked blocks"), and its choices settled with the user the same day. The draft was held until the setext panic it reached through the corpus move law was fixed.
 - ~~Spike the boundary check.~~ Done 2026-11-26 (Investigations, "Spike: finding a safe boundary").
-- User: decide on the blank-line rule. Then open the implementation follow-on with acceptance criteria.
+- Open the implementation follow-on with acceptance criteria. The blank-line rule is decided (2026-11-26).
 - Triage: measure the shapes over harvested messages before picking parser fixes.

@@ -14,8 +14,8 @@
    verbatim text in `omega-core` instead of refusing the file. The user has
    settled its rules (README, "Locked blocks"; two are for the first version
    only); it is not built. A spike
-   found the checks cheap but not sufficient alone; the user's call on a
-   stricter boundary rule is next.
+   found the checks cheap but not sufficient alone, so lock edges also need a
+   blank line (decided). Next is an implementation task.
    One cause, a multi-line setext heading in a list item, is fixed.
    Measuring how often the known shapes occur in harvested messages needs no
    further decision and should guide which parser causes to fix.
@@ -26,8 +26,6 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **Lock edges only beside a blank line?** Safer in the spike, with larger
-  locks (`261126-lossy-markdown-parses`, Investigations).
 - **Upstream drafts 11 and 12** (`docs/upstream/panache/`) are the user's to
   post or not.
 - **Unlanded block-view work.** The `toas-omega` jj workspace holds block-view
