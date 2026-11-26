@@ -93,22 +93,27 @@ To be set per follow-on.
 - **decided (user, 2026-11-26): what the lock covers.** Asked whether "section" meant only the failing block, the user answered: "Only that block or consecutive affected blocks." It does not mean the Ω heading section.
   - inferred: a run of adjacent affected blocks is locked as one stretch; unaffected blocks stay open, so separate failures lock separately.
   - inferred: a later block whose reported position is merely shifted by an earlier failure is not affected on that account, if its text can be verified against the source.
-  - open: the test for "affected".
 - **decided (user, 2026-11-26): the lock goes in `omega-core`**, not only in the block view. Asked which, the user answered: "In the core."
-- **proposed** (assistant, 2026-11-26; ideas for how to build it, none accepted):
-  - To find the affected stretch, start with the top-level block that holds the failure. Take its text from the source and check that the text around it parses faithfully with the same structure. Where a neighbouring block fails that check, take it into the stretch.
-  - Apply the lock where `omega-core` builds the document, so command-line writes are covered too. The block view then shows a locked block.
-  - Recheck after every write. A text edit that makes a failing shape is accepted and that block locks. A structural write that can't produce its intended result is still refused.
-  - Keep a locked block's verbatim text editable as a whole, so the source can be fixed and the block unlocks once it parses faithfully.
-  - A parser panic leaves no tree to compare. At first, catch it and show the whole file as one verbatim block.
+- **the eight remaining choices (user, 2026-11-26)**, put one at a time. The rules are in README "Locked blocks"; the assistant wrote the options and recommended each one chosen.
+  1. Size: only top-level blocks lock. *Tentatively decided:* "A for now, Maybe reconsider later." Top-level means not inside a list or quote (the assistant's clarification, given with question 5; not objected to).
+  2. Affected: decided. A block stays locked unless it passes the checks.
+  3. An edit that makes a failing shape: decided. Accept text and lock; reject a structural write that can't produce its structure.
+  4. Repair: decided. Edit the raw text; unlock automatically.
+  5. Move and delete: decided, with the limits offered beside the option.
+  6. rST view: decided. A visible verbatim block with a hidden marker.
+  7. Explanation: decided. "A is good." A label, details and stable cause codes.
+  8. Parser panic: *tentatively decided*, for the first version: "A is fine." Lock the whole file.
+- **decided (user, 2026-11-26), beyond locked blocks:** "That creates an interesting corollary to opaque carriers.  I continue to believe these should be rare and treated as a smell in Omega to route out every time we're forced into one."
+  - the assistant's reading of the corollary, **not confirmed**: keeping content recoverable isn't enough if readers can't see it. observed: a heading in a list item is opaque to Ω, and the rST view stores it in a comment, so a rendered page doesn't show it.
+- **proposed** (assistant, 2026-11-26): leave existing carriers as they are in the locked-block work, and track them separately, each with why it exists and what would remove the need.
 - observed: detecting the failure still means comparing the front end's concrete tree with the source (`Tree::check` can't see a reordering or every dropped byte). No form of this catches a parse that is lossless and wrong.
 - inferred: the lock changes the front-end contract, where `toas-omega` has unlanded work. Per AGENTS.md, an architecture or behaviour change starts in the README.
 
 ## Open Fronts
-- The test for "affected", including two failures in one file.
+- The questions under README "Locked blocks": finding boundaries (including two failures in one file), link definitions, over-locking, cause codes, the rST marker and which crashes can be caught.
 - Which causes to fix first. The setext heading is fixed. **An idea of mine:** the lock, then `- - > q`, because it is in the CommonMark flavor the block view uses.
 
 ## Next Actions
-- ~~Describe the locked block in the README before code.~~ Drafted 2026-11-26 (README, "Locked blocks"); its proposed and questioned items await the user. The draft was held until the setext panic it reached through the corpus move law was fixed.
-- Test the cases the boundary probe left out.
+- ~~Describe the locked block in the README before code.~~ Drafted 2026-11-26 (README, "Locked blocks"), and its choices settled with the user the same day. The draft was held until the setext panic it reached through the corpus move law was fixed.
+- Spike the boundary check, including the cases the boundary probe left out, then open the implementation follow-on with acceptance criteria.
 - Triage: measure the shapes over harvested messages before picking parser fixes.

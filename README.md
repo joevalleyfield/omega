@@ -143,6 +143,13 @@ was refined since, and is decided):
    "a directive named `note`"). They are never guessed at (the invariant
    *opaque over wrong*).
 
+   **Opaque carriers are a smell** (decided, user 2026-11-26). In the user's
+   words: "I continue to believe these should be rare and treated as a smell in
+   Omega to route out every time we're forced into one." Each one marks
+   something Ω should come to handle: by modeling the structure, mapping the
+   formats better or fixing a front end. A [locked block](#locked-blocks)
+   contains a front end's failure and doesn't resolve it.
+
 **A staged construction** (decided, user 2026-10-12; the assistant's
 proposal): build Ω in two stages, so the laws hold from the first commit.
 
@@ -189,32 +196,65 @@ wrong, and a write made from them can change the wrong bytes.
 - A later block isn't affected only because an earlier failure shifted the
   position reported for it, if its text can be verified against the source.
 
-**Proposed** (not accepted):
+**Decided** (user, 2026-11-26), on choices the assistant put one at a time:
 
-- **Finding the affected text.** Start with the top-level block that holds the
-  failure. Check that the text around it parses faithfully, with the same
-  structure, and take in each neighbouring block that fails the check, up to
-  the whole file.
-- **After a write.** The check runs on every read, writes included. A text
-  edit that makes a failing shape is accepted, and the text locks. A structural
-  write that can't produce the result it was meant to is refused, as any is.
-- **Repair.** A locked block's verbatim text can be replaced as a whole, so
-  the user can fix the source. It unlocks once it parses faithfully. Nothing
-  inside it can be addressed on its own.
-- **A parser that panics** leaves no tree to compare. When it panics reading
-  the document, at first the whole file is one locked block. When it panics on
-  a text a write is only trying, that text is rejected and nothing locks.
+- **When a block is affected.** A block stays locked unless it passes the
+  checks. A stretch outside a lock is parsed on its own; it must print back
+  exactly and have the structure it has in the whole document, positions aside.
+  Otherwise the lock widens, and where no safe boundary can be found the whole
+  file is locked.
+- **An edit that makes a failing shape.** A text edit is accepted: the text is
+  kept and the affected blocks lock. A move, split or other change that
+  promises a structure is rejected if it can't produce it. A text that a write
+  is only trying is discarded if it fails, and locks nothing. The block view
+  keeps the text and the cursor in place while the user types.
+- **Repair.** A locked block's raw text can be edited as a whole, and it
+  unlocks by itself once it passes the checks, with the text and cursor staying
+  in place. Nothing inside it can be selected, moved or split while it is
+  locked. A repair that needs text outside the lock is made in the whole file's
+  text.
+- **Moving and deleting.** A locked block can be moved or deleted whole. A move
+  keeps its text unchanged and may take it between other blocks, including
+  under another heading, but not into a list or quote. Moving a section carries
+  its locked blocks along. An action is rejected if it would change the locked
+  text unexpectedly, widen the lock or change how the surrounding blocks are
+  read. Deleting removes the whole locked stretch, and the block view can undo
+  it.
+- **In another format.** An rST view shows the original Markdown as a verbatim
+  block, with a hidden marker from which Ω restores it exactly. Restored text
+  may lock again.
+- **Why it is locked.** A short label with a plain explanation, and details on
+  request: the cause's category, where a mismatch first appears if that is
+  known, and the original text. Each kind of cause has a stable code, so repeats
+  can be counted. Where a mismatch appears is not presented as its cause.
+  Copying a report is the user's choice, and Ω sends the text nowhere by
+  itself.
+
+**Tentatively decided** (user, 2026-11-26), for the first version:
+
+- **Only top-level blocks lock:** blocks that aren't inside a list or quote. A
+  block under a heading counts, though Ω's tree puts it inside that section. A
+  failure inside a list locks the whole list. Locks nested in lists and quotes
+  may come later.
+- **A parser that panics while reading the document** locks the whole file as
+  one editable raw block. A panic on a text that a write is only trying rejects
+  that text and locks nothing. Narrowing the lock after a panic may come later.
 
 **Questioned:**
 
-- What makes a block *affected*. Where the tree's text first differs from the
-  source locates a failure, but not by itself where its effects end.
-- Whether a locked block can be a block nested in a list item or quote, or
-  only a top-level one.
-- Whether a locked block can be moved and deleted whole, as other opaque
-  blocks can.
-- What a locked block becomes in a view in another format.
-- What the user is told about why a block is locked.
+- How to find a safe boundary, when the positions the front end reports can't
+  be trusted.
+- How to compare a stretch parsed alone with the whole document when its links
+  use definitions elsewhere. Parsing it with the document's definitions is an
+  untested idea.
+- How often these rules lock more than they need to.
+- The set of cause codes.
+- What the rST marker must record so that the verbatim block gives back the
+  exact bytes (trailing blank lines, for one).
+- Which parser failures can be caught. A crash of the whole process can't be.
+
+The checks apply whether or not the parser panics: a build that skips a
+parser's own assertion can return a bad tree instead.
 
 **What it doesn't cover:** a parse that prints back exactly and still
 misreads the text. Finding that needs a reference to compare with (L10), and
@@ -763,8 +803,8 @@ move along two separate axes, and the view keeps them separate:
   included. The corpus tests try `delete` on every kind of node but `move`
   mostly on paragraphs, so moving opaque blocks has had less testing.
 - **Text the front end can't read faithfully will show as a locked block**
-  (decided, not built; see [Locked blocks](#locked-blocks), which also lists
-  what is still open about editing or moving one).
+  (decided, not built; see [Locked blocks](#locked-blocks) for how it is
+  edited, moved and explained).
 - **After every write the view reads the tree again** (proposed). Changing one
   block can change how the next one parses. In rST, a paragraph that now ends
   in `::` turns the block after it into a literal block. So the view can't

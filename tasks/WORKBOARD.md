@@ -10,11 +10,10 @@
 1. **Keep a bad parse from reaching a write** (`261126-lossy-markdown-parses`).
    Why first: on `- - > quoted text` the CommonMark tree covers only part of
    the file, `omega sem` accepts it without complaint, and the block view can
-   save an edit in the wrong place. The user's direction is to lock the failing
-   part as an opaque verbatim block and not to refuse the file; the lock goes in
-   `omega-core`, covers only the affected blocks, and is not built. It is
-   drafted in the README ("Locked blocks"), where the proposed and
-   questioned items await the user.
+   save an edit in the wrong place. The remedy is to lock the affected blocks as
+   verbatim text in `omega-core` instead of refusing the file. The user has
+   settled its rules (README, "Locked blocks"; two are for the first version
+   only); it is not built. Next is a spike on finding a safe boundary.
    One cause, a multi-line setext heading in a list item, is fixed.
    Measuring how often the known shapes occur in harvested messages needs no
    further decision and should guide which parser causes to fix.
