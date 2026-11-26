@@ -34,8 +34,8 @@ Markdown round trips).
   which has since moved. Until they are integrated, block-view work on the
   default line (`261018-block-view-skeleton`) risks conflicting with it.
   `261126-locked-blocks` asks whether it lands before the first slice: a trial
-  merge conflicted only in the README and this file; the merged code wasn't
-  built.
+  merge conflicted only in the README and this file, and the merged tree passed
+  `scripts/check.sh`. It is kept as jj `trslrknk`, not landed.
 - **README "Block view"** is still proposed (`261014-block-view-readme`).
 - **Stage 1 styles** have no task. They block `261015-operation-spelling-style`,
   and the Status table lists styles and loss codes as not implemented.
