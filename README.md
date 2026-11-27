@@ -284,6 +284,13 @@ wrong, and a write made from them can change the wrong bytes.
   Copying a report is the user's choice, and Ω sends the text nowhere by
   itself.
 
+**Decided** (user, 2026-11-27), on a case found while building the writes: when
+no block can be left open and the parser didn't panic, the lock covers the
+text's lines from the first that isn't blank to the last. The blank lines
+before and after it stay outside it. This says how far "the whole file is
+locked" reaches in that case. So deleting the last open block beside a lock
+doesn't widen the lock over a blank line on its far side.
+
 **Tentatively decided** (user, 2026-11-26), for the first version:
 
 - **Only top-level blocks lock:** blocks that aren't inside a list or quote. A
@@ -343,10 +350,13 @@ file. Any other unfaithful reading starts the boundary search.
 **Representation.** A locked block is a node of its own kind,
 `Locked { format }`. It is a child of the document or of a section, has no
 children, and has one span of source bytes: from the start of its first line
-that isn't blank to the end of its last one. A whole-file lock spans the whole
-source, blank lines included. Its meaning includes its exact text, so two trees
-mean the same only if their locked text is byte for byte equal. A comment or
-carrier written in a source file can't produce this kind.
+that isn't blank to the end of its last one. That holds too when it is the only
+block (*decided*, above). The one exception is the lock made after a panic,
+which spans the whole source, blank lines included (so does the lock on an
+unfaithfully read text that has only blank lines). Its meaning includes its
+exact text, so two trees mean the same only if their locked text is byte for
+byte equal. A comment or carrier written in a source file can't produce this
+kind.
 
 **The boundary search** follows the spike's *blank-line* variant.
 1. A *stretch* is a run of the reading's blocks whose text is found in the
@@ -367,8 +377,9 @@ carrier written in a source file can't produce this kind.
    placeholder must be a top-level block of its own, and each open stretch
    must have the shapes it had (with the definitions appended after the end of
    the source if needed). The placeholder's node becomes the locked block.
-5. If any of this fails, or the search needs more than 256 readings, the whole
-   file is one locked block.
+5. If no stretch stays open, any of this fails, or the search needs more than
+   256 readings, the file is one locked block, from its first line that isn't
+   blank to its last. No further reading is needed to make it.
 
 *Tentatively decided* (user, 2026-11-26), for the first version: a heading
 inside a lock is not a heading to Ω, so the blocks after the lock stay in the
@@ -393,9 +404,8 @@ them are in the task):
   locks whole.
 - It can only leave open what the damaged reading has as blocks. Where that
   reading puts the rest of a file into one block, the rest locks.
-- A file whose only content is the failing text is locked whole, blank lines
-  included. This limits a delete that would leave a lock as a file's only
-  content ([below](#writes-around-a-lock-proposed)).
+- Blank lines around a file's only locked block aren't part of it, so they are
+  no obstacle to deleting the open block beside it.
 - `catch_unwind` caught the parser panics tried, in debug and release builds.
   The panic's message is still printed to standard error. Deeply nested input
   overflows the stack, which aborts both builds, and one such input ran for more
@@ -454,15 +464,6 @@ stands.
 - **A lock's last line ending is part of its bytes.** When a lock ends a file
   that has no final newline, a write that would have to add one, by moving the
   lock earlier or putting a block after it, is refused.
-- **A lock left as a file's only content.** That lock is the whole file, blank
-  lines included, so its bytes stay the same only if no blank line is left
-  around it. When a delete would leave this, it also tries taking every blank
-  line on both sides of the deleted block (*proposed*). That covers blank lines
-  between the block and the lock, and between the block and the end of the file
-  it touches. A blank line on the far side of the lock isn't the deleted
-  block's to take (L4), so such a delete is still refused. Allowing it would
-  change how a whole-file lock or its boundary is defined, which is the user's
-  choice.
 
 **What it doesn't cover:** a parse that prints back exactly and still
 misreads the text. Finding that needs a reference to compare with (L10), and

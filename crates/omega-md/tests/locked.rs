@@ -562,11 +562,31 @@ fn the_reported_file_gives_up_its_last_open_block() {
         let mut session = open(source, flavor);
         let id = paragraph(&session, "after");
         session.delete(id).unwrap();
-        assert_eq!(session.flush(), SHAPE);
+        // The blank lines after the deleted last block stay, as ever.
+        assert_eq!(session.flush(), source.replacen("\nafter\n", "", 1));
         holds(&session, &[SHAPE]);
-        // The whole file is the lock now, and it can be deleted too.
+        // The lock is the only block now, and it can be deleted too.
         session.delete(the_lock(&session)).unwrap();
-        assert_eq!(session.flush(), "");
+        assert!(session.flush().trim().is_empty(), "{:?}", session.flush());
+    }
+}
+
+/// A blank line on the far side of the lock stays outside it, so it is no
+/// obstacle to deleting the last open block.
+#[test]
+fn a_blank_line_beyond_a_lock_does_not_stop_a_delete() {
+    for flavor in Flavor::ALL {
+        for (before, after) in [
+            (format!("after\n\n{SHAPE}\n"), format!("{SHAPE}\n")),
+            (format!("\n{SHAPE}\nafter\n"), format!("\n{SHAPE}")),
+        ] {
+            let mut session = open(&before, flavor);
+            let lock = the_lock(&session);
+            session.delete(paragraph(&session, "after")).unwrap();
+            assert_eq!(session.flush(), after, "{flavor:?}");
+            holds(&session, &[SHAPE]);
+            assert_eq!(session.text(lock), Ok(SHAPE));
+        }
     }
 }
 

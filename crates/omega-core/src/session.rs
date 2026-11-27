@@ -316,10 +316,7 @@ impl<E: Embed> Session<E> {
     /// subtree ([`Tree::semantic_without`]). If none does, it returns
     /// [`WriteError::Inexpressible`] and nothing changes.
     ///
-    /// A locked block goes whole, and a section takes the locks it holds. When
-    /// the delete would leave a locked block as the file's only content, that
-    /// lock is the whole file, blank lines included, so one more candidate
-    /// takes every blank line on both sides of the deleted block.
+    /// A locked block goes whole, and a section takes the locks it holds.
     ///
     /// The deleted node and its descendants lose their IDs; every other node
     /// keeps its own.
@@ -364,11 +361,11 @@ impl<E: Embed> Session<E> {
         } else {
             Vec::new()
         };
-        let mut gone = self.removals(&extent, last_of_several);
-        if leaves_only_a_lock(&expected) {
-            gone.push(self.with_blank_lines(&extent));
-        }
-        let texts = self.relocated(&gone, &[(0, String::new())], &marks);
+        let texts = self.relocated(
+            &self.removals(&extent, last_of_several),
+            &[(0, String::new())],
+            &marks,
+        );
         self.realize(id, texts, expected).map(|_| ())
     }
 
@@ -2524,15 +2521,6 @@ impl<E: Embed> Session<E> {
         )
     }
 
-    /// The whole lines of `extent` with every blank line before and after
-    /// them.
-    fn with_blank_lines(&self, extent: &Range<usize>) -> Range<usize> {
-        let lines: Vec<Range<usize>> = self.removals(extent, false);
-        let from = lines.iter().map(|r| r.start).min().unwrap_or(extent.start);
-        let to = lines.iter().map(|r| r.end).max().unwrap_or(extent.end);
-        from..to
-    }
-
     /// Candidate source ranges that remove a block of `extent`, best first:
     /// whole lines plus the blank lines after, plus the blank lines before
     /// (for a last block), the whole lines alone, and the extent alone.
@@ -2698,11 +2686,6 @@ impl<E: Embed> Session<E> {
         }
         (nodes, ids)
     }
-}
-
-/// Whether the document these rows describe holds a lock and nothing else.
-fn leaves_only_a_lock(rows: &[(Row, Option<NodeId>)]) -> bool {
-    matches!(rows, [_, ((_, Kind::Locked { .. }, _), _)])
 }
 
 /// Which node each live ID names, and the reverse.

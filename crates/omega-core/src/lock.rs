@@ -100,7 +100,7 @@ pub(crate) fn strict<E: Embed + ?Sized>(embedder: &E, source: &str) -> Option<Tr
 
 /// [`Embed::embed`].
 pub(crate) fn open<E: Embed + ?Sized>(embedder: &E, source: &str) -> Tree {
-    trial(embedder, source).unwrap_or_else(|| whole(embedder.format(), source))
+    trial(embedder, source).unwrap_or_else(|| only_lock(embedder.format(), source, 0..source.len()))
 }
 
 /// [`open`] for a text that a write is only trying: `None` if reading it
@@ -111,15 +111,33 @@ pub(crate) fn trial<E: Embed + ?Sized>(embedder: &E, source: &str) -> Option<Tre
         return Some(reading.tree);
     }
     let tree = Search::new(embedder, source, &reading).tree();
-    Some(tree.unwrap_or_else(|| whole(embedder.format(), source)))
+    Some(tree.unwrap_or_else(|| {
+        let extent = content(source);
+        only_lock(embedder.format(), source, extent)
+    }))
 }
 
-/// The whole file as one locked block.
-fn whole(format: &'static str, source: &str) -> Tree {
+/// A document whose one block is a lock over `extent`.
+fn only_lock(format: &'static str, source: &str, extent: Range<usize>) -> Tree {
     let mut tree = Tree::new(source.len());
     let root = tree.root();
-    tree.push(root, Kind::Locked { format }, vec![0..source.len()]);
+    tree.push(root, Kind::Locked { format }, vec![extent]);
     tree
+}
+
+/// From the start of the first line of `source` that isn't blank to the end of
+/// the last one; all of it if every line is blank.
+fn content(source: &str) -> Range<usize> {
+    let mut found: Option<Range<usize>> = None;
+    let mut at = 0;
+    for line in source.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        if !blank(line) {
+            found = Some(found.map_or(start, |f| f.start)..at);
+        }
+    }
+    found.unwrap_or(0..source.len())
 }
 
 fn blank(text: &str) -> bool {
@@ -858,14 +876,15 @@ mod tests {
     fn a_failure_at_either_end_of_the_file_locks_to_that_end() {
         assert_eq!(locks("!drop first\n\nb\n"), ["!drop first\n"]);
         assert_eq!(locks("a\n\n!drop last"), ["!drop last"]);
-        // With nothing left open it is the whole-file lock, blank lines and all.
-        assert_eq!(locks("\n\n!drop only\n\n\n"), ["\n\n!drop only\n\n\n"]);
+        // With nothing left open, the blank lines around it still stay out.
+        assert_eq!(locks("\n\n!drop only\n\n\n"), ["!drop only\n"]);
+        assert_eq!(locks("\r\n!drop only\r\n\r\n"), ["!drop only\r\n"]);
     }
 
     #[test]
     fn without_a_safe_boundary_the_whole_file_is_one_lock() {
-        let source = "a\n# H\n!drop\n# I\nb\n\n\n";
-        assert_eq!(locks(source), [source]);
+        let source = "\na\n# H\n!drop\n# I\nb\n\n\n";
+        assert_eq!(locks(source), ["a\n# H\n!drop\n# I\nb\n"]);
     }
 
     #[test]
@@ -973,7 +992,7 @@ mod tests {
     #[test]
     fn too_many_failures_to_search_lock_the_whole_file() {
         let source = "ok\n\n!drop here\n\n".repeat(400);
-        assert_eq!(locks(&source), [source.as_str()]);
+        assert_eq!(locks(&source), [source.strip_suffix('\n').unwrap()]);
     }
 
     const WITH_LOCK: &str =
@@ -1248,8 +1267,9 @@ mod tests {
         for source in ["\n\n!drop only\n\n", "a\n\n!panic\n"] {
             let mut s = open(source);
             let lock = lock_id(&s);
+            let expected = source.replace(s.text(lock).unwrap(), "a\n\nb\n");
             s.replace(lock, "a\n\nb\n").unwrap();
-            now(&s, "a\n\nb\n", &[]);
+            now(&s, &expected, &[]);
         }
     }
 
@@ -1340,12 +1360,13 @@ mod tests {
     /// the whole-file lock it would give is what the write expects.
     #[test]
     fn a_trial_text_that_panics_is_discarded_even_if_a_whole_file_lock_is_expected() {
-        // `!apart` panics when it is all there is, which is what deleting
-        // `after` would leave.
-        let source = "!apart !drop\n\nafter\n";
-        let mut s = open(source);
-        assert_eq!(locks_in(s.tree(), source), ["!apart !drop\n"]);
-        cannot(&mut s, "delete", |s| s.delete(block(s, "after")));
+        // Every text without `after` panics, and so would be locked whole:
+        // for the first candidate, the very lock the delete expects.
+        let source = "!drop only\n\nafter\n";
+        let mut s = trapped(source, |s| !s.contains("after"), true);
+        assert_eq!(locks_in(s.tree(), source), ["!drop only\n"]);
+        cannot(&mut s, "delete", |s| s.delete(block_in(s, "after")));
+        assert!(s.embedder().hits.get() > 0, "a candidate was read");
     }
 
     /// Each write here promises a structure that only a failing text could
@@ -1633,14 +1654,20 @@ mod tests {
     }
 
     #[test]
-    fn a_delete_that_leaves_only_a_lock_takes_the_blank_lines_beside_the_block() {
+    fn a_delete_may_leave_a_lock_as_the_only_block() {
         for (source, rest) in [
             ("!drop only\n\nafter\n", "!drop only\n"),
-            ("!drop only\n\nafter\n\n\n\n", "!drop only\n"),
-            ("!drop only\r\n\r\nafter\r\n\r\n\r\n", "!drop only\r\n"),
+            ("!drop only\n\nafter\n\n\n\n", "!drop only\n\n\n\n"),
+            (
+                "!drop only\r\n\r\nafter\r\n\r\n\r\n",
+                "!drop only\r\n\r\n\r\n",
+            ),
             ("after\n\n!drop only\n", "!drop only\n"),
-            ("\n\nafter\n\n!drop only\n", "!drop only\n"),
             ("!drop only\n\n# H\n\ntext\n\n\n", "!drop only\n"),
+            // A blank line on the far side of the lock stays where it is.
+            ("after\n\n!drop only\n\n", "!drop only\n\n"),
+            ("\n!drop only\n\nafter\n", "\n!drop only\n"),
+            ("\n\nafter\n\n!drop only\n\n", "\n\n!drop only\n\n"),
         ] {
             let mut s = open(source);
             let lock = lock_id(&s);
@@ -1651,19 +1678,11 @@ mod tests {
             };
             s.delete(block(&s, victim))
                 .unwrap_or_else(|e| panic!("{source:?}: {e:?}"));
-            now(&s, rest, &[rest]);
-            assert_eq!(s.text(lock), Ok(rest));
-        }
-    }
-
-    /// A whole-file lock includes the file's blank lines. One on the far side
-    /// of the lock isn't the deleted block's to take, so these are refused.
-    /// This records a limit the user may want lifted; see the task.
-    #[test]
-    fn a_delete_that_leaves_a_lock_with_a_blank_line_beyond_it_is_refused() {
-        for source in ["after\n\n!drop only\n\n", "\n!drop only\n\nafter\n"] {
-            let mut s = open(source);
-            cannot(&mut s, source, |s| s.delete(block(s, "after")));
+            let ending = if rest.contains('\r') { "\r\n" } else { "\n" };
+            let locked = format!("!drop only{ending}");
+            // The blank lines left over are those an ordinary delete leaves.
+            now(&s, rest, &[&locked]);
+            assert_eq!(s.text(lock), Ok(locked.as_str()));
         }
     }
 

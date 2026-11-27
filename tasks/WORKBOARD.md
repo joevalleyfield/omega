@@ -31,8 +31,13 @@ PM review of slice 2: `scripts/check.sh` rerun (887 passed, 0 failed, 4
 ignored; identity round trip 116/116; 17 page tests). With the debug `omega`
 on small files, deleting a lock, moving it under another heading and moving its
 section kept or removed its bytes as described, `split` of it was refused, and
-the reported file gave up its last open paragraph. The one refused delete tried
-is the first slice 2 case below. The block view was not tried by hand.
+the reported file gave up its last open paragraph. The block view was not tried
+by hand.
+
+Later on 2026-11-27 the user decided the one case slice 2 still refused: when no
+block can stay open and the parser didn't panic, the lock leaves the blank lines
+at both ends outside it. Built (`scripts/check.sh`: 887 passed, 0 failed, 4
+ignored); the delete beside a lock with a blank line beyond it now works.
 
 Landed 2026-11-26: the `toas-omega` block-view and core work (Send, Cancel,
 following the file, adding blocks, `insert_section`, math), with fixes for four
@@ -48,18 +53,8 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **A delete beside a lock that is still refused** (`261126-locked-blocks`,
-  Open Fronts). With `after`, a blank line, a lock and another blank line at the
-  end, `after` can't be deleted: the lock would become the whole file and take
-  in the far blank line. The mirror case at the start of a file is refused too.
-  The choices are to lock only the non-blank lines when no block is left open
-  (the engineer's and the PM's recommendation; it changes proposed boundary
-  rules and bears on the decided whole-file fallback), or to let delete remove
-  the far blank line (an exception to L4).
-- **Slice 2 proposals** (README, "Writes around a lock") are unreviewed. Among
-  them: a delete that would leave only a lock also removes every blank line on
-  both sides of the deleted block. Whether `enclose_section` may take in a lock
-  is open.
+- **Slice 2 proposals** (README, "Writes around a lock") are unreviewed.
+  Whether `enclose_section` may take in a lock is open.
 - **Decided rules with effects that may surprise** (no change made): two locks
   can't become neighbors, so the only open block between them can't be moved or
   deleted; and a large lock is deleted whole.
