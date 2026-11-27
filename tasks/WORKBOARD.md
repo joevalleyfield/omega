@@ -5,29 +5,34 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-26 (evening).*
+*PM cycle, 2026-11-27.*
 
-1. **Locked blocks, slice 2: writes** (`261126-locked-blocks`, under
-   `261126-lossy-markdown-parses`). Slice 1 landed this cycle: a file with text
-   that fails the checks opens with that text locked, and no ID names anything
-   inside a lock. The reported `- - > quoted text` file now places the later
-   paragraph correctly. Slice 2 finishes what the user decided for editing
-   around locks; it starts in the README. Today a lock, or a section holding
-   one, can't be moved or deleted. Deleting the last open block beside a lock
-   can also be refused. Slices 3 (rST form) and 4 (block view) follow.
-   Writes can still go wrong where a lock ends too early (an HTML comment or
-   code fence left open across a blank line) or where a parse prints back and
-   misreads the text, so the advice to use a copy or version control stands.
-   Measuring how often the known shapes occur in harvested messages needs no
-   further decision and should guide which parser causes to fix. The PM
-   suggests including the GFM math fence in a quote found this cycle, since
-   Ω's CommonMark projector can write that shape.
+1. **Locked blocks in the block view, slice 4** (`261126-locked-blocks`, under
+   `261126-lossy-markdown-parses`). Slice 2 (writes) landed this cycle: a lock's
+   raw text can be edited, and a lock can be moved or deleted whole, alone or
+   with its section. The view's existing move and delete actions now do this,
+   but it shows a lock as a plain opaque block, without a label or an
+   explanation of how far the lock extends. On one real file with an inserted
+   failing shape, a lock was 1007 bytes and included a heading and readable
+   text, and deleting it removed all of them. The PM therefore proposes slice 4
+   before slice 3 (rST form). The earlier order was the assistant's proposal,
+   and slice 4 doesn't depend on slice 3. It starts in the README with the cause
+   codes, whose set is still questioned.
+2. **Measure the known failing shapes** in harvested messages
+   (`261126-lossy-markdown-parses`). It needs no further decision and should
+   guide which parser causes to fix.
 
-PM review of slice 1: `scripts/check.sh` rerun (858 passed, 0 failed, 4
-ignored; 17 page tests). `omega sem` on the reported input shows the lock over
-line 1. In 72 generated inputs that repeat the failing text's last word in later
-paragraphs, no open block began inside the failing shape; this is a narrow probe
-of a risk the engineer inferred and did not test.
+Writes can still go wrong where a lock ends too early (an HTML comment or code
+fence left open across a blank line) or where a parse prints back and misreads
+the text. Such a lock can now be moved or deleted, apart from the text that
+belongs with it. The advice to use a copy or version control stands.
+
+PM review of slice 2: `scripts/check.sh` rerun (887 passed, 0 failed, 4
+ignored; identity round trip 116/116; 17 page tests). With the debug `omega`
+on small files, deleting a lock, moving it under another heading and moving its
+section kept or removed its bytes as described, `split` of it was refused, and
+the reported file gave up its last open paragraph. The one refused delete tried
+is the first slice 2 case below. The block view was not tried by hand.
 
 Landed 2026-11-26: the `toas-omega` block-view and core work (Send, Cancel,
 following the file, adding blocks, `insert_section`, math), with fixes for four
@@ -43,6 +48,21 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **A delete beside a lock that is still refused** (`261126-locked-blocks`,
+  Open Fronts). With `after`, a blank line, a lock and another blank line at the
+  end, `after` can't be deleted: the lock would become the whole file and take
+  in the far blank line. The mirror case at the start of a file is refused too.
+  The choices are to lock only the non-blank lines when no block is left open
+  (the engineer's and the PM's recommendation; it changes proposed boundary
+  rules and bears on the decided whole-file fallback), or to let delete remove
+  the far blank line (an exception to L4).
+- **Slice 2 proposals** (README, "Writes around a lock") are unreviewed. Among
+  them: a delete that would leave only a lock also removes every blank line on
+  both sides of the deleted block. Whether `enclose_section` may take in a lock
+  is open.
+- **Decided rules with effects that may surprise** (no change made): two locks
+  can't become neighbors, so the only open block between them can't be moved or
+  deleted; and a large lock is deleted whole.
 - **Long loose lists** (`261126-locked-blocks`, Open Fronts). The decided
   list-item edge rule locks a whole long loose list when any part of it fails.
   Nothing waits on this. (Blocks after a locked heading staying in the previous
