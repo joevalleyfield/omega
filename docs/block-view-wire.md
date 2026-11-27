@@ -59,11 +59,20 @@ A block in a reply looks like this:
 
 A `locked` block holds text the front end can't read faithfully (README,
 "Locked blocks"). It is sent like an opaque leaf (`opaque` true, no
-`children`). An action on it, or one that would move or delete a section holding
-one, is refused with `ok` false and a message that says it is locked. Adding a
-block beside it is accepted. Its text changes through `op=text`, the whole file
-text, and it stops being locked once the file reads faithfully. The reply
-carries no cause yet.
+`children`). It can be moved and deleted whole, with its bytes unchanged, and a
+section holding one moves and is deleted with it. A move or delete that would
+change a locked block (join two of them, say) is refused like any write that
+can't be written. Splitting, joining, retyping or wrapping one, putting
+something into it, and putting it or a section holding it into a list or quote
+are refused with `ok` false and a message that says it is locked. Adding a block
+beside it is accepted where its bytes stay the same.
+
+Its text changes through `op=replace` on it, which treats it like any block the
+page shows trimmed (the blank space around the text is kept), or through
+`op=text`, the whole file text. Either is a text edit: it is accepted, and the
+block stops being locked once the result reads faithfully. The page doesn't edit
+a locked block in place yet, so in the page it is repaired in the file text. The
+reply carries no cause yet.
 
 ## Requests
 

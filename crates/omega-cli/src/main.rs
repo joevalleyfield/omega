@@ -39,8 +39,9 @@ sem prints the semantic tree (Ω stage 0) of a .md or .rst file, one node per
 line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
 `Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges; --values adds
 each node's attributes as key=JSON-string pairs. `Locked:md` is text the
-front end can't read faithfully, kept verbatim; the writing commands below
-refuse to change it.
+front end can't read faithfully, kept verbatim. delete and move take such a
+block whole, its bytes unchanged; nothing looks or writes inside it, and it
+can't go into a list or quote.
 delete removes the block that row N of `omega sem FILE` names (rows count
 from 0) through a session, and prints the resulting document; if no spelling
 of the rest means the same as the tree without that block, it says so and

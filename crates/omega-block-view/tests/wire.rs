@@ -875,13 +875,12 @@ fn an_edit_beside_a_locked_block_changes_only_what_is_shown() {
     let reply = server.op(&[("op", "replace"), ("ids", &paragraph), ("text", "uotedZ")]);
     assert!(ok(&reply), "{reply}");
     assert_eq!(server.text(), UNFAITHFUL.replace("after", "uotedZ"));
-    // The locked block takes no write of its own.
+    // Nothing writes inside the locked block.
     let lock = id_of(&server.get("/state"), "locked", 0);
     let before = server.text();
     for fields in [
-        [("op", "replace"), ("ids", lock.as_str()), ("text", "x")],
-        [("op", "delete"), ("ids", lock.as_str()), ("text", "")],
-        [("op", "down"), ("ids", lock.as_str()), ("text", "")],
+        [("op", "split"), ("ids", lock.as_str()), ("at", "4")],
+        [("op", "enclose"), ("ids", lock.as_str()), ("with", "quote")],
         [
             ("op", "retype"),
             ("ids", lock.as_str()),
@@ -890,6 +889,7 @@ fn an_edit_beside_a_locked_block_changes_only_what_is_shown() {
     ] {
         let reply = server.op(&fields);
         assert!(!ok(&reply), "{reply}");
+        assert!(reply.contains("a locked block holds text"), "{reply}");
         assert_eq!(server.text(), before);
     }
     // Editing the file text is how it is repaired.
@@ -897,5 +897,36 @@ fn an_edit_beside_a_locked_block_changes_only_what_is_shown() {
     let reply = server.op(&[("op", "text"), ("text", &repaired)]);
     assert!(ok(&reply), "{reply}");
     assert_eq!(server.text(), repaired);
+    assert!(!server.get("/state").contains("\"kind\":\"locked\""));
+}
+
+/// A locked block moves and is deleted whole through the view, its bytes
+/// unchanged, and its whole text can be written over the wire (the page
+/// itself doesn't offer that yet).
+#[test]
+fn a_locked_block_moves_is_rewritten_and_is_deleted_whole() {
+    let doc = "Before.\n\n- - > quoted text\n\nAfter.\n";
+    let server = Server::start("locked-whole.md", doc);
+    let lock = id_of(&server.get("/state"), "locked", 0);
+    let reply = server.op(&[("op", "down"), ("ids", &lock)]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), "Before.\n\nAfter.\n\n- - > quoted text\n");
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), doc);
+    let lock = id_of(&server.get("/state"), "locked", 0);
+    let reply = server.op(&[("op", "delete"), ("ids", &lock)]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), "Before.\n\nAfter.\n");
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), doc);
+    // As with any block the page shows trimmed, the line ending is kept.
+    let lock = id_of(&server.get("/state"), "locked", 0);
+    let reply = server.op(&[
+        ("op", "replace"),
+        ("ids", &lock),
+        ("text", "- > quoted text"),
+    ]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), doc.replace("- - >", "- >"));
     assert!(!server.get("/state").contains("\"kind\":\"locked\""));
 }

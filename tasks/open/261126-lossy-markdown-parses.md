@@ -61,6 +61,11 @@ When the tree doesn't print back, the session still holds the true source, so sa
 - `-    > q\n  > r\n` (four spaces after the marker): Panache keeps `> r` in the item's quote, so one paragraph `q r`. cmark-gfm, markdown-it-py 3.0.0 and `pandoc -f commonmark` end the list and start a second quote, because the item's content column is 5 and the line reaches only 2. Upstream `main` and the parser before the fence fix read it Panache's way.
 - This reaches writes: in the block view, deleting `item` from `2. item\n   > quote\n   >\n   > …` saves `2.    > quote\n   >\n   > …`. The session accepts it because Panache reads it as intended; other CommonMark readers split the quote out of the list. No print-back guard catches this. A structural oracle for Markdown would (`omega-md` has none).
 
+### Seen to reach a move (2026-11-27, probe for `261126-locked-blocks` slice 2)
+Both behave the same before and after that slice, and neither involves a locked block.
+- CommonMark: `# H` with `---` on the next line reads as a setext heading whose title is `# H` (the misreading of an ATX heading above an underline, noted above). A move that changes the section's level respells it `# # H` and drops the underline.
+- Pandoc: in `[r]: http://x/`, then `    indented` on the next line, the second line is a paragraph, and moving it drops its four spaces.
+
 ### Smaller
 - GFM: a ```` ```math ```` fence gives a `Math` node whose `source` includes the fence lines, at top level and in a quote (not on a list marker's line), so `view --as rst` writes the backticks into `.. math::`. CommonMark gives `x`. This is `omega-md` or Panache's GFM `DISPLAY_MATH` shape; not analyzed.
 - Panache's formatter (not used by Ω) isn't idempotent on an unclosed fence in a quote: `> ```\n> x\n\ny\n` gains a `>` on each run.

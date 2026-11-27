@@ -117,8 +117,13 @@ pub struct Id(u64);
 pub enum WriteError {
     /// The ID was never handed out by this session, or its node is gone.
     UnknownId(Id),
-    /// The write would edit, move or delete a locked block, or put something
-    /// into one ([`Kind::Locked`]); the ID names the block asked about.
+    /// The write would look or write inside a locked block ([`Kind::Locked`]):
+    /// split, join, retype or wrap one, put something into one, or put one,
+    /// alone or in a section, into a list, list item or quote. The ID names
+    /// the block asked about. A locked block's whole text can be replaced,
+    /// and it can be moved or deleted whole (README, "Locked blocks"); a
+    /// write of those that would change a lock it keeps is
+    /// [`WriteError::Inexpressible`].
     Locked(Id),
     /// The node covers several source ranges (a table cell, say), so there
     /// is no single range to replace. Stage 0 only writes contiguous nodes.
@@ -215,22 +220,33 @@ impl<E: Embed> Session<E> {
         }
     }
 
-    /// Refuse a write that moves or deletes the node `id` names when it is a
-    /// locked block or holds one. (An unknown ID is left to the write.)
-    fn holds_no_lock(&self, id: Id) -> Result<(), WriteError> {
-        let mut stack: Vec<NodeId> = self.node(id).into_iter().collect();
-        // The whole document is no block to move or delete.
-        if stack.first() == Some(&self.tree.root()) {
-            return Ok(());
-        }
+    /// Where the last locked block in the subtree at `node` ends, if it holds
+    /// one (`node` itself included).
+    fn last_lock_end(&self, node: NodeId) -> Option<usize> {
+        let mut stack = vec![node];
+        let mut last = None;
         while let Some(n) = stack.pop() {
             let node = self.tree.node(n);
             if matches!(node.kind, Kind::Locked { .. }) {
-                return Err(WriteError::Locked(id));
+                last = last.max(Some(node.extent().end));
             }
             stack.extend(&node.children);
         }
-        Ok(())
+        last
+    }
+
+    /// `text`, the section `section`'s source from its start to its end (its
+    /// headings perhaps respelled), without the blank space that ends it. A
+    /// lock's own bytes are kept: where nothing but blank space follows the
+    /// last one, the cut is made there.
+    fn section_body<'t>(&self, section: NodeId, text: &'t str) -> &'t str {
+        let end = self.tree.node(section).extent().end;
+        match self.last_lock_end(section) {
+            Some(lock) if self.source[lock..end].trim().is_empty() => {
+                &text[..text.len() - (end - lock)]
+            }
+            _ => text.trim_end(),
+        }
     }
 
     fn single_span(&self, id: Id) -> Result<Range<usize>, WriteError> {
@@ -270,8 +286,14 @@ impl<E: Embed> Session<E> {
     /// The whole document is re-embedded because one node's text can change
     /// how its neighbours parse (an rST paragraph ending in `::` makes the
     /// next block literal).
+    ///
+    /// This is a text edit: the result is read like a newly opened document,
+    /// so it is accepted even when it fails the checks, and locks. On a locked
+    /// block ([`Kind::Locked`]) it edits the block's whole raw text, the line
+    /// ending that its span includes too, and the block unlocks if the result
+    /// passes. It keeps its ID only if a locked block covers exactly the text
+    /// written.
     pub fn replace(&mut self, id: Id, source: &str) -> Result<(), WriteError> {
-        self.unlocked(id)?;
         let edit = self.single_span(id)?;
         let target = self.nodes[&id];
         let text = splice(&self.source, &edit, source);
@@ -294,10 +316,14 @@ impl<E: Embed> Session<E> {
     /// subtree ([`Tree::semantic_without`]). If none does, it returns
     /// [`WriteError::Inexpressible`] and nothing changes.
     ///
+    /// A locked block goes whole, and a section takes the locks it holds. When
+    /// the delete would leave a locked block as the file's only content, that
+    /// lock is the whole file, blank lines included, so one more candidate
+    /// takes every blank line on both sides of the deleted block.
+    ///
     /// The deleted node and its descendants lose their IDs; every other node
     /// keeps its own.
     pub fn delete(&mut self, id: Id) -> Result<(), WriteError> {
-        self.holds_no_lock(id)?;
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
         if !self.is_block(target) {
@@ -319,7 +345,7 @@ impl<E: Embed> Session<E> {
         let rows = self.rows();
         let at = row_of(&rows, target);
         let len = subtree_len(&rows, at);
-        let expected = rows
+        let expected: Vec<(Row, Option<NodeId>)> = rows
             .iter()
             .enumerate()
             .filter(|(i, _)| !(at..at + len).contains(i))
@@ -338,11 +364,11 @@ impl<E: Embed> Session<E> {
         } else {
             Vec::new()
         };
-        let texts = self.relocated(
-            &self.removals(&extent, last_of_several),
-            &[(0, String::new())],
-            &marks,
-        );
+        let mut gone = self.removals(&extent, last_of_several);
+        if leaves_only_a_lock(&expected) {
+            gone.push(self.with_blank_lines(&extent));
+        }
+        let texts = self.relocated(&gone, &[(0, String::new())], &marks);
         self.realize(id, texts, expected).map(|_| ())
     }
 
@@ -470,8 +496,11 @@ impl<E: Embed> Session<E> {
     /// its new parent, since the blocks after it would become its content. The result is checked: the re-read document must
     /// equal the old tree with that subtree moved, else
     /// [`WriteError::Inexpressible`].
+    ///
+    /// A locked block moves with its bytes unchanged, among the blocks of the
+    /// document or a section, and a section carries its locks along. Putting
+    /// either into a list, list item or quote is [`WriteError::Locked`].
     pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
-        self.holds_no_lock(id)?;
         self.unlocked(parent)?;
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
@@ -488,6 +517,14 @@ impl<E: Embed> Session<E> {
         let dest_list = is_list(p);
         if !(self.is_container(p) || dest_list) {
             return Err(WriteError::NotAContainer(parent));
+        }
+        // Only top-level blocks lock, so a lock stays among them.
+        let flow = matches!(
+            self.tree.node(p).kind,
+            Kind::Document | Kind::Section { .. }
+        );
+        if !flow && self.last_lock_end(target).is_some() {
+            return Err(WriteError::Locked(id));
         }
         // A list holds items. What lands in one becomes an item, and an item
         // that lands anywhere else dissolves into the blocks it held.
@@ -585,16 +622,21 @@ impl<E: Embed> Session<E> {
         // The text that goes in: the block's text with its container's prefix
         // off; for an item, its content without its marker; wrapped in the
         // destination list's marker when it lands in a list.
-        let plain = if item {
-            self.unwrapped(target)
-        } else {
-            self.dedented(target)
+        let plain = match self.tree.node(target).kind {
+            // A lock's text is its source bytes, indentation and all.
+            Kind::Locked { .. } => Some(self.source[extent.clone()].to_owned()),
+            _ if item => self.unwrapped(target),
+            _ => self.dedented(target),
         }
         .ok_or(WriteError::Inexpressible(id))?;
         // A section's span includes the blank lines after it, which belong
         // to the gap between it and what follows, not to the section.
         let is_section = matches!(self.tree.node(target).kind, Kind::Section { .. });
-        let plain = if is_section { plain.trim_end() } else { &plain };
+        let plain = if is_section {
+            self.section_body(target, &plain)
+        } else {
+            &plain
+        };
         // Numbered lists stay numbered in order from their first number: the
         // items after the change get new digits, and an item that arrives takes
         // its place in the count.
@@ -1525,7 +1567,7 @@ impl<E: Embed> Session<E> {
     /// it can't be written (in rST, for a level whose underline style the
     /// document doesn't have).
     pub fn section_out(&mut self, id: Id) -> Result<(), WriteError> {
-        self.holds_no_lock(id)?;
+        self.unlocked(id)?;
         self.move_section(id, true)
     }
 
@@ -1535,7 +1577,7 @@ impl<E: Embed> Session<E> {
     /// changes only in that the section now follows the blocks of its new
     /// parent. Every node keeps its ID. See [`Session::section_out`].
     pub fn section_in(&mut self, id: Id) -> Result<(), WriteError> {
-        self.holds_no_lock(id)?;
+        self.unlocked(id)?;
         self.move_section(id, false)
     }
 
@@ -1681,7 +1723,7 @@ impl<E: Embed> Session<E> {
                 .ok_or(WriteError::Inexpressible(id))?;
             text.replace_range(at.start - extent.start..at.end - extent.start, &spelled);
         }
-        let moved = ensure_newline(text.trim_end());
+        let moved = ensure_newline(self.section_body(target, &text));
         Ok(moved)
     }
 
@@ -2425,7 +2467,7 @@ impl<E: Embed> Session<E> {
             .any(|(row, _)| matches!(row.1, Kind::Locked { .. }));
         for text in texts {
             let tree = if locks {
-                Some(self.embedder.embed(&text))
+                lock::trial(&self.embedder, &text)
             } else {
                 lock::strict(&self.embedder, &text)
             };
@@ -2480,6 +2522,15 @@ impl<E: Embed> Session<E> {
                 | Kind::BulletList
                 | Kind::OrderedList
         )
+    }
+
+    /// The whole lines of `extent` with every blank line before and after
+    /// them.
+    fn with_blank_lines(&self, extent: &Range<usize>) -> Range<usize> {
+        let lines: Vec<Range<usize>> = self.removals(extent, false);
+        let from = lines.iter().map(|r| r.start).min().unwrap_or(extent.start);
+        let to = lines.iter().map(|r| r.end).max().unwrap_or(extent.end);
+        from..to
     }
 
     /// Candidate source ranges that remove a block of `extent`, best first:
@@ -2647,6 +2698,11 @@ impl<E: Embed> Session<E> {
         }
         (nodes, ids)
     }
+}
+
+/// Whether the document these rows describe holds a lock and nothing else.
+fn leaves_only_a_lock(rows: &[(Row, Option<NodeId>)]) -> bool {
+    matches!(rows, [_, ((_, Kind::Locked { .. }, _), _)])
 }
 
 /// Which node each live ID names, and the reverse.

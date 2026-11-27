@@ -239,6 +239,7 @@ fn is_refusal(err: &WriteError) -> bool {
             | WriteError::Inexpressible(_)
             | WriteError::NotAContainer(_)
             | WriteError::BadIndex(_)
+            | WriteError::Locked(_)
     )
 }
 

@@ -6,7 +6,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use omega_core::{Embed, Kind, Session, Tree, WriteError};
+use omega_core::{Embed, Enclose, Id, Kind, NodeId, Retype, Session, Spec, Tree, WriteError, laws};
 use omega_md::{Flavor, Panache};
 
 use Flavor::{CommonMark, Gfm, Pandoc};
@@ -192,10 +192,9 @@ fn the_reported_file_locks_its_first_line_and_places_the_paragraph() {
         // The edit that used to rewrite line 1.
         session.replace(id, "uotedZ\n").unwrap();
         assert_eq!(session.flush(), source.replace("after", "uotedZ"));
-        // And the lock itself takes no write.
+        // And nothing writes inside the lock.
         let lock = session.id(lock_nodes(session.tree())[0]);
-        assert_eq!(session.delete(lock), Err(WriteError::Locked(lock)));
-        assert_eq!(session.replace(lock, "x\n"), Err(WriteError::Locked(lock)));
+        assert_eq!(session.split(lock, 4), Err(WriteError::Locked(lock)));
     }
 }
 
@@ -334,6 +333,451 @@ fn a_fence_left_open_across_a_blank_line_leaves_its_inside_open() {
         tree.node(n).kind == Kind::Paragraph && &source[tree.node(n).extent()] == "After.\n"
     });
     assert!(open);
+}
+
+// Slice 2, writes, over real failing inputs (`tasks/open/261126-locked-blocks.md`).
+
+type Md = Session<Panache>;
+
+fn open(source: &str, flavor: Flavor) -> Md {
+    assert!(
+        still_fails(source, flavor),
+        "{flavor:?} {source:?} now reads"
+    );
+    Session::open(Panache::new(flavor), source.to_owned())
+}
+
+/// The first node in preorder, the document aside, whose kind `wanted` accepts
+/// and whose text starts with `start`.
+fn find(session: &Md, wanted: fn(&Kind) -> bool, start: &str) -> Id {
+    let tree = session.tree();
+    let node = tree
+        .preorder()
+        .into_iter()
+        .skip(1)
+        .find(|&n| {
+            wanted(&tree.node(n).kind) && session.flush()[tree.node(n).extent()].starts_with(start)
+        })
+        .unwrap_or_else(|| panic!("no such block {start:?} in {:?}", session.flush()));
+    session.id(node)
+}
+
+fn paragraph(session: &Md, start: &str) -> Id {
+    find(session, |k| *k == Kind::Paragraph, start)
+}
+
+fn section(session: &Md, start: &str) -> Id {
+    find(session, |k| matches!(k, Kind::Section { .. }), start)
+}
+
+fn document(session: &Md) -> Id {
+    session.id(session.tree().root())
+}
+
+fn the_lock(session: &Md) -> Id {
+    let found: Vec<NodeId> = lock_nodes(session.tree());
+    assert_eq!(found.len(), 1, "{:?}", session.flush());
+    session.id(found[0])
+}
+
+/// The session's text holds the locks `locked`, and its tree is what a fresh
+/// reading of the text gives.
+fn holds(session: &Md, locked: &[&str]) {
+    let source = session.flush();
+    assert_eq!(locks_in_source(session), locked, "{source:?}");
+    assert_eq!(
+        session.tree().outline(),
+        session.embedder().embed(source).outline(),
+        "{source:?}"
+    );
+}
+
+fn locks_in_source(session: &Md) -> Vec<&str> {
+    lock_nodes(session.tree())
+        .into_iter()
+        .map(|n| &session.flush()[session.tree().node(n).extent()])
+        .collect()
+}
+
+const SHAPE: &str = "- - > quoted text\n";
+
+#[test]
+fn a_text_edit_that_makes_a_failing_shape_locks_it() {
+    for flavor in Flavor::ALL {
+        let source = "Before.\n\nChange me.\n\nAfter.\n";
+        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let id = paragraph(&session, "Change");
+        assert!(still_fails(&source.replace("Change me.\n", SHAPE), flavor));
+        session.replace(id, SHAPE).unwrap();
+        assert_eq!(session.flush(), source.replace("Change me.\n", SHAPE));
+        holds(&session, &[SHAPE]);
+        assert_eq!(session.node(id), None);
+        let _ = paragraph(&session, "After");
+    }
+}
+
+#[test]
+fn editing_a_locks_raw_text_unlocks_it_once_it_reads() {
+    for flavor in Flavor::ALL {
+        let source = format!("Before.\n\n{SHAPE}\nAfter.\n");
+        let mut session = open(&source, flavor);
+        let lock = the_lock(&session);
+        session.replace(lock, "- - > edited\n").unwrap();
+        holds(&session, &["- - > edited\n"]);
+        assert_eq!(session.text(lock), Ok("- - > edited\n"));
+        session.replace(lock, "- > quoted text\n").unwrap();
+        assert_eq!(session.flush(), source.replace(SHAPE, "- > quoted text\n"));
+        holds(&session, &[]);
+    }
+}
+
+/// Wrapping the quote in a second list item would spell `- - > q`, which the
+/// parser can't read. The write is refused and nothing locks.
+#[test]
+fn a_write_whose_only_spellings_fail_is_refused() {
+    for flavor in Flavor::ALL {
+        let source = "Before.\n\n- > q\n\nAfter.\n";
+        assert!(still_fails("Before.\n\n- - > q\n\nAfter.\n", flavor));
+        for tail in ["", "\n- - > other\n\nEnd.\n"] {
+            let source = format!("{source}{tail}");
+            let mut session = Session::open(Panache::new(flavor), source.clone());
+            let quote = find(&session, |k| *k == Kind::BlockQuote, "> q");
+            let before = session.tree().clone();
+            let got = session.enclose(&[quote], Enclose::Item);
+            assert!(
+                matches!(got, Err(WriteError::Inexpressible(_))),
+                "{flavor:?}: {got:?}"
+            );
+            assert_eq!(session.flush(), source);
+            assert_eq!(session.tree(), &before);
+        }
+    }
+}
+
+#[test]
+fn a_lock_moves_under_another_heading_and_not_into_a_list_or_quote() {
+    for flavor in Flavor::ALL {
+        let source = format!(
+            "# One\n\nalpha\n\n{SHAPE}\nbeta\n\n# Two\n\n> quoted\n\nmid\n\n- item\n\nend\n"
+        );
+        let mut session = open(&source, flavor);
+        let lock = the_lock(&session);
+        for kind in [
+            (|k: &Kind| *k == Kind::BlockQuote) as fn(&Kind) -> bool,
+            |k| *k == Kind::BulletList,
+            |k| *k == Kind::ListItem,
+        ] {
+            let into = find(&session, kind, "");
+            for index in [0, 1] {
+                assert_eq!(
+                    session.move_block(lock, into, index),
+                    Err(WriteError::Locked(lock))
+                );
+            }
+        }
+        assert_eq!(session.flush(), source);
+        let two = section(&session, "# Two");
+        // Next to the list, the lock, which begins like a list item, would
+        // have to take the list in.
+        assert!(matches!(
+            session.move_block(lock, two, 3),
+            Err(WriteError::Inexpressible(_))
+        ));
+        assert_eq!(session.flush(), source);
+        session.move_block(lock, two, 2).unwrap();
+        assert_eq!(
+            session.flush(),
+            format!(
+                "# One\n\nalpha\n\nbeta\n\n# Two\n\n> quoted\n\n{SHAPE}\nmid\n\n- item\n\nend\n"
+            )
+        );
+        holds(&session, &[SHAPE]);
+        assert_eq!(session.text(lock), Ok(SHAPE));
+    }
+}
+
+#[test]
+fn a_section_carries_its_lock_wherever_it_goes() {
+    for flavor in Flavor::ALL {
+        for ending in ["\n", "\r\n"] {
+            let source =
+                format!("# One\n\nalpha\n\n{SHAPE}\n# Two\n\nbeta\n").replace('\n', ending);
+            let bytes = SHAPE.replace('\n', ending);
+            let mut session = open(&source, flavor);
+            let (one, two) = (section(&session, "# One"), section(&session, "# Two"));
+            let root = document(&session);
+            session.move_block(one, root, 1).unwrap();
+            holds(&session, &[&bytes]);
+            assert!(
+                session.flush().starts_with("# Two"),
+                "{:?}",
+                session.flush()
+            );
+            session.move_block(one, two, 2).unwrap();
+            holds(&session, &[&bytes]);
+            assert!(session.flush().contains("## One"), "{:?}", session.flush());
+            session.section_out(one).unwrap();
+            holds(&session, &[&bytes]);
+            session.section_in(one).unwrap();
+            holds(&session, &[&bytes]);
+            session.delete(one).unwrap();
+            holds(&session, &[]);
+            assert!(!session.flush().contains("quoted"), "{:?}", session.flush());
+        }
+    }
+}
+
+/// Removing the heading of the section that holds a lock, by turning it into
+/// a paragraph or by dissolving the section, moves the lock to the section
+/// before and leaves its bytes.
+#[test]
+fn a_lock_changes_section_when_the_heading_above_it_goes() {
+    let source = format!("# One\n\nalpha\n\n{SHAPE}\nbeta\n\n# Two\n\nlast\n");
+    type Write = fn(&mut Md, Id);
+    let writes: [(Write, &str); 2] = [
+        (
+            |s, one| {
+                s.retype(one, Retype::Paragraph).unwrap();
+            },
+            "One\n\nalpha",
+        ),
+        (|s, one| s.dissolve(one).unwrap(), "alpha"),
+    ];
+    for flavor in Flavor::ALL {
+        for (write, start) in writes {
+            let mut session = open(&source, flavor);
+            let (one, lock) = (section(&session, "# One"), the_lock(&session));
+            write(&mut session, one);
+            holds(&session, &[SHAPE]);
+            assert_eq!(session.text(lock), Ok(SHAPE));
+            assert!(session.flush().starts_with(start), "{:?}", session.flush());
+        }
+    }
+}
+
+#[test]
+fn the_reported_file_gives_up_its_last_open_block() {
+    let source = "- - > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
+    for flavor in Flavor::ALL {
+        let mut session = open(source, flavor);
+        let id = paragraph(&session, "after");
+        session.delete(id).unwrap();
+        assert_eq!(session.flush(), SHAPE);
+        holds(&session, &[SHAPE]);
+        // The whole file is the lock now, and it can be deleted too.
+        session.delete(the_lock(&session)).unwrap();
+        assert_eq!(session.flush(), "");
+    }
+}
+
+/// Every public write on a session, each beside a real lock, with the lock's
+/// bytes unchanged afterwards. (Writes on and into a lock are the core's
+/// tests and the ones above.)
+#[test]
+fn every_public_write_works_beside_a_lock() {
+    const SOURCE: &str = "# One\n\nalpha beta\n\ngamma\n\n- - > quoted text\n\ndelta\n\n\
+                          - x\n- y\n\n> held\n\n## Sub\n\nsubtext\n\n# Two\n\nlast\n";
+    type Write = fn(&mut Md);
+    let writes: [(&str, Write); 17] = [
+        ("replace", |s| {
+            s.replace(paragraph(s, "delta"), "changed\n").unwrap();
+        }),
+        ("delete", |s| s.delete(paragraph(s, "gamma")).unwrap()),
+        ("insert_source", |s| {
+            s.insert_source(section(s, "# One"), 3, "new").unwrap();
+        }),
+        ("insert_node", |s| {
+            let one = section(s, "# One");
+            s.insert_node(one, 3, &Spec::paragraph("new"), &omega_md::CommonMark)
+                .unwrap();
+        }),
+        ("insert_section", |s| {
+            let root = document(s);
+            s.insert_section(root, 2, "Three").unwrap();
+        }),
+        ("move_block", |s| {
+            let (gamma, two) = (paragraph(s, "gamma"), section(s, "# Two"));
+            s.move_block(gamma, two, 1).unwrap();
+        }),
+        ("nest_item", |s| {
+            let y = find(s, |k| *k == Kind::ListItem, "- y");
+            s.nest_item(y).unwrap();
+        }),
+        ("unnest_item", |s| {
+            let y = find(s, |k| *k == Kind::ListItem, "- y");
+            s.nest_item(y).unwrap();
+            let nested = s.flush().to_owned();
+            s.unnest_item(y).unwrap();
+            assert_ne!(s.flush(), nested);
+        }),
+        ("dissolve", |s| {
+            let quote = find(s, |k| *k == Kind::BlockQuote, "> held");
+            s.dissolve(quote).unwrap();
+        }),
+        ("enclose", |s| {
+            let delta = paragraph(s, "delta");
+            s.enclose(&[delta], Enclose::Quote).unwrap();
+        }),
+        ("enclose_section", |s| {
+            let last = paragraph(s, "last");
+            s.enclose_section(&[last], "Tail").unwrap();
+        }),
+        ("section_out", |s| {
+            s.section_out(section(s, "## Sub")).unwrap();
+        }),
+        ("section_in", |s| {
+            let sub = section(s, "## Sub");
+            s.section_out(sub).unwrap();
+            let out = s.flush().to_owned();
+            s.section_in(sub).unwrap();
+            assert_ne!(s.flush(), out);
+        }),
+        ("shift_heading", |s| {
+            // Up past the quote and the list, to stand just after the lock.
+            s.shift_heading(section(s, "## Sub"), -2).unwrap();
+        }),
+        ("retype", |s| {
+            s.retype(paragraph(s, "gamma"), Retype::Heading { level: 2 })
+                .unwrap();
+        }),
+        ("split", |s| {
+            s.split(paragraph(s, "alpha"), 5).unwrap();
+        }),
+        ("merge", |s| {
+            let (a, b) = (paragraph(s, "alpha"), paragraph(s, "gamma"));
+            s.merge(a, b).unwrap();
+        }),
+    ];
+    for flavor in Flavor::ALL {
+        for (name, write) in writes {
+            let mut session = open(SOURCE, flavor);
+            let lock = the_lock(&session);
+            write(&mut session);
+            // Two of these undo their own setup, and say so themselves.
+            if !["unnest_item", "section_in"].contains(&name) {
+                assert_ne!(session.flush(), SOURCE, "{name} did nothing");
+            }
+            assert_eq!(locks_in_source(&session), [SHAPE], "{flavor:?} {name}");
+            assert_eq!(session.text(lock), Ok(SHAPE), "{flavor:?} {name}");
+            holds(&session, &[SHAPE]);
+        }
+    }
+}
+
+#[test]
+fn the_lens_delete_insert_and_move_laws_hold_with_real_locks() {
+    let documents = [
+        format!("# One\n\nalpha\n\n{SHAPE}\n- x\n- y\n\n> held\n\n# Two\n\nlast\n"),
+        "A.\n\n- - > q\n\nB.\n\n> - - pre\n>\n>     # h\n\nC.\n".to_owned(),
+        "- - > quoted text\n\nafter\n\n\n\n".to_owned(),
+    ];
+    for flavor in Flavor::ALL {
+        let (mut deleted, mut moved, mut inserted) = (0, 0, 0);
+        for source in &documents {
+            let fresh = || open(source, flavor);
+            let nodes = fresh().tree().preorder().len();
+            let nth = |s: &Md, n: usize| s.id(s.tree().preorder()[n]);
+            let kind = |n: usize| {
+                let s = fresh();
+                s.tree().node(s.tree().preorder()[n]).kind.clone()
+            };
+            let is_lock = |n: usize| matches!(kind(n), Kind::Locked { .. });
+            laws::get_put(&mut fresh()).unwrap_or_else(|e| panic!("{source:?}: {e}"));
+            for n in 0..nodes {
+                for new in ["new\n", SHAPE, ""] {
+                    let mut s = fresh();
+                    let id = nth(&s, n);
+                    laws::put_get(&mut s, id, new).unwrap_or_else(|e| panic!("{source:?}: {e}"));
+                }
+                let mut s = fresh();
+                let id = nth(&s, n);
+                let done = laws::delete(&mut s, id).unwrap_or_else(|e| panic!("{source:?}: {e}"));
+                deleted += usize::from(done && is_lock(n));
+                // Places to put blocks: the nodes that hold them.
+                if !matches!(
+                    kind(n),
+                    Kind::Document
+                        | Kind::Section { .. }
+                        | Kind::BlockQuote
+                        | Kind::BulletList
+                        | Kind::ListItem
+                        | Kind::Locked { .. }
+                ) {
+                    continue;
+                }
+                for index in 0..6 {
+                    let mut s = fresh();
+                    let parent = nth(&s, n);
+                    let done = laws::insert(&mut s, parent, index, "new")
+                        .unwrap_or_else(|e| panic!("{source:?}: {e}"));
+                    inserted += usize::from(done);
+                    for block in 1..nodes {
+                        // Inline nodes aren't blocks.
+                        if matches!(kind(block), Kind::Text | Kind::Title) {
+                            continue;
+                        }
+                        let mut s = fresh();
+                        let (id, parent) = (nth(&s, block), nth(&s, n));
+                        let law = if matches!(kind(block), Kind::Section { .. }) {
+                            laws::section_place
+                        } else if kind(block) == Kind::ListItem || kind(n) == Kind::BulletList {
+                            laws::move_convert
+                        } else {
+                            laws::move_block
+                        };
+                        let done = law(&mut s, id, parent, index)
+                            .unwrap_or_else(|e| panic!("{flavor:?} {source:?}: {e}"));
+                        moved += usize::from(done && is_lock(block));
+                    }
+                }
+            }
+        }
+        assert!(
+            deleted >= 3 && moved >= 3 && inserted >= 5,
+            "{flavor:?}: deleted {deleted}, moved {moved}, inserted {inserted}"
+        );
+    }
+}
+
+/// The three-line nested list from `261126-lossy-markdown-parses`. A debug
+/// build used to panic on a text this move tries, where a release build
+/// refused it. Run with and without `--release`: both give the results below
+/// (`cargo test --release -p omega-md --test locked`). CommonMark and GFM
+/// refuse the move. Pandoc's reading allows it, and leaves the child's item
+/// empty.
+#[test]
+fn the_nested_list_move_behaves_the_same_in_debug_and_release_builds() {
+    let source = concat!(
+        "- **Inline carrier:** a link to `omega:FORMAT:KIND` whose text is the raw\n",
+        "  text escaped as Markdown, e.g. ``[:ref:`x`](omega:rst:INTERPRETED_TEXT)``.\n",
+        "  - Unlike an inline HTML comment, it's safe at the start of a line (a comment\n",
+    );
+    for flavor in Flavor::ALL {
+        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        assert!(lock_nodes(session.tree()).is_empty(), "the input reads");
+        let nodes = session.tree().preorder();
+        let of = |wanted: Kind| {
+            let tree = session.tree();
+            nodes
+                .iter()
+                .copied()
+                .filter(move |&n| tree.node(n).kind == wanted)
+        };
+        let child = session.id(of(Kind::Paragraph).next_back().unwrap());
+        let outer = session.id(of(Kind::BulletList).next().unwrap());
+        let before = session.tree().clone();
+        let got = session.move_block(child, outer, 0);
+        if flavor == Pandoc {
+            assert_eq!(got, Ok(()));
+            let (first, third) = source.split_at(source.find("  - Unlike").unwrap());
+            let moved = format!("- {}{first}  - ", &third["  - ".len()..]);
+            assert_eq!(session.flush(), moved);
+        } else {
+            assert_eq!(got, Err(WriteError::Inexpressible(child)), "{flavor:?}");
+            assert_eq!(session.flush(), source);
+            assert_eq!(session.tree(), &before);
+        }
+    }
 }
 
 /// Measurements for `tasks/open/261126-locked-blocks.md`, not a check of

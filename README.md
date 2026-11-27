@@ -69,7 +69,8 @@ In the page you can edit text in the blocks or in the file text, add, move,
 delete and retype blocks, undo, and save. It follows the file while another
 program writes to it ([when the file changes
 underneath](#when-the-file-changes-underneath)). Text the front end can't read
-faithfully appears as a block it won't edit, and is repaired in the file text.
+faithfully appears as a block whose text the page doesn't edit in place. The
+block can be moved or deleted whole, and is repaired in the file text.
 That protection has [known gaps](#locked-blocks), so the advice to use a copy or
 version control stands. Started with
 `--send-command CMD`, it also offers Send, which saves the file and runs that
@@ -79,10 +80,10 @@ command runs with your permissions, and it keeps running if the server stops
 
 | Piece | State |
 |---|---|
-| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 97/97 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`). A GFM ```` ```math ```` fence of several lines in a quote is another. Text that fails the checks opens as [locked blocks](#locked-blocks) (the first slice), which doesn't repair the parser. Some CommonMark misreadings that do print back are also known, and nothing contains them. See `tasks/open/261126-lossy-markdown-parses.md`. |
+| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 97/97 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`). A GFM ```` ```math ```` fence of several lines in a quote is another. Text that fails the checks opens as [locked blocks](#locked-blocks), which doesn't repair the parser. Some CommonMark misreadings that do print back are also known, and nothing contains them. See `tasks/open/261126-lossy-markdown-parses.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (114 files in all). |
-| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (slice 1 of 4). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
+| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (slices 1 and 2 of 4). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
@@ -183,30 +184,36 @@ machinery out of the critical path.
 
 ### Locked blocks
 
-*Partly built (observed, 2026-11-26): the first of the four slices in
+*Partly built (observed, 2026-11-27): the first two of the four slices in
 `tasks/open/261126-locked-blocks.md`.* The rules below describe the whole
 design.
 
 **Built:** both front ends are read through the checks, and a file with text
 that fails them opens with that text locked. No ID names anything inside a lock.
-A write on a locked block, into one, or that would move or delete a section
-holding one is refused. Other structured writes are accepted only if every
-locked block keeps its exact text. `omega sem` shows locked blocks, and the
-block view shows one as a plain opaque block that it won't edit. A text edit
-whose result fails the checks is kept, and locks.
+A locked block's whole raw text can be edited, and it unlocks once the result
+passes. A text edit whose result fails the checks is kept, and locks. A locked
+block can be moved between blocks of the document and its sections, or deleted,
+whole, and a section carries its locked blocks when it moves or is deleted.
+Every other write on a locked block or into one is refused, as is putting one
+into a list or quote. A structured write is accepted only if every locked block
+it keeps has the same bytes. Where the build can't do what a rule allows is
+listed under [writes](#writes-around-a-lock-proposed). `omega sem` shows locked
+blocks. The block view shows one as a plain opaque block that its page doesn't
+edit in place, and its move and delete actions work on it.
 
-**Not built:** editing a locked block's own text (repair it in the whole file's
-text), moving or deleting a locked block or a section holding one, the verbatim
-block in another format (for now a locked block's text travels there in the
-ordinary opaque carrier, which a rendered rST page doesn't show), and the block
-view's label, explanation and cause codes.
+**Not built:** the verbatim block in another format (for now a locked block's
+text travels there in the ordinary opaque carrier, which a rendered rST page
+doesn't show), and the block view's label, explanation, cause codes, in-place
+raw editing and cursor handling.
 
 **Still unprotected.** A write can still change the wrong thing where:
 - a parse prints back and misreads the text (below);
 - a lock ends too early. A damaged block can leave an HTML comment or a code
   fence open across a blank line. The lock then stops at the blank line, and
   text that belongs inside the comment or fence is left open (*observed*, with
-  both, in `crates/omega-md/tests/locked.rs`);
+  both, in `crates/omega-md/tests/locked.rs`). Such a lock can now be moved or
+  deleted, which takes the comment's or fence's opening with it and leaves the
+  rest behind;
 - the front end crashes without unwinding or never returns, which ends or
   stalls the program (below).
 
@@ -368,17 +375,9 @@ inside a lock is not a heading to Ω, so the blocks after the lock stay in the
 section that was open before it. When that section moves, they and the lock move
 with it, until a repair lets Ω read the heading again.
 
-**Writes.** In the first slice, no ID names anything inside a lock. An
-operation on a locked block itself, or one that would put something into it,
-and one that would move or delete a section holding one, is refused with
-`WriteError::Locked`, and nothing changes. Other structured writes are checked
-as before: the result must mean what the operation promised, so every locked
-block must still be there with the same text, and no new one may appear. A
-candidate text that fails the checks or panics the front end is therefore
-discarded. A piece of text that a write reads on its own (an inserted block, a
-half of a split) must be faithful as it stands. `replace` is a text edit: its
-result is read like a newly opened document, locks included. Replacing the
-whole document is how a lock is repaired until its raw text can be edited.
+**Writes** are described [below](#writes-around-a-lock-proposed). A piece of
+text that a write reads on its own (an inserted block, a half of a split) must
+be faithful as it stands.
 
 **Failures that can't be caught.** A crash that doesn't unwind ends the
 process whatever the core does: a stack overflow, an abort, running out of
@@ -395,12 +394,75 @@ them are in the task):
 - It can only leave open what the damaged reading has as blocks. Where that
   reading puts the rest of a file into one block, the rest locks.
 - A file whose only content is the failing text is locked whole, blank lines
-  included. So a delete that would leave a lock as a file's only content is
-  refused.
+  included. This limits a delete that would leave a lock as a file's only
+  content ([below](#writes-around-a-lock-proposed)).
 - `catch_unwind` caught the parser panics tried, in debug and release builds.
   The panic's message is still printed to standard error. Deeply nested input
   overflows the stack, which aborts both builds, and one such input ran for more
   than 60 s in a debug build.
+
+#### Writes around a lock (proposed)
+
+*Proposed* (engineer, 2026-11-27, for slice 2 of
+`tasks/open/261126-locked-blocks.md`). The rules under "Decided" above are the
+user's. This section is how the engineer applied them, and the user has not
+reviewed it.
+
+**Text edits.** `replace` is the one text edit. Its result is the old source
+with the new text in place of the node's bytes, read like a newly opened
+document, so it is always accepted and may lock. On a locked block, the bytes
+replaced are the block's span, which includes its last line ending, so the
+caller supplies one. The block unlocks when the result passes the checks,
+which also happens to any other lock the edit repairs. It keeps its ID only if
+a locked block covers exactly the text written; otherwise the ID is retired. A
+repair that needs text outside the lock is a `replace` of the whole document.
+
+**Structured writes** promise a tree. The session reads each candidate text
+through the checks and keeps the first that means exactly that tree. A locked
+block's meaning is its exact bytes, so a candidate that changes them, widens,
+narrows, splits, joins or removes a lock the write keeps, or locks anything
+new, doesn't mean that tree. It is discarded, and the next is tried. A
+candidate whose reading panics is discarded even where the whole-file lock it
+would get is what the write expects. If none is left the write is refused with
+`WriteError::Inexpressible`, and the session is unchanged. A write that
+expects no lock in its result accepts only a candidate that is faithful as it
+stands.
+
+**What each write may do to a lock.**
+- `delete` removes a locked block whole, or a section with the locks it holds.
+- `move_block` takes a locked block to a place among the blocks of the document
+  or a section. A section carries its locks along, also through `section_in`,
+  `section_out` and a move that changes its level. The headings Ω reads change
+  level. A heading inside a lock keeps its bytes, so after a repair it has the
+  level written there.
+- Writes that change which section holds a block (`shift_heading`, `retype` of
+  a neighbor or of a heading, `dissolve` of a section) may do so to a lock,
+  whose bytes stay.
+- Writes beside a lock work as elsewhere, under the rule above.
+- Refused with `WriteError::Locked`: `split`, `merge`, `retype`,
+  `shift_heading`, `section_in`, `section_out`, `dissolve`, `enclose`,
+  `enclose_section`, `nest_item` and `unnest_item` naming a locked block;
+  `insert_source`, `insert_node`, `insert_section` or `move_block` into one;
+  and `move_block` that would put a locked block, alone or in a section, into a
+  list, list item or quote. `enclose_section` is refused although a new heading
+  would leave the bytes alone; whether to allow it is open.
+
+**Where the build refuses what a rule would seem to allow** (*observed*):
+- **Two locks may not become neighbors.** Adjacent affected blocks form one
+  lock, so deleting or moving the only open block between two locks, or moving
+  one lock next to another, would widen a lock.
+- **A lock's last line ending is part of its bytes.** When a lock ends a file
+  that has no final newline, a write that would have to add one, by moving the
+  lock earlier or putting a block after it, is refused.
+- **A lock left as a file's only content.** That lock is the whole file, blank
+  lines included, so its bytes stay the same only if no blank line is left
+  around it. When a delete would leave this, it also tries taking every blank
+  line on both sides of the deleted block (*proposed*). That covers blank lines
+  between the block and the lock, and between the block and the end of the file
+  it touches. A blank line on the far side of the lock isn't the deleted
+  block's to take (L4), so such a delete is still refused. Allowing it would
+  change how a whole-file lock or its boundary is defined, which is the user's
+  choice.
 
 **What it doesn't cover:** a parse that prints back exactly and still
 misreads the text. Finding that needs a reference to compare with (L10), and

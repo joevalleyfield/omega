@@ -18,7 +18,9 @@ Build README "Locked blocks": where a front end can't read text faithfully, keep
 README "Locked blocks" is the spec and carries the labels (decided, tentatively decided, proposed, questioned). This task says how to tell that it has been built. Where the two differ, the README wins.
 
 ## Current Reality
-Observed 2026-11-26, after slice 1 (this commit): slice 1 is built, and slices 2 to 4 are not. README "Locked blocks" says what that protects and what it doesn't. The rest of this section records the state before slice 1.
+Observed 2026-11-27, after slice 2 (this commit): slices 1 and 2 are built, and slices 3 and 4 are not. README "Locked blocks" says what is protected and what isn't, and "Writes around a lock" lists where a write is refused. The cases that need the user are under Open Fronts.
+
+Observed 2026-11-26, after slice 1: slice 1 is built, and slices 2 to 4 are not. The rest of this section records the state before slice 1.
 
 Observed 2026-11-26, jj `ywynwxoq` (Git `931dbca5`):
 - Nothing is built. `Session::open` takes whatever tree `Embed::embed` returns, and neither it nor the block view compares that tree with the source or calls `Tree::check`.
@@ -107,17 +109,17 @@ Failing inputs observed lossy on 2026-11-26 include `- - > q`, `- - > quoted tex
 - [x] The time of the checks is recorded for the largest Markdown file in the repo, release build.
 
 ### Slice 2: writes
-- [ ] A text edit that makes a failing shape is accepted: `flush` has the new text and the affected blocks are locked.
-- [ ] Editing a locked block's whole raw text works; once it passes, it unlocks without another action.
-- [ ] A move, split or other write that promises a structure is refused, with the session unchanged, if it can't produce it.
-- [ ] A trial text that fails the checks or panics the parser is discarded and locks nothing; later candidates are still tried.
-- [ ] A locked block can be moved whole, bytes unchanged, between other blocks, including under another heading; moves into a list or quote are refused.
-- [ ] Moving a section carries its locked blocks along.
-- [ ] A move or delete is refused if it would change locked text unexpectedly, widen a lock or change how the neighbors are read.
-- [ ] Deleting a locked block removes the whole stretch.
-- [ ] Every public write on `Session` has a test beside a locked block, `insert_section` too if it has landed.
-- [ ] The lens, delete, insert and move laws pass on documents that contain locks.
-- [ ] The README's three-line nested list move (`261126-lossy-markdown-parses`) behaves the same in debug and release builds.
+- [x] A text edit that makes a failing shape is accepted: `flush` has the new text and the affected blocks are locked.
+- [x] Editing a locked block's whole raw text works; once it passes, it unlocks without another action.
+- [x] A move, split or other write that promises a structure is refused, with the session unchanged, if it can't produce it.
+- [x] A trial text that fails the checks or panics the parser is discarded and locks nothing; later candidates are still tried.
+- [x] A locked block can be moved whole, bytes unchanged, between other blocks, including under another heading; moves into a list or quote are refused.
+- [x] Moving a section carries its locked blocks along.
+- [x] A move or delete is refused if it would change locked text unexpectedly, widen a lock or change how the neighbors are read.
+- [x] Deleting a locked block removes the whole stretch.
+- [x] Every public write on `Session` has a test beside a locked block, `insert_section` too if it has landed.
+- [x] The lens, delete, insert and move laws pass on documents that contain locks.
+- [x] The README's three-line nested list move (`261126-lossy-markdown-parses`) behaves the same in debug and release builds.
 
 ### Slice 3: another format
 - [ ] Before code: the README says what the marker records (now questioned).
@@ -194,8 +196,42 @@ The spike's *blank-line* figures for CommonMark were 0.4%, 18.2% and 2 of 234, o
 
 **Final check:** `scripts/check.sh` passed on the committed tree: 858 cargo tests passed, 0 failed, 4 ignored; identity round trip 116/116; rST oracle self-test; 17 page tests. This record was added after that run.
 
+### Slice 2 record (2026-11-27)
+Code: `crates/omega-core/src/session.rs` (`replace`, `delete`, `move_block`, `section_in`, `section_out`, and the section respelling), `crates/omega-core/src/lock.rs` (`trial`, for a write's candidates), `crates/omega-core/src/laws.rs` (`Locked` counts as a refusal that must change nothing), and the block view's refusal message. README "Writes around a lock" was written before the code and is labelled proposed.
+
+**Checked before changing code,** with a release `omega` built from `c156c2a0`: on a file with a locked block in a section, `delete` of the lock, `delete` of its section and `move` of the lock each printed `Locked`; deleting the paragraph of `- - > quoted text`, `after` and trailing blank lines printed `Inexpressible`. The nested list move below was refused by both debug and release builds.
+
+**Red first.** The core tests were written against the unchanged session: 12 failed, each because a write was refused (`Locked`, or `Inexpressible` for the lock-only delete). Behaviour that slice 1 already had (discarded trials, refused structures) passed from the start and now has tests that state it. One test was added after the code, from review of it, and failed first: a delete whose trial panicked was accepted where the whole-file lock it got was the expected result.
+
+**By box.** Core tests are in `lock.rs`, with the front end that is unfaithful on request (extended with heading levels, quotes, and a `Trap` that fails on any text a test picks). Real-input tests are in `crates/omega-md/tests/locked.rs`, in all three flavors.
+- Text edit that locks: `a_text_edit_that_makes_a_failing_shape_is_accepted_and_locks`; real: `a_text_edit_that_makes_a_failing_shape_locks_it`.
+- Raw text edit and unlock: `editing_a_locked_blocks_raw_text_unlocks_it_once_it_passes`; real: `editing_a_locks_raw_text_unlocks_it_once_it_reads`.
+- A structure that can't be produced: `a_write_that_cannot_produce_its_structure_is_refused` (move, split, merge, insert, retype, both section wraps); real: `a_write_whose_only_spellings_fail_is_refused` (wrapping `- > q` in a second item).
+- Trials: `a_failing_trial_text_is_discarded_and_the_next_candidate_tried` (panic and unfaithful, with and without a lock, and checks the first candidate was read), `a_write_whose_every_trial_text_fails_is_refused_and_locks_nothing`, `a_trial_text_that_panics_is_discarded_even_if_a_whole_file_lock_is_expected`.
+- Moving a lock: `a_locked_block_moves_whole_among_the_documents_and_sections_blocks`, `a_locked_block_does_not_move_into_a_quote`; real, with list, item and quote refused: `a_lock_moves_under_another_heading_and_not_into_a_list_or_quote`.
+- Sections: `moving_a_section_carries_its_locked_blocks`, `a_section_ending_in_a_lock_keeps_the_locks_last_bytes` (CRLF and trailing spaces; the old trim would have cut them), `a_section_carries_a_locked_heading_and_the_blocks_after_it`; real: `a_section_carries_its_lock_wherever_it_goes` (LF and CRLF).
+- Refusals: `a_move_or_delete_that_would_widen_a_lock_is_refused`, `a_write_that_would_change_a_locks_bytes_is_refused`, `a_move_or_delete_that_would_change_how_a_neighbor_reads_is_refused`, `a_delete_that_leaves_a_lock_with_a_blank_line_beyond_it_is_refused`.
+- Delete: `deleting_a_locked_block_removes_the_whole_stretch`; the lock-only case: `a_delete_that_leaves_only_a_lock_takes_the_blank_lines_beside_the_block` and the real `the_reported_file_gives_up_its_last_open_block`.
+- Every public write beside a lock: `every_public_write_works_beside_a_lock` runs all 17 beside a real lock; each succeeds and leaves the lock's bytes and ID. Writes on and into a lock: `every_write_on_or_into_a_lock_is_refused` and the tests above. A heading removed above a lock: `a_lock_changes_section_when_the_heading_above_it_goes`.
+- Laws: `the_lens_delete_insert_and_move_laws_hold_with_locks` (core, 7 documents) and `the_lens_delete_insert_and_move_laws_hold_with_real_locks` (3 documents, each flavor): GetPut, PutGet, delete, insert and move at the positions 0 to 5, with the section and list-conversion laws where a move changes a level or a kind. Each requires some deletes and moves of a lock to have succeeded.
+- Nested list move: `the_nested_list_move_behaves_the_same_in_debug_and_release_builds` passed with and without `--release`. CommonMark and GFM refuse it. **Pandoc accepts it** and leaves the child's item empty (a last line `  - ` with no newline), as the `c156c2a0` build did. With `omega move --flavor F FILE 13 1 0`, debug and release gave identical output, error and exit status in all three flavors.
+
+**The delete that left only a lock.** It was refused because that lock is the whole file, blank lines included, and the candidates for a last block left blank lines behind. The fix changes no lock or boundary rule: `delete`, only when its expected result is a lock and nothing else, also tries taking all blank lines on both sides of the deleted block. A blank line on the far side of the lock is still not taken (L4), so that case stays refused; see Open Fronts.
+
+**A throwaway probe** (not kept): 1500 generated documents with locks, three flavors, LF and CRLF; every top-level block deleted, and moved to positions 0 to 7 of the document and each section. 5285 deletes and 18317 moves succeeded. It compared the non-blank lines before and after (heading markers aside for section moves). Five results differed, none involving a change to a lock: two are the known setext misreading (`# H` above `---`), three move a Pandoc paragraph that follows a link definition and drop its indentation. Both shapes behave the same with the `c156c2a0` build; they are noted in `261126-lossy-markdown-parses`. This is generated input and says nothing about how common anything is.
+
+**Read on real files** (release `omega`, copies in a scratch directory), using `261126-toas-omega-review.md` with `- - > quoted text` and a blank line inserted.
+- Inserted before `## Gap Analysis`: the lock is the 18 bytes of the shape. `delete` of its row gave the original file byte for byte. `move` of it to be the last block under `## Gap Analysis` gave exactly the expected bytes (the shape and its blank line cut from one place and put before `## Known Facts`). `move` of it to the head of `## Open Fronts` was refused: that section starts with a list, which the lock, beginning like a list item, would have to take in. `move` of its section to the end of the document kept the lock's bytes once and the same non-blank lines; `delete` of the section gave exactly the file without those bytes. `split` of the lock and a move into a list printed `Locked`.
+- Inserted after the first paragraph under `### 1.`, after a list: the lock was **1007 bytes**, from the `### 1.` heading through the shape, because of the list-item edge rule. `delete` removed exactly those bytes and one blank line, the heading and its list included. Moving it under `## Desired Reality` carried all of it, unchanged. Read the diffs of both moves.
+- `- - > quoted text`, `after`, blank lines, LF and CRLF: the `c156c2a0` build refused `delete` of the paragraph; the new one leaves exactly the first line with its ending (checked with `od -c`). With `after` first and two blank lines after the lock, it is still refused.
+
+**Block view.** No page change. Its move and delete actions now work on a locked block, and `op=replace` on one is accepted by the server, which the page doesn't offer. The wire document says so; `a_locked_block_moves_is_rewritten_and_is_deleted_whole` covers it. The view was not tried by hand.
+
+**Final check:** `scripts/check.sh` passed (its own exit status 0): 887 cargo tests passed, 0 failed, 4 ignored; clippy and format clean; identity round trip 116/116; rST oracle self-test, 17 files; 17 page tests. An earlier run stopped at clippy on lints in the new tests, which were fixed. `cargo test --release` passed for `omega-core` (60) and `omega-md --test locked` (22, 1 ignored). Coverage was not run. This record's counts were added after the final run.
+
 ## Decisions
 - **tentatively decided** (user, 2026-11-26): blocks after a locked heading stay in the previous section. The PM asked, for slice 2, whether that was allowed, and recommended allowing it for the first version; the user answered: "Yes, allow that." In slice 2, moving that section carries those blocks and the lock along.
+- **proposed** (engineer, slice 2, not reviewed by the user): the choices in README "Writes around a lock". In short: `replace` on a lock writes over its span, line ending included, and the ID stays only if a lock covers exactly the new text; a lock-rule refusal is `WriteError::Locked` and a change a candidate can't avoid is `Inexpressible`; `enclose_section` still refuses a locked block; a lock's missing final newline is never added; a delete that leaves only a lock also tries taking every blank line on both sides of the deleted block; a panicking trial is discarded even where it would give the expected tree.
 - **proposed** (engineer, slice 1, not reviewed by the user): the choices in README "The front-end contract". In short: a front end implements `Embed::read`, and `Embed::embed` is the checked reading; a lock is its own `Kind::Locked { format }`, so that no carrier in a source can pose as one; the final tree comes from one reading of the source with each lock overwritten by a placeholder paragraph of the same length; the search stops at 256 readings; a section holding a lock is not moved or deleted until slice 2; siblings may share identical spans.
 - The behaviour was decided by the user on 2026-11-26; two parts are tentatively decided for the first version (top-level only; whole-file lock after a panic). The record is in `261126-lossy-markdown-parses`, Decisions.
 - The user holds that opaque carriers should be rare and are a smell to route out (README, the model's opaque layer). A locked block's rST form is one the user chose: a visible verbatim block with a hidden marker.
@@ -205,11 +241,18 @@ The spike's *blank-line* figures for CommonMark were 0.4%, 18.2% and 2 of 234, o
 - The README's questioned items and the unknowns above. Any that changes decided behaviour goes back to the user.
 - For the user (observed in slice 1; no behaviour was changed):
   - **Long loose lists.** The list-item edge rule gives no edge inside a loose list, so one failure locks all of it, and a document that is one such list locks whole. This follows the decided rule.
-- For slice 2:
-  - A file whose only content is failing text is locked whole, blank lines included. So deleting the last open block beside a lock is refused, because the lock's text would grow by the blank lines (observed on the reported file).
-  - Replacing the whole document or a section that holds a lock is allowed as a text edit.
+- Replacing the whole document or a section that holds a lock is allowed as a text edit (slice 1; unchanged).
+- **For the user: a delete that would leave a lock beside blank lines it can't take.** With `after`, blank line, lock, blank line: deleting `after` is refused, and so is the mirror case with a blank line at the top of the file. The lock would be the file's only content, so it is the whole file, and its bytes would grow by that blank line. The rule that refuses it is "rejected if it would ... widen the lock". Two ways to allow it, both changes to something not the engineer's to change:
+  - let a file whose only trouble is that nothing is left open lock just its non-blank lines, with the blank lines outside the lock (changes step 3 to 5 of the boundary search and "a whole-file lock spans the whole source", which are proposed, and bears on the decided "the whole file is locked"; a panic would still lock everything);
+  - let the delete drop the far blank line too (an exception to L4).
+  - **An idea of mine:** the first, because it drops no byte the user didn't delete. Until then the user can delete the lock, or edit the file text.
+- **For the user: two locks can't become neighbors.** Deleting or moving the only open block between two locks is refused, since adjacent affected blocks form one lock. This follows the decided rules; the user may find it surprising. Deleting a lock first works.
+- **For the user (observed on a real file):** the long-list effect also decides what "delete the whole lock" removes. One 18-byte shape after a list produced a 1007-byte lock holding a heading and readable blocks, and deleting that lock removes all of them. The view's label and details (slice 4) should make a lock's extent plain.
+- Open: whether `enclose_section` may put locked blocks under a new heading. It would not change their bytes, and moving "under another heading" is decided, but the slice didn't ask for it.
+- Open: a lock that ends a file without a final newline can be deleted, but not moved earlier or followed by another block.
 - Outside this task, observed: `omega sem` reports a file with an `omega-nest` carrier as a malformed tree, before and after slice 1.
 
 ## Next Actions
 - ~~Slice 1: write the front-end contract in the README, then red tests with the unfaithful toy front end.~~ Built 2026-11-26.
-- Slice 2: writes, starting with the README. Parts of it already behave as slice 2 describes and have slice 1 tests (a text edit that makes a failing shape locks; a failing trial text or piece is discarded). Its boxes stay unchecked until each is tested as that slice states it.
+- ~~Slice 2: writes, starting with the README.~~ Built 2026-11-27.
+- Slice 3 (rST verbatim block; the README first says what the marker records) and slice 4 (block view). Slice 4 builds on slice 2's write rules and doesn't depend on slice 3.

@@ -808,7 +808,7 @@ fn why(e: &WriteError) -> String {
     match e {
         WriteError::UnknownId(_) => "That block no longer exists.".to_owned(),
         WriteError::Locked(_) => {
-            "Refused: this would change, move or delete a locked block, whose text Ω can't read faithfully. Edit it in the file text. Nothing changed."
+            "Refused: a locked block holds text Ω can't read faithfully. It can be moved or deleted whole, but not split, joined, retyped, wrapped, put into a list or quote, or have anything put inside it. Nothing changed."
                 .to_owned()
         }
         WriteError::NotABlock(_) => "That kind of block can't take this operation.".to_owned(),

@@ -100,13 +100,18 @@ pub(crate) fn strict<E: Embed + ?Sized>(embedder: &E, source: &str) -> Option<Tr
 
 /// [`Embed::embed`].
 pub(crate) fn open<E: Embed + ?Sized>(embedder: &E, source: &str) -> Tree {
-    match attempt(embedder, source) {
-        None => whole(embedder.format(), source),
-        Some(reading) if faithful(&reading, source) => reading.tree,
-        Some(reading) => Search::new(embedder, source, &reading)
-            .tree()
-            .unwrap_or_else(|| whole(embedder.format(), source)),
+    trial(embedder, source).unwrap_or_else(|| whole(embedder.format(), source))
+}
+
+/// [`open`] for a text that a write is only trying: `None` if reading it
+/// panicked, so that it is discarded instead of locked whole.
+pub(crate) fn trial<E: Embed + ?Sized>(embedder: &E, source: &str) -> Option<Tree> {
+    let reading = attempt(embedder, source)?;
+    if faithful(&reading, source) {
+        return Some(reading.tree);
     }
+    let tree = Search::new(embedder, source, &reading).tree();
+    Some(tree.unwrap_or_else(|| whole(embedder.format(), source)))
 }
 
 /// The whole file as one locked block.
@@ -574,11 +579,19 @@ fn occurrences<'a>(haystack: &'a str, needle: &'a str) -> impl Iterator<Item = u
 mod tests {
     use super::*;
     use crate::spec::Spec;
-    use crate::{Enclose, Id, Project, Retype, Session, WriteError};
+    use crate::{Enclose, Id, Project, Retype, Session, WriteError, laws};
+
+    /// The level of the heading `line` is, if it is one: `#`s and a space.
+    fn level(line: &str) -> Option<usize> {
+        let n = line.len() - line.trim_start_matches('#').len();
+        (n > 0 && line[n..].starts_with(' ')).then_some(n)
+    }
 
     /// A toy front end that is unfaithful on request. A blank line is a block
-    /// of its own; a line starting `# ` or `- ` starts a block; other lines
-    /// join the block above. A block holding one of these words is read badly:
+    /// of its own; a heading (`#`s and a space, as many as its level) or a
+    /// line starting `- ` or `> ` starts a block; other lines join the block
+    /// above. `> ` makes a quote around one paragraph. A block holding one of
+    /// these words is read badly:
     ///
     /// - `!drop`: the concrete tree loses two of its bytes, which shifts every
     ///   later position;
@@ -603,13 +616,14 @@ mod tests {
             let mut open = false;
             for line in source.split_inclusive('\n') {
                 let blank = line.trim().is_empty();
-                let starts = line.starts_with("# ") || line.starts_with("- ");
+                let starts =
+                    level(line).is_some() || line.starts_with("- ") || line.starts_with("> ");
                 if open && !blank && !starts {
                     texts.last_mut().unwrap().push_str(line);
                 } else {
                     texts.push(line.to_owned());
                 }
-                open = !blank && !line.starts_with("# ");
+                open = !blank && level(line).is_none();
             }
             let definitions: String = texts
                 .iter()
@@ -629,8 +643,10 @@ mod tests {
                 }
                 let kind = if text.trim().is_empty() {
                     "blank"
-                } else if text.starts_with("# ") {
+                } else if level(&text).is_some() {
                     "heading"
+                } else if text.starts_with("> ") {
+                    "quote"
                 } else if text.starts_with('[') {
                     "definition"
                 } else if text.contains("use[d]") && definitions.contains("[d]:") {
@@ -675,23 +691,38 @@ mod tests {
             }
             let len = source.len();
             let mut tree = Tree::new(len);
-            let mut section = None;
+            // The open sections and their levels, innermost last.
+            let mut open: Vec<(usize, NodeId)> = Vec::new();
             for (k, (kind, span, i)) in placed.iter().enumerate() {
                 if *kind == "heading" {
+                    // The level as the source has it: the printed text may be
+                    // damaged.
+                    let own = level(&source[span.start.min(len)..]).unwrap_or(1);
+                    while open.last().is_some_and(|&(l, _)| l >= own) {
+                        open.pop();
+                    }
                     let end = placed[k + 1..]
                         .iter()
-                        .find(|p| p.0 == "heading")
+                        .find(|p| {
+                            p.0 == "heading"
+                                && level(&source[p.1.start.min(len)..]).unwrap_or(1) <= own
+                        })
                         .map_or(len.max(span.end), |p| p.1.start);
-                    let s = tree.push(
-                        tree.root(),
-                        Kind::Section { level: 1 },
-                        vec![span.start..end],
-                    );
-                    tree.push(s, Kind::Title, vec![span.clone()]);
-                    section = Some(s);
+                    let parent = open.last().map_or(tree.root(), |&(_, n)| n);
+                    let s = tree.push(parent, Kind::Section { level: own }, vec![span.start..end]);
+                    let title = tree.push(s, Kind::Title, vec![span.clone()]);
+                    if let Some(line) = source.get(span.clone()) {
+                        let words = line.trim_start_matches('#').trim();
+                        if !words.is_empty() {
+                            let from = span.start + line.find(words).unwrap_or(0);
+                            let run = tree.push(title, Kind::Text, vec![from..from + words.len()]);
+                            tree.set_attr(run, "value", words);
+                        }
+                    }
+                    open.push((own, s));
                     continue;
                 }
-                let parent = section.unwrap_or(tree.root());
+                let parent = open.last().map_or(tree.root(), |&(_, n)| n);
                 let mut span = span.clone();
                 if cut == Some(*i) {
                     span.start += 1;
@@ -701,9 +732,17 @@ mod tests {
                         format: "toy",
                         kind: "DEFINITION".into(),
                     },
+                    "quote" => Kind::BlockQuote,
                     _ => Kind::Paragraph,
                 };
                 let id = tree.push(parent, kind, vec![span.clone()]);
+                if tree.node(id).kind == Kind::BlockQuote {
+                    let inner = span.start + 2..span.end;
+                    let paragraph = tree.push(id, Kind::Paragraph, vec![inner.clone()]);
+                    if let Some(words) = source.get(inner) {
+                        tree.set_attr(paragraph, "value", words.trim_end());
+                    }
+                }
                 if tree.node(id).kind == Kind::Paragraph
                     && let Some(words) = source.get(span)
                 {
@@ -720,8 +759,8 @@ mod tests {
             }
         }
 
-        fn heading_spellings(&self, _: &Tree, _: &str, _: usize, title: &str) -> Vec<String> {
-            vec![format!("# {title}\n")]
+        fn heading_spellings(&self, _: &Tree, _: &str, level: usize, title: &str) -> Vec<String> {
+            vec![format!("{} {title}\n", "#".repeat(level))]
         }
     }
 
@@ -888,11 +927,13 @@ mod tests {
                 (0, Kind::Document),
                 (1, section.clone()),
                 (2, Kind::Title),
+                (3, Kind::Text),
                 (2, Kind::Paragraph),
                 (2, Kind::Locked { format: "toy" }),
                 (2, Kind::Paragraph),
                 (1, section),
                 (2, Kind::Title),
+                (3, Kind::Text),
                 (2, Kind::Paragraph),
             ]
         );
@@ -982,13 +1023,6 @@ mod tests {
     #[test]
     fn every_write_on_or_into_a_lock_is_refused() {
         let lock = |s: &Session<Flaky>| block(s, "!swap");
-        let doc = |s: &Session<Flaky>| s.id(s.tree().root());
-        refused("replace", |s| s.replace(lock(s), "x\n"));
-        refused("delete", |s| s.delete(lock(s)));
-        refused("move_block", |s| {
-            let (l, d) = (lock(s), doc(s));
-            s.move_block(l, d, 0)
-        });
         refused("move_block into", |s| {
             let (l, p) = (lock(s), block(s, "four"));
             s.move_block(p, l, 0)
@@ -1032,18 +1066,6 @@ mod tests {
         refused("unnest_item", |s| s.unnest_item(lock(s)));
         refused("section_in", |s| s.section_in(lock(s)));
         refused("section_out", |s| s.section_out(lock(s)));
-    }
-
-    #[test]
-    fn a_section_holding_a_lock_is_not_moved_or_deleted() {
-        let a = |s: &Session<Flaky>| block(s, "# A");
-        refused("delete", |s| s.delete(a(s)));
-        refused("move_block", |s| {
-            let (a, d) = (a(s), s.id(s.tree().root()));
-            s.move_block(a, d, 2)
-        });
-        refused("section_in", |s| s.section_in(a(s)));
-        refused("section_out", |s| s.section_out(a(s)));
     }
 
     #[test]
@@ -1101,5 +1123,655 @@ mod tests {
         s.replace(root, "a\n\n!panic\n").unwrap();
         assert_eq!(s.flush(), "a\n\n!panic\n");
         assert_eq!(locks_in(s.tree(), s.flush()), ["a\n\n!panic\n"]);
+    }
+
+    // Slice 2: writes (`tasks/open/261126-locked-blocks.md`).
+
+    fn open(source: &str) -> Session<Flaky> {
+        Session::open(Flaky, source.to_owned())
+    }
+
+    fn root<E: Embed>(s: &Session<E>) -> Id {
+        s.id(s.tree().root())
+    }
+
+    /// The one locked block's ID.
+    fn lock_id<E: Embed>(s: &Session<E>) -> Id {
+        let found: Vec<NodeId> = s
+            .tree()
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(s.tree().node(n).kind, Kind::Locked { .. }))
+            .collect();
+        assert_eq!(found.len(), 1, "{:?}", s.flush());
+        s.id(found[0])
+    }
+
+    /// The document is `text`, its locks hold `locked`, and its tree is what a
+    /// fresh reading of the text gives.
+    fn now<E: Embed>(s: &Session<E>, text: &str, locked: &[&str]) {
+        assert_eq!(s.flush(), text);
+        assert_eq!(locks_in(s.tree(), s.flush()), locked, "{text:?}");
+        assert_eq!(
+            s.tree().outline(),
+            s.embedder().embed(s.flush()).outline(),
+            "{text:?}"
+        );
+    }
+
+    /// `write` is refused with `Inexpressible` and changes nothing.
+    fn cannot<E: Embed, T: std::fmt::Debug>(
+        s: &mut Session<E>,
+        what: &str,
+        write: impl FnOnce(&mut Session<E>) -> Result<T, WriteError>,
+    ) {
+        let (text, tree) = (s.flush().to_owned(), s.tree().clone());
+        let ids: Vec<Id> = s.tree().preorder().into_iter().map(|n| s.id(n)).collect();
+        let got = write(s);
+        assert!(
+            matches!(got, Err(WriteError::Inexpressible(_))),
+            "{what}: {got:?}"
+        );
+        assert_eq!(s.flush(), text, "{what}");
+        assert_eq!(s.tree(), &tree, "{what}");
+        let after: Vec<Id> = s.tree().preorder().into_iter().map(|n| s.id(n)).collect();
+        assert_eq!(after, ids, "{what}");
+    }
+
+    #[test]
+    fn a_text_edit_that_makes_a_failing_shape_is_accepted_and_locks() {
+        let mut s = open("a\n\nb\n\nc\n");
+        let (a, b) = (block(&s, "a"), block(&s, "b"));
+        s.replace(b, "!swap b\n").unwrap();
+        now(&s, "a\n\n!swap b\n\nc\n", &["!swap b\n"]);
+        assert_eq!(open_paragraphs(s.flush()), ["a", "c"]);
+        assert_eq!(s.node(b), None, "the paragraph is gone");
+        assert_eq!(s.text(a), Ok("a\n"));
+        // Beside a lock that is there already.
+        let mut s = with_lock();
+        let four = block(&s, "four");
+        s.replace(four, "!drop four\n").unwrap();
+        now(
+            &s,
+            &WITH_LOCK.replace("four", "!drop four"),
+            &["!swap lock\n", "!drop four\n"],
+        );
+        // A text the front end panics on locks the whole file.
+        let mut s = open("a\n\nb\n");
+        let b = block(&s, "b");
+        s.replace(b, "!panic\n").unwrap();
+        now(&s, "a\n\n!panic\n", &["a\n\n!panic\n"]);
+    }
+
+    #[test]
+    fn editing_a_locked_blocks_raw_text_unlocks_it_once_it_passes() {
+        let mut s = with_lock();
+        let lock = lock_id(&s);
+        // Still failing: it stays locked under the same ID.
+        s.replace(lock, "!drop still\nlocked\n").unwrap();
+        now(
+            &s,
+            &WITH_LOCK.replace("!swap lock\n", "!drop still\nlocked\n"),
+            &["!drop still\nlocked\n"],
+        );
+        assert_eq!(s.text(lock), Ok("!drop still\nlocked\n"));
+        // Passing: it unlocks with no other action.
+        s.replace(lock, "fixed\n").unwrap();
+        now(&s, &WITH_LOCK.replace("!swap lock", "fixed"), &[]);
+        assert_eq!(s.node(lock), None, "the locked block is gone");
+        let fixed = block(&s, "fixed");
+        s.split(fixed, 2).unwrap();
+
+        // Part of the new text may still fail; that part locks, as a new block.
+        let mut s = with_lock();
+        let lock = lock_id(&s);
+        s.replace(lock, "mended\n\n!drop rest\n").unwrap();
+        now(
+            &s,
+            &WITH_LOCK.replace("!swap lock\n", "mended\n\n!drop rest\n"),
+            &["!drop rest\n"],
+        );
+        assert_eq!(s.node(lock), None);
+
+        // One of two locks is repaired and the other stays.
+        let mut s = open("a\n\n!drop one\n\nb\n\nc\n\n!swap two\n\nd\n");
+        let two = block(&s, "!swap");
+        s.replace(block(&s, "!drop"), "one\n").unwrap();
+        now(
+            &s,
+            "a\n\none\n\nb\n\nc\n\n!swap two\n\nd\n",
+            &["!swap two\n"],
+        );
+        assert_eq!(s.text(two), Ok("!swap two\n"));
+
+        // Whole-file locks, from a failed reading and from a panic.
+        for source in ["\n\n!drop only\n\n", "a\n\n!panic\n"] {
+            let mut s = open(source);
+            let lock = lock_id(&s);
+            s.replace(lock, "a\n\nb\n").unwrap();
+            now(&s, "a\n\nb\n", &[]);
+        }
+    }
+
+    /// [`Flaky`], also failing on any text `on` picks: the way to make a
+    /// write's candidate texts fail. `hits` counts the readings that did.
+    struct Trap {
+        on: fn(&str) -> bool,
+        panics: bool,
+        hits: std::cell::Cell<usize>,
+    }
+
+    impl Embed for Trap {
+        fn format(&self) -> &'static str {
+            "toy"
+        }
+
+        fn read(&self, source: &str) -> Reading {
+            if !(self.on)(source) {
+                return Flaky.read(source);
+            }
+            self.hits.set(self.hits.get() + 1);
+            assert!(!self.panics, "the trap panics, as asked");
+            let mut reading = Flaky.read(source);
+            reading.blocks.pop();
+            reading
+        }
+
+        fn heading_spellings(&self, t: &Tree, s: &str, level: usize, title: &str) -> Vec<String> {
+            Flaky.heading_spellings(t, s, level, title)
+        }
+    }
+
+    fn trapped(source: &str, on: fn(&str) -> bool, panics: bool) -> Session<Trap> {
+        let trap = Trap {
+            on,
+            panics,
+            hits: Default::default(),
+        };
+        let s = Session::open(trap, source.to_owned());
+        assert_eq!(s.embedder().hits.get(), 0, "the source itself reads");
+        s
+    }
+
+    fn block_in<E: Embed>(s: &Session<E>, start: &str) -> Id {
+        let node = s
+            .tree()
+            .preorder()
+            .into_iter()
+            .skip(1)
+            .find(|&n| s.flush()[s.tree().node(n).extent()].starts_with(start))
+            .unwrap_or_else(|| panic!("no block starting {start:?}"));
+        s.id(node)
+    }
+
+    #[test]
+    fn a_failing_trial_text_is_discarded_and_the_next_candidate_tried() {
+        // Deleting `b` first tries the text that keeps two blank lines.
+        let two_blank: fn(&str) -> bool = |s| s.contains("a\n\n\nc");
+        for panics in [true, false] {
+            for tail in ["", "\n!swap x\n\nd\n"] {
+                let source = format!("a\n\n\nb\n\nc\n{tail}");
+                let locked: &[&str] = if tail.is_empty() { &[] } else { &["!swap x\n"] };
+                let mut s = trapped(&source, two_blank, panics);
+                let b = block_in(&s, "b");
+                s.delete(b).unwrap();
+                assert!(s.embedder().hits.get() > 0, "the first candidate was tried");
+                now(&s, &format!("a\n\nc\n{tail}"), locked);
+            }
+        }
+    }
+
+    #[test]
+    fn a_write_whose_every_trial_text_fails_is_refused_and_locks_nothing() {
+        // Every text with `b` deleted, and nothing else the open reads.
+        let without_b: fn(&str) -> bool =
+            |s| s.contains("a\n") && s.contains("c\n") && !s.contains('b');
+        for panics in [true, false] {
+            for tail in ["", "\n!swap x\n\nd\n"] {
+                let mut s = trapped(&format!("a\n\nb\n\nc\n{tail}"), without_b, panics);
+                cannot(&mut s, "delete", |s| s.delete(block_in(s, "b")));
+                assert!(s.embedder().hits.get() > 0);
+            }
+        }
+    }
+
+    /// A write that expects a lock reads its trial through the checks, which
+    /// lock a text that panics. Such a trial is still discarded, even where
+    /// the whole-file lock it would give is what the write expects.
+    #[test]
+    fn a_trial_text_that_panics_is_discarded_even_if_a_whole_file_lock_is_expected() {
+        // `!apart` panics when it is all there is, which is what deleting
+        // `after` would leave.
+        let source = "!apart !drop\n\nafter\n";
+        let mut s = open(source);
+        assert_eq!(locks_in(s.tree(), source), ["!apart !drop\n"]);
+        cannot(&mut s, "delete", |s| s.delete(block(s, "after")));
+    }
+
+    /// Each write here promises a structure that only a failing text could
+    /// give.
+    #[test]
+    fn a_write_that_cannot_produce_its_structure_is_refused() {
+        // A real move: `!apart` reads only at the start of the file.
+        let mut s = open("!apart\n\nb\n\nc\n");
+        cannot(&mut s, "move before", |s| {
+            let (c, d) = (block(s, "c"), root(s));
+            s.move_block(c, d, 0)
+        });
+        cannot(&mut s, "move away", |s| {
+            let (a, d) = (block(s, "!apart"), root(s));
+            s.move_block(a, d, 2)
+        });
+        const SOURCE: &str = "one two\n\nthree\n\nfour\n\n!swap x\n\nlast\n";
+        for panics in [true, false] {
+            let refuse =
+                |what: &str,
+                 on: fn(&str) -> bool,
+                 write: &dyn Fn(&mut Session<Trap>) -> Result<(), WriteError>| {
+                    let mut s = trapped(SOURCE, on, panics);
+                    cannot(&mut s, what, |s| write(s));
+                    assert!(s.embedder().hits.get() > 0, "{what}: nothing was tried");
+                };
+            refuse("move", |s| s.starts_with("three"), &|s| {
+                let (t, d) = (block_in(s, "three"), root(s));
+                s.move_block(t, d, 0)
+            });
+            refuse("split", |s| s.contains("one\n\ntwo"), &|s| {
+                s.split(block_in(s, "one"), 3).map(drop)
+            });
+            refuse("merge", |s| s.contains("three\nfour"), &|s| {
+                let (a, b) = (block_in(s, "three"), block_in(s, "four"));
+                s.merge(a, b)
+            });
+            refuse("insert", |s| s.contains("new\n\nthree"), &|s| {
+                s.insert_source(root(s), 1, "new").map(drop)
+            });
+            refuse("retype", |s| s.contains("# three"), &|s| {
+                let t = block_in(s, "three");
+                s.retype(t, Retype::Heading { level: 1 }).map(drop)
+            });
+            refuse("enclose_section", |s| s.contains("# T"), &|s| {
+                let ids = [block_in(s, "last")];
+                s.enclose_section(&ids, "T").map(drop)
+            });
+            refuse("insert_section", |s| s.contains("# T"), &|s| {
+                s.insert_section(root(s), 5, "T").map(drop)
+            });
+        }
+    }
+
+    #[test]
+    fn a_locked_block_moves_whole_among_the_documents_and_sections_blocks() {
+        let moved = |parent: &str, index: usize, text: &str| {
+            let mut s = with_lock();
+            let lock = lock_id(&s);
+            let into = if parent.is_empty() {
+                root(&s)
+            } else {
+                block(&s, parent)
+            };
+            s.move_block(lock, into, index)
+                .unwrap_or_else(|e| panic!("to {index} of {parent:?}: {e:?}"));
+            now(&s, text, &["!swap lock\n"]);
+            assert_eq!(s.text(lock), Ok("!swap lock\n"), "it keeps its ID");
+        };
+        // Within its section, under another heading, and out of every section.
+        moved(
+            "# A",
+            1,
+            "intro\n\n# A\n\n!swap lock\n\none two\n\nthree\n\nfour\n\n# B\n\nfive\n",
+        );
+        moved(
+            "# A",
+            4,
+            "intro\n\n# A\n\none two\n\nthree\n\nfour\n\n!swap lock\n\n# B\n\nfive\n",
+        );
+        moved(
+            "# B",
+            1,
+            "intro\n\n# A\n\none two\n\nthree\n\nfour\n\n# B\n\n!swap lock\n\nfive\n",
+        );
+        moved(
+            "# B",
+            2,
+            "intro\n\n# A\n\none two\n\nthree\n\nfour\n\n# B\n\nfive\n\n!swap lock\n",
+        );
+        moved(
+            "",
+            1,
+            "intro\n\n!swap lock\n\n# A\n\none two\n\nthree\n\nfour\n\n# B\n\nfive\n",
+        );
+        moved(
+            "",
+            0,
+            "!swap lock\n\nintro\n\n# A\n\none two\n\nthree\n\nfour\n\n# B\n\nfive\n",
+        );
+
+        // A stretch of several blocks, with CRLF and trailing spaces.
+        let source = "a\r\n\r\n!drop one  \r\n\r\n\r\n!swap two\r\n\r\nb\r\n\r\nc\r\n";
+        let mut s = open(source);
+        let lock = lock_id(&s);
+        let bytes = "!drop one  \r\n\r\n\r\n!swap two\r\n";
+        assert_eq!(s.text(lock), Ok(bytes));
+        s.move_block(lock, root(&s), 2).unwrap();
+        assert_eq!(s.text(lock), Ok(bytes));
+        assert_eq!(locks_in(s.tree(), s.flush()), [bytes]);
+    }
+
+    #[test]
+    fn a_locked_block_does_not_move_into_a_quote() {
+        let source = "> q\n\n!swap lock\n\nz\n\n# H\n\n> r\n\n!drop tail\n";
+        let mut s = open(source);
+        let (quote, lock) = (block(&s, "> q"), block(&s, "!swap"));
+        for index in [0, 1] {
+            assert_eq!(
+                s.move_block(lock, quote, index),
+                Err(WriteError::Locked(lock))
+            );
+        }
+        // Nor does a section that carries one.
+        let h = block(&s, "# H");
+        assert_eq!(s.move_block(h, quote, 1), Err(WriteError::Locked(h)));
+        assert_eq!(s.flush(), source);
+    }
+
+    const A: &str = "# A\n\none two\n\n!swap lock\n\nthree\n\nfour\n";
+
+    #[test]
+    fn moving_a_section_carries_its_locked_blocks() {
+        let locked: &[&str] = &["!swap lock\n"];
+        let mut s = with_lock();
+        let (a, lock) = (block(&s, "# A"), lock_id(&s));
+        s.move_block(a, root(&s), 2).unwrap();
+        now(&s, &format!("intro\n\n# B\n\nfive\n\n{A}"), locked);
+        assert_eq!(s.text(lock), Ok("!swap lock\n"));
+        // And back. (A blank line stays at the end, as after any section
+        // moved off it.)
+        s.move_block(a, root(&s), 1).unwrap();
+        now(&s, &format!("{WITH_LOCK}\n"), locked);
+
+        // Into another section, taking a deeper level, and out again.
+        let inside = format!("intro\n\n# B\n\nfive\n\n#{A}");
+        let mut s = with_lock();
+        let (a, lock) = (block(&s, "# A"), lock_id(&s));
+        s.section_in(a).unwrap();
+        now(&s, &inside, locked);
+        assert_eq!(s.text(lock), Ok("!swap lock\n"));
+        s.section_out(a).unwrap();
+        now(&s, &format!("{WITH_LOCK}\n"), locked);
+
+        let mut s = with_lock();
+        let (a, b) = (block(&s, "# A"), block(&s, "# B"));
+        s.move_block(a, b, 2).unwrap();
+        now(&s, &inside, locked);
+        s.move_block(a, root(&s), 1).unwrap();
+        now(&s, WITH_LOCK, locked);
+
+        let mut s = with_lock();
+        let a = block(&s, "# A");
+        s.delete(a).unwrap();
+        now(&s, "intro\n\n# B\n\nfive\n", &[]);
+    }
+
+    type SectionWrite = fn(&mut Session<Flaky>, Id) -> Result<(), WriteError>;
+
+    #[test]
+    fn a_section_ending_in_a_lock_keeps_the_locks_last_bytes() {
+        // Trailing spaces and CRLF are inside the lock's bytes.
+        let source = "# A\r\n\r\n!swap lock  \r\n\r\n# B\r\n\r\nb\r\n";
+        let bytes = "!swap lock  \r\n";
+        let writes: [SectionWrite; 3] = [
+            |s, a| s.move_block(a, root(s), 1),
+            |s, a| s.section_in(a),
+            |s, a| {
+                let b = block(s, "# B");
+                s.move_block(a, b, 2)
+            },
+        ];
+        for write in writes {
+            let mut s = open(source);
+            let a = block(&s, "# A");
+            write(&mut s, a).unwrap();
+            assert_eq!(locks_in(s.tree(), s.flush()), [bytes], "{:?}", s.flush());
+        }
+    }
+
+    /// The tentative rule: a heading inside a lock isn't one, so what follows
+    /// stays in the section before it and travels with that section.
+    #[test]
+    fn a_section_carries_a_locked_heading_and_the_blocks_after_it() {
+        let a = "# A\n\none\n\n# H !swap\n\ntwo\n";
+        let source = format!("{a}\n# B\n\nthree\n");
+        let mut s = open(&source);
+        let id = block(&s, "# A");
+        s.move_block(id, root(&s), 1).unwrap();
+        now(&s, &format!("# B\n\nthree\n\n{a}"), &["# H !swap\n"]);
+        // Deeper: the heading Ω reads changes level, the locked one doesn't.
+        let mut s = open(&source);
+        let id = block(&s, "# A");
+        s.section_in(id).unwrap();
+        now(&s, &format!("# B\n\nthree\n\n#{a}"), &["# H !swap\n"]);
+        let mut s = open(&source);
+        s.delete(block(&s, "# A")).unwrap();
+        now(&s, "# B\n\nthree\n", &[]);
+    }
+
+    #[test]
+    fn deleting_a_locked_block_removes_the_whole_stretch() {
+        let two = "!drop one\n\n\n!swap two\n";
+        for (source, rest) in [
+            (format!("a\n\n{two}\nb\n"), "a\n\nb\n"),
+            (format!("{two}\nb\n\nc\n"), "b\n\nc\n"),
+            (format!("a\n\nb\n\n{two}"), "a\n\nb\n"),
+            (two.to_owned(), ""),
+            (format!("\n\n{two}\n\n"), ""),
+        ] {
+            let mut s = open(&source);
+            let lock = lock_id(&s);
+            s.delete(lock)
+                .unwrap_or_else(|e| panic!("{source:?}: {e:?}"));
+            now(&s, rest, &[]);
+            assert_eq!(s.node(lock), None);
+        }
+        let mut s = open("a\n\n!panic\n");
+        s.delete(lock_id(&s)).unwrap();
+        now(&s, "", &[]);
+    }
+
+    #[test]
+    fn a_move_or_delete_that_would_widen_a_lock_is_refused() {
+        // The only open block between two locks: they would become one.
+        let mut s = open("a\n\n!drop one\n\nb\n\n!swap two\n\nc\n\nd\n");
+        cannot(&mut s, "delete between", |s| s.delete(block(s, "b")));
+        cannot(&mut s, "move from between", |s| {
+            let (b, d) = (block(s, "b"), root(s));
+            s.move_block(b, d, 5)
+        });
+        cannot(&mut s, "move a lock beside a lock", |s| {
+            let (l, d) = (block(s, "!drop"), root(s));
+            s.move_block(l, d, 2)
+        });
+        // A lock that begins like a list item, put next to one.
+        let mut s = open("- one\n\na\n\nb\n\n- !swap item\n\nc\n");
+        cannot(&mut s, "move beside an item", |s| {
+            let (l, d) = (block(s, "- !swap"), root(s));
+            s.move_block(l, d, 1)
+        });
+        // A delete that would bring a list item to the lock's edge.
+        let mut s = open("- one\n\na\n\n- !drop\n\nz\n");
+        cannot(&mut s, "delete beside an item", |s| s.delete(block(s, "a")));
+    }
+
+    #[test]
+    fn a_write_that_would_change_a_locks_bytes_is_refused() {
+        // The lock ends the file without a newline, which is part of its
+        // bytes: nothing may need to add one.
+        let mut s = open("a\n\nb\n\n!swap x");
+        cannot(&mut s, "move the lock earlier", |s| {
+            let (l, d) = (lock_id(s), root(s));
+            s.move_block(l, d, 1)
+        });
+        cannot(&mut s, "move a block after it", |s| {
+            let (a, d) = (block(s, "a"), root(s));
+            s.move_block(a, d, 2)
+        });
+        cannot(&mut s, "insert after it", |s| {
+            s.insert_source(root(s), 3, "new")
+        });
+        s.delete(lock_id(&s)).unwrap();
+        now(&s, "a\n\nb\n", &[]);
+    }
+
+    #[test]
+    fn a_move_or_delete_that_would_change_how_a_neighbor_reads_is_refused() {
+        // `!apart` reads only at the start of the file; the lock is elsewhere.
+        let mut s = open("!apart\n\nb\n\nc\n\n!swap x\n\nd\n");
+        cannot(&mut s, "move the lock before it", |s| {
+            let (l, d) = (lock_id(s), root(s));
+            s.move_block(l, d, 0)
+        });
+    }
+
+    #[test]
+    fn a_delete_that_leaves_only_a_lock_takes_the_blank_lines_beside_the_block() {
+        for (source, rest) in [
+            ("!drop only\n\nafter\n", "!drop only\n"),
+            ("!drop only\n\nafter\n\n\n\n", "!drop only\n"),
+            ("!drop only\r\n\r\nafter\r\n\r\n\r\n", "!drop only\r\n"),
+            ("after\n\n!drop only\n", "!drop only\n"),
+            ("\n\nafter\n\n!drop only\n", "!drop only\n"),
+            ("!drop only\n\n# H\n\ntext\n\n\n", "!drop only\n"),
+        ] {
+            let mut s = open(source);
+            let lock = lock_id(&s);
+            let victim = if source.contains("# H") {
+                "# H"
+            } else {
+                "after"
+            };
+            s.delete(block(&s, victim))
+                .unwrap_or_else(|e| panic!("{source:?}: {e:?}"));
+            now(&s, rest, &[rest]);
+            assert_eq!(s.text(lock), Ok(rest));
+        }
+    }
+
+    /// A whole-file lock includes the file's blank lines. One on the far side
+    /// of the lock isn't the deleted block's to take, so these are refused.
+    /// This records a limit the user may want lifted; see the task.
+    #[test]
+    fn a_delete_that_leaves_a_lock_with_a_blank_line_beyond_it_is_refused() {
+        for source in ["after\n\n!drop only\n\n", "\n!drop only\n\nafter\n"] {
+            let mut s = open(source);
+            cannot(&mut s, source, |s| s.delete(block(s, "after")));
+        }
+    }
+
+    #[test]
+    fn other_writes_beside_a_lock_leave_its_bytes_alone() {
+        let check = |s: &Session<Flaky>| {
+            assert_eq!(
+                locks_in(s.tree(), s.flush()),
+                ["!swap lock\n"],
+                "{:?}",
+                s.flush()
+            );
+        };
+        let mut s = with_lock();
+        s.insert_section(root(&s), 3, "C").unwrap();
+        check(&s);
+        // A section can't go ahead of the lock, which would become part of it.
+        cannot(&mut s, "insert_section", |s| {
+            s.insert_section(block(s, "# A"), 2, "C").map(drop)
+        });
+        // A heading crosses the lock, which changes the section holding it.
+        let mut s = with_lock();
+        s.shift_heading(block(&s, "# B"), -3).unwrap();
+        now(
+            &s,
+            "intro\n\n# A\n\none two\n\n# B\n\n!swap lock\n\nthree\n\nfour\n\nfive\n",
+            &["!swap lock\n"],
+        );
+        // So does dissolving the section that holds it.
+        let mut s = with_lock();
+        let lock = lock_id(&s);
+        s.dissolve(block(&s, "# A")).unwrap();
+        check(&s);
+        assert_eq!(s.text(lock), Ok("!swap lock\n"));
+    }
+
+    #[test]
+    fn the_lens_delete_insert_and_move_laws_hold_with_locks() {
+        let documents = [
+            WITH_LOCK,
+            "a\n\n!drop one\n\nb\n\nc\n\n!swap two\n\nd\n",
+            "!drop only\n\nafter\n\n\n",
+            "\n!drop only\n\n",
+            "a\n\n!panic\n",
+            "> q\n\n!swap lock\n\nz\n\n# H\n\n## I\n\n!drop in\n\ny\n",
+            "# A\n\none\n\n# H !swap\n\ntwo\n\n# B\n\nthree\n\n!drop last",
+        ];
+        let (mut deleted, mut moved, mut inserted) = (0, 0, 0);
+        for source in documents {
+            let nodes = open(source).tree().preorder().len();
+            // A fresh session has the same IDs, so a node's place in preorder
+            // names it in every one of them.
+            let nth = |s: &Session<Flaky>, n: usize| s.id(s.tree().preorder()[n]);
+            let is_lock = |n: usize| {
+                let s = open(source);
+                matches!(
+                    s.tree().node(s.tree().preorder()[n]).kind,
+                    Kind::Locked { .. }
+                )
+            };
+            laws::get_put(&mut open(source)).unwrap_or_else(|e| panic!("{source:?}: {e}"));
+            for n in 0..nodes {
+                for new in ["new\n", "!swap new\n", "!panic\n", ""] {
+                    let mut s = open(source);
+                    let id = nth(&s, n);
+                    laws::put_get(&mut s, id, new).unwrap_or_else(|e| panic!("{source:?}: {e}"));
+                }
+                for out in [true, false] {
+                    let mut s = open(source);
+                    let id = nth(&s, n);
+                    let node = s.node(id).expect("a live node");
+                    if matches!(s.tree().node(node).kind, Kind::Section { .. }) {
+                        laws::section_move(&mut s, id, out)
+                            .unwrap_or_else(|e| panic!("{source:?}: {e}"));
+                    }
+                }
+                let mut s = open(source);
+                let id = nth(&s, n);
+                let done = laws::delete(&mut s, id).unwrap_or_else(|e| panic!("{source:?}: {e}"));
+                deleted += usize::from(done && is_lock(n));
+                for index in 0..6 {
+                    let mut s = open(source);
+                    let parent = nth(&s, n);
+                    let done = laws::insert(&mut s, parent, index, "new")
+                        .unwrap_or_else(|e| panic!("{source:?}: {e}"));
+                    inserted += usize::from(done);
+                    for block in 1..nodes {
+                        let mut s = open(source);
+                        let (block_id, parent) = (nth(&s, block), nth(&s, n));
+                        // A section's level changes with its place, so it has
+                        // its own law.
+                        let node = s.node(block_id).expect("a live block");
+                        let law = if matches!(s.tree().node(node).kind, Kind::Section { .. }) {
+                            laws::section_place
+                        } else {
+                            laws::move_block
+                        };
+                        let done = law(&mut s, block_id, parent, index)
+                            .unwrap_or_else(|e| panic!("{source:?}: {e}"));
+                        moved += usize::from(done && is_lock(block));
+                    }
+                }
+            }
+        }
+        // The laws must have been tried on writes that happened.
+        assert!(
+            deleted >= 6 && moved >= 10 && inserted >= 20,
+            "deleted {deleted}, moved {moved}, inserted {inserted}"
+        );
     }
 }
