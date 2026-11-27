@@ -70,8 +70,8 @@ delete and retype blocks, undo, and save. It follows the file while another
 program writes to it ([when the file changes
 underneath](#when-the-file-changes-underneath)). Text the front end can't read
 faithfully appears as a locked block, which says why it is locked and how far it
-reaches. The block can be moved or deleted whole, and is repaired in the file
-text.
+reaches. Its raw text can be edited as a whole, which repairs it, and the block
+can be moved or deleted whole.
 That protection has [known gaps](#locked-blocks), so the advice to use a copy or
 version control stands. Started with
 `--send-command CMD`, it also offers Send, which saves the file and runs that
@@ -84,7 +84,7 @@ command runs with your permissions, and it keeps running if the server stops
 | Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 99/99 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`). A GFM ```` ```math ```` fence of several lines in a quote is another. Text that fails the checks opens as [locked blocks](#locked-blocks), which doesn't repair the parser. Some CommonMark misreadings that do print back are also known, and nothing contains them. See `tasks/open/261126-lossy-markdown-parses.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (116 files in all). |
-| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (slices 1, 2 and part of 4, of 4). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
+| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (slices 1, 2 and 4 of 4; the rST form, slice 3, is not built). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
@@ -185,7 +185,7 @@ machinery out of the critical path.
 
 ### Locked blocks
 
-*Partly built (observed, 2026-11-27): the first two of the four slices in
+*Partly built (observed, 2026-11-27): slices 1, 2 and 4 of the four in
 `tasks/open/261126-locked-blocks.md`.* The rules below describe the whole
 design.
 
@@ -203,11 +203,12 @@ blocks. Each lock's [cause code](#cause-codes-proposed) and first mismatch are
 worked out by the core. The block view's page marks a lock, labels and explains
 it, shows its extent and details, says what a delete takes and copies a report
 when asked ([the page](#locked-blocks-in-the-page)). Its move and delete
-actions work on a lock, and Undo brings a deleted one back.
+actions work on a lock, and Undo brings a deleted one back. Its raw text is
+edited in a box that stays under the caret while typing locks or unlocks it.
 
 **Not built:** the verbatim block in another format (for now a locked block's
 text travels there in the ordinary opaque carrier, which a rendered rST page
-doesn't show), and the block view's in-place raw editing and cursor handling.
+doesn't show).
 
 **Still unprotected.** A write can still change the wrong thing where:
 - a parse prints back and misreads the text (below);
@@ -1069,8 +1070,7 @@ move along two separate axes, and the view keeps them separate:
 - **Text the front end can't read faithfully shows as a locked block**
   (decided; see [Locked blocks](#locked-blocks) for how it is to be edited,
   moved and explained, and [Locked blocks in the page](#locked-blocks-in-the-page)
-  for what the page does). *Observed* (2026-11-27): the page doesn't edit one
-  in place yet; its text changes through the file text.
+  for what the page does).
 - **After every write the view reads the tree again** (proposed). Changing one
   block can change how the next one parses. In rST, a paragraph that now ends
   in `::` turns the block after it into a literal block. So the view can't
@@ -1198,6 +1198,31 @@ and the arrangement below are the engineer's.
   be written, the report is shown selected for the user to copy.
 - **Safety.** All of this is built from elements whose text is set, as in the
   preview, so a locked block's text is never read as HTML.
+- **Editing the raw text.** The text between the two lines is one plain text box
+  holding the whole of the lock, indentation included, without its last line
+  ending. Nothing in it is a block, so nothing in it can be selected, moved or
+  split. It is sent on the same triggers as other text
+  ([below](#editing-text-in-place)) as `replace` on the lock, with the file's
+  line ending kept: nothing is trimmed, and a CRLF lock stays CRLF. A lock
+  whose line endings are mixed, or hold a carriage return on its own, is shown
+  read-only, since a text box would change them.
+- **Staying in place while typing.** The caret's line is kept where it is on
+  the screen as far as the pane can scroll: at the top of the pane, it moves up
+  when something above it goes. *Observed* (2026-11-27) in headless Chrome
+  alone.
+  - When typing in an ordinary block makes it lock, the page draws the lock and
+    puts the caret in its box at the same place in the text, with that line
+    where it was on the screen.
+  - While the caret is in a lock's box, the page doesn't redraw the tree. The
+    box, its text and the caret are left as they are, and what surrounds the
+    box (label, extent, details) is brought up to date.
+  - When a repair unlocks the text, or leaves a lock over a different stretch,
+    the box stays until the caret leaves it, with a note saying what happened,
+    under the box and also in the toolbar and status line, which stay on screen.
+    The blocks are drawn then. Until then further typing goes through `text`
+    (the whole file text, with the box's stretch of it replaced), which is sent
+    as the smallest write that holds the change. If the file text has changed
+    some other way in the meantime, the page doesn't write over that stretch.
 
 ### Preview
 

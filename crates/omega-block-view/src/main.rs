@@ -766,6 +766,8 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
         other => (format!("{other:?}").to_lowercase(), 0, false),
     };
     let text = match &node.kind {
+        // Raw, since indentation is part of what is locked.
+        Kind::Locked { .. } => RawText::new(session.flush(), &node.extent()).shown,
         Kind::Section { .. } => title_text(session, n),
         _ if container => String::new(),
         _ => session
@@ -815,6 +817,57 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
     )
 }
 
+/// A locked block's text as a text box holds it, and what it takes to write
+/// it back with its bytes kept.
+struct RawText {
+    /// The text without its last line ending; CRLF as `\n` when the box can
+    /// give the CRLFs back.
+    shown: String,
+    /// The last line ending, or nothing.
+    ending: &'static str,
+    /// The line ending of the lines inside: the lock's, or else the file's.
+    eol: &'static str,
+    /// Whether the line endings are all of one kind, `\n` or CRLF. A text
+    /// box would change any others.
+    editable: bool,
+}
+
+impl RawText {
+    fn new(source: &str, extent: &Range<usize>) -> Self {
+        let raw = &source[extent.clone()];
+        let ending = ["\r\n", "\n"]
+            .into_iter()
+            .find(|e| raw.ends_with(e))
+            .unwrap_or("");
+        let count = |of: &str| raw.matches(of).count();
+        let (returns, pairs, feeds) = (count("\r"), count("\r\n"), count("\n"));
+        let editable = returns == 0 || (returns == pairs && pairs == feeds);
+        let first = if feeds > 0 { raw } else { source };
+        let eol = match first.find('\n') {
+            Some(at) if first[..at].ends_with('\r') => "\r\n",
+            _ => "\n",
+        };
+        let body = &raw[..raw.len() - ending.len()];
+        let shown = if editable {
+            body.replace("\r\n", "\n")
+        } else {
+            body.to_owned()
+        };
+        Self {
+            shown,
+            ending,
+            eol,
+            editable,
+        }
+    }
+
+    /// The lock's bytes with `typed` as its text.
+    fn written(&self, typed: &str) -> String {
+        let lines = typed.replace("\r\n", "\n").replace('\n', self.eol);
+        format!("{lines}{}", self.ending)
+    }
+}
+
 /// What a locked block says about itself (`docs/block-view-wire.md`, "Locked
 /// blocks"): why it is there, as far as the checks can tell, how far it
 /// reaches, and its text.
@@ -834,16 +887,19 @@ fn lock_json(source: &str, format: &str, extent: &Range<usize>, found: &Diagnosi
         },
     );
     let text = &source[extent.clone()];
+    let held = RawText::new(source, extent);
     let (first_line, last_line) = line_range(source, extent);
     let blank = |t: &str| t.trim().is_empty();
     format!(
-        "{{\"code\":{},\"format\":{},\"mismatch\":{mismatch},\"first_line\":{},\"last_line\":{},\"bytes\":{},\"whole_file\":{},\"original\":{}}}",
+        "{{\"code\":{},\"format\":{},\"mismatch\":{mismatch},\"first_line\":{},\"last_line\":{},\"bytes\":{},\"whole_file\":{},\"editable\":{},\"eol\":{},\"original\":{}}}",
         quote(found.cause.code()),
         quote(format),
         first_line,
         last_line,
         text.len(),
         blank(&source[..extent.start]) && blank(&source[extent.end..]),
+        held.editable,
+        quote(held.eol),
         quote(text)
     )
 }
@@ -1937,6 +1993,14 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             session
                 .insert_source(parent, at + 1, &get(form, "text"))
                 .map(|ids| ids.into_iter().map(token).collect())
+        }
+        "replace" if matches!(session.tree().node(node).kind, Kind::Locked { .. }) => {
+            let held = RawText::new(session.flush(), &session.tree().node(node).extent());
+            if !held.editable {
+                return Err("This locked block's line endings are mixed, and writing its text from a text box would change them. Nothing changed.".to_owned());
+            }
+            let text = held.written(&get(form, "text"));
+            session.replace(id, &text).map(|()| one_block(id))
         }
         "replace" => {
             // The page shows a block trimmed; the blank lines around it are

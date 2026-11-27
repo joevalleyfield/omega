@@ -1006,3 +1006,48 @@ fn a_delete_or_move_that_takes_locked_text_says_which_lines() {
         "deletes the locked block on lines 3\u{2013}5 (3 lines)"
     );
 }
+
+/// A locked block's text is raw: shown whole without its last line ending,
+/// and written back untrimmed with the file's line endings.
+#[test]
+fn a_locked_blocks_text_is_raw_and_keeps_its_line_endings() {
+    // Its first line is indented, which a trimmed text would lose.
+    let doc = "  - - > quoted text\r\nmore\r\n\r\nAfter.\r\n";
+    let server = Server::start("lock-raw.md", doc);
+    let state = server.get("/state");
+    let at = state.find("\"kind\":\"locked\"").expect("a lock");
+    let shown = string_after(&state[at..], "\"text\":");
+    assert_eq!(shown, "  - - > quoted text\nmore");
+    assert!(state.contains("\"editable\":true"), "{state}");
+    let lock = id_of(&state, "locked", 0);
+    let new = "  - - > quoted words\nmore\nand a third";
+    let reply = server.op(&[("op", "replace"), ("ids", &lock), ("text", new)]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(
+        server.text(),
+        "  - - > quoted words\r\nmore\r\nand a third\r\n\r\nAfter.\r\n"
+    );
+    // A lock with no final line ending (here the whole file) doesn't gain one.
+    let server = Server::start("lock-raw-end.md", "A.\r\n\r\n- - > q");
+    let lock = id_of(&server.get("/state"), "locked", 0);
+    let reply = server.op(&[
+        ("op", "replace"),
+        ("ids", &lock),
+        ("text", "A.\n\n- - > q\nr"),
+    ]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), "A.\r\n\r\n- - > q\r\nr");
+}
+
+#[test]
+fn a_lock_with_mixed_line_endings_is_not_rewritten_in_place() {
+    let doc = "- - > quoted text\r\nmore\n\nAfter.\n";
+    let server = Server::start("lock-mixed.md", doc);
+    let state = server.get("/state");
+    assert!(state.contains("\"editable\":false"), "{state}");
+    let lock = id_of(&state, "locked", 0);
+    let reply = server.op(&[("op", "replace"), ("ids", &lock), ("text", "x")]);
+    assert!(!ok(&reply), "{reply}");
+    assert!(reply.contains("line endings"), "{reply}");
+    assert_eq!(server.text(), doc);
+}

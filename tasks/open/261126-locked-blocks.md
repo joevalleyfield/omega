@@ -18,7 +18,9 @@ Build README "Locked blocks": where a front end can't read text faithfully, keep
 README "Locked blocks" is the spec and carries the labels (decided, tentatively decided, proposed, questioned). This task says how to tell that it has been built. Where the two differ, the README wins.
 
 ## Current Reality
-Observed 2026-11-27, after slice 2 (this commit): slices 1 and 2 are built, and slices 3 and 4 are not. README "Locked blocks" says what is protected and what isn't, and "Writes around a lock" lists where a write is refused. The cases that need the user are under Open Fronts.
+Observed 2026-11-27, after slice 4: slices 1, 2 and 4 are built, and slice 3 is not. The slice 4 record is under Evidence.
+
+Observed 2026-11-27, after slice 2: slices 1 and 2 are built, and slices 3 and 4 are not. README "Locked blocks" says what is protected and what isn't, and "Writes around a lock" lists where a write is refused. The cases that need the user are under Open Fronts.
 
 Observed 2026-11-26, after slice 1: slice 1 is built, and slices 2 to 4 are not. The rest of this section records the state before slice 1.
 
@@ -132,12 +134,12 @@ Failing inputs observed lossy on 2026-11-26 include `- - > q`, `- - > quoted tex
 - [x] Before code: the README lists the cause codes (the set is now questioned), and the wire document describes the new fields.
 - [x] A locked block is marked as locked, with a short label and a plain explanation.
 - [x] Details give the cause's category, the first mismatch where known (not presented as the cause) and the original text.
-- [ ] Its raw text can be edited as a whole; nothing inside it can be selected, moved or split.
-- [ ] The text and cursor stay in place when typing locks a block and when a repair unlocks it.
+- [x] Its raw text can be edited as a whole; nothing inside it can be selected, moved or split.
+- [x] The text and cursor stay in place when typing locks a block and when a repair unlocks it. (Headless Chrome; the limits are in the slice 4 record.)
 - [x] Deleting a locked block can be undone.
 - [x] Copying a report is something the user does; the view sends the text nowhere by itself.
 - [x] On `- - > quoted text\n\nafter\n` plus a dozen blank lines, editing what the view shows can't rewrite line 1.
-- [ ] The wire tests and the page test cover these.
+- [x] The wire tests and the page test cover these.
 
 ### Across the task
 - [ ] README "Locked blocks" and its Status row say what is built, and the block view's warning matches what is still unprotected.
@@ -238,7 +240,36 @@ Built after the user's decision (Decisions). In `lock.rs`, every fallback that d
 - **Real output** (debug `omega delete`, read with `od -c`): `after` / blank / shape / blank (LF), and the CRLF mirror with the blank line first, both refused before, now delete `after` and keep the far blank line.
 - The slice 2 record above, "The delete that left only a lock", describes the replaced behaviour.
 
+### Slice 4 record (2026-11-27)
+Slice 3 wasn't started; slice 4 doesn't depend on it. Landed in three parts, each with the README written first: cause codes in the core and on the wire (jj `kvpkntlv`); the page's display, details, delete notice and report (jj `ozmlxnkt`); raw editing in place (the commit that adds this record).
+
+Code: `crates/omega-core/src/lock.rs` (`Cause`, `Diagnosis`, `diagnose`; `faithful` now reports which check failed) and `Session::lock_causes`; `crates/omega-block-view/src/main.rs` (the `lock` object, raw lock text, notes that name locked lines) and `index.html`. Tests: `lock.rs`, `omega-md/tests/locked.rs`, `omega-block-view/tests/wire.rs`, `tools/page_test.mjs`. No lock or boundary rule changed.
+
+**By box.**
+- Codes before code: README "Cause codes (proposed)" and the wire document. Core: `a_tree_that_does_not_print_back_gives_where_it_first_differs`, `each_failed_check_has_its_own_code`, `each_of_two_locks_gets_its_own_cause`, `a_lock_whose_text_reads_on_its_own_is_unconfirmed` (extents given by hand, since no input tried makes the search produce such a lock), `causes_name_the_locks_there_are_now_and_change_nothing`; real: `a_real_failing_shape_has_a_cause_and_a_position_inside_its_lock` (all print-back, and the Pandoc panic).
+- Label, explanation, details, report, delete and undo: page tests "a locked block is marked…", "details give the code…", "a report is copied when the user asks…" (clipboard and `fetch` stubbed; the only requests were the page's own `/follow` polls; also the fallback when the clipboard refuses), "before a delete the page says…".
+- Line 1: "on the reported file, editing the paragraph the page shows leaves line 1 alone".
+- Raw editing and cursor: the page tests from "typing that locks a paragraph…" onward (lock the caret's block, stay locked, unlock, lock again, keys typed while the locking write is under way, a lock that appears above the caret, a lock taller than the window, a change to the file, the Text pane, real clicks out of a box and onto the details); wire: `a_locked_blocks_text_is_raw_and_keeps_its_line_endings`, `a_lock_with_mixed_line_endings_is_not_rewritten_in_place`.
+
+**Red first.** The core tests didn't compile without `lock_causes`. The wire and page tests for each part failed before its code, apart from the Text pane caret test and the click-into-another-block test, which already held. The tests for keys typed during the write, for a lock appearing above the caret, for scrolling in a tall lock, for the unlock note in the toolbar and for clicks on the details each came from reading the code or running the page after a first version, and failed before their fix (the lock-above test was checked by removing the fix).
+
+**Read on real files** (headless Chrome 1280×900, copies in a scratch directory, no send command), on `261126-toas-omega-review.md`:
+- With `- - > quoted text` and a blank line inserted after the first paragraph under `### 1.` that follows a list, the lock was 8 lines, 1488 bytes. (Inserted before that paragraph instead, as in the typing run below, it was 9 lines and 1007 bytes, the slice 2 record's figure.) The page showed the start and end lines, and the toolbar notice named lines 36–43 before any delete. The details put the mismatch at line 43, column 7, in the inserted shape, while the lock starts at line 36. This found the status message cut off before "Undo brings it back"; it now wraps.
+- Typing the shape and a blank line before that paragraph left the caret in it, on the same screen line (y 492 before and after), with the lock above. Typing `- - > ` at its start made the paragraph part of a lock, with the caret in the box at the same text and line (y 430). Deleting those six characters unlocked it with the line still at 430, and the page's text then equalled the original file. The first run of this found three defects, fixed since: the screen jumped when a lock appeared above the caret, the unlock threw the caret's line off screen, and the unlock note could be off screen while the toolbar said "Click a block".
+- Dark theme on a small file: the lock and an ordinary HTML block are plainly different.
+
+**Limits and not verified.**
+- Only headless Chrome. Not tried in Safari, Firefox or a visible browser, and not with a screen reader or an input method. The real system clipboard wasn't written; the tests replace it.
+- The caret's screen line can't be kept where the pane would have to scroll above its start.
+- If the file changes (`follow`) while the caret is in a box that has just unlocked, the tree is redrawn; where the caret then falls on markup that no block shows (a list marker, say), the focus is lost.
+- Keys typed while a write is under way are carried over when the write locks the text. When a write turns a block into some other kind, the older behaviour remains, where the next send names a retired ID and is refused (read in the code, not tried).
+- No test reaches `lock-tree-shape` or `lock-split-character` with a real parser; no real input is known for them, and rST has none that locks.
+- Copying of the report relies on `navigator.clipboard`, which browsers offer to `127.0.0.1`; not tried by hand.
+
+**Final check:** `scripts/check.sh` passed (its own exit status 0): 898 cargo tests passed, 0 failed, 4 ignored; clippy and format clean; identity round trip 116/116; rST oracle self-test, 17 files; 34 page tests (17 before this slice). `cargo test --release` passed for `omega-core --lib` (64) and `omega-md --test locked` (24, 1 ignored). Coverage was not run. This paragraph was added after those runs.
+
 ## Decisions
+- **proposed** (engineer, slice 4, not reviewed by the user): the five cause codes, their `lock-` names and the rule for which lock gets which (README "Cause codes"); the wording and arrangement of the page, the delete notice in place of a dialog, the report's contents (no file name), and how raw editing keeps the box until the caret leaves (README "Locked blocks in the page"); the wire's raw `text` and `replace` for a lock, read-only where line endings are mixed; calling an ordinary opaque node's block an "opaque block" so that "locked block" means one thing.
 - **decided** (user, 2026-11-27): when no block can be left open and the parser didn't panic, the lock leaves the blank lines at both ends outside it. Offered "lock only the non-blank lines" (the engineer's and the PM's recommendation) or "let delete remove the far blank line" (an exception to L4), the user chose "Lock only text lines". README "Locked blocks".
 - **tentatively decided** (user, 2026-11-26): blocks after a locked heading stay in the previous section. The PM asked, for slice 2, whether that was allowed, and recommended allowing it for the first version; the user answered: "Yes, allow that." In slice 2, moving that section carries those blocks and the lock along.
 - **proposed** (engineer, slice 2, not reviewed by the user): the choices in README "Writes around a lock". In short: `replace` on a lock writes over its span, line ending included, and the ID stays only if a lock covers exactly the new text; a lock-rule refusal is `WriteError::Locked` and a change a candidate can't avoid is `Inexpressible`; `enclose_section` still refuses a locked block; a lock's missing final newline is never added; a panicking trial is discarded even where it would give the expected tree.
@@ -248,6 +279,9 @@ Built after the user's decision (Decisions). In `lock.rs`, every fallback that d
 - The slices, their order and the test layering are the assistant's proposal (2026-11-26), not reviewed by the user.
 
 ## Open Fronts
+- **Outside this task, observed 2026-11-27: the Text pane rewrites a CRLF file's line endings.** On `One.\r\n\r\nTwo.\r\n`, typing one character in the pane sent `One.X\n\nTwo.\n`. A browser text box gives CRLF back as LF, and `commitFile` sends the box's whole value. It predates slice 4 (the code is unchanged by it) and applies to files without locks too. The lock's own box keeps CRLF. It needs its own task.
+- **For the user (observed on a real file): how far typing can reach.** Typing `- - > ` in front of one paragraph under `### 1.` locked 14 lines, 2464 bytes, from that heading through the end of the section, because a list precedes the paragraph and another follows it. This follows the decided edge rules. The page shows the extent and offers Undo.
+- **For the user (observed): a short file ending in the failing shape locks whole.** `A.\n\n- - > quoted text\n` is one lock over both blocks, as is a longer file of the same pattern with the shape twice and at its end, although the core's toy-front-end test locks only the last block in the matching case. Cause not analyzed; no rule was changed.
 - The README's questioned items and the unknowns above. Any that changes decided behaviour goes back to the user.
 - For the user (observed in slice 1; no behaviour was changed):
   - **Long loose lists.** The list-item edge rule gives no edge inside a loose list, so one failure locks all of it, and a document that is one such list locks whole. This follows the decided rule.
@@ -261,4 +295,7 @@ Built after the user's decision (Decisions). In `lock.rs`, every fallback that d
 ## Next Actions
 - ~~Slice 1: write the front-end contract in the README, then red tests with the unfaithful toy front end.~~ Built 2026-11-26.
 - ~~Slice 2: writes, starting with the README.~~ Built 2026-11-27.
-- Slice 3 (rST verbatim block; the README first says what the marker records) and slice 4 (block view). Slice 4 builds on slice 2's write rules and doesn't depend on slice 3.
+- ~~Slice 4: block view.~~ Built 2026-11-27.
+- Slice 3 (rST verbatim block): first write in the README what the marker records (now questioned) and what happens to an edited block or damaged marker, then red tests for `md → rST → md` on exact bytes (trailing blank lines, CRLF, no final newline).
+- Then the box under "Across the task": check README "Locked blocks", its Status row and the block view's warning against what is built, and close the task.
+- For the user's review: the proposals under Decisions (slice 4), the cause codes first.

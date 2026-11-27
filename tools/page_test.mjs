@@ -567,7 +567,7 @@ const lockInfo = () => evaluate(`(() => {
   if (!b) return null;
   const text = s => b.querySelector(s)?.textContent ?? null;
   return { n: all.length, kind: text('.kind'), label: text('.locklabel'), why: text('.lockwhy'),
-    start: text('.lockstart'), body: text('.locktext'), end: text('.lockend'), note: text('.locknote'),
+    start: text('.lockstart'), body: b.querySelector('textarea.locktext')?.value ?? null, end: text('.lockend'), note: text('.locknote'),
     open: b.querySelector('details')?.open ?? null, selected: b.classList.contains('sel'),
     tags: [...new Set([...b.querySelectorAll('*')].map(e => e.tagName))].sort(),
     handlers: [...b.querySelectorAll('*')].flatMap(e => e.getAttributeNames().filter(n => n.startsWith('on'))) };
@@ -680,6 +680,258 @@ test('on the reported file, editing the paragraph the page shows leaves line 1 a
   const s = await waitFor('the commit', async () => { const t = await serverState(port); return t.text.includes('uotedZ') ? t : null; });
   assert(s.text === REPORTED.replace('after', 'uotedZ'), `only the paragraph changed, got ${JSON.stringify(s.text)}`);
 }, REPORTED);
+
+// The lock's text box, and where the caret is in it.
+const BOX = `document.querySelector('.tree .block.locked textarea.locktext, .tree .block.released textarea.locktext')`;
+const boxInfo = () => evaluate(`(() => { const b = ${BOX}; return b ? { value: b.value, at: b.selectionStart,
+  focused: document.activeElement === b, same: b.marked === true } : null; })()`);
+const focusBox = (from, to) => evaluate(`(() => { const b = ${BOX}; b.focus(); b.setSelectionRange(${from}, ${to ?? from}); b.marked = true; return true; })()`);
+// The screen position of the line a lock box's caret or a paragraph's caret is on.
+const caretTop = () => evaluate(`(() => { const a = document.activeElement; return a && a.classList.contains('editable') ? caretY(a) : null; })()`);
+const serverText = async (port, text, what) => waitFor(what, async () => (await serverState(port)).text === text);
+const note = () => evaluate(`document.querySelector('.tree .locknow')?.textContent ?? null`);
+
+const PLAIN = '# T\n\nOne.\n\nTwo.\n\nThree.\n\nplain words\n\nLast.\n';
+
+test('typing that locks a paragraph keeps the caret in its text, in place on the screen', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(3, 0);
+  const before = await caretTop();
+  await type('- - > ');
+  await serverText(port, PLAIN.replace('plain', '- - > plain'), 'the commit');
+  const b = await waitFor('the caret in the lock box', async () => { const i = await boxInfo(); return i && i.focused ? i : null; });
+  assert(b.value === '- - > plain words' && b.at === 6, `same text and caret, got ${JSON.stringify(b)}`);
+  const after = await caretTop();
+  assert(Math.abs(after - before) <= 3, `the line stays where it was: ${before} then ${after}`);
+  await type('X');
+  assert((await boxInfo()).value === '- - > Xplain words', 'typing goes on at the caret');
+  await serverText(port, PLAIN.replace('plain', '- - > Xplain'), 'the second commit');
+}, PLAIN);
+
+const ONE_LOCK = '# T\n\nBefore.\n\n- - > quoted text\n\nAfter.\n';
+
+test('typing in a lock that stays locked leaves the box and caret, and updates what is around them', async ({ port }) => {
+  await loadPage(port);
+  await focusBox('- - > quoted'.length);
+  await type(' more\nand a second line');
+  await serverText(port, ONE_LOCK.replace('quoted', 'quoted more\nand a second line'), 'the commit');
+  await waitFor('the new extent', async () => /end of line 6: 2 lines/.test((await lockInfo()).end));
+  const b = await boxInfo();
+  assert(b.same && b.focused && b.value === '- - > quoted more\nand a second line text' && b.at === '- - > quoted more\nand a second line'.length, `the same box and caret: ${JSON.stringify(b)}`);
+  assert((await note()) === null, 'nothing to say while it is the same lock');
+  assert(/lines 5–6/.test(await toolbarNotice()), 'the toolbar names the new lines');
+  assert(await evaluate(`(() => { const b = ${BOX}; return b.scrollHeight <= b.clientHeight + 2; })()`), 'the box shows all of its text');
+  // A second pause, then leaving: one undo step for the whole stay.
+  await type('!');
+  await waitFor('the second commit', async () => (await serverState(port)).text.includes('line! text'));
+  await evaluate('document.activeElement.blur()');
+  assert((await serverState(port)).undo === 1, 'one undo step');
+  assert(await clickButton('Undo'), 'no Undo button');
+  await serverText(port, ONE_LOCK, 'the undo');
+}, ONE_LOCK);
+
+test('a repair that unlocks keeps the text and caret until the caret leaves, then shows blocks', async ({ port }) => {
+  await loadPage(port);
+  await focusBox(0, '- - > '.length);
+  await type('- > ');
+  const repaired = ONE_LOCK.replace('- - > ', '- > ');
+  await serverText(port, repaired, 'the repair');
+  await waitFor('the note', async () => /no longer locked/.test(await note()));
+  let b = await boxInfo();
+  assert(b.same && b.focused && b.value === '- > quoted text' && b.at === 4, `the same box and caret: ${JSON.stringify(b)}`);
+  assert((await lockInfo()) === null, 'nothing is marked as locked any more');
+  assert((await toolbarNotice()) === null, 'and no delete warning');
+  // The note under a tall box can be off the screen, so the bar and the status
+  // line, which never are, say it too.
+  const bars = await evaluate(`({ toolbar: document.getElementById('toolbar').textContent, status: document.getElementById('status').textContent })`);
+  assert(/no longer locked/.test(bars.toolbar) && !/Click a block/.test(bars.toolbar), `the toolbar: ${bars.toolbar}`);
+  assert(/no longer locked/.test(bars.status), `the status line: ${bars.status}`);
+  // Typing goes on in the same box and reaches the file.
+  await type('re');
+  await serverText(port, repaired.replace('- > ', '- > re'), 'typing after the unlock');
+  b = await boxInfo();
+  assert(b.same && b.focused && b.value === '- > requoted text' && b.at === 6, `still the same box: ${JSON.stringify(b)}`);
+  await type('d');
+  await evaluate('document.activeElement.blur()');
+  await waitFor('the blocks', () => evaluate(`!document.querySelector('.tree textarea.locktext') && [...document.querySelectorAll('.tree .text.editable')].some(e => e.textContent === 'redquoted text')`));
+  assert((await serverState(port)).text === repaired.replace('- > ', '- > red'), 'the file has what was typed');
+  assert(await clickButton('Undo'), 'no Undo button');
+  await serverText(port, ONE_LOCK, 'one undo takes the repair back');
+  assert(await waitFor('the lock back', lockInfo), 'the lock is back');
+}, ONE_LOCK);
+
+test('a repair can lock again from the same box, and leaving it for another block keeps the caret there', async ({ port }) => {
+  await loadPage(port);
+  await focusBox(0, 2);
+  await evaluate(`(() => { const b = ${BOX}; b.setSelectionRange(0, 2); document.execCommand('delete'); return true; })()`);
+  await serverText(port, ONE_LOCK.replace('- - > ', '- > '), 'the repair');
+  await waitFor('the note', async () => /no longer locked/.test(await note()));
+  await type('- ');
+  await serverText(port, ONE_LOCK, 'the failing shape again');
+  await waitFor('locked again', async () => (await note()) === null && (await lockInfo()) !== null);
+  const b = await boxInfo();
+  assert(b.same && b.focused && b.at === 2, `the same box and caret: ${JSON.stringify(b)}`);
+  await evaluate(`(() => { const b = ${BOX}; b.setSelectionRange(0, 2); document.execCommand('delete'); return true; })()`);
+  await waitFor('unlocked once more', async () => /no longer locked/.test(await note()));
+  // Click into the last paragraph.
+  await focusLeaf(1, 3);
+  await waitFor('the blocks', () => evaluate(`!document.querySelector('.tree textarea.locktext')`));
+  await sleep(200);
+  const c = await caretInfo();
+  assert(c && c.text === 'After.' && c.offset === 3, `the caret is where it was put: ${JSON.stringify(c)}`);
+}, ONE_LOCK);
+
+test('a lock box holds raw text: nothing inside is a block, and Escape drops what was not sent', async ({ port }) => {
+  await loadPage(port);
+  assert(await evaluate(`document.querySelectorAll('.tree .block.locked .block').length === 0`), 'no blocks inside');
+  await focusBox(3);
+  const split = await evaluate(`(() => { const b = [...document.querySelectorAll('#toolbar button')].find(b => b.textContent === 'Split at caret'); return b ? b.disabled : null; })()`);
+  assert(split === true, 'a locked block can not be split');
+  // Plain keys are text here, not commands.
+  await key('Escape');
+  await focusBox(3);
+  await type('ZZ');
+  await key('Escape');
+  await sleep(2000);
+  assert((await serverState(port)).text === ONE_LOCK, 'Escape leaves the file alone');
+  assert((await boxInfo()).value === '- - > quoted text', 'the box shows its old text');
+  // Enter on the selected lock goes into its box.
+  await evaluate('document.activeElement.blur()');
+  await selectLock();
+  await key('Enter');
+  assert((await boxInfo()).focused, 'Enter edits the lock');
+}, ONE_LOCK);
+
+test('a change to the file while a lock box has the caret keeps both', async ({ port, file }) => {
+  await loadPage(port);
+  await focusBox(4);
+  appendFileSync(file, '\nAppended by a run.\n');
+  await waitFor('the appended block', () => evaluate(`[...document.querySelectorAll('.tree .text.editable')].some(e => e.textContent === 'Appended by a run.')`), 4000);
+  await sleep(100);
+  const b = await boxInfo();
+  assert(b && b.focused && b.at === 4 && b.value === '- - > quoted text', `the caret stays: ${JSON.stringify(b)}`);
+}, ONE_LOCK);
+
+test('typing in the Text pane that locks keeps its caret', async ({ port }) => {
+  await loadPage(port);
+  const at = PLAIN.indexOf('plain');
+  await evaluate(`(() => { const ta = document.getElementById('text'); ta.focus(); ta.setSelectionRange(${at}, ${at}); return true; })()`);
+  await type('- - > ');
+  await waitFor('the lock', lockInfo);
+  await sleep(100);
+  const t = await evaluate(`(() => { const ta = document.getElementById('text'); return { focused: document.activeElement === ta, at: ta.selectionStart }; })()`);
+  assert(t.focused && t.at === at + 6, `the pane keeps the caret: ${JSON.stringify(t)}`);
+}, PLAIN);
+
+test('what is typed while the write that locks is under way is kept', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(3, 0);
+  // Hold the reply to the first write until more has been typed.
+  await evaluate(`(() => { const real = post; window.release = null; post = async (u, b) => { const j = await real(u, b); if (u === '/op' && !window.release) await new Promise(r => { window.release = r; }); return j; }; return true; })()`);
+  await type('- - > ');
+  await waitFor('the write under way', () => evaluate(`window.release !== null`));
+  await type('Q');
+  await evaluate(`window.release(), true`);
+  await serverText(port, PLAIN.replace('plain', '- - > Qplain'), 'both writes');
+  const b = await waitFor('the caret in the lock box', async () => { const i = await boxInfo(); return i && i.focused ? i : null; });
+  assert(b.value === '- - > Qplain words' && b.at === 7, `same text and caret, got ${JSON.stringify(b)}`);
+}, PLAIN);
+
+test('clicking from a lock box with unsent text into another block keeps the selection and caret there', async ({ port }) => {
+  await loadPage(port);
+  await focusBox(0, 2);
+  await evaluate(`(() => { document.execCommand('delete'); return true; })()`);
+  // Leave at once, by a real click at the end of the last paragraph's text.
+  const at = await evaluate(`(() => { const el = ${leaf(1)}; el.scrollIntoView({ block: 'center' }); const r = document.createRange(); r.selectNodeContents(el); const q = r.getClientRects()[0]; return { x: q.right - 1, y: q.top + q.height / 2 }; })()`);
+  for (const t of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type: t, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  await serverText(port, ONE_LOCK.replace('- - > ', '- > '), 'the repair');
+  await waitFor('the blocks', () => evaluate(`!document.querySelector('.tree textarea.locktext')`));
+  await sleep(300);
+  const c = await caretInfo();
+  assert(c && c.text === 'After.' && c.offset >= 5, `the caret is where it was clicked: ${JSON.stringify(c)}`);
+  assert(await evaluate(`sel.length === 1 && byId.get(sel[0])?.text === 'After.'`), 'and that block is the selection');
+}, ONE_LOCK);
+
+// The shape typed before a paragraph locks it together with the list above,
+// and the paragraph, with the caret, stays open below.
+const BELOW = '# T\n\n' + Array.from({ length: 8 }, (_, i) => `Filler ${i}.`).join('\n\n') + '\n\n- one\n- two\n- three\n\nTarget paragraph.\n\nLast.\n';
+
+test('a lock that appears above the caret leaves the caret line where it was', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(11, 0);
+  assert((await evaluate('document.activeElement.textContent')) === 'Target paragraph.', 'the caret is in the target');
+  await type('- - > quoted text\n\n');
+  // Measured once the typing has put its own two lines above the caret.
+  const before = await caretTop();
+  await serverText(port, BELOW.replace('Target', '- - > quoted text\n\nTarget'), 'the commit');
+  await waitFor('the lock', lockInfo);
+  await sleep(200);
+  const c = await caretInfo();
+  assert(c && c.text === 'Target paragraph.' && c.offset === 0, `the caret stays in its text: ${JSON.stringify(c)}`);
+  const after = await caretTop();
+  assert(Math.abs(after - before) <= 3, `the line stays where it was: ${before} then ${after}`);
+}, BELOW);
+
+// A lock much taller than the window: a long list the failing shape is part of.
+const TALL = '# T\n\n' + Array.from({ length: 8 }, (_, i) => `Filler ${i}.`).join('\n\n') + '\n\n' +
+  Array.from({ length: 60 }, (_, i) => `- item ${i}\n\n`).join('') + '- - > quoted text\n\nLast.\n';
+
+test('in a tall lock, typing and a repair leave the caret line where it was on the screen', async ({ port }) => {
+  await loadPage(port);
+  const at = await evaluate(`${BOX}.value.length - 'quoted text'.length`);
+  await focusBox(at);
+  // Bring the caret's line, near the box's end, to the middle of the pane.
+  await evaluate(`(() => { const p = document.getElementById('p-blocks'), r = p.getBoundingClientRect(); p.scrollTop += caretY(${BOX}) - (r.top + r.height / 2); return true; })()`);
+  await sleep(200);
+  const before = await caretTop();
+  await type('Q');
+  assert(Math.abs((await caretTop()) - before) <= 3, `typing doesn't scroll: ${before} then ${await caretTop()}`);
+  await waitFor('the commit', async () => (await serverState(port)).text.includes('> Qquoted'));
+  await sleep(300);
+  assert(Math.abs((await caretTop()) - before) <= 3, `nor does the write: ${before} then ${await caretTop()}`);
+  // Repair: the marker before the quote goes.
+  await evaluate(`(() => { const b = ${BOX}; b.setSelectionRange(${at} - 6, ${at} - 4); document.execCommand('delete'); b.setSelectionRange(${at} - 2, ${at} - 2); return true; })()`);
+  await waitFor('unlocked', async () => /no longer locked/.test(await note()));
+  await sleep(300);
+  const after = await caretTop();
+  assert(Math.abs(after - before) <= 3, `nor does the unlock: ${before} then ${after}`);
+}, TALL);
+
+// A real click, with the button held a moment, as a hand does.
+const realClick = async expression => {
+  const at = await evaluate(`(() => { const q = (${expression}).getBoundingClientRect(); return { x: q.left + 20, y: q.top + q.height / 2 }; })()`);
+  for (const t of ['mousePressed', 'mouseReleased']) {
+    await page.send('Input.dispatchMouseEvent', { type: t, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    await sleep(60);
+  }
+};
+const SUMMARY = `document.querySelector('.tree .block.locked details summary')`;
+
+test('opening the details straight from a lock box, its text sent or not, leaves them open', async ({ port }) => {
+  await loadPage(port);
+  // With text not yet sent.
+  await focusBox('- - > quoted text'.length);
+  await type(' more');
+  await evaluate(`${SUMMARY}.scrollIntoView({ block: 'center' })`);
+  await realClick(SUMMARY);
+  await serverText(port, ONE_LOCK.replace('quoted text', 'quoted text more'), 'the commit');
+  await sleep(700);
+  assert(await evaluate(`${SUMMARY}.parentElement.open`), 'the details are open (unsent text)');
+  await realClick(SUMMARY);
+  await waitFor('them closed', async () => !(await evaluate(`${SUMMARY}.parentElement.open`)));
+  // With its text already sent.
+  await focusBox('- - > quoted text more'.length);
+  await type('!');
+  await serverText(port, ONE_LOCK.replace('quoted text', 'quoted text more!'), 'the second commit');
+  await sleep(300);
+  await evaluate(`${SUMMARY}.scrollIntoView({ block: 'center' })`);
+  await realClick(SUMMARY);
+  await sleep(700);
+  const d = await evaluate(`(() => { const d = ${SUMMARY}?.parentElement; return d ? { open: d.open, text: d.querySelector('.lockoriginal').textContent } : null; })()`);
+  assert(d && d.open, `the details are open (sent text): ${JSON.stringify(d)}`);
+  // They describe the text as it is now.
+  assert(d.text === (await serverState(port)).text.slice(ONE_LOCK.indexOf('- - >'), ONE_LOCK.indexOf('- - >') + d.text.length) && d.text.includes('more'), `current details: ${JSON.stringify(d.text)}`);
+}, ONE_LOCK);
 
 function assert(ok, message) { if (!ok) throw new Error(message); }
 

@@ -54,7 +54,7 @@ A block in a reply looks like this:
 | `offset` | 1 for a section (its title is shown as `text`), otherwise 0 |
 | `opaque` | whether the construct is opaque (round-trips, not editable inside) |
 | `from`, `to` | where it sits in the file text, in UTF-16 units |
-| `text` | a leaf's whole text with surrounding whitespace trimmed; a section's title; empty for other containers |
+| `text` | a leaf's whole text with surrounding whitespace trimmed (a `locked` block's is raw, below); a section's title; empty for other containers |
 | `children` | the nested blocks |
 | `lock` | on a `locked` block alone: why it is there and how far it reaches (below) |
 
@@ -68,11 +68,18 @@ something into it, and putting it or a section holding it into a list or quote
 are refused with `ok` false and a message that says it is locked. Adding a block
 beside it is accepted where its bytes stay the same.
 
-Its text changes through `op=replace` on it, which treats it like any block the
-page shows trimmed (the blank space around the text is kept), or through
-`op=text`, the whole file text. Either is a text edit: it is accepted, and the
-block stops being locked once the result reads faithfully. The page doesn't edit
-a locked block in place yet, so in the page it is repaired in the file text.
+Its `text` is raw: not trimmed, so indentation stays, and without its last line
+ending. Where the lock's line endings are CRLF throughout, `text` has `\n` for
+each.
+
+Its text changes through `op=replace` on it or through `op=text`, the whole file
+text. Either is a text edit: it is accepted, and the block stops being locked
+once the result reads faithfully. `op=replace` on a locked block writes `text`
+as sent, with each `\n` as the lock's line ending (the file's, if the lock has
+none) and the lock's last line ending, if it had one, added after it. It is
+refused where `editable` is false. If the result no longer has a locked block
+over exactly that text, the block's id is retired, and the surface goes on
+through `op=text`.
 
 ### Locked blocks
 
@@ -90,6 +97,12 @@ holds facts for a surface to word; the server sends no prose. The codes are
 | `bytes` | its length in bytes of the file |
 | `whole_file` | whether nothing but blank space lies outside it |
 | `original` | its exact text, line endings included. This is what Delete removes and a move carries (a delete also takes blank lines beside it) |
+| `editable` | whether `op=replace` can write it: its line endings are all `\n` or all CRLF. A text box would change others |
+| `eol` | the line ending `op=replace` writes for `\n`: `"\n"` or `"\r\n"` |
+
+In `/can`'s and an action's notes, a locked block is named by its lines ("the
+locked block on lines 36–43 (8 lines)"), and a section or group that takes
+locked text along names those lines too.
 
 The causes are worked out again from the text for every reply that carries the
 tree, so they follow moves and edits. The server sends them to whoever asks for

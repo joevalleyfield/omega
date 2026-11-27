@@ -55,6 +55,7 @@
   .tree .text { white-space:pre-wrap; overflow-wrap:anywhere; }
   .tree .block.opaque .text { font-family:ui-monospace, monospace; font-size:13px; color:var(--muted); }
   .tree .kids { margin:0 8px 8px 18px; }
+  #tree { padding-bottom:50vh; }
   /* A locked block is marked apart from an ordinary opaque block: its own
      border, and a rule above and below the text that is locked. */
   .tree .block.locked { border:2px solid var(--lock); }
@@ -64,7 +65,10 @@
   .lockbody p { margin:2px 0 6px; font-size:13px; }
   .lockbody .lockedge { font-size:12px; color:var(--lock); font-weight:600; border-top:2px dashed var(--lock); padding-top:2px; }
   .lockbody .lockend { border-top:0; border-bottom:2px dashed var(--lock); padding:0 0 2px; margin-bottom:4px; }
-  .lockbody .locktext { max-height:none; margin:4px 0; padding:4px 8px; border-left:4px solid var(--lock); background:color-mix(in srgb, var(--lock) 9%, transparent); }
+  /* The whole of the lock, in a box as tall as its text. */
+  .lockbody textarea.locktext { display:block; width:100%; min-height:0; margin:4px 0; padding:4px 8px; border:0; border-left:4px solid var(--lock); border-radius:0; resize:none; overflow:hidden; font:12.5px/1.45 ui-monospace, monospace; background:color-mix(in srgb, var(--lock) 9%, transparent); cursor:text; }
+  .tree .block.released { border:2px dashed var(--muted); }
+  .lockbody .locknow { font-weight:600; }
   .lockbody .locknote { color:var(--muted); font-size:12px; }
   .lockdetails { font-size:13px; cursor:auto; }
   .lockdetails summary { cursor:pointer; color:var(--accent); }
@@ -355,28 +359,56 @@ function element(tag, cls, text) {
   return e;
 }
 
-// What is under a locked block's label: why, how far it reaches, and the
-// details. Everything from the document is set as text.
-function lockBody(node) {
+// What is under a locked block's label: why and where it starts, then the box
+// with its text, then where it ends, a note and the details. The parts around
+// the box are made apart, so they can change while the caret stays in it.
+// Everything from the document is set as text.
+function lockParts(node) {
   const lock = node.lock, name = formatName(lock.format);
-  const body = element('div', 'lockbody');
-  body.onclick = e => { e.stopPropagation(); if (!e.target.closest('.lockdetails')) pick(node.id, e.shiftKey); };
-  body.append(
+  const before = [
     element('p', 'lockwhy', causeOf(lock)[1](name) + ' The text may well be valid ' + name + ': the problem is in Ω’s reading of it. Ω keeps it exactly as it is in the file and doesn’t look inside, so that an edit can’t change the wrong text.'),
     element('div', 'lockedge lockstart', '▼ Locked from line ' + lock.first_line + ' of the file'),
-    element('pre', 'locktext', lock.original.replace(/\r?\n$/, '')),
+  ];
+  const repair = lock.editable
+    ? 'To repair it, edit the text in the box; it unlocks by itself once Ω can read it. A repair that needs text outside the box is made in the Text pane.'
+    : 'Its line endings are of more than one kind, which a text box would change, so the box is read-only.';
+  const after = [
     element('div', 'lockedge lockend', '▲ Locked to the end of line ' + lock.last_line + ': ' + countOf(lock) + ', ' + lock.bytes + ' bytes'),
     element('p', 'locknote', (lock.whole_file ? 'This lock covers the whole file. ' : '') +
-      'Everything between the two dashed lines is locked, and it can be moved or deleted only as a whole. A lock can take in text that reads well, because it has to begin and end at a safe place. To repair it, edit these lines in the Text pane.'),
-    lockDetails(node));
+      'Everything between the two dashed lines is locked, and it can be moved or deleted only as a whole. A lock can take in text that reads well, because it has to begin and end at a safe place. ' + repair),
+    lockDetails(node),
+  ];
+  return { before, after };
+}
+
+function lockBody(node) {
+  const body = element('div', 'lockbody');
+  const box = element('textarea', 'text editable lockedit locktext');
+  box.value = node.text;
+  box.readOnly = !node.lock.editable;
+  box.spellcheck = false; box.rows = 1;
+  box.setAttribute('aria-label', 'Locked text, as written in the file');
+  makeLockEditable(box, node);
+  body.onclick = e => { e.stopPropagation(); if (!e.target.closest('.lockdetails, textarea')) pick(box.closest('.block').dataset.id, e.shiftKey); };
+  const parts = lockParts(node);
+  body.append(...parts.before, box, ...parts.after);
   return body;
 }
+
+// A box is as tall as its text. It has no height while its pane is hidden.
+// Measuring collapses it for a moment, which would pull a scrolled pane up, so
+// the pane's place is put back.
+const fit = box => {
+  const pane = $('p-blocks'), top = pane.scrollTop;
+  box.style.height = '0'; box.style.height = box.scrollHeight + 'px';
+  pane.scrollTop = top;
+};
+const fitBoxes = () => document.querySelectorAll('.tree textarea.lockedit').forEach(fit);
 
 function lockDetails(node) {
   const lock = node.lock;
   const details = element('details', 'lockdetails');
   details.open = openDetails.has(node.id);
-  details.ontoggle = () => { if (details.open) openDetails.add(node.id); else openDetails.delete(node.id); };
   const list = element('dl');
   for (const [term, value] of [
     ['Cause code', lock.code],
@@ -388,6 +420,7 @@ function lockDetails(node) {
   // The report is shown for copying by hand only if the clipboard can't be
   // written. Copying is the user's click; nothing is sent anywhere.
   const shown = element('textarea', 'lockreport');
+  shown.setAttribute('aria-label', 'The report, to copy by hand');
   shown.readOnly = true; shown.hidden = true;
   const copy = element('button', '', 'Copy report (includes the locked text)');
   copy.onclick = async () => {
@@ -402,7 +435,12 @@ function lockDetails(node) {
       say('The clipboard couldn’t be written. The report is selected: copy it with Ctrl/Cmd+C.', false);
     }
   };
-  details.append(element('summary', '', 'Why it is locked (details)'), list, element('pre', 'lockoriginal', lock.original), copy, shown);
+  // Noted at the click (a key on the summary is one too), before the element
+  // opens or closes: the `toggle` event comes later, and a redraw can fall
+  // between.
+  const summary = element('summary', '', 'Why it is locked (details)');
+  summary.onclick = () => { if (details.open) openDetails.delete(node.id); else openDetails.add(node.id); };
+  details.append(summary, list, element('pre', 'lockoriginal', lock.original), copy, shown);
   return details;
 }
 
@@ -795,7 +833,7 @@ function addTail(back) {
   back.append(t);
 }
 
-window.addEventListener('resize', () => { if (state) paintSpan(false); });
+window.addEventListener('resize', () => { if (state) { fitBoxes(); paintSpan(false); } });
 
 function applySel(fromFile) {
   can = {};
@@ -812,7 +850,32 @@ document.addEventListener('selectionchange', () => {
   if (text && text.closest('.block')) caret = { id: text.closest('.block').dataset.id, off: caretOffset(text) };
 });
 
+// A leaf's text is edited in the element that shows it; a lock's in a text box.
+const isBox = el => el.tagName === 'TEXTAREA';
+const valueOf = el => isBox(el) ? el.value : el.textContent;
+
+// The height on the screen of the line the caret is on (its middle).
+function caretY(el) {
+  if (!isBox(el)) {
+    const s = getSelection();
+    const r = s.rangeCount ? s.getRangeAt(0).getClientRects()[0] : null;
+    const box = r || el.getBoundingClientRect();
+    return box.top + box.height / 2;
+  }
+  // A text box doesn't say where its caret is: lay its text out beside it.
+  const style = getComputedStyle(el), twin = element('div');
+  for (const k of ['font', 'lineHeight', 'padding', 'letterSpacing', 'tabSize']) twin.style[k] = style[k];
+  Object.assign(twin.style, { position: 'absolute', visibility: 'hidden', boxSizing: 'border-box', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', width: el.clientWidth + 'px' });
+  const mark = element('span', '', '\u200b');
+  twin.append(el.value.slice(0, el.selectionStart), mark);
+  document.body.appendChild(twin);
+  const y = mark.getBoundingClientRect().top - twin.getBoundingClientRect().top + mark.getBoundingClientRect().height / 2;
+  twin.remove();
+  return el.getBoundingClientRect().top + y - el.scrollTop;
+}
+
 function caretOffset(el) {
+  if (isBox(el)) return el.selectionStart;
   const s = getSelection();
   if (!s.rangeCount || !el.contains(s.anchorNode)) return 0;
   const r = document.createRange();
@@ -820,6 +883,7 @@ function caretOffset(el) {
   return r.toString().length;
 }
 function setCaret(el, off) {
+  if (isBox(el)) { el.setSelectionRange(off, off); return; }
   const s = getSelection(), r = document.createRange();
   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let n, left = off;
@@ -854,32 +918,180 @@ function makeEditable(el, node, row) {
       el.dataset.dirty = ''; el.textContent = byId.get(node.id)?.text ?? node.text; el.classList.remove('refused');
       el.blur(); return;
     }
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && getSelection().isCollapsed) {
-      const down = e.key === 'ArrowDown', at = caretOffset(el);
-      if (down ? at !== el.textContent.length : at !== 0) return;
-      const all = [...document.querySelectorAll('.tree .text.editable')];
-      const next = all[all.indexOf(el) + (down ? 1 : -1)];
-      if (next) { e.preventDefault(); next.focus(); setCaret(next, down ? 0 : next.textContent.length); }
-    }
+    arrowOn(el, e);
   });
+}
+
+// An arrow at the first or last character goes on to the next editable text.
+function arrowOn(el, e) {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  if (isBox(el) ? el.selectionStart !== el.selectionEnd : !getSelection().isCollapsed) return;
+  const down = e.key === 'ArrowDown', at = caretOffset(el);
+  if (down ? at !== valueOf(el).length : at !== 0) return;
+  const all = [...document.querySelectorAll('.tree .text.editable')];
+  const next = all[all.indexOf(el) + (down ? 1 : -1)];
+  if (next) { e.preventDefault(); next.focus(); setCaret(next, down ? 0 : valueOf(next).length); }
+}
+
+// A locked block's raw text, edited as a whole. While the caret is in the box
+// the tree is not redrawn, so the text and caret stay as they are. The box
+// keeps, for as long as it is on the screen, which stretch of the file it
+// holds (`hold`: like the caret, a matter of where the typing is going). That
+// is checked against the file text before anything is written over it.
+const inFile = (box, text) => text.replace(/\n/g, box.hold.eol);
+
+function makeLockEditable(box, node) {
+  const hold = () => {
+    const eol = node.lock.eol;
+    box.hold = { id: node.id, from: node.from, to: node.from + node.text.replace(/\n/g, eol).length, text: node.text, base: state.text, eol };
+  };
+  box.addEventListener('focus', () => {
+    box.dataset.group = 'g' + (++groups);
+    // Coming back before the redraw keeps what the box already knows.
+    if (!box.hold) hold();
+    const id = box.hold.id;
+    if (byId.has(id) && !(sel.length === 1 && sel[0] === id)) { sel = [id]; applySel(false); }
+  });
+  box.addEventListener('input', () => {
+    box.dataset.dirty = '1'; box.classList.remove('refused');
+    fit(box);
+    clearTimeout(box._t);
+    box._t = setTimeout(() => commitBlock(box, false), 1500);
+  });
+  box.addEventListener('blur', () => {
+    clearTimeout(box._t);
+    commitBlock(box, true).then(() => redrawAfter(box));
+  });
+  box.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.preventDefault(); clearTimeout(box._t);
+      box.dataset.dirty = ''; box.value = box.hold.text; box.classList.remove('refused'); fit(box);
+      box.blur(); return;
+    }
+    arrowOn(box, e);
+  });
+}
+
+async function doCommitLock(box, leaving) {
+  if (box.dataset.dirty !== '1') return;
+  const hold = box.hold, text = box.value;
+  box.dataset.dirty = '';
+  if (text === hold.text) return;
+  if (state.text !== hold.base) {
+    // Writing over the stretch now could change the wrong text.
+    box.classList.add('refused'); box.dataset.dirty = leaving ? '' : '1';
+    say('Not written: the file text changed some other way while you typed here. Copy what you need from the box, then click elsewhere.', false);
+    return;
+  }
+  const was = state.text, group = box.dataset.group || '';
+  // The lock itself, if it is still just what the box holds; else the file
+  // text with the box's stretch replaced.
+  const lock = byId.get(hold.id);
+  const whole = lock && lock.lock && lock.from === hold.from && lock.text === hold.text;
+  const j = await post('/op', whole
+    ? { ids: hold.id, op: 'replace', text, group }
+    : { ids: state.tree.id, op: 'text', text: was.slice(0, hold.from) + inFile(box, text) + was.slice(hold.to), group });
+  state = j.state;
+  logRun(j.ok ? (whole ? 'edited a locked block' : 'edited text that was locked') : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null, group, was);
+  if (!j.ok) {
+    say(j.message, false);
+    if (leaving) { box.stale = false; reindex(); render(); say('Put back what it was: ' + j.message, false); }
+    else { box.classList.add('refused'); box.dataset.dirty = '1'; reindex(); }
+    return;
+  }
+  say('Saved.', true);
+  hold.text = text; hold.to = hold.from + inFile(box, text).length; hold.base = state.text;
+  reindex();
+  syncText();
+  renderPreview();
+  // On the way out nothing is rebuilt here, since the pointer may be on its way
+  // to something under the box; the redraw after it does it all.
+  if (document.activeElement === box) surround(box);
+  else box.stale = true;
+}
+
+// Whether the tree on the screen is still the tree there is: the same blocks,
+// in order, each showing its text.
+function drawnIsCurrent() {
+  const ids = [];
+  (function walk(n) { for (const c of n.children) { ids.push(c.id); walk(c); } })(state.tree);
+  const drawn = [...document.querySelectorAll('.tree .block')];
+  return drawn.length === ids.length && drawn.every((b, i) => {
+    if (b.dataset.id !== ids[i]) return false;
+    const e = b.querySelector(':scope > .row > .text.editable, :scope > .lockbody > .text.editable');
+    return !e || e === document.activeElement || valueOf(e) === byId.get(ids[i]).text;
+  });
+}
+
+// Bring what is around a box up to date without moving the box.
+function surround(box) {
+  const block = box.closest('.block'), body = box.parentElement;
+  if (!block) return;
+  const y = caretY(box);
+  const locks = locksUnder(state.tree), text = box.hold.text.replace(/\n+$/, '');
+  const now = locks.find(n => n.from === box.hold.from && n.text === text);
+  for (const e of [...body.children]) if (e !== box) e.remove();
+  const label = block.querySelector('.row .text'), kind = block.querySelector('.row .kind');
+  block.classList.toggle('locked', !!now);
+  block.classList.toggle('released', !now);
+  kind.textContent = now ? 'locked' : 'editing';
+  if (now) {
+    if (openDetails.has(box.hold.id)) openDetails.add(now.id);
+    box.hold.id = now.id; block.dataset.id = now.id;
+    label.textContent = 'Locked: ' + causeOf(now.lock)[0];
+    const parts = lockParts(now);
+    box.before(...parts.before); box.after(...parts.after);
+    sel = [now.id];
+  } else {
+    const over = locks.filter(n => n.from < box.hold.to && box.hold.from < n.to);
+    say(over.length ? 'Saved. The lock has changed.' : 'Saved: no longer locked.', true);
+    block.dataset.id = '';
+    label.textContent = over.length ? 'The lock has changed' : 'No longer locked';
+    box.after(element('p', 'locknow', over.length
+      ? 'Ω now locks ' + over.map(n => lineSpan(n.lock) + ' (' + countOf(n.lock) + ')').join(' and ') + ' of the file, which is a different stretch from this box. The blocks are drawn when you leave the box.'
+      : 'This text reads now, so it is no longer locked. It stays in this box while you type, and is shown as blocks when you leave it.'));
+    sel = [];
+  }
+  fit(box);
+  can = {}; tools(); paintSpan(false);
+  // What is above the box, the toolbar included, may have changed height.
+  $('p-blocks').scrollTop += caretY(box) - y;
+  probe();
+  // Leaving the box redraws the tree if the one on the screen is out of date.
+  box.stale = !now || !drawnIsCurrent();
+}
+
+// A redraw on leaving a box waits for a click that is under way, which would
+// be lost if the element under the pointer were replaced.
+let pointerDown = false;
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+for (const k of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(k, () => { pointerDown = false; }, true);
+function redrawAfter(box) {
+  if (!box.stale || !box.isConnected || document.activeElement === box) return;
+  setTimeout(() => {
+    if (pointerDown) { redrawAfter(box); return; }
+    if (!box.isConnected || document.activeElement === box) return;
+    rerenderKeepingFocus(null); probe();
+  }, 0);
 }
 
 function commitBlock(el, leaving) {
   clearTimeout(el._t);
   if (el.dataset.dirty !== '1') return editChain;
-  editChain = editChain.then(() => doCommitBlock(el, leaving)).catch(e => say(String(e), false));
+  editChain = editChain.then(() => (isBox(el) ? doCommitLock : doCommitBlock)(el, leaving)).catch(e => say(String(e), false));
   return editChain;
 }
 
 async function doCommitBlock(el, leaving) {
   const block = el.closest('.block');
   if (el.dataset.dirty !== '1' || !block) return;
-  const id = block.dataset.id, text = el.textContent;
+  const id = block.dataset.id;
+  let text = el.textContent;
   el.dataset.dirty = '';
   if (text === byId.get(id)?.text) return;
   const was = state.text;
   const isTitle = byId.get(id)?.kind === 'section';
-  const j = await post('/op', { ids: id, op: isTitle ? 'title' : 'replace', text, group: el.dataset.group || '' });
+  let j = await post('/op', { ids: id, op: isTitle ? 'title' : 'replace', text, group: el.dataset.group || '' });
   state = j.state;
   logRun(j.ok ? (isTitle ? 'edited a heading' : 'edited a block') : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null, el.dataset.group || '', was);
   if (!j.ok) {
@@ -892,8 +1104,31 @@ async function doCommitBlock(el, leaving) {
   // Only follow the block if it is still the selection (its ID changes when
   // the new text makes it a different kind of block).
   if (sel.length === 1 && sel[0] === id) sel = j.select;
+  if (j.ok && !isTitle && el.dataset.dirty === '1') j = await carryIntoLock(el, id, text, j);
   if (el.dataset.dirty === '1') { reindex(); syncText(); return; }   // typed more meanwhile: the next commit redraws
   rerenderKeepingFocus(id);
+}
+
+// More was typed while a write that locked the text was under way. The block
+// it was typed into is gone, so there is nothing to send it to by ID: it goes
+// in over the stretch just written, found again by its text, until what is on
+// the screen has been sent.
+async function carryIntoLock(el, id, sent, j) {
+  const from = byId.get(id)?.from;   // `byId` is still the tree before the write
+  let written = sent.trim();
+  const lockedThere = () => locksUnder(state.tree).some(n => n.from <= from && from < n.to);
+  while (el.dataset.dirty === '1' && from !== undefined && !state.tree.children.some(function holds(n) { return n.id === id || n.children.some(holds); })
+         && lockedThere() && state.text.slice(from, from + written.length) === written) {
+    clearTimeout(el._t);
+    el.dataset.dirty = '';
+    const next = el.textContent.trim(), was = state.text;
+    j = await post('/op', { ids: state.tree.id, op: 'text', text: was.slice(0, from) + next + was.slice(from + written.length), group: el.dataset.group || '' });
+    state = j.state;
+    logRun(j.ok ? 'edited a block' : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null, el.dataset.group || '', was);
+    if (!j.ok) { say(j.message, false); el.dataset.dirty = '1'; break; }
+    written = next;
+  }
+  return j;
 }
 
 // Redraw the tree, and put the caret back where it was (in whichever block
@@ -901,29 +1136,40 @@ async function doCommitBlock(el, leaving) {
 function rerenderKeepingFocus(editedId) {
   const a = document.activeElement;
   const live = a && a.classList && a.classList.contains('editable') ? a : null;
-  const liveId = live && live.closest('.block') ? live.closest('.block').dataset.id : null;
+  const block = live && live.closest('.block');
+  const released = block && block.classList.contains('released');
+  const liveId = block && !released ? block.dataset.id : null;
   const at = live ? caretOffset(live) : 0;
+  const wasBox = live && isBox(live), y = live ? caretY(live) : 0;
+  const boxes = () => JSON.stringify([...document.querySelectorAll('.tree textarea.lockedit')].map(b => b.value));
+  const boxesWere = boxes();
   const group = live ? live.dataset.group : null;   // the redraw is not a new focus
-  // Where the caret is in the file text, by the block as it was.
-  const abs = liveId && byId.has(liveId) ? byId.get(liveId).from + at : -1;
+  // Where the caret is in the file text, by the block (or box) as it was.
+  let abs = -1;
+  if (wasBox && live.hold) abs = live.hold.from + inFile(live, live.value.slice(0, at)).length;
+  else if (liveId && byId.has(liveId)) abs = byId.get(liveId).from + at;
   render();
-  if (!liveId) return;
-  let again = document.querySelector('.block[data-id="' + CSS.escape(liveId) + '"] .text.editable');
+  if (!live) return;
+  let again = liveId ? document.querySelector('.block[data-id="' + CSS.escape(liveId) + '"] .text.editable') : null;
   let off = at;
   if (!again && abs >= 0) {
-    // The block was replaced by others (its text now makes more than one): find
-    // the block that holds the caret's place in the file text.
+    // The block was replaced by others (its text now makes more than one, or
+    // is locked): find the block that holds the caret's place in the file text.
     let best = null;
     (function walk(n) { for (const c of n.children) { if (c.from <= abs && abs <= c.to) { best = c; walk(c); } } })(state.tree);
-    if (best && !best.container && !best.opaque) {
+    if (best && !best.container && (!best.opaque || best.lock)) {
       again = document.querySelector('.block[data-id="' + CSS.escape(best.id) + '"] .text.editable');
-      off = abs - best.from;
+      // A lock's box shows a CRLF as one character.
+      off = best.lock ? state.text.slice(best.from, abs).replace(/\r\n/g, '\n').length : abs - best.from;
       if (again && !(sel.length === 1 && sel[0] === best.id)) { sel = [best.id]; applySel(false); }
     }
   }
   if (again) {
-    again.focus(); setCaret(again, Math.min(off, again.textContent.length));
+    again.focus({ preventScroll: true }); setCaret(again, Math.min(off, valueOf(again).length));
     if (group) again.dataset.group = group;
+    // A lock that comes, goes or changes can change the height of what is above
+    // the caret: keep the caret's line where it was on the screen.
+    if (isBox(again) !== wasBox || boxes() !== boxesWere) $('p-blocks').scrollTop += caretY(again) - y;
   }
 }
 
@@ -999,6 +1245,7 @@ function render() {
   $('file').textContent = state.file;
   $('file').title = state.file + ' (' + state.format + ')';
   $('tree').replaceChildren(draw(state.tree));
+  fitBoxes();
   syncText();
   $('undo').disabled = !(state.undo > 0);
   sel = sel.filter(id => byId.has(id));
@@ -1263,7 +1510,7 @@ function stepSelection(delta) {
 function editSelected() {
   const el = sel.length === 1 && editableOf(sel[0]);
   if (!el) return false;
-  el.focus(); setCaret(el, el.textContent.length);
+  el.focus(); setCaret(el, valueOf(el).length);
   return true;
 }
 // What a plain key does to the selected blocks.
@@ -1288,7 +1535,9 @@ function tools() {
   p.replaceChildren();
   if (!sel.length) {
     const n = document.createElement('p'); n.className = 'none';
-    n.textContent = 'Click a block to select it, or its text to edit it there. Shift-click extends. Press ? for the keys.';
+    // A box whose lock has gone or changed has no block to show tools for.
+    const changed = document.activeElement?.closest?.('.block.released')?.querySelector('.locknow');
+    n.textContent = changed ? changed.textContent : 'Click a block to select it, or its text to edit it there. Shift-click extends. Press ? for the keys.';
     p.appendChild(n); return;
   }
   const h = document.createElement('span');
@@ -1368,7 +1617,7 @@ function setViews() {
   $('p-blocks').hidden = !on.blocks; $('p-text').hidden = !on.text; $('p-preview').hidden = !on.preview;
   $('panes').style.setProperty('--cols', Object.values(on).filter(Boolean).length);
   remember('views', JSON.stringify(on));
-  if (state) { renderPreview(); reveal(true); paintSpan(true); }
+  if (state) { fitBoxes(); renderPreview(); reveal(true); paintSpan(true); }
 }
 for (const k of ['blocks', 'text', 'preview']) $('v-' + k).onchange = setViews;
 try { const v = JSON.parse(recall('views', 'null')); if (v) { $('v-blocks').checked = v.blocks; $('v-text').checked = v.text; $('v-preview').checked = v.preview; } } catch {}
