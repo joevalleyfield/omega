@@ -84,6 +84,7 @@ Markdown round trips).
 - **[`261126-locked-blocks`]** A file with text the front end can't read faithfully opens. That text is one or more locked blocks, and the rest works as before. No write acts on pos...
 - **[`261126-lossy-markdown-parses`]** No Markdown input loses or reorders bytes, and none that does can reach a write.
 - **[`261126-toas-omega-review`]** The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ...
+- **[`261127-crlf-structural-writes`]** Lines a structural write adds or respells in a CRLF file end in CRLF.
 - **[`261127-text-pane-crlf`]** An edit in the page changes the line endings of no line the user didn't edit, in the page's session and in the saved file.
 <!-- WORKBOARD:NOW:END -->
 
@@ -106,7 +107,8 @@ Markdown round trips).
   - `261126-locked-blocks`: A file with text the front end can't read faithfully opens. That text is one or more locked blocks, and the rest works as before. No write acts on pos... (related `261126-lossy-markdown-parses`, `261126-fence-in-quoted-list-item`, `261018-block-view-skeleton`)
   - `261126-lossy-markdown-parses`: No Markdown input loses or reorders bytes, and none that does can reach a write. (related `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `261018-block-view-skeleton`)
   - `261126-toas-omega-review`: The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ... (related `261018-block-view-skeleton`, `261126-locked-blocks`)
-  - `261127-text-pane-crlf`: An edit in the page changes the line endings of no line the user didn't edit, in the page's session and in the saved file. (related `261018-block-view-skeleton`, `261126-locked-blocks`)
+  - `261127-crlf-structural-writes`: Lines a structural write adds or respells in a CRLF file end in CRLF. (related `261127-text-pane-crlf`, `261015-operation-spelling-style`)
+  - `261127-text-pane-crlf`: An edit in the page changes the line endings of no line the user didn't edit, in the page's session and in the saved file. (related `261018-block-view-skeleton`, `261126-locked-blocks`, `261127-crlf-structural-writes`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
