@@ -319,6 +319,22 @@ impl Projector<'_> {
                 };
                 (lines, Prev::Other)
             }
+            // Until a view has its own verbatim block for it, a locked
+            // block's text travels like any other opaque block's. One of
+            // rST's own is only written when a tree is projected: viewing an
+            // rST document as rST gives its source.
+            Kind::Locked { format } => {
+                let raw = self.tree.raw(id, self.source).into_owned();
+                let lines = if *format == "rst" {
+                    raw.trim_end_matches('\n')
+                        .split('\n')
+                        .map(str::to_owned)
+                        .collect()
+                } else {
+                    carrier::encode_block(format, "LOCKED", &raw)
+                };
+                (lines, Prev::Other)
+            }
             Kind::Math => (self.math_block(id), Prev::Other),
             // A list item or other container met outside its parent, or a
             // document: render its blocks.

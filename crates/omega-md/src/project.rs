@@ -193,6 +193,9 @@ impl Writer<'_> {
             Kind::ThematicBreak => vec!["---".to_owned()],
             Kind::Math => self.math_block(id),
             Kind::Opaque { format, kind } => self.opaque_block(id, format, kind),
+            // Until a view has its own verbatim block for it, a locked
+            // block's text travels like any other opaque block's.
+            Kind::Locked { format } => self.opaque_block(id, format, "LOCKED"),
             // Inline kinds shouldn't appear as blocks; keep their text.
             _ => self.inline(id).lines().map(str::to_owned).collect(),
         }

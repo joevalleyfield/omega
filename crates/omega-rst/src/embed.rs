@@ -42,9 +42,10 @@
 // Span lists (`vec![start..end]`) are lists of ranges by design.
 #![allow(clippy::single_range_in_vec_init)]
 
+use std::fmt::Write as _;
 use std::ops::Range;
 
-use omega_core::{Embed, Kind, NodeId, Tree};
+use omega_core::{Block, Embed, Kind, NodeId, Reading, Tree};
 use rowan::NodeOrToken;
 
 use crate::block::list::describe_enumerator;
@@ -53,6 +54,42 @@ use crate::text::{column_at, dedented, expand, is_blank_char, unescape};
 use crate::{Rst, SyntaxKind, SyntaxNode, SyntaxToken};
 
 type Element = NodeOrToken<SyntaxNode, SyntaxToken>;
+
+/// A top-level CST element as the core compares it: its text, and its kinds
+/// and token texts without positions.
+fn block(element: &Element) -> Block {
+    let mut block = Block {
+        text: String::new(),
+        shape: String::new(),
+    };
+    describe(element, &mut block);
+    block
+}
+
+fn describe(element: &Element, into: &mut Block) {
+    match element {
+        NodeOrToken::Node(node) => {
+            into.shape.push('(');
+            into.shape.push(kind_mark(node.kind() as u16));
+            for child in node.children_with_tokens() {
+                describe(&child, into);
+            }
+            into.shape.push(')');
+        }
+        NodeOrToken::Token(token) => {
+            into.text.push_str(token.text());
+            into.shape.push(kind_mark(token.kind() as u16));
+            // The length keeps a token's text from reading as more structure.
+            let _ = write!(into.shape, "{}:", token.text().len());
+            into.shape.push_str(token.text());
+        }
+    }
+}
+
+/// A syntax kind as one character, from a private-use area.
+fn kind_mark(kind: u16) -> char {
+    char::from_u32(0xF_0000 + u32::from(kind)).expect("a private-use character")
+}
 
 impl Embed for Rst {
     fn format(&self) -> &'static str {
@@ -63,14 +100,20 @@ impl Embed for Rst {
         crate::block::list::enumerator_text(enumtype, ordinal)
     }
 
-    fn embed(&self, source: &str) -> Tree {
+    fn read(&self, source: &str) -> Reading {
         let cst = crate::parse(source);
         let mut embedder = Embedder {
             source,
             tree: Tree::new(source.len()),
         };
         embedder.document(&cst);
-        embedder.tree
+        // rST references resolve in Ω's semantic layer, not in the CST, so no
+        // block's syntax depends on a definition elsewhere.
+        Reading {
+            tree: embedder.tree,
+            blocks: cst.children_with_tokens().map(|e| block(&e)).collect(),
+            definitions: String::new(),
+        }
     }
 
     /// rST fixes a section's level by the order its adornment style first

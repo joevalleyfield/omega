@@ -16,6 +16,7 @@ omega-roundtrip.workspace = true
 panache-parser = { version = "=0.35.0", path = "../../../panache-omega/crates/panache-parser" }
 
 [dev-dependencies]
+omega-rst.workspace = true
 proptest = "1.12"
 
 [lints]

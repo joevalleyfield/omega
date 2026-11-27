@@ -53,6 +53,10 @@ When the tree doesn't print back, the session still holds the true source, so sa
 | Pandoc | `- > ::: note\n  > x\n  > :::\n\nafter\n` (fenced div) |
 | Pandoc | line blocks in a quote in a list item; `- > - \| a\n  >   \| b\n\nafter\n` panics |
 
+### Found by the checks (2026-11-26, `261126-locked-blocks` slice 1)
+- observed: in GFM, a ```` ```math ```` fence with two or more content lines in a block quote doesn't print back. Input `> ```` ```math ```` / `> a` / `> b` / `> ```` ``` ````: the tree prints the second line's `> ` before the first line's text. CommonMark and Pandoc read it, as do one content line, a fence on a list marker's line and `$$` in a quote. Ω's CommonMark projector writes this shape for a quoted equation it can't reflow, and `omega-cli`'s `the_math_fence_works_inside_containers` had passed over it because it compared the math alone. Cause not analyzed.
+- observed: the containment for all the inputs here is built as far as `261126-locked-blocks` slice 1: they open as locked blocks and the writes there are refused. The entries above under "Reaches the block view and the file" describe the state before it. The parser causes remain.
+
 ### Lossless but wrong
 - `-    > q\n  > r\n` (four spaces after the marker): Panache keeps `> r` in the item's quote, so one paragraph `q r`. cmark-gfm, markdown-it-py 3.0.0 and `pandoc -f commonmark` end the list and start a second quote, because the item's content column is 5 and the line reaches only 2. Upstream `main` and the parser before the fence fix read it Panache's way.
 - This reaches writes: in the block view, deleting `item` from `2. item\n   > quote\n   >\n   > …` saves `2.    > quote\n   >\n   > …`. The session accepts it because Panache reads it as intended; other CommonMark readers split the quote out of the list. No print-back guard catches this. A structural oracle for Markdown would (`omega-md` has none).

@@ -3,7 +3,7 @@ FKA:
 AKA: locked verbatim block; refuse to descend; guard against a bad parse
 Legacy index:
 
-keywords: implementation, inception, core, markdown, correctness, block-view, roundtrip
+keywords: implementation, active, core, markdown, correctness, block-view, roundtrip
 
 Parent: `261011-omega-requirements`
 Depends on:
@@ -18,6 +18,8 @@ Build README "Locked blocks": where a front end can't read text faithfully, keep
 README "Locked blocks" is the spec and carries the labels (decided, tentatively decided, proposed, questioned). This task says how to tell that it has been built. Where the two differ, the README wins.
 
 ## Current Reality
+Observed 2026-11-26, after slice 1 (this commit): slice 1 is built, and slices 2 to 4 are not. README "Locked blocks" says what that protects and what it doesn't. The rest of this section records the state before slice 1.
+
 Observed 2026-11-26, jj `ywynwxoq` (Git `931dbca5`):
 - Nothing is built. `Session::open` takes whatever tree `Embed::embed` returns, and neither it nor the block view compares that tree with the source or calls `Tree::check`.
 - `Embed::embed` returns only the semantic `Tree`. The concrete tree stays inside the front end, so `omega-core` has nothing to make the print-back check with.
@@ -88,21 +90,21 @@ Each slice closes when its checks are tests that pass, `scripts/check.sh` passes
 Failing inputs observed lossy on 2026-11-26 include `- - > q`, `- - > quoted text`, `> - - pre\n>\n>     # h`, and in GFM `> - item\n>   [!NOTE]\n>   x`. Recheck that they still fail before relying on them.
 
 ### Slice 1: open safely
-- [ ] With the unfaithful toy front end and with real failing inputs, the file opens and `flush` equals the source byte for byte.
-- [ ] A locked block's text is the source's bytes, not the tree's printing of them.
-- [ ] Every block left open passes the checks: its stretch, parsed apart, prints back and has the structure it has in the whole document.
-- [ ] Every lock edge obeys "Where a lock may begin and end": beside a blank line or at an end of the file, with the indented-line and list-item conditions tested at both edges.
-- [ ] Adjacent affected blocks form one lock. Two failures with unaffected blocks between them make two locks.
-- [ ] A later block whose position was only shifted stays open when it can be verified against the source.
-- [ ] Where no safe boundary is found, the whole file is one locked block.
-- [ ] Only top-level blocks lock, including blocks under headings; a failure inside a list or quote locks all of it (tentatively decided).
-- [ ] A parser panic on reading the document locks the whole file; no panic escapes `Session::open` (tentatively decided). Failures that can't be caught are listed.
-- [ ] The checks run whether or not the parser panics.
-- [ ] A document that uses a link definition from elsewhere locks no more than the same document without that dependency.
-- [ ] Nothing inside a lock gets an ID. Every operation that would edit, split or move something inside one is refused and changes nothing.
-- [ ] `omega sem` shows locked blocks as such.
-- [ ] Files without a failure give the same trees as before: the corpus round trips and the existing laws pass.
-- [ ] The time of the checks is recorded for the largest Markdown file in the repo, release build.
+- [x] With the unfaithful toy front end and with real failing inputs, the file opens and `flush` equals the source byte for byte.
+- [x] A locked block's text is the source's bytes, not the tree's printing of them.
+- [x] Every block left open passes the checks: its stretch, parsed apart, prints back and has the structure it has in the whole document.
+- [x] Every lock edge obeys "Where a lock may begin and end": beside a blank line or at an end of the file, with the indented-line and list-item conditions tested at both edges.
+- [x] Adjacent affected blocks form one lock. Two failures with unaffected blocks between them make two locks.
+- [x] A later block whose position was only shifted stays open when it can be verified against the source.
+- [x] Where no safe boundary is found, the whole file is one locked block.
+- [x] Only top-level blocks lock, including blocks under headings; a failure inside a list or quote locks all of it (tentatively decided).
+- [x] A parser panic on reading the document locks the whole file; no panic escapes `Session::open` (tentatively decided). Failures that can't be caught are listed.
+- [x] The checks run whether or not the parser panics.
+- [x] A document that uses a link definition from elsewhere locks no more than the same document without that dependency.
+- [x] Nothing inside a lock gets an ID. Every operation that would edit, split or move something inside one is refused and changes nothing.
+- [x] `omega sem` shows locked blocks as such.
+- [x] Files without a failure give the same trees as before: the corpus round trips and the existing laws pass.
+- [x] The time of the checks is recorded for the largest Markdown file in the repo, release build.
 
 ### Slice 2: writes
 - [ ] A text edit that makes a failing shape is accepted: `flush` has the new text and the affected blocks are locked.
@@ -137,17 +139,77 @@ Failing inputs observed lossy on 2026-11-26 include `- - > q`, `- - > quoted tex
 
 ### Across the task
 - [ ] README "Locked blocks" and its Status row say what is built, and the block view's warning matches what is still unprotected.
-- [ ] Remaining known boundary errors (open fence or HTML block) are stated, with a test that records the present behavior. **Untested idea:** run a lock to the end of the file while it holds an unclosed one; adopting it changes the boundary rules, so it goes to the user.
+- [x] Remaining known boundary errors (open fence or HTML block) are stated, with a test that records the present behavior. **Untested idea:** run a lock to the end of the file while it holds an unclosed one; adopting it changes the boundary rules, so it goes to the user.
 
 Not in this task: fixing parser causes (`261126-lossy-markdown-parses`), locks inside lists and quotes, narrowing a lock after a panic, a Markdown oracle, and reworking existing opaque carriers.
 
+### Slice 1 record (2026-11-26)
+Code: `crates/omega-core/src/lock.rs` (contract types, checks, search; 21 tests with a front end that is unfaithful on request), `crates/omega-md/tests/locked.rs` (real inputs; each test first checks that its input still fails), `crates/omega-rst/tests/locked.rs`, and one new test each in `omega-cli/tests/cli.rs` and `omega-block-view/tests/wire.rs`. README "The front-end contract" was written before the code and is labelled proposed. The tests were run before the search existed: 20 of the 21 core tests and the 9 real-input tests then in the file failed.
+
+**Inputs rechecked** on `906418a4` before use, debug and release, three flavors: `- - > q`, `- - > quoted text`, `- - > p` / `    > q` and `> - - pre` / `>` / `>     # h` don't print back in any flavor; the GFM `[!NOTE]` shape in GFM; the LaTeX environment in a quote and the fenced div in a list item in Pandoc; the line block in a quote in a list item panics in Pandoc in both builds. The setext shape now reads, as recorded above.
+
+**By box.**
+- Opens and flushes; the lock's text is the source's bytes: `each_failing_block_locks_alone_between_open_blocks`, `the_reported_file_locks_its_first_line_and_places_the_paragraph`, `crlf_and_a_missing_final_newline_are_kept`, `every_kind_of_failure_...`, `a_locked_block_holds_the_sources_bytes_and_nothing_inside_it`.
+- Open blocks pass: the search accepts a stretch only on that comparison, and again against the reading with placeholders. The real-input tests also reparse each stretch between locks apart and compare node kinds and texts (`open_blocks_pass`).
+- Lock edges: `a_lock_edge_needs_a_blank_line_beside_it`, `no_lock_edge_has_an_indented_line_next` (both edges), `no_lock_edge_splits_list_items_apart` (both edges together and each alone), plus a check on every real-input lock.
+- One lock or two; shifted blocks; whole file; top level only: `adjacent_failures_...`, `two_failures_apart_make_two_locks_and_together_one`, `blocks_that_are_only_shifted_stay_open`, `without_a_safe_boundary_...`, `too_many_failures_...` (the 256-reading limit), `a_block_under_a_heading_locks_by_itself`, `a_failure_inside_a_list_locks_the_whole_list` (the quote case is among the failing shapes).
+- Panics: `a_panic_on_the_document_locks_the_whole_file`, `a_panic_on_a_part_read_apart_does_not_escape`, `a_parser_panic_locks_the_whole_file`; `cargo test --release -p omega-core` and `-p omega-md --test locked` passed too. Without a panic: `the_checks_run_when_nothing_panics`.
+- Link definitions: `a_definition_elsewhere_locks_no_more_than_having_none`, `a_link_definition_elsewhere_locks_no_more_than_none`. Footnote definitions are passed along the same way and were not tested.
+- No IDs inside, writes refused: `every_write_on_or_into_a_lock_is_refused` calls each of the 17 public writes (`insert_section` included) and checks text, tree and IDs are unchanged; `a_section_holding_a_lock_is_not_moved_or_deleted`.
+- `omega sem`: `sem_shows_a_locked_block_and_writes_to_it_are_refused`.
+
+**Which failures `catch_unwind` catches** (investigation). Caught in debug and release: the toy panic, and Panache's `line_blocks.rs:93` panic. The message is still printed to standard error. No debug-only panic was left to try (the setext assertion is fixed). Not caught: stack overflow aborts both builds (`'- ' * 20000 + 'x'` in both; `'>' * 100000` in release), and `'>' * 100000` was still running after 60 s in a debug build. Allocation failure and `panic = "abort"` were not tried; no Cargo file sets the latter. The block names added to each reading don't lower the depth Ω survives: the largest depth that opened was the same before and after for nested quotes, list markers and emphasis, in debug and release.
+
+**Same trees as before.** `omega sem --values` on the 100 Markdown files `rg --files` lists, in three flavors, gave byte-identical output before and after (300 of 300, on copies saved before the change), and the same for the 17 `.rst` files. No lock appears in the rST projection of any of those Markdown files. Corpus round trips and the law tests pass.
+
+**One test changed its expectation.** `the_math_fence_works_inside_containers` expected GFM to read a multi-line math fence in a quote. It never printed back there (observed with the old build: the later lines' `> ` tokens come before the text), so by the decided rule the quote now locks in GFM. CommonMark and Pandoc read it. The input is Ω's own CommonMark projection. Recorded in `261126-lossy-markdown-parses`.
+
+**What the checks found in rST.** `omega-rst` gives every node decoded from one `omega-nest` carrier the carrier's span, which `Tree::check` rejects as overlapping siblings; the old build's `omega sem` already reported such a file as malformed, and still does. Applied as it stands, the check locked valid rST that Ω writes (two cross-format tests failed). The guard therefore allows siblings with identical spans (`Tree::check_reading`, in the README contract); `Tree::check` is unchanged. No rST input is known to need a lock.
+
+**Time of the checks**, release, largest Markdown file (`README.md`, 119,053 bytes at the time), median of 7: `cargo test --release -p omega-md --test locked -- --ignored --nocapture`.
+
+| | front end's reading alone | open, intact | open, one shape inserted | open, two |
+|---|---|---|---|---|
+| CommonMark | 3.4 ms | 3.4 ms | 10.1 ms | 18.4 ms |
+| GFM | 6.0 ms | 6.0 ms | 17.4 ms | 25.2 ms |
+| Pandoc | 5.3 ms | 5.2 ms | 15.4 ms | 22.7 ms |
+
+The first column includes building the reading's block list. Against the old build, `omega sem README.md` (release, whole process, median of 15) went from 8.8 ms to 9.5 ms, and the debug `omega-md` law suite (`tests/omega.rs`, 54 tests) from 163 s (519 CPU-seconds) to 193 s (603).
+
+**Locked share** (investigation). Four known shapes (`- - > q`, `- - > quoted text`, `- - > p` / `    > q`, `> - - pre`...) inserted one at a time after a blank line at four spread positions, over the Markdown files the round-trip harness discovers (99), keeping the 341 cases per flavor that still fail. The three flavors gave the same shares.
+
+| | cases | median | 90th percentile | whole file |
+|---|---|---|---|---|
+| all | 341 | 0.5% | 54.3% | 21 |
+| files of 1000 bytes or more | 313 | 0.5% | 19.4% | 9 |
+
+The spike's *blank-line* figures for CommonMark were 0.4%, 18.2% and 2 of 234, on a different set of files and positions, so the rows are not a like-for-like comparison. Temporary tracing, not kept, showed that every whole-file case had no passing stretch, that the final reading never failed, that the 256 limit was never reached, and that no search read more than 3 parts. In the two large partial cases and the one large whole-file case inspected (`concept-graph.md`), what locked was a long loose list with no legal edge inside it.
+
+**Against a reference** (throwaway script, markdown-it-py 3.0.0, 200 generated documents per row; a *cut* is a lock edge inside one of its top-level blocks): with blank lines around the failing shapes, one or two of them, no cuts in CommonMark or GFM; with no blank line after the shape, 8 of 197 in each, all involving an HTML comment left open. Pandoc was not compared.
+
+**Read on real files** (release `omega`, and the block view on temporary copies, no send command):
+- On a file with the shape between a section's paragraphs, `sem` shows `Locked:md 28..46` with the later paragraph and sections at their true bytes (the old build put them 12 bytes early). `delete`, `split`, `move` (of it, into it, and of its section), `retype`, `insert`, `shift` and `merge` on it print `Locked` and write nothing; deleting the paragraph after it keeps it.
+- On `- - > quoted text`, `after` and a dozen blank lines, the old block view showed the paragraph as `uoted`, and replacing it with `uotedZ` rewrote line 1 to `- - > quotedZ text`. The new one shows a `locked` block and the paragraph `after`; replacing the paragraph changed those bytes alone, in the saved file too. Replace, delete, down, enclose, retype, split and merge on the lock were refused with the locked-block message; up and in were refused for having nowhere to go. Adding a paragraph after it was accepted. A file-text edit that kept the failing shape was accepted and stayed locked, repairing it unlocked it, and undo locked it again.
+- A locked file viewed as rST holds the text in an `.. omega:md:LOCKED` comment; viewing that back as Markdown gave the same bytes for that one file. That is not evidence for slice 3.
+
+**Final check:** `scripts/check.sh` passed on the committed tree: 858 cargo tests passed, 0 failed, 4 ignored; identity round trip 116/116; rST oracle self-test; 17 page tests. This record was added after that run.
+
 ## Decisions
+- **proposed** (engineer, slice 1, not reviewed by the user): the choices in README "The front-end contract". In short: a front end implements `Embed::read`, and `Embed::embed` is the checked reading; a lock is its own `Kind::Locked { format }`, so that no carrier in a source can pose as one; the final tree comes from one reading of the source with each lock overwritten by a placeholder paragraph of the same length; the search stops at 256 readings; a section holding a lock is not moved or deleted until slice 2; siblings may share identical spans.
 - The behaviour was decided by the user on 2026-11-26; two parts are tentatively decided for the first version (top-level only; whole-file lock after a panic). The record is in `261126-lossy-markdown-parses`, Decisions.
 - The user holds that opaque carriers should be rare and are a smell to route out (README, the model's opaque layer). A locked block's rST form is one the user chose: a visible verbatim block with a hidden marker.
 - The slices, their order and the test layering are the assistant's proposal (2026-11-26), not reviewed by the user.
 
 ## Open Fronts
 - The README's questioned items and the unknowns above. Any that changes decided behaviour goes back to the user.
+- For the user (observed in slice 1; no behaviour was changed):
+  - **Headings in a lock.** The blocks after such a lock stay in the section before it, as the unknown above foresaw. While slice 1 refuses to move or delete a section holding a lock, that section can't carry them off; slice 2 lifts that refusal, so the question matters then.
+  - **Long loose lists.** The list-item edge rule gives no edge inside a loose list, so one failure locks all of it, and a document that is one such list locks whole. This follows the decided rule.
+- For slice 2:
+  - A file whose only content is failing text is locked whole, blank lines included. So deleting the last open block beside a lock is refused, because the lock's text would grow by the blank lines (observed on the reported file).
+  - Replacing the whole document or a section that holds a lock is allowed as a text edit.
+- Outside this task, observed: `omega sem` reports a file with an `omega-nest` carrier as a malformed tree, before and after slice 1.
 
 ## Next Actions
-- Slice 1: write the front-end contract in the README, then red tests with the unfaithful toy front end.
+- ~~Slice 1: write the front-end contract in the README, then red tests with the unfaithful toy front end.~~ Built 2026-11-26.
+- Slice 2: writes, starting with the README. Parts of it already behave as slice 2 describes and have slice 1 tests (a text edit that makes a failing shape locks; a failing trial text or piece is discarded). Its boxes stay unchecked until each is tested as that slice states it.

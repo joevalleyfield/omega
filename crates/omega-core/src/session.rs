@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
+use crate::lock::{self, Reading, starts_common_list_item};
 use crate::spec::Spec;
 use crate::tree::{Kind, NodeId, Tree};
 
@@ -18,7 +19,24 @@ pub trait Embed {
     /// The format's short name, as used in [`Kind::Opaque`] (`"md"`, `"rst"`).
     fn format(&self) -> &'static str;
 
-    fn embed(&self, source: &str) -> Tree;
+    /// What the front end makes of `source`, unchecked: its tree may be wrong
+    /// about positions and this call may panic. Everything else goes through
+    /// [`Embed::embed`].
+    fn read(&self, source: &str) -> Reading;
+
+    /// Whether the unindented line `line` (without its line ending) begins a
+    /// list item in this format. It limits where a lock may begin or end.
+    fn starts_list_item(&self, line: &str) -> bool {
+        starts_common_list_item(line)
+    }
+
+    /// Read `source` through the checks: the front end's own tree if it reads
+    /// the text faithfully, else a tree in which the text it can't read is in
+    /// locked blocks (README, "Locked blocks"). A panic in [`Embed::read`]
+    /// doesn't pass this call. Front ends don't override it.
+    fn embed(&self, source: &str) -> Tree {
+        lock::open(self, source)
+    }
 
     /// Ways to write the one-line heading `title` (inline source) at section
     /// `level` in this format, best first, for [`Session::retype`]. The format
@@ -99,6 +117,9 @@ pub struct Id(u64);
 pub enum WriteError {
     /// The ID was never handed out by this session, or its node is gone.
     UnknownId(Id),
+    /// The write would edit, move or delete a locked block, or put something
+    /// into one ([`Kind::Locked`]); the ID names the block asked about.
+    Locked(Id),
     /// The node covers several source ranges (a table cell, say), so there
     /// is no single range to replace. Stage 0 only writes contiguous nodes.
     NotContiguous(Id),
@@ -130,7 +151,10 @@ pub struct Session<E: Embed> {
 }
 
 impl<E: Embed> Session<E> {
-    /// Start a session by embedding `source`. Every node gets an ID.
+    /// Start a session by embedding `source`. Every node gets an ID. Text the
+    /// front end can't read faithfully opens as locked blocks
+    /// ([`Kind::Locked`]); they have no nodes inside, so no ID names anything
+    /// in them.
     pub fn open(embedder: E, source: String) -> Self {
         let tree = embedder.embed(&source);
         let mut session = Self {
@@ -181,6 +205,34 @@ impl<E: Embed> Session<E> {
         Ok(&self.source[span])
     }
 
+    /// Refuse a write on the locked block `id` names, or into it.
+    fn unlocked(&self, id: Id) -> Result<(), WriteError> {
+        match self.node(id) {
+            Some(n) if matches!(self.tree.node(n).kind, Kind::Locked { .. }) => {
+                Err(WriteError::Locked(id))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Refuse a write that moves or deletes the node `id` names when it is a
+    /// locked block or holds one. (An unknown ID is left to the write.)
+    fn holds_no_lock(&self, id: Id) -> Result<(), WriteError> {
+        let mut stack: Vec<NodeId> = self.node(id).into_iter().collect();
+        // The whole document is no block to move or delete.
+        if stack.first() == Some(&self.tree.root()) {
+            return Ok(());
+        }
+        while let Some(n) = stack.pop() {
+            let node = self.tree.node(n);
+            if matches!(node.kind, Kind::Locked { .. }) {
+                return Err(WriteError::Locked(id));
+            }
+            stack.extend(&node.children);
+        }
+        Ok(())
+    }
+
     fn single_span(&self, id: Id) -> Result<Range<usize>, WriteError> {
         let node = self.node(id).ok_or(WriteError::UnknownId(id))?;
         match self.tree.node(node).spans.as_slice() {
@@ -219,6 +271,7 @@ impl<E: Embed> Session<E> {
     /// how its neighbours parse (an rST paragraph ending in `::` makes the
     /// next block literal).
     pub fn replace(&mut self, id: Id, source: &str) -> Result<(), WriteError> {
+        self.unlocked(id)?;
         let edit = self.single_span(id)?;
         let target = self.nodes[&id];
         let text = splice(&self.source, &edit, source);
@@ -244,6 +297,7 @@ impl<E: Embed> Session<E> {
     /// The deleted node and its descendants lose their IDs; every other node
     /// keeps its own.
     pub fn delete(&mut self, id: Id) -> Result<(), WriteError> {
+        self.holds_no_lock(id)?;
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
         if !self.is_block(target) {
@@ -311,13 +365,14 @@ impl<E: Embed> Session<E> {
         index: usize,
         source: &str,
     ) -> Result<Vec<Id>, WriteError> {
+        self.unlocked(parent)?;
         let p = self.node(parent).ok_or(WriteError::UnknownId(parent))?;
         let kids = self.container_children(parent, p)?;
         if index < self.first_block(p) || index > kids.len() {
             return Err(WriteError::BadIndex(parent));
         }
         let src = ensure_newline(source);
-        let alone = self.embedder.embed(&src);
+        let alone = lock::strict(&self.embedder, &src).ok_or(WriteError::Inexpressible(parent))?;
         let alone_rows = alone.semantic(&src);
         if alone.node(alone.root()).children.is_empty()
             || alone
@@ -371,12 +426,13 @@ impl<E: Embed> Session<E> {
         spec: &Spec,
         projector: &impl Project,
     ) -> Result<Id, WriteError> {
+        self.unlocked(parent)?;
         if projector.format() != self.embedder.format() {
             return Err(WriteError::Inexpressible(parent));
         }
         let wanted = spec.to_tree();
         let text = projector.project(&wanted, "");
-        let alone = self.embedder.embed(&text);
+        let alone = lock::strict(&self.embedder, &text).ok_or(WriteError::Inexpressible(parent))?;
         let spelled = alone.node(alone.root()).children.clone();
         let [only] = spelled.as_slice() else {
             return Err(WriteError::Inexpressible(parent));
@@ -415,6 +471,8 @@ impl<E: Embed> Session<E> {
     /// equal the old tree with that subtree moved, else
     /// [`WriteError::Inexpressible`].
     pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
+        self.holds_no_lock(id)?;
+        self.unlocked(parent)?;
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
         let old_parent = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
@@ -832,6 +890,7 @@ impl<E: Embed> Session<E> {
     /// of a list has nothing to go into: [`WriteError::BadIndex`].
     /// [`Session::unnest_item`] undoes this.
     pub fn nest_item(&mut self, id: Id) -> Result<(), WriteError> {
+        self.unlocked(id)?;
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
         let list = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
@@ -943,6 +1002,7 @@ impl<E: Embed> Session<E> {
     /// comes out as a sibling after the item), then nest the item and each of
     /// them again, in order.
     pub fn unnest_item(&mut self, id: Id) -> Result<(), WriteError> {
+        self.unlocked(id)?;
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         let sub = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
         let holder = self.tree.parent(sub).ok_or(WriteError::NotABlock(id))?;
@@ -1013,6 +1073,7 @@ impl<E: Embed> Session<E> {
     /// [`WriteError::Inexpressible`] otherwise). Other kinds of node:
     /// [`WriteError::NotABlock`].
     pub fn dissolve(&mut self, id: Id) -> Result<(), WriteError> {
+        self.unlocked(id)?;
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         let kind = self.tree.node(target).kind.clone();
         if !self.is_block(target) {
@@ -1250,7 +1311,10 @@ impl<E: Embed> Session<E> {
             .ok_or(WriteError::NotABlock(Id(0)))?;
         let nodes: Vec<NodeId> = ids
             .iter()
-            .map(|&i| self.node(i).ok_or(WriteError::UnknownId(i)))
+            .map(|&i| {
+                self.unlocked(i)?;
+                self.node(i).ok_or(WriteError::UnknownId(i))
+            })
             .collect::<Result<_, _>>()?;
         let parent = self
             .tree
@@ -1358,6 +1422,7 @@ impl<E: Embed> Session<E> {
         index: usize,
         title: &str,
     ) -> Result<Id, WriteError> {
+        self.unlocked(parent)?;
         let p = self.node(parent).ok_or(WriteError::UnknownId(parent))?;
         if !matches!(
             self.tree.node(p).kind,
@@ -1460,6 +1525,7 @@ impl<E: Embed> Session<E> {
     /// it can't be written (in rST, for a level whose underline style the
     /// document doesn't have).
     pub fn section_out(&mut self, id: Id) -> Result<(), WriteError> {
+        self.holds_no_lock(id)?;
         self.move_section(id, true)
     }
 
@@ -1469,6 +1535,7 @@ impl<E: Embed> Session<E> {
     /// changes only in that the section now follows the blocks of its new
     /// parent. Every node keeps its ID. See [`Session::section_out`].
     pub fn section_in(&mut self, id: Id) -> Result<(), WriteError> {
+        self.holds_no_lock(id)?;
         self.move_section(id, false)
     }
 
@@ -1709,6 +1776,7 @@ impl<E: Embed> Session<E> {
     /// old tree with the heading moved past those blocks, else
     /// [`WriteError::Inexpressible`].
     pub fn shift_heading(&mut self, id: Id, by: isize) -> Result<(), WriteError> {
+        self.unlocked(id)?;
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         if !matches!(self.tree.node(target).kind, Kind::Section { .. }) {
             return Err(WriteError::NotABlock(id));
@@ -1780,6 +1848,7 @@ impl<E: Embed> Session<E> {
     /// document must equal the retyped tree, with the blocks a new heading
     /// takes moved into its section, else [`WriteError::Inexpressible`].
     pub fn retype(&mut self, id: Id, to: Retype) -> Result<Id, WriteError> {
+        self.unlocked(id)?;
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         let parent = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
         if !matches!(
@@ -1924,6 +1993,7 @@ impl<E: Embed> Session<E> {
     /// whitespace, with no emphasis, link or code span cut in two. Else
     /// [`WriteError::Inexpressible`].
     pub fn split(&mut self, id: Id, at: usize) -> Result<Id, WriteError> {
+        self.unlocked(id)?;
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
         self.require_paragraph(id, target)?;
@@ -1994,6 +2064,8 @@ impl<E: Embed> Session<E> {
     /// what the two said: no emphasis, link or code span may form or break
     /// across the join. Else [`WriteError::Inexpressible`].
     pub fn merge(&mut self, first: Id, second: Id) -> Result<(), WriteError> {
+        self.unlocked(first)?;
+        self.unlocked(second)?;
         let (_ea, eb) = (self.single_span(first)?, self.single_span(second)?);
         let (na, nb) = (self.nodes[&first], self.nodes[&second]);
         let parent = self.require_paragraph(first, na)?;
@@ -2055,7 +2127,7 @@ impl<E: Embed> Session<E> {
     /// The rows of `src` parsed on its own, with its one top-level block
     /// placed at `depth`, if it is exactly one paragraph.
     fn paragraph_alone(&self, src: &str, depth: usize) -> Option<Vec<Row>> {
-        let alone = self.embedder.embed(src);
+        let alone = lock::strict(&self.embedder, src)?;
         let kids = &alone.node(alone.root()).children;
         if kids.len() != 1 || alone.node(kids[0]).kind != Kind::Paragraph {
             return None;
@@ -2346,8 +2418,20 @@ impl<E: Embed> Session<E> {
         texts: Vec<String>,
         expected: Vec<(Row, Option<NodeId>)>,
     ) -> Result<Vec<(usize, Id)>, WriteError> {
+        // A candidate that is meant to hold no lock must be read faithfully
+        // as it stands; there is no use searching it for boundaries.
+        let locks = expected
+            .iter()
+            .any(|(row, _)| matches!(row.1, Kind::Locked { .. }));
         for text in texts {
-            let tree = self.embedder.embed(&text);
+            let tree = if locks {
+                Some(self.embedder.embed(&text))
+            } else {
+                lock::strict(&self.embedder, &text)
+            };
+            let Some(tree) = tree else {
+                continue;
+            };
             let got = tree.semantic(&text);
             if got.len() != expected.len() || !got.iter().zip(&expected).all(|(g, (e, _))| g == e) {
                 continue;
@@ -2385,6 +2469,7 @@ impl<E: Embed> Session<E> {
                 | Kind::ListItem
                 | Kind::CodeBlock
                 | Kind::ThematicBreak
+                | Kind::Locked { .. }
                 | Kind::Opaque { .. }
         ) && matches!(
             parent,
@@ -2732,7 +2817,7 @@ fn flat<'a>(rows: impl Iterator<Item = &'a Row>) -> String {
     rows.filter_map(|(_, kind, attrs)| match kind {
         Kind::Text | Kind::InlineCode => attrs.get("value"),
         Kind::Math => attrs.get("source"),
-        Kind::Opaque { .. } => attrs.get("raw"),
+        Kind::Opaque { .. } | Kind::Locked { .. } => attrs.get("raw"),
         _ => None,
     })
     .flat_map(|v| v.chars().filter(|c| !c.is_whitespace()))
@@ -2856,6 +2941,7 @@ fn shift(spans: &[Range<usize>], edit: &Range<usize>, len: usize) -> Option<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lock::Block;
 
     /// A toy front end: blank-line-separated blocks; a block starting with
     /// `# ` is a level-1 section title, and the section runs to the next one.
@@ -2866,7 +2952,24 @@ mod tests {
             "toy"
         }
 
-        fn embed(&self, source: &str) -> Tree {
+        fn read(&self, source: &str) -> Reading {
+            let blocks = source
+                .split_inclusive("\n\n")
+                .map(|text| Block {
+                    text: text.to_owned(),
+                    shape: text.to_owned(),
+                })
+                .collect();
+            Reading {
+                tree: self.tree_of(source),
+                blocks,
+                definitions: String::new(),
+            }
+        }
+    }
+
+    impl Toy {
+        fn tree_of(&self, source: &str) -> Tree {
             // Blocks as (span, is a title).
             let mut blocks = Vec::new();
             let mut at = 0;

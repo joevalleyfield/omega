@@ -260,6 +260,7 @@ version = "0.0.0"
 dependencies = [
  "omega-core",
  "omega-roundtrip",
+ "omega-rst",
  "panache-parser",
  "proptest",
 ]

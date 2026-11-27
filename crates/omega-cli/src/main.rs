@@ -38,7 +38,9 @@ tree prints the lossless CST of a .md (default flavor commonmark) or .rst file.
 sem prints the semantic tree (Ω stage 0) of a .md or .rst file, one node per
 line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
 `Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges; --values adds
-each node's attributes as key=JSON-string pairs.
+each node's attributes as key=JSON-string pairs. `Locked:md` is text the
+front end can't read faithfully, kept verbatim; the writing commands below
+refuse to change it.
 delete removes the block that row N of `omega sem FILE` names (rows count
 from 0) through a session, and prints the resulting document; if no spelling
 of the rest means the same as the tree without that block, it says so and
@@ -241,6 +243,7 @@ fn sem(args: &[String]) -> ExitCode {
                 let kind = match kind {
                     omega_core::Kind::Section { level } => format!("Section:{level}"),
                     omega_core::Kind::Opaque { format, kind } => format!("Opaque:{format}:{kind}"),
+                    omega_core::Kind::Locked { format } => format!("Locked:{format}"),
                     other => format!("{other:?}"),
                 };
                 let spans: Vec<String> = spans

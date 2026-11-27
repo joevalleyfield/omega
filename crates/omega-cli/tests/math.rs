@@ -234,10 +234,27 @@ fn the_math_fence_works_inside_containers() {
         md,
         "> ```math\n> a\n>   b\n>\n> c\n> ```\n\n- ```math\n  x\n  - y\n  ```\n"
     );
-    for flavor in Flavor::ALL {
+    for flavor in [Flavor::CommonMark, Flavor::Pandoc] {
         let again = Panache::new(flavor).embed(&md);
         assert_eq!(maths(&again, &md), maths(&tree, ""), "{flavor:?}");
     }
+    // GFM's tree of a quoted fence with several lines moves the later lines'
+    // `> ` before the text, so it doesn't print back and the quote locks
+    // (README, "Locked blocks"). The fence in the list item reads.
+    assert_ne!(
+        omega_md::parse(&md, Flavor::Gfm).to_string(),
+        md,
+        "the parser prints this back now: GFM belongs in the loop above"
+    );
+    let again = Panache::new(Flavor::Gfm).embed(&md);
+    assert_eq!(maths(&again, &md), maths(&tree, "")[1..]);
+    let locked: Vec<&str> = again
+        .preorder()
+        .into_iter()
+        .filter(|&n| matches!(again.node(n).kind, Kind::Locked { .. }))
+        .map(|n| &md[again.node(n).extent()])
+        .collect();
+    assert_eq!(locked, [&md[..md.find("\n\n- ").unwrap() + 1]]);
 }
 
 /// What cannot be reflowed goes to the carrier: a first line that opens a

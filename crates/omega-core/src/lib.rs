@@ -6,17 +6,20 @@
 //! point at the source spans they came from, with the source text itself as
 //! the trivia layer, inside a [`Session`] that hands out node IDs and accepts
 //! structured writes. Front ends implement [`Embed`]; this crate never sees
-//! a parser.
+//! a parser. Where a front end can't read text faithfully, that text becomes
+//! a locked block ([`Kind::Locked`]).
 
 // Span lists (`vec![start..end]`) are lists of ranges by design; a single
 // range in one is the common case, not a typo for a range of numbers.
 #![allow(clippy::single_range_in_vec_init)]
 
 pub mod laws;
+mod lock;
 mod session;
 mod spec;
 mod tree;
 
+pub use lock::{Block, Reading, starts_common_list_item};
 pub use session::{Embed, Enclose, Id, Project, Retype, Session, WriteError};
 pub use spec::Spec;
 pub use tree::{Kind, Node, NodeId, Tree};

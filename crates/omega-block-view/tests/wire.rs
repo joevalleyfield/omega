@@ -860,3 +860,42 @@ fn dropping_a_section_deeper_changes_its_level_and_says_so() {
     assert!(ok(&server.undo()));
     assert_eq!(server.text(), doc);
 }
+
+/// A file the Markdown parser reads wrongly: its tree drops bytes, so the
+/// paragraph used to show as `uoted` and an edit of it rewrote line 1.
+const UNFAITHFUL: &str = "- - > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
+
+#[test]
+fn an_edit_beside_a_locked_block_changes_only_what_is_shown() {
+    let server = Server::start("locked.md", UNFAITHFUL);
+    let state = server.get("/state");
+    assert!(state.contains("\"kind\":\"locked\""), "{state}");
+    assert!(state.contains("\"text\":\"after\""), "{state}");
+    let paragraph = id_of(&state, "paragraph", 0);
+    let reply = server.op(&[("op", "replace"), ("ids", &paragraph), ("text", "uotedZ")]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), UNFAITHFUL.replace("after", "uotedZ"));
+    // The locked block takes no write of its own.
+    let lock = id_of(&server.get("/state"), "locked", 0);
+    let before = server.text();
+    for fields in [
+        [("op", "replace"), ("ids", lock.as_str()), ("text", "x")],
+        [("op", "delete"), ("ids", lock.as_str()), ("text", "")],
+        [("op", "down"), ("ids", lock.as_str()), ("text", "")],
+        [
+            ("op", "retype"),
+            ("ids", lock.as_str()),
+            ("to", "heading:1"),
+        ],
+    ] {
+        let reply = server.op(&fields);
+        assert!(!ok(&reply), "{reply}");
+        assert_eq!(server.text(), before);
+    }
+    // Editing the file text is how it is repaired.
+    let repaired = before.replace("- - > quoted text", "- > quoted text");
+    let reply = server.op(&[("op", "text"), ("text", &repaired)]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), repaired);
+    assert!(!server.get("/state").contains("\"kind\":\"locked\""));
+}

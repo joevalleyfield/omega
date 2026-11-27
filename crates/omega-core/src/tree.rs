@@ -66,6 +66,13 @@ pub enum Kind {
     /// be a block of its own. The node holds no expression tree: a view
     /// derives one from `source` (`omega-math`).
     Math,
+    /// Source the front end can't read faithfully, kept verbatim and never
+    /// looked inside (README, "Locked blocks"). A block of the document or a
+    /// section with no children and one span; only [`crate::Embed::embed`]
+    /// makes one. Its meaning ([`Tree::semantic`]) includes its exact text.
+    Locked {
+        format: &'static str,
+    },
     /// A construct outside the vocabulary: its front end (`"md"`, `"rst"`) and
     /// the front end's own name for it (e.g. `"DIRECTIVE"`).
     Opaque {
@@ -191,7 +198,7 @@ impl Tree {
             }
             let node = self.node(id);
             let mut attrs = node.attrs.clone();
-            if matches!(node.kind, Kind::Opaque { .. }) {
+            if matches!(node.kind, Kind::Opaque { .. } | Kind::Locked { .. }) {
                 attrs.insert("raw".to_owned(), self.raw(id, source).into_owned());
             }
             out.push((depth, node.kind.clone(), attrs));
@@ -212,7 +219,7 @@ impl Tree {
         while let Some((n, depth)) = stack.pop() {
             let node = self.node(n);
             let mut attrs = node.attrs.clone();
-            if matches!(node.kind, Kind::Opaque { .. }) {
+            if matches!(node.kind, Kind::Opaque { .. } | Kind::Locked { .. }) {
                 attrs.insert("raw".to_owned(), self.raw(n, source).into_owned());
             }
             out.push((depth, node.kind.clone(), attrs));
@@ -260,6 +267,17 @@ impl Tree {
     /// - each child span lies inside one of its parent's spans;
     /// - siblings are in source order and don't overlap.
     pub fn check(&self, len: usize) -> Result<(), String> {
+        self.check_shape(len, false)
+    }
+
+    /// [`Tree::check`] as a test of a front end's reading: siblings may also
+    /// share exactly the same spans, as the nodes decoded from one rST nesting
+    /// carrier do (they have no bytes of their own).
+    pub(crate) fn check_reading(&self, len: usize) -> Result<(), String> {
+        self.check_shape(len, true)
+    }
+
+    fn check_shape(&self, len: usize, shared: bool) -> Result<(), String> {
         let root = self.node(self.root());
         if root.spans != [0..len] {
             return Err(format!("root spans {:?}, source is 0..{len}", root.spans));
@@ -293,7 +311,7 @@ impl Tree {
             }
             for pair in node.children.windows(2) {
                 let (a, b) = (self.node(pair[0]), self.node(pair[1]));
-                if a.extent().end > b.extent().start {
+                if a.extent().end > b.extent().start && !(shared && a.spans == b.spans) {
                     return Err(format!(
                         "siblings {:?} {:?} and {:?} {:?} overlap or are out of order",
                         a.kind,

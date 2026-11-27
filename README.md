@@ -68,7 +68,10 @@ another site's page. Other programs on the same computer can still use it
 In the page you can edit text in the blocks or in the file text, add, move,
 delete and retype blocks, undo, and save. It follows the file while another
 program writes to it ([when the file changes
-underneath](#when-the-file-changes-underneath)). Started with
+underneath](#when-the-file-changes-underneath)). Text the front end can't read
+faithfully appears as a block it won't edit, and is repaired in the file text.
+That protection has [known gaps](#locked-blocks), so the advice to use a copy or
+version control stands. Started with
 `--send-command CMD`, it also offers Send, which saves the file and runs that
 command on it, and Cancel ([the contract](docs/block-view-wire.md#send)). The
 command runs with your permissions, and it keeps running if the server stops
@@ -76,10 +79,10 @@ command runs with your permissions, and it keeps running if the server stops
 
 | Piece | State |
 |---|---|
-| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 97/97 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`); on such a file the block view can crash, show wrong text or save an edit in the wrong place. Some CommonMark misreadings that do print back are also known. The planned containment is [locked blocks](#locked-blocks), not built. See `tasks/open/261126-lossy-markdown-parses.md`. |
+| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 97/97 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`). A GFM ```` ```math ```` fence of several lines in a quote is another. Text that fails the checks opens as [locked blocks](#locked-blocks) (the first slice), which doesn't repair the parser. Some CommonMark misreadings that do print back are also known, and nothing contains them. See `tasks/open/261126-lossy-markdown-parses.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (114 files in all). |
-| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
+| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (slice 1 of 4). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
@@ -180,7 +183,32 @@ machinery out of the critical path.
 
 ### Locked blocks
 
-*Not built (2026-11-26).*
+*Partly built (observed, 2026-11-26): the first of the four slices in
+`tasks/open/261126-locked-blocks.md`.* The rules below describe the whole
+design.
+
+**Built:** both front ends are read through the checks, and a file with text
+that fails them opens with that text locked. No ID names anything inside a lock.
+A write on a locked block, into one, or that would move or delete a section
+holding one is refused. Other structured writes are accepted only if every
+locked block keeps its exact text. `omega sem` shows locked blocks, and the
+block view shows one as a plain opaque block that it won't edit. A text edit
+whose result fails the checks is kept, and locks.
+
+**Not built:** editing a locked block's own text (repair it in the whole file's
+text), moving or deleting a locked block or a section holding one, the verbatim
+block in another format (for now a locked block's text travels there in the
+ordinary opaque carrier, which a rendered rST page doesn't show), and the block
+view's label, explanation and cause codes.
+
+**Still unprotected.** A write can still change the wrong thing where:
+- a parse prints back and misreads the text (below);
+- a lock ends too early. A damaged block can leave an HTML comment or a code
+  fence open across a blank line. The lock then stops at the blank line, and
+  text that belongs inside the comment or fence is left open (*observed*, with
+  both, in `crates/omega-md/tests/locked.rs`);
+- the front end crashes without unwinding or never returns, which ends or
+  stalls the program (below).
 
 A front end can be wrong about its own text: its concrete syntax tree doesn't
 print back as the source. That is a defect in the front end, which breaks L2
@@ -276,6 +304,102 @@ wrong, and a write made from them can change the wrong bytes.
 
 The checks apply whether or not the parser panics: a build that skips a
 parser's own assertion can return a bad tree instead.
+
+#### The front-end contract (proposed)
+
+*Proposed* (assistant, 2026-11-26, for slice 1 of
+`tasks/open/261126-locked-blocks.md`). The behaviour above is the user's. This
+part is how the engineer built it, and the user has not reviewed it.
+
+**What a front end gives.** For one text, a *reading*:
+- the semantic tree;
+- the top-level blocks of its concrete syntax tree, in order, blank lines
+  included, each with the text the tree prints for it and its *shape*: its
+  kinds and token texts, with no positions;
+- the text of the definitions that other blocks may depend on (in Markdown,
+  link reference and footnote definitions).
+
+It also says whether an unindented line begins a list item, with a default that
+accepts the common bullets and enumerators. Nothing else about the format
+reaches `omega-core`.
+
+**The checks.** A reading of a text is *faithful* when the blocks' texts,
+joined, are the text; the semantic tree passes `Tree::check`; and every span
+begins and ends between characters. One allowance is made to `Tree::check`:
+sibling nodes may share exactly the same spans, because the nodes `omega-rst`
+decodes from one nesting carrier all sit at the carrier's bytes
+(*observed*: without it, valid rST that Ω writes would lock). The core calls the front end inside
+`catch_unwind`. A faithful reading's tree is used as it is, so a file without a
+failure gets the tree it got before. A panic on the document locks the whole
+file. Any other unfaithful reading starts the boundary search.
+
+**Representation.** A locked block is a node of its own kind,
+`Locked { format }`. It is a child of the document or of a section, has no
+children, and has one span of source bytes: from the start of its first line
+that isn't blank to the end of its last one. A whole-file lock spans the whole
+source, blank lines included. Its meaning includes its exact text, so two trees
+mean the same only if their locked text is byte for byte equal. A comment or
+carrier written in a source file can't produce this kind.
+
+**The boundary search** follows the spike's *blank-line* variant.
+1. A *stretch* is a run of the reading's blocks whose text is found in the
+   source, starting and ending at line starts, where both ends are places a
+   lock edge may be.
+2. A stretch *passes* if, read apart, it is faithful and gives blocks of the
+   same shapes. When it doesn't start the file, a placeholder paragraph goes
+   before it. If it fails, contains `[` and the document has definitions, it is
+   tried again with them after it.
+3. The search takes the longest passing stretch at the start of the file, then
+   the longest one at the end, then, between them and in order, the longest
+   ones it can find. What no passing stretch covers is locked. A gap holding
+   only blank lines locks nothing.
+4. The tree for the whole file comes from one more reading, of the source with
+   each locked range overwritten by a one-line placeholder paragraph of the
+   same number of bytes, keeping its final line ending. No position moves, and
+   the front end builds sections itself. This reading must be faithful, each
+   placeholder must be a top-level block of its own, and each open stretch
+   must have the shapes it had (with the definitions appended after the end of
+   the source if needed). The placeholder's node becomes the locked block.
+5. If any of this fails, or the search needs more than 256 readings, the whole
+   file is one locked block.
+
+A heading inside a lock is not a heading to Ω, so the blocks after the lock
+stay in the section that was open before it. Whether that is acceptable is
+*questioned*.
+
+**Writes.** In the first slice, no ID names anything inside a lock. An
+operation on a locked block itself, or one that would put something into it,
+and one that would move or delete a section holding one, is refused with
+`WriteError::Locked`, and nothing changes. Other structured writes are checked
+as before: the result must mean what the operation promised, so every locked
+block must still be there with the same text, and no new one may appear. A
+candidate text that fails the checks or panics the front end is therefore
+discarded. A piece of text that a write reads on its own (an inserted block, a
+half of a split) must be faithful as it stands. `replace` is a text edit: its
+result is read like a newly opened document, locks included. Replacing the
+whole document is how a lock is repaired until its raw text can be edited.
+
+**Failures that can't be caught.** A crash that doesn't unwind ends the
+process whatever the core does: a stack overflow, an abort, running out of
+memory, or any panic in a build set to `panic = "abort"` (Ω's builds aren't).
+A parser that never returns is not detected either. Deeply nested input
+reaches the first and the last of these (observed, see the task's evidence).
+
+*Observed* with the built search (2026-11-26; the numbers and how to repeat
+them are in the task):
+- Where there is no place a lock edge may be, it locks far more than the
+  failing block. A long loose list is the main case: every blank line in it lies
+  between list items, so the whole list locks, and a file that is one such list
+  locks whole.
+- It can only leave open what the damaged reading has as blocks. Where that
+  reading puts the rest of a file into one block, the rest locks.
+- A file whose only content is the failing text is locked whole, blank lines
+  included. So a delete that would leave a lock as a file's only content is
+  refused.
+- `catch_unwind` caught the parser panics tried, in debug and release builds.
+  The panic's message is still printed to standard error. Deeply nested input
+  overflows the stack, which aborts both builds, and one such input ran for more
+  than 60 s in a debug build.
 
 **What it doesn't cover:** a parse that prints back exactly and still
 misreads the text. Finding that needs a reference to compare with (L10), and
@@ -827,9 +951,11 @@ move along two separate axes, and the view keeps them separate:
   opened (L8). Observed: `delete` and `move` accept any block, opaque ones
   included. The corpus tests try `delete` on every kind of node but `move`
   mostly on paragraphs, so moving opaque blocks has had less testing.
-- **Text the front end can't read faithfully will show as a locked block**
-  (decided, not built; see [Locked blocks](#locked-blocks) for how it is
-  edited, moved and explained).
+- **Text the front end can't read faithfully shows as a locked block**
+  (decided; see [Locked blocks](#locked-blocks) for how it is to be edited,
+  moved and explained). *Observed* (2026-11-26): the page so far shows it as a
+  plain opaque block, which it won't edit; its text changes through the file
+  text.
 - **After every write the view reads the tree again** (proposed). Changing one
   block can change how the next one parses. In rST, a paragraph that now ends
   in `::` turns the block after it into a literal block. So the view can't

@@ -22,10 +22,11 @@
 //! it a depth past six. Headings anywhere else (in a block quote or a list
 //! item) can't open sections and are opaque.
 
+use std::fmt::Write as _;
 use std::ops::Range;
 
-use omega_core::{Embed, Kind, NodeId, Tree};
-use panache_parser::syntax::SyntaxKind as Md;
+use omega_core::{Block, Embed, Kind, NodeId, Reading, Tree};
+use panache_parser::syntax::{SyntaxElement, SyntaxKind as Md};
 
 use crate::decode::{self, Piece};
 use crate::{Panache, SyntaxNode, parse};
@@ -35,11 +36,19 @@ impl Embed for Panache {
         "md"
     }
 
-    fn embed(&self, source: &str) -> Tree {
+    fn read(&self, source: &str) -> Reading {
         let cst = parse(source, self.flavor);
         let mut tree = Tree::new(source.len());
         sections(&cst, &mut tree, source.len());
-        tree
+        Reading {
+            tree,
+            blocks: cst.children_with_tokens().map(|e| block(&e)).collect(),
+            definitions: cst
+                .descendants()
+                .filter(|n| matches!(n.kind(), Md::REFERENCE_DEFINITION | Md::FOOTNOTE_DEFINITION))
+                .map(|n| definition_text(&n))
+                .collect(),
+        }
     }
 
     fn heading_spellings(
@@ -62,6 +71,58 @@ impl Embed for Panache {
         }
         out
     }
+}
+
+/// A top-level CST element as the core compares it: its text, and its kinds
+/// and token texts without positions.
+fn block(element: &SyntaxElement) -> Block {
+    let mut block = Block {
+        text: String::new(),
+        shape: String::new(),
+    };
+    describe(element, &mut block);
+    block
+}
+
+fn describe(element: &SyntaxElement, into: &mut Block) {
+    if let Some(node) = element.as_node() {
+        into.shape.push('(');
+        into.shape.push(kind_mark(node.kind() as u16));
+        for child in node.children_with_tokens() {
+            describe(&child, into);
+        }
+        into.shape.push(')');
+    } else if let Some(token) = element.as_token() {
+        into.text.push_str(token.text());
+        into.shape.push(kind_mark(token.kind() as u16));
+        // The length keeps a token's text from reading as more structure.
+        push_number(&mut into.shape, token.text().len());
+        into.shape.push_str(token.text());
+    }
+}
+
+/// A syntax kind as one character, from a private-use area.
+fn kind_mark(kind: u16) -> char {
+    char::from_u32(0xF_0000 + u32::from(kind)).expect("a private-use character")
+}
+
+fn push_number(into: &mut String, number: usize) {
+    let _ = write!(into, "{number}:");
+}
+
+/// A definition's text as a line of its own, without the container prefixes
+/// it may sit behind.
+fn definition_text(node: &SyntaxNode) -> String {
+    let mut text: String = node
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| !decode::is_prefix(t.kind()))
+        .map(|t| t.text().to_owned())
+        .collect();
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
 }
 
 fn span(node: &SyntaxNode) -> Range<usize> {

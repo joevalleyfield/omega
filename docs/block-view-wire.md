@@ -48,7 +48,7 @@ A block in a reply looks like this:
 | Field | Meaning |
 |---|---|
 | `id` | the token |
-| `kind` | `document`, `section`, `paragraph`, `quote`, `bullet list`, `ordered list`, `item`, `code`, `rule`, or the lowercased name of an opaque construct |
+| `kind` | `document`, `section`, `paragraph`, `quote`, `bullet list`, `ordered list`, `item`, `code`, `rule`, `locked`, or the lowercased name of an opaque construct |
 | `level` | heading level for a section, otherwise 0 |
 | `container` | whether it holds blocks (`children`) or is a leaf |
 | `offset` | 1 for a section (its title is shown as `text`), otherwise 0 |
@@ -56,6 +56,14 @@ A block in a reply looks like this:
 | `from`, `to` | where it sits in the file text, in UTF-16 units |
 | `text` | a leaf's whole text with surrounding whitespace trimmed; a section's title; empty for other containers |
 | `children` | the nested blocks |
+
+A `locked` block holds text the front end can't read faithfully (README,
+"Locked blocks"). It is sent like an opaque leaf (`opaque` true, no
+`children`). An action on it, or one that would move or delete a section holding
+one, is refused with `ok` false and a message that says it is locked. Adding a
+block beside it is accepted. Its text changes through `op=text`, the whole file
+text, and it stops being locked once the file reads faithfully. The reply
+carries no cause yet.
 
 ## Requests
 

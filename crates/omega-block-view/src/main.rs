@@ -758,6 +758,7 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
         Kind::CodeBlock => ("code".to_owned(), 0, false),
         Kind::ThematicBreak => ("rule".to_owned(), 0, false),
         Kind::Opaque { kind, .. } => (kind.to_lowercase(), 0, false),
+        Kind::Locked { .. } => ("locked".to_owned(), 0, false),
         other => (format!("{other:?}").to_lowercase(), 0, false),
     };
     let text = match &node.kind {
@@ -795,7 +796,7 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
         quote(&name),
         container,
         usize::from(matches!(node.kind, Kind::Section { .. })),
-        matches!(node.kind, Kind::Opaque { .. }),
+        matches!(node.kind, Kind::Opaque { .. } | Kind::Locked { .. }),
         utf16(extent.start),
         utf16(extent.end),
         quote(&text),
@@ -806,6 +807,10 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
 fn why(e: &WriteError) -> String {
     match e {
         WriteError::UnknownId(_) => "That block no longer exists.".to_owned(),
+        WriteError::Locked(_) => {
+            "Refused: this would change, move or delete a locked block, whose text Ω can't read faithfully. Edit it in the file text. Nothing changed."
+                .to_owned()
+        }
         WriteError::NotABlock(_) => "That kind of block can't take this operation.".to_owned(),
         WriteError::NotContiguous(_) => "That block is in several pieces; can't edit it.".to_owned(),
         WriteError::Inexpressible(_) => {

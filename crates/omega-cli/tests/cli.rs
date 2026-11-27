@@ -187,3 +187,26 @@ fn sem_rejects_other_files_and_flavors() {
         Some(2)
     );
 }
+
+/// A file the Markdown parser can't read faithfully: `sem` shows the locked
+/// block as one, and the commands that write refuse it (README, "Locked
+/// blocks").
+#[test]
+fn sem_shows_a_locked_block_and_writes_to_it_are_refused() {
+    let path = std::env::temp_dir().join(format!("omega-cli-locked-{}.md", std::process::id()));
+    std::fs::write(&path, "Before.\n\n- - > quoted text\n\nAfter.\n").unwrap();
+    let file = path.to_str().unwrap();
+    let out = omega(&["sem", file]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        stdout(&out),
+        "0 Document 0..35\n1 Paragraph 0..8\n2 Text 0..8\n1 Locked:md 9..27\n\
+         1 Paragraph 28..35\n2 Text 28..35\n"
+    );
+    let out = omega(&["delete", file, "3"]);
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(said.contains("not deleted: Locked("), "{said}");
+    assert_eq!(stdout(&out), "");
+    std::fs::remove_file(path).unwrap();
+}
