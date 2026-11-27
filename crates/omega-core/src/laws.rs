@@ -10,7 +10,7 @@
 
 use std::ops::Range;
 
-use crate::session::{Embed, Enclose, Id, Session, WriteError};
+use crate::session::{Embed, Enclose, Id, Retype, Session, WriteError};
 use crate::tree::Kind;
 
 /// What a check needs to remember about a node before a write.
@@ -1828,4 +1828,230 @@ pub fn dissolve<E: Embed>(session: &mut Session<E>, id: Id) -> Result<bool, Stri
         return Err(format!("{what}: what it held is not where it was"));
     }
     Ok(true)
+}
+
+/// What [`line_endings`] did on one document.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Writes {
+    /// Operations tried, each on both copies.
+    pub tried: usize,
+    /// Those that were accepted.
+    pub written: usize,
+}
+
+type Operation<E> = Box<dyn Fn(&mut Session<E>) -> Result<(), WriteError>>;
+
+/// **Line endings** (README, "Line endings"): a structured write does the same
+/// thing to a CRLF document as to the same document with `\n` endings. Both
+/// accept it or both refuse it, and the CRLF result is the `\n` result with
+/// every line ending made CRLF, so no write adds a bare `\n`.
+///
+/// `source` must have no carriage return. Each operation is tried on at most
+/// `sample` places spread over the document. Snippets to insert are in the
+/// caller's `\n` endings, as a program would write them.
+pub fn line_endings<E: Embed + Clone + 'static>(
+    embedder: &E,
+    source: &str,
+    snippets: &[&'static str],
+    sample: usize,
+) -> Result<Writes, String> {
+    if source.contains('\r') {
+        return Err("line_endings: the source has a carriage return".to_owned());
+    }
+    let crlf = source.replace('\n', "\r\n");
+    let probe = Session::open(embedder.clone(), source.to_owned());
+    let other = Session::open(embedder.clone(), crlf.clone());
+    let tree = probe.tree();
+    let order = tree.preorder();
+    let kinds = |s: &Session<E>| -> Vec<Kind> {
+        let tree = s.tree();
+        tree.preorder()
+            .into_iter()
+            .map(|n| tree.node(n).kind.clone())
+            .collect()
+    };
+    if kinds(&probe) != kinds(&other) {
+        return Err("line_endings: the CRLF copy reads as other blocks".to_owned());
+    }
+    // Nodes are named by their place in preorder, the same in both copies.
+    let places = |wanted: &dyn Fn(&Kind) -> bool| -> Vec<usize> {
+        let all: Vec<usize> = (0..order.len())
+            .filter(|&i| wanted(&tree.node(order[i]).kind))
+            .collect();
+        let step = (all.len() / sample.max(1)).max(1);
+        all.into_iter().step_by(step).take(sample).collect()
+    };
+    let id = |s: &Session<E>, at: usize| s.id(s.tree().preorder()[at]);
+    let blocks = places(&|k| {
+        !matches!(
+            k,
+            Kind::Document | Kind::Title | Kind::Text | Kind::ListItem
+        )
+    });
+    let containers = places(&|k| {
+        matches!(
+            k,
+            Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+        )
+    });
+    let lists = places(&|k| matches!(k, Kind::BulletList | Kind::OrderedList));
+    let items = places(&|k| *k == Kind::ListItem);
+    let paragraphs = places(&|k| *k == Kind::Paragraph);
+    let sections = places(&|k| matches!(k, Kind::Section { .. }));
+    let size = |at: usize| tree.node(order[at]).children.len();
+
+    let mut operations: Vec<(String, Operation<E>)> = Vec::new();
+    let mut add = |name: String, op: Operation<E>| operations.push((name, op));
+    for &b in blocks.iter().chain(&items) {
+        add(format!("delete {b}"), Box::new(move |s| s.delete(id(s, b))));
+        for &c in &containers {
+            for index in [usize::from(sections.contains(&c)), size(c)] {
+                add(
+                    format!("move {b} to {c} at {index}"),
+                    Box::new(move |s| s.move_block(id(s, b), id(s, c), index)),
+                );
+            }
+        }
+        for (name, with) in [
+            ("quote", Enclose::Quote),
+            ("item", Enclose::Item),
+            ("list", Enclose::List),
+        ] {
+            add(
+                format!("enclose {b} in a {name}"),
+                Box::new(move |s| s.enclose(&[id(s, b)], with).map(|_| ())),
+            );
+        }
+        add(
+            format!("enclose {b} in a section"),
+            Box::new(move |s| s.enclose_section(&[id(s, b)], "New").map(|_| ())),
+        );
+        for &l in &lists {
+            add(
+                format!("move {b} into list {l}"),
+                Box::new(move |s| s.move_block(id(s, b), id(s, l), 0)),
+            );
+        }
+    }
+    for &c in containers.iter().chain(&lists) {
+        let first = usize::from(sections.contains(&c));
+        for (n, &snippet) in snippets.iter().enumerate() {
+            for index in [first, size(c)] {
+                add(
+                    format!("insert snippet {n} into {c} at {index}"),
+                    Box::new(move |s| s.insert_source(id(s, c), index, snippet).map(|_| ())),
+                );
+            }
+        }
+        let end = size(c);
+        add(
+            format!("insert a section into {c}"),
+            Box::new(move |s| s.insert_section(id(s, c), end, "New").map(|_| ())),
+        );
+    }
+    for &p in &paragraphs {
+        // Cut at the first space or line break of the paragraph's own text.
+        let text = probe.text(probe.id(order[p])).unwrap_or_default();
+        if let Some(at) = text.trim_end().find([' ', '\n']) {
+            // In the CRLF copy the paragraph's text is longer by one byte
+            // for each line break before the cut.
+            let long = at + text[..at].matches('\n').count();
+            add(
+                format!("split {p} at byte {at}"),
+                Box::new(move |s| {
+                    let at = if s.flush().contains('\r') { long } else { at };
+                    s.split(id(s, p), at)?;
+                    Ok(())
+                }),
+            );
+        }
+        if p + 1 < order.len() {
+            for next in (p + 1..order.len())
+                .filter(|&i| tree.node(order[i]).kind == Kind::Paragraph)
+                .take(1)
+            {
+                add(
+                    format!("merge {p} and {next}"),
+                    Box::new(move |s| s.merge(id(s, p), id(s, next))),
+                );
+            }
+        }
+        for level in [1, 3] {
+            add(
+                format!("retype {p} to heading {level}"),
+                Box::new(move |s| s.retype(id(s, p), Retype::Heading { level }).map(|_| ())),
+            );
+        }
+    }
+    for &s_at in &sections {
+        add(
+            format!("retype {s_at} to a paragraph"),
+            Box::new(move |s| s.retype(id(s, s_at), Retype::Paragraph).map(|_| ())),
+        );
+        add(
+            format!("section out {s_at}"),
+            Box::new(move |s| s.section_out(id(s, s_at))),
+        );
+        add(
+            format!("section in {s_at}"),
+            Box::new(move |s| s.section_in(id(s, s_at))),
+        );
+        for by in [-1, 1] {
+            add(
+                format!("shift {s_at} by {by}"),
+                Box::new(move |s| s.shift_heading(id(s, s_at), by)),
+            );
+        }
+    }
+    for &d in blocks.iter().chain(&sections) {
+        add(
+            format!("dissolve {d}"),
+            Box::new(move |s| s.dissolve(id(s, d))),
+        );
+    }
+    for &i in &items {
+        add(
+            format!("nest {i}"),
+            Box::new(move |s| s.nest_item(id(s, i))),
+        );
+        add(
+            format!("unnest {i}"),
+            Box::new(move |s| s.unnest_item(id(s, i))),
+        );
+    }
+
+    let mut done = Writes::default();
+    let mut wrong = Vec::new();
+    for (name, operation) in &operations {
+        let mut plain = Session::open(embedder.clone(), source.to_owned());
+        let mut long = Session::open(embedder.clone(), crlf.clone());
+        let (a, b) = (operation(&mut plain), operation(&mut long));
+        done.tried += 1;
+        match (a, b) {
+            (Ok(()), Ok(())) => {
+                done.written += 1;
+                let want = plain.flush().replace('\n', "\r\n");
+                if long.flush() != want {
+                    wrong.push(format!("{name}: wrote {:?}", long.flush()));
+                }
+            }
+            (Err(_), Err(_)) => {}
+            (a, b) => wrong.push(format!("{name}: `\\n` gave {a:?}, CRLF gave {b:?}")),
+        }
+    }
+    if wrong.is_empty() {
+        Ok(done)
+    } else {
+        Err(format!(
+            "line endings: {} of {} operations differ, first:\n{}",
+            wrong.len(),
+            done.tried,
+            wrong
+                .iter()
+                .take(6)
+                .map(|w| w.chars().take(260).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        ))
+    }
 }

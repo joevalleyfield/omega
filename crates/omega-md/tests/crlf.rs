@@ -1,0 +1,95 @@
+//! Structured writes on CRLF Markdown (README, "Line endings").
+
+use std::path::Path;
+
+use omega_core::{Kind, Session, laws};
+use omega_md::{Flavor, Panache};
+use omega_roundtrip::{ALL, Format, discover};
+
+/// Every kind of block a write moves or spells.
+const SAMPLE: &str = "# T\n\nOne two\nthree.\n\nFour five.\n\n- a b\n- c\n  d\n\n  - e\n\n1. f\n2. g\n\n> q one\n> two\n>\n> - h\n\n```py\nx = 1\n\ny = 2\n```\n\n    indented\n    code\n\n<div>\nraw\n</div>\n\nhard\\\nbreak and *em\nphasis* and `co\nde`.\n\n$$\na\n$$\n\n***\n\nSetext\n------\n\nSix.\n\n### Deep\n\nSeven.\n";
+
+const SNIPPETS: &[&str] = &[
+    "New words\nover two lines.\n",
+    "- x\n- y\n",
+    "> quoted\n> more\n",
+    "```\ncode\n\nmore\n```\n",
+    "<div>\nraw\n</div>\n",
+    "$$\nb\n$$\n",
+    "*a\nb* c\\\nd\n",
+];
+
+const FLAVORS: [Flavor; 3] = [Flavor::CommonMark, Flavor::Gfm, Flavor::Pandoc];
+
+#[test]
+fn writes_on_a_crlf_document_match_writes_on_the_same_lf_one() {
+    for flavor in FLAVORS {
+        let done = laws::line_endings(&Panache::new(flavor), SAMPLE, SNIPPETS, 40)
+            .unwrap_or_else(|e| panic!("{flavor:?}: {e}"));
+        println!("{flavor:?}: {done:?}");
+        assert!(done.written > 300, "{flavor:?}: {done:?}");
+    }
+}
+
+#[test]
+fn the_line_ending_law_holds_on_the_corpus() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (mut documents, mut written) = (0, 0);
+    for found in discover(&root, ALL).unwrap() {
+        let path = found.path.to_string_lossy().replace('\\', "/");
+        if found.format != Format::Markdown || !path.starts_with("corpus/") {
+            continue;
+        }
+        let text = std::fs::read_to_string(root.join(&found.path)).unwrap();
+        if text.contains('\r') {
+            continue;
+        }
+        let done = laws::line_endings(&Panache::default(), &text, &SNIPPETS[..2], 4)
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        documents += 1;
+        written += done.written;
+    }
+    println!("corpus: {documents} documents, {written} writes");
+    assert!(
+        documents > 10 && written > 500,
+        "{documents} documents, {written} writes"
+    );
+}
+
+/// A locked block keeps its bytes, which already end in CRLF, and the writes
+/// around it end their lines the same way.
+#[test]
+fn the_line_ending_law_holds_beside_a_lock() {
+    let source = "# T\n\nBefore.\n\n- - > quoted text\n\nAfter\nit.\n\n## S\n\nLast.\n";
+    for flavor in FLAVORS {
+        let panache = Panache::new(flavor);
+        let session = Session::open(panache.clone(), source.replace('\n', "\r\n"));
+        let tree = session.tree();
+        assert!(
+            tree.preorder()
+                .into_iter()
+                .any(|n| matches!(tree.node(n).kind, Kind::Locked { .. })),
+            "{flavor:?}: the input no longer locks"
+        );
+        let done = laws::line_endings(&panache, source, &SNIPPETS[..3], 12)
+            .unwrap_or_else(|e| panic!("{flavor:?}: {e}"));
+        println!("{flavor:?} beside a lock: {done:?}");
+        assert!(done.written > 40, "{flavor:?}: {done:?}");
+    }
+}
+
+/// What the law leaves alone: `replace` writes what it is given, and a
+/// document with mixed endings gets `\n` on new lines, as before.
+#[test]
+fn replace_and_mixed_documents_are_written_as_before() {
+    let mut session = Session::open(Panache::default(), "One.\r\n\r\nTwo.\r\n".to_owned());
+    let first = session.id(session.tree().preorder()[1]);
+    session.replace(first, "1.\n").unwrap();
+    assert!(session.flush().starts_with("1.\n"), "{:?}", session.flush());
+
+    let mixed = "One.\r\n\nTwo.\n";
+    let mut session = Session::open(Panache::default(), mixed.to_owned());
+    let root = session.id(session.tree().root());
+    session.insert_source(root, 2, "New.\n").unwrap();
+    assert_eq!(session.flush(), format!("{mixed}\nNew.\n"));
+}

@@ -1108,3 +1108,56 @@ fn a_caret_from_a_box_counts_a_crlf_once() {
         "{text:?}"
     );
 }
+
+#[test]
+fn the_pages_actions_end_their_lines_in_crlf_on_a_crlf_file() {
+    let doc = "# T\r\n\r\nOne two\r\nthree.\r\n\r\nFour.\r\n";
+    let server = Server::start("eol-actions.md", doc);
+    let bare = |text: &str| text.matches('\n').count() - text.matches("\r\n").count();
+    let check = |fields: &[(&str, &str)]| {
+        let reply = server.op(fields);
+        assert!(ok(&reply), "{fields:?}: {reply}");
+        let text = server.text();
+        assert_eq!(bare(&text), 0, "{fields:?}: {text:?}");
+    };
+    let paragraph = |n| id_of(&server.get("/state"), "paragraph", n);
+    check(&[("op", "down"), ("ids", &paragraph(0))]);
+    check(&[("op", "enclose"), ("ids", &paragraph(0)), ("with", "quote")]);
+    let section = id_of(&server.get("/state"), "section", 0);
+    check(&[("op", "add"), ("parent", &section), ("index", "1")]);
+    check(&[
+        ("op", "retype"),
+        ("ids", &paragraph(0)),
+        ("to", "heading:2"),
+    ]);
+    check(&[
+        ("op", "title"),
+        ("ids", &id_of(&server.get("/state"), "section", 1)),
+        ("text", "Renamed"),
+        ("lines", "lf"),
+    ]);
+}
+
+#[test]
+fn a_longer_title_lengthens_a_crlf_underline() {
+    for (name, doc) in [
+        ("eol-title.rst", "===\r\nOld\r\n===\r\n\r\nText.\r\n"),
+        ("eol-title.md", "Old\r\n===\r\n\r\nText.\r\n"),
+    ] {
+        let server = Server::start(name, doc);
+        let section = id_of(&server.get("/state"), "section", 0);
+        let reply = server.op(&[
+            ("op", "title"),
+            ("ids", &section),
+            ("text", "A longer one"),
+            ("lines", "lf"),
+        ]);
+        assert!(ok(&reply), "{name}: {reply}");
+        assert_eq!(
+            server.text(),
+            doc.replace("Old", "A longer one")
+                .replace("===", &"=".repeat(12)),
+            "{name}"
+        );
+    }
+}

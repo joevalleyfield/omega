@@ -1328,9 +1328,16 @@ endings (CRLF, `\n`, or a carriage return on its own):
 This covers text typed in the page: the Text pane and a leaf block's text (a
 locked block's box has [its own rule](#locked-blocks-in-the-page)). Positions
 the page works with, the Split caret among them, count a CRLF as one character.
-It doesn't cover the lines the structural operations write: in a CRLF file,
-some of those still end in `\n` (*observed*,
-`tasks/open/261127-crlf-structural-writes.md`).
+
+**Structured writes** (*proposed*, assistant, 2026-11-27,
+`tasks/open/261127-crlf-structural-writes.md`). In a document whose every line
+ending is CRLF, each line a structured write adds or respells ends in CRLF too,
+the lines of source handed to `insert_source` included. So the write does there
+what it does on the same document with `\n` endings. That is a property of the
+session, so it holds for every surface. `replace` is a text edit and writes
+what it is given. In a document that mixes endings, or has no line ending yet,
+structured writes still end new lines in `\n`; the lines they leave alone keep
+their own.
 
 ### How new text is written
 

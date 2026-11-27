@@ -410,7 +410,7 @@ impl<E: Embed> Session<E> {
         if index < self.first_block(p) || index > kids.len() {
             return Err(WriteError::BadIndex(parent));
         }
-        let src = ensure_newline(source);
+        let src = self.in_document_endings(ensure_newline(source));
         let alone = lock::strict(&self.embedder, &src).ok_or(WriteError::Inexpressible(parent))?;
         let alone_rows = alone.semantic(&src);
         if alone.node(alone.root()).children.is_empty()
@@ -2462,6 +2462,18 @@ impl<E: Embed> Session<E> {
             .collect()
     }
 
+    /// `text`, a candidate for a structured write or a piece of one, with the
+    /// document's line endings (README, "Line endings"). When every line
+    /// ending in the document is CRLF, a bare `\n` can only be one the write
+    /// spelled, and becomes CRLF. Otherwise `text` is left as it is.
+    fn in_document_endings(&self, text: String) -> String {
+        let pairs = self.source.matches("\r\n").count();
+        if pairs == 0 || pairs != self.source.matches('\n').count() {
+            return text;
+        }
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    }
+
     /// Try each candidate text in turn; install the first whose embedding
     /// means exactly `expected`, aligning IDs by position (a `Some` row is
     /// that old node, a `None` row is new). Returns the new rows' depth and
@@ -2479,6 +2491,7 @@ impl<E: Embed> Session<E> {
             .iter()
             .any(|(row, _)| matches!(row.1, Kind::Locked { .. }));
         for text in texts {
+            let text = self.in_document_endings(text);
             let tree = if locks {
                 lock::trial(&self.embedder, &text)
             } else {

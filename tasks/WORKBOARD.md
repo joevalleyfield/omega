@@ -7,13 +7,13 @@
 
 *PM cycle, 2026-11-27 (after slice 4).*
 
-1. **Line endings in the Text pane: done** (`261127-text-pane-crlf`, put first
-   by the user). Text typed in the page now keeps a file's endings. Structural
-   writes still add bare LF lines to a CRLF file
-   (`261127-crlf-structural-writes`, new, not triaged). The rule in README
-   "Line endings" is the assistant's **proposal**. `scripts/check.sh`: exit 0,
-   909 passed, 0 failed, 4 ignored; 41 page tests. Only headless Chrome ran
-   the page.
+1. **CRLF line endings: done** (`261127-text-pane-crlf` and
+   `261127-crlf-structural-writes`, both put first by the user). Text typed in
+   the page keeps a file's endings, and structured writes on an all-CRLF file
+   add no bare LF. Documents with mixed endings still get LF on lines a
+   structured write adds. Both rules in README "Line endings" are the
+   assistant's **proposals**. `scripts/check.sh`: exit 0, 917 passed, 0 failed,
+   4 ignored; 41 page tests. Only headless Chrome has run the page.
 2. **Locked blocks, slice 3** (`261126-locked-blocks`, the rST form). It is the
    last slice. It starts in the README with what the marker records, and then
    the task's README and Status check can close.
@@ -87,7 +87,6 @@ Markdown round trips).
 - **[`261126-locked-blocks`]** A file with text the front end can't read faithfully opens. That text is one or more locked blocks, and the rest works as before. No write acts on pos...
 - **[`261126-lossy-markdown-parses`]** No Markdown input loses or reorders bytes, and none that does can reach a write.
 - **[`261126-toas-omega-review`]** The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ...
-- **[`261127-crlf-structural-writes`]** Lines a structural write adds or respells in a CRLF file end in CRLF.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -109,7 +108,6 @@ Markdown round trips).
   - `261126-locked-blocks`: A file with text the front end can't read faithfully opens. That text is one or more locked blocks, and the rest works as before. No write acts on pos... (related `261126-lossy-markdown-parses`, `261126-fence-in-quoted-list-item`, `261018-block-view-skeleton`)
   - `261126-lossy-markdown-parses`: No Markdown input loses or reorders bytes, and none that does can reach a write. (related `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `261018-block-view-skeleton`)
   - `261126-toas-omega-review`: The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ... (related `261018-block-view-skeleton`, `261126-locked-blocks`)
-  - `261127-crlf-structural-writes`: Lines a structural write adds or respells in a CRLF file end in CRLF. (related `261127-text-pane-crlf`, `261015-operation-spelling-style`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -122,6 +120,7 @@ Markdown round trips).
 
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261127-text-pane-crlf`]** Closed 2026-11-27: text typed in the Text pane or in a block keeps the file's line endings, in the session and in the sa
+- **[`261127-crlf-structural-writes`]** Closed 2026-11-27: structured writes on an all-CRLF document add no bare LF, and do what they do on the same document wi
 - **[`261126-fence-in-quoted-list-item`]** Closed 2026-11-26: the fence opener is fixed in the fork (two local commits), the reported input and its variants print 
 - **[`261014-structured-operations`]** Closed 2026-10-15. Commits (jj), in order: `8bac0353` laws and delete; `c737693c` insert and move; `633aebc5` split and 
 - **[`261012-rst-tabs-inside-lines`]** - `tab_after_bar` un-ignored and passing; `tests/tabs.rs` has a case per marker (bullet, enumerator, field, option, `..`
@@ -130,5 +129,4 @@ Markdown round trips).
 - **[`261012-rst-inline-markup`]** - Tests from docutils for each rule; oracle inline comparison on the corpus; `scripts/check.sh`; operator check of `omeg
 - **[`261012-omega-core-stage-0`]** - **L2 through Ω:** `flush(embed(x)) = x` for every corpus and dogfood document, Markdown (all three flavors) and rST; p
 - **[`261012-cross-format-projection`]** - Unit tests per projector: each vocabulary construct spelled in default style; escaping; carriers encode and decode exa
-- **[`261011-scaffold-rust-workspace`]** Build, test, clippy and fmt all pass on the empty workspace; `cargo llvm-cov` reports 66.67% regions, and `omega` prints
 <!-- WORKBOARD:CLOSED:END -->

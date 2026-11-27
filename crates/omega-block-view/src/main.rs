@@ -1654,9 +1654,15 @@ fn retitled<E: Embed>(session: &Session<E>, section: NodeId, text: &str) -> Resu
         lines
             .iter()
             .enumerate()
-            .map(|(i, l)| match ruled(l) {
-                Some((c, n)) if i >= from && n < width => c.to_string().repeat(width),
-                _ => (*l).to_owned(),
+            .map(|(i, l)| {
+                // A CRLF line, split at its `\n`, keeps its `\r`.
+                let bare = l.strip_suffix('\r').unwrap_or(l);
+                match ruled(bare) {
+                    Some((c, n)) if i >= from && n < width => {
+                        c.to_string().repeat(width) + &l[bare.len()..]
+                    }
+                    _ => (*l).to_owned(),
+                }
             })
             .collect::<Vec<_>>()
             .join("\n")
