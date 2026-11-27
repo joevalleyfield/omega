@@ -5,39 +5,31 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-27.*
+*PM cycle, 2026-11-27 (after slice 4).*
 
-1. **Locked blocks in the block view, slice 4** (`261126-locked-blocks`, under
-   `261126-lossy-markdown-parses`). Slice 2 (writes) landed this cycle: a lock's
-   raw text can be edited, and a lock can be moved or deleted whole, alone or
-   with its section. The view's existing move and delete actions now do this,
-   but it shows a lock as a plain opaque block, without a label or an
-   explanation of how far the lock extends. On one real file with an inserted
-   failing shape, a lock was 1007 bytes and included a heading and readable
-   text, and deleting it removed all of them. The PM therefore proposes slice 4
-   before slice 3 (rST form). The earlier order was the assistant's proposal,
-   and slice 4 doesn't depend on slice 3. It starts in the README with the cause
-   codes, whose set is still questioned.
-2. **Measure the known failing shapes** in harvested messages
+1. **The Text pane's line endings** (`261127-text-pane-crlf`, proposed by the
+   engineer and the PM to come first). Typing one character there on a CRLF file
+   sent the whole file back with LF endings. It changes bytes the user didn't
+   edit, with or without a lock, and the page's description doesn't warn of it.
+2. **Locked blocks, slice 3** (`261126-locked-blocks`, the rST form). It is the
+   last slice. It starts in the README with what the marker records, and then
+   the task's README and Status check can close.
+3. **Measure the known failing shapes** in harvested messages
    (`261126-lossy-markdown-parses`). It needs no further decision and should
    guide which parser causes to fix.
+
+Slice 4 landed this cycle: the block view marks a locked block, explains it,
+shows how far it reaches before a delete, offers its details and a report to
+copy, and edits its raw text in place. The cause codes, the page's wording and
+layout, and the report's contents are the engineer's **proposals**. PM review:
+`scripts/check.sh` rerun (exit 0; 898 passed, 0 failed, 4 ignored; 34 page
+tests) and two of the engineer's headless Chrome screenshots read. The PM didn't
+try the page by hand, and no browser other than headless Chrome has run it.
 
 Writes can still go wrong where a lock ends too early (an HTML comment or code
 fence left open across a blank line) or where a parse prints back and misreads
 the text. Such a lock can now be moved or deleted, apart from the text that
 belongs with it. The advice to use a copy or version control stands.
-
-PM review of slice 2: `scripts/check.sh` rerun (887 passed, 0 failed, 4
-ignored; identity round trip 116/116; 17 page tests). With the debug `omega`
-on small files, deleting a lock, moving it under another heading and moving its
-section kept or removed its bytes as described, `split` of it was refused, and
-the reported file gave up its last open paragraph. The block view was not tried
-by hand.
-
-Later on 2026-11-27 the user decided the one case slice 2 still refused: when no
-block can stay open and the parser didn't panic, the lock leaves the blank lines
-at both ends outside it. Built (`scripts/check.sh`: 887 passed, 0 failed, 4
-ignored); the delete beside a lock with a blank line beyond it now works.
 
 Landed 2026-11-26: the `toas-omega` block-view and core work (Send, Cancel,
 following the file, adding blocks, `insert_section`, math), with fixes for four
@@ -53,6 +45,14 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **Slice 4 proposals** (README "Cause codes" and "Locked blocks in the page")
+  are unreviewed: five `lock-` codes, a notice before delete in place of a
+  dialog, and a copied report that includes the locked text. The code set stays
+  questioned.
+- **How far a lock reaches** (`261126-locked-blocks`, Open Fronts). The engineer
+  saw typing `- - > ` before one paragraph between two lists lock 14 lines, and
+  a short file ending in a failing shape lock whole (cause not analyzed). No
+  rule was changed.
 - **Slice 2 proposals** (README, "Writes around a lock") are unreviewed.
   Whether `enclose_section` may take in a lock is open.
 - **Decided rules with effects that may surprise** (no change made): two locks
