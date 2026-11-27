@@ -19,7 +19,7 @@ mod session;
 mod spec;
 mod tree;
 
-pub use lock::{Block, Reading, starts_common_list_item};
+pub use lock::{Block, Cause, Diagnosis, Reading, starts_common_list_item};
 pub use session::{Embed, Enclose, Id, Project, Retype, Session, WriteError};
 pub use spec::Spec;
 pub use tree::{Kind, Node, NodeId, Tree};

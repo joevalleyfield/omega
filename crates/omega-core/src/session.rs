@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
-use crate::lock::{self, Reading, starts_common_list_item};
+use crate::lock::{self, Diagnosis, Reading, starts_common_list_item};
 use crate::spec::Spec;
 use crate::tree::{Kind, NodeId, Tree};
 
@@ -202,6 +202,22 @@ impl<E: Embed> Session<E> {
     /// The node an ID names, if it is still live.
     pub fn node(&self, id: Id) -> Option<NodeId> {
         self.nodes.get(&id).copied()
+    }
+
+    /// Why each locked block is there, in document order (README, "Cause
+    /// codes"). It is worked out from the current text when asked, which costs
+    /// one reading of the file and at most one of each locked block's text;
+    /// nothing when there is no lock. No cause is part of the tree.
+    pub fn lock_causes(&self) -> Vec<(Id, Diagnosis)> {
+        let (ids, extents): (Vec<Id>, Vec<Range<usize>>) = self
+            .tree
+            .preorder()
+            .into_iter()
+            .filter(|&n| matches!(self.tree.node(n).kind, Kind::Locked { .. }))
+            .map(|n| (self.id(n), self.tree.node(n).extent()))
+            .unzip();
+        let found = lock::diagnose(&self.embedder, &self.source, &extents);
+        ids.into_iter().zip(found).collect()
     }
 
     /// The source text a contiguous node covers.

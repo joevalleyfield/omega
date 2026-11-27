@@ -129,7 +129,7 @@ Failing inputs observed lossy on 2026-11-26 include `- - > q`, `- - > quoted tex
 - [ ] An edited verbatim block or damaged marker never silently drops or replaces text; what happens instead is written in the README first.
 
 ### Slice 4: block view
-- [ ] Before code: the README lists the cause codes (the set is now questioned), and the wire document describes the new fields.
+- [x] Before code: the README lists the cause codes (the set is now questioned), and the wire document describes the new fields.
 - [ ] A locked block is marked as locked, with a short label and a plain explanation.
 - [ ] Details give the cause's category, the first mismatch where known (not presented as the cause) and the original text.
 - [ ] Its raw text can be edited as a whole; nothing inside it can be selected, moved or split.

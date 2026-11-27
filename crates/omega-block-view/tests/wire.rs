@@ -930,3 +930,53 @@ fn a_locked_block_moves_is_rewritten_and_is_deleted_whole() {
     assert_eq!(server.text(), doc.replace("- - >", "- >"));
     assert!(!server.get("/state").contains("\"kind\":\"locked\""));
 }
+
+/// A locked block says why it is there and how far it reaches
+/// (`docs/block-view-wire.md`, "Locked blocks").
+#[test]
+fn a_locked_block_carries_its_cause_and_extent() {
+    // Non-ASCII text before it, so bytes, UTF-16 units and columns differ.
+    let doc = "Caf\u{e9} \u{1f600}.\r\n\r\n- - > quoted text\r\n\r\nAfter.\r\n";
+    let server = Server::start("lock-cause.md", doc);
+    let state = server.get("/state");
+    assert_eq!(state.matches("\"lock\":{").count(), 1, "{state}");
+    let lock = &state[state.find("\"lock\":{").unwrap()..];
+    assert_eq!(string_after(lock, "\"code\":"), "lock-print-back");
+    assert_eq!(string_after(lock, "\"format\":"), "md");
+    assert_eq!(string_after(lock, "\"original\":"), "- - > quoted text\r\n");
+    for field in ["\"first_line\":3,", "\"last_line\":3,", "\"bytes\":19,"] {
+        assert!(lock.contains(field), "no {field} in {lock}");
+    }
+    assert!(lock.contains("\"whole_file\":false"), "{lock}");
+    let mismatch = &lock[lock.find("\"mismatch\":{").expect("a mismatch")..];
+    assert!(mismatch.contains("\"line\":3,"), "{mismatch}");
+    // `Café 😀.` and a blank line are 8 + 2 + 2 UTF-16 units; the mismatch
+    // is at or after the lock's start.
+    let at: usize = mismatch[mismatch.find("\"at\":").unwrap() + 5..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .unwrap();
+    let column: usize = mismatch[mismatch.find("\"column\":").unwrap() + 9..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .unwrap();
+    assert_eq!(at, 12 + column - 1, "{mismatch}");
+}
+
+#[test]
+fn a_file_that_is_all_locked_says_so() {
+    let server = Server::start("lock-whole.md", "\n- - > quoted text\n\n");
+    let state = server.get("/state");
+    assert!(state.contains("\"whole_file\":true"), "{state}");
+    assert!(
+        state.contains("\"first_line\":2,\"last_line\":2,"),
+        "{state}"
+    );
+    // A file without a lock has no such field.
+    let server = Server::start("lock-none.md", DOC);
+    assert!(!server.get("/state").contains("\"lock\""));
+}

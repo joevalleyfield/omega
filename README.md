@@ -199,11 +199,13 @@ into a list or quote. A structured write is accepted only if every locked block
 it keeps has the same bytes. Where the build can't do what a rule allows is
 listed under [writes](#writes-around-a-lock-proposed). `omega sem` shows locked
 blocks. The block view shows one as a plain opaque block that its page doesn't
-edit in place, and its move and delete actions work on it.
+edit in place, and its move and delete actions work on it. Each lock's
+[cause code](#cause-codes-proposed) and first mismatch are worked out by the
+core and sent to the page.
 
 **Not built:** the verbatim block in another format (for now a locked block's
 text travels there in the ordinary opaque carrier, which a rendered rST page
-doesn't show), and the block view's label, explanation, cause codes, in-place
+doesn't show), and the block view's label, explanation, details, in-place
 raw editing and cursor handling.
 
 **Still unprotected.** A write can still change the wrong thing where:
@@ -475,6 +477,52 @@ nearly all lock edges that fell inside a reference parser's block; those
 inspected among the rest had code or HTML left open across blank lines. The
 inputs known to fail, the method and the measurements are in
 `tasks/open/261126-lossy-markdown-parses.md`.
+
+#### Cause codes (proposed)
+
+*Proposed* (engineer, 2026-11-27, for slice 4 of
+`tasks/open/261126-locked-blocks.md`). What the user decided is under "Why it
+is locked" above. The codes, their names and the rule for which lock gets which
+are the engineer's, and the user has not reviewed them. The set stays
+**questioned**: a name or a boundary between two causes may change until the
+user accepts it, so no stability is promised yet.
+
+A cause code names what the checks found, not why the parser did it. It is not
+a [loss code](#loss-codes): a locked block keeps every byte, and nothing is
+degraded. The names start with `lock-` and have no `/`, so they can't be taken
+for the `<format>/<construct>-<what>` form of loss codes. The format is carried
+separately.
+
+| Code | What the checks found | Where the mismatch first appears |
+|---|---|---|
+| `lock-print-back` | the concrete syntax tree, printed, differs from the text | the first byte that differs (of the character it is in); where the tree stops early or runs on, the place where that happens |
+| `lock-tree-shape` | the tree prints back, and the semantic tree is not well formed ([the checks](#the-front-end-contract-proposed)) | not known |
+| `lock-split-character` | the tree prints back, and a position it reports falls inside a character | the start of that character |
+| `lock-parser-panic` | the parser panicked | not known |
+| `lock-unconfirmed` | read on its own, the locked text passes the checks, and Ω could not confirm that it reads the same way in the whole file | not known |
+
+The checks run in the order of the table, and the first that fails names the
+cause. A mismatch position is where the difference shows, which can be after,
+or some way from, whatever led the parser astray, so it is never presented as
+the cause.
+
+**Which lock gets which.** The checks fail on a reading of a whole text, and a
+file can hold several locks, so the cause is found for each lock:
+1. If reading the whole file panics, its lock gets `lock-parser-panic`.
+2. If the whole file's reading has a first mismatch position inside a lock,
+   that lock gets that code and position.
+3. Any other lock's text is read on its own (after the placeholder paragraph,
+   when it doesn't start the file). If that panics or fails the checks, the
+   lock gets the code, and the position if there is one.
+4. If it passes: when it is the only lock and the whole file's failure has no
+   position (`lock-tree-shape`), it gets that code; otherwise
+   `lock-unconfirmed`.
+
+A cause is not part of the document. It isn't stored in the tree or compared by
+a write, and `Session::lock_causes` works it out from the current text when
+asked, so it can differ after a move or an edit elsewhere. Asking costs one
+reading of the file and at most one of each lock. A file without a lock costs
+nothing.
 
 ## Laws
 
@@ -940,6 +988,8 @@ mismatches.
 - **Where they occur:** only explicitly lossy views (e.g. a canonical view
   that drops what its format can't carry) emit loss codes. L2 and L3 never
   lose anything, so they never emit them.
+- **Not these:** the [cause codes](#cause-codes-proposed) of locked blocks
+  say why text is locked. Nothing is lost there.
 - **Questioned:** do explicit releases (Q4) and docutils deviations share this
   vocabulary? Deviations are currently recorded in task files and patched
   into the oracle, not coded.
@@ -1010,8 +1060,8 @@ move along two separate axes, and the view keeps them separate:
 - **Emphasis, links and code spans stay inside their paragraph** (proposed).
   They aren't blocks. You edit the paragraph's text, and the operations refuse
   to split a paragraph in the middle of one of them.
-- **Opaque nodes show as locked blocks** (proposed): their format, kind and
-  first line. A directive or a table can be moved or deleted whole but not
+- **Opaque nodes show as opaque blocks** (proposed): their format, kind and
+  text. "Locked block" is kept for the next kind. A directive or a table can be moved or deleted whole but not
   opened (L8). Observed: `delete` and `move` accept any block, opaque ones
   included. The corpus tests try `delete` on every kind of node but `move`
   mostly on paragraphs, so moving opaque blocks has had less testing.

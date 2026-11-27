@@ -929,3 +929,34 @@ fn measure_the_checks_on_the_repositorys_markdown() {
         );
     }
 }
+
+/// README, "Cause codes", over the real failing inputs: what the code and the
+/// position are is the parser's present behavior, which these record.
+#[test]
+fn a_real_failing_shape_has_a_cause_and_a_position_inside_its_lock() {
+    for &(shape, flavors) in FAILING {
+        for &flavor in flavors {
+            let source = format!("# Head\n\nBefore.\n\n{shape}\nAfter.\n\n## Next\n\nLast.\n");
+            let session = Session::open(Panache::new(flavor), source.clone());
+            let causes = session.lock_causes();
+            assert_eq!(causes.len(), 1, "{flavor:?} {shape:?}");
+            let (id, found) = causes[0];
+            assert_eq!(
+                found.cause.code(),
+                "lock-print-back",
+                "{flavor:?} {shape:?}"
+            );
+            let from = source.find(shape).unwrap();
+            let at = found.mismatch.expect("a position");
+            assert!(
+                (from..=from + session.text(id).unwrap().len()).contains(&at),
+                "{flavor:?} {shape:?}: {at}"
+            );
+        }
+    }
+    let session = Session::open(Panache::new(Pandoc), PANICS.to_owned());
+    let causes = session.lock_causes();
+    assert_eq!(causes.len(), 1);
+    assert_eq!(causes[0].1.cause.code(), "lock-parser-panic");
+    assert_eq!(causes[0].1.mismatch, None);
+}

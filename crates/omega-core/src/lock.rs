@@ -69,26 +69,146 @@ fn attempt<E: Embed + ?Sized>(embedder: &E, source: &str) -> Option<Reading> {
     catch_unwind(AssertUnwindSafe(|| embedder.read(source))).ok()
 }
 
-/// The checks: the concrete tree prints back as `source`, the semantic tree is
-/// well formed ([`Tree::check_reading`]), and every span begins and ends
-/// between characters.
-fn faithful(reading: &Reading, source: &str) -> bool {
-    let mut rest = source;
-    for block in &reading.blocks {
-        match rest.strip_prefix(block.text.as_str()) {
-            Some(after) => rest = after,
-            None => return false,
+/// What the checks found wrong with a locked block's text (README, "Cause
+/// codes"; the set is proposed). It names a symptom, not why a parser did it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Cause {
+    /// The concrete syntax tree, printed, differs from the text.
+    PrintBack,
+    /// The tree prints back, and the semantic tree is not well formed.
+    TreeShape,
+    /// A position the tree reports falls inside a character.
+    SplitCharacter,
+    /// The parser panicked.
+    ParserPanic,
+    /// The text passes the checks read on its own, and could not be confirmed
+    /// to read the same way in the whole file.
+    Unconfirmed,
+}
+
+impl Cause {
+    /// The cause's code. Proposed: it may change until the set is accepted.
+    pub fn code(self) -> &'static str {
+        match self {
+            Cause::PrintBack => "lock-print-back",
+            Cause::TreeShape => "lock-tree-shape",
+            Cause::SplitCharacter => "lock-split-character",
+            Cause::ParserPanic => "lock-parser-panic",
+            Cause::Unconfirmed => "lock-unconfirmed",
         }
     }
+}
+
+/// Why one locked block is there, as far as the checks can tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Diagnosis {
+    pub cause: Cause,
+    /// The byte of the source where a mismatch first appears, if that is
+    /// known. Where it appears need not be where its cause lies.
+    pub mismatch: Option<usize>,
+}
+
+impl Diagnosis {
+    fn new(cause: Cause, mismatch: Option<usize>) -> Self {
+        Self { cause, mismatch }
+    }
+}
+
+/// The byte of `source` where the texts `printed`, joined, first differ from
+/// it (the start of the character it is in), or `None` if they are `source`.
+fn first_difference<'a>(printed: impl IntoIterator<Item = &'a str>, source: &str) -> Option<usize> {
+    let mut at = 0;
+    for text in printed {
+        let rest = &source[at..];
+        if !rest.starts_with(text) {
+            let mut same = text
+                .bytes()
+                .zip(rest.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            while !rest.is_char_boundary(same) {
+                same -= 1;
+            }
+            return Some(at + same);
+        }
+        at += text.len();
+    }
+    (at < source.len()).then_some(at)
+}
+
+/// The checks, in order: the concrete tree prints back as `source`, the
+/// semantic tree is well formed ([`Tree::check_reading`]), and every span
+/// begins and ends between characters. The first that fails, if one does.
+fn failure(reading: &Reading, source: &str) -> Option<Diagnosis> {
+    let printed = reading.blocks.iter().map(|b| b.text.as_str());
+    if let Some(at) = first_difference(printed, source) {
+        return Some(Diagnosis::new(Cause::PrintBack, Some(at)));
+    }
     let tree = &reading.tree;
-    rest.is_empty()
-        && tree.check_reading(source.len()).is_ok()
-        && tree.preorder().into_iter().all(|n| {
-            tree.node(n)
-                .spans
-                .iter()
-                .all(|s| source.is_char_boundary(s.start) && source.is_char_boundary(s.end))
+    if tree.check_reading(source.len()).is_err() {
+        return Some(Diagnosis::new(Cause::TreeShape, None));
+    }
+    let split = tree
+        .preorder()
+        .into_iter()
+        .flat_map(|n| tree.node(n).spans.iter().flat_map(|s| [s.start, s.end]))
+        .filter(|&at| !source.is_char_boundary(at))
+        .min();
+    split.map(|mut at| {
+        while !source.is_char_boundary(at) {
+            at -= 1;
+        }
+        Diagnosis::new(Cause::SplitCharacter, Some(at))
+    })
+}
+
+fn faithful(reading: &Reading, source: &str) -> bool {
+    failure(reading, source).is_none()
+}
+
+/// The cause of each of `locks`, the extents of the locked blocks that reading
+/// `source` gives (README, "Cause codes").
+pub(crate) fn diagnose<E: Embed + ?Sized>(
+    embedder: &E,
+    source: &str,
+    locks: &[Range<usize>],
+) -> Vec<Diagnosis> {
+    if locks.is_empty() {
+        return Vec::new();
+    }
+    let panicked = Diagnosis::new(Cause::ParserPanic, None);
+    let Some(reading) = attempt(embedder, source) else {
+        return vec![panicked; locks.len()];
+    };
+    let whole = failure(&reading, source);
+    locks
+        .iter()
+        .map(|lock| {
+            let inside = |at: usize| (lock.start..=lock.end).contains(&at);
+            if let Some(found) = whole
+                && found.mismatch.is_some_and(inside)
+            {
+                return found;
+            }
+            // The lock's text on its own, placed as the search places it.
+            let lead = if lock.start > 0 { LEAD } else { "" };
+            let apart = format!("{lead}{}", &source[lock.clone()]);
+            let Some(reading) = attempt(embedder, &apart) else {
+                return panicked;
+            };
+            if let Some(found) = failure(&reading, &apart) {
+                let mismatch = found
+                    .mismatch
+                    .and_then(|at| at.checked_sub(lead.len()))
+                    .map(|at| lock.start + at);
+                return Diagnosis::new(found.cause, mismatch);
+            }
+            match whole {
+                Some(found) if locks.len() == 1 && found.mismatch.is_none() => found,
+                _ => Diagnosis::new(Cause::Unconfirmed, None),
+            }
         })
+        .collect()
 }
 
 /// The tree of `source` if the front end reads all of it faithfully.
@@ -1792,5 +1912,127 @@ mod tests {
             deleted >= 6 && moved >= 10 && inserted >= 20,
             "deleted {deleted}, moved {moved}, inserted {inserted}"
         );
+    }
+
+    // Cause codes (README, "Cause codes").
+
+    /// Each lock's text, code and mismatch position, in order.
+    fn causes<E: Embed>(s: &Session<E>) -> Vec<(String, &'static str, Option<usize>)> {
+        s.lock_causes()
+            .into_iter()
+            .map(|(id, d)| (s.text(id).unwrap().to_owned(), d.cause.code(), d.mismatch))
+            .collect()
+    }
+
+    fn causes_of(source: &str) -> Vec<(&'static str, Option<usize>)> {
+        causes(&open(source))
+            .into_iter()
+            .map(|(_, code, at)| (code, at))
+            .collect()
+    }
+
+    #[test]
+    fn a_tree_that_does_not_print_back_gives_where_it_first_differs() {
+        for fault in ["!drop", "!grow", "!swap"] {
+            let source = format!("one\n\ntwo {fault} two\n\nthree\n");
+            assert_eq!(
+                causes_of(&source),
+                [("lock-print-back", Some(5))],
+                "{fault}"
+            );
+        }
+        // The bytes before the difference, in the same block, match.
+        assert_eq!(first_difference(["ab", "cdXf"], "abcdef"), Some(4));
+        // Inside a character: its start. Stopping early, or running on: there.
+        assert_eq!(first_difference(["a\u{e9}"], "a\u{e8}"), Some(1));
+        assert_eq!(first_difference(["ab"], "abc"), Some(2));
+        assert_eq!(first_difference(["abcd"], "abc"), Some(3));
+        assert_eq!(first_difference(["abc"], "abc"), None);
+    }
+
+    #[test]
+    fn each_failed_check_has_its_own_code() {
+        assert_eq!(
+            causes_of("one\n\n!span\n\nthree\n"),
+            [("lock-tree-shape", None)]
+        );
+        // The span starts one byte into the two-byte first character.
+        assert_eq!(
+            causes_of("one\n\n\u{e9} !cut\n\nthree\n"),
+            [("lock-split-character", Some(5))]
+        );
+        assert_eq!(
+            causes_of("a\n\n!panic\n\nb\n"),
+            [("lock-parser-panic", None)]
+        );
+    }
+
+    #[test]
+    fn each_of_two_locks_gets_its_own_cause() {
+        let source = "a\n\n!drop one\n\nb\n\nc\n\n!span\n\nd\n";
+        assert_eq!(
+            causes_of(source),
+            [("lock-print-back", Some(3)), ("lock-tree-shape", None)]
+        );
+        // The second is read on its own, and its position is the file's.
+        let source = "a\n\n!drop one\n\nb\n\nc\n\nsome !swap\n\nd\n";
+        let at = source.find("some").unwrap();
+        assert_eq!(
+            causes_of(source),
+            [("lock-print-back", Some(3)), ("lock-print-back", Some(at))]
+        );
+    }
+
+    #[test]
+    fn a_lock_whose_text_reads_on_its_own_is_unconfirmed() {
+        // The extents are given by hand: the search rarely locks text that
+        // reads apart and holds no mismatch, and the rule has to cover it.
+        let found = |source: &str, texts: &[&str]| -> Vec<(&'static str, Option<usize>)> {
+            let extents: Vec<Range<usize>> = texts
+                .iter()
+                .map(|t| {
+                    let at = source.find(t).unwrap();
+                    at..at + t.len()
+                })
+                .collect();
+            diagnose(&Flaky, source, &extents)
+                .into_iter()
+                .map(|d| (d.cause.code(), d.mismatch))
+                .collect()
+        };
+        let source = "!drop one\n\nb\n\nclean\n";
+        assert_eq!(
+            found(source, &["!drop one\n", "clean\n"]),
+            [("lock-print-back", Some(0)), ("lock-unconfirmed", None)]
+        );
+        // One lock, but the file's mismatch is not in it.
+        assert_eq!(found(source, &["clean\n"]), [("lock-unconfirmed", None)]);
+        // A failure with no position goes to a file's only lock, and to
+        // neither of two that read apart.
+        let source = "a\n\n!span\n\nclean\n";
+        assert_eq!(found(source, &["clean\n"]), [("lock-tree-shape", None)]);
+        assert_eq!(
+            found(source, &["a\n", "clean\n"]),
+            [("lock-unconfirmed", None), ("lock-unconfirmed", None)]
+        );
+    }
+
+    #[test]
+    fn causes_name_the_locks_there_are_now_and_change_nothing() {
+        assert_eq!(causes_of("a\n\nb\n"), []);
+        let mut s = open("a\n\n!drop two\n\nb\n");
+        let (tree, text) = (s.tree().clone(), s.flush().to_owned());
+        let lock = lock_id(&s);
+        assert_eq!(s.lock_causes()[0].0, lock);
+        assert_eq!((s.tree(), s.flush()), (&tree, text.as_str()));
+        // After a move the position is where the text is now.
+        s.move_block(lock, root(&s), 2).unwrap();
+        let at = s.flush().find("!drop").unwrap();
+        assert_eq!(
+            causes(&s),
+            [("!drop two\n".to_owned(), "lock-print-back", Some(at))]
+        );
+        s.replace(lock_id(&s), "two\n").unwrap();
+        assert_eq!(causes(&s), []);
     }
 }

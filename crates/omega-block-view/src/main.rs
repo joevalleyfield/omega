@@ -5,11 +5,13 @@
 //! standard library, one request at a time. It follows the contract in the
 //! README ("Block view"); see `tasks/open/261018-block-view-skeleton.md`.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
-use omega_core::{Embed, Enclose, Id, Kind, NodeId, Retype, Session, WriteError};
+use omega_core::{Diagnosis, Embed, Enclose, Id, Kind, NodeId, Retype, Session, WriteError};
 use omega_md::Panache;
 use omega_rst::Rst;
 
@@ -714,12 +716,14 @@ fn find<E: Embed>(session: &Session<E>, token_text: &str) -> Option<Id> {
 }
 
 fn state<E: Embed>(session: &Session<E>, path: &str, format: &str, undo: usize) -> String {
+    // Why each locked block is there, worked out once for the whole tree.
+    let causes: HashMap<Id, Diagnosis> = session.lock_causes().into_iter().collect();
     format!(
         "{{\"file\":{},\"format\":{},\"undo\":{undo},\"text\":{},\"tree\":{}}}",
         quote(path),
         quote(format),
         quote(session.flush()),
-        block(session, session.tree().root())
+        block(session, session.tree().root(), &causes)
     )
 }
 
@@ -743,7 +747,7 @@ fn title_text<E: Embed>(session: &Session<E>, section: NodeId) -> String {
 
 /// A node, and below it the blocks it holds. Paragraphs and other leaves show
 /// their text; inline content is not shown.
-fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
+fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnosis>) -> String {
     let tree = session.tree();
     let node = tree.node(n);
     let id = session.id(n);
@@ -785,13 +789,20 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
         node.children
             .iter()
             .filter(|&&c| tree.node(c).kind != Kind::Title)
-            .map(|&c| block(session, c))
+            .map(|&c| block(session, c, causes))
             .collect()
     } else {
         Vec::new()
     };
+    // Only a locked block has this field.
+    let lock = match (&node.kind, causes.get(&id)) {
+        (Kind::Locked { format }, Some(found)) => {
+            format!(",\"lock\":{}", lock_json(source, format, &extent, found))
+        }
+        _ => String::new(),
+    };
     format!(
-        "{{\"id\":{},\"kind\":{},\"level\":{level},\"container\":{},\"offset\":{},\"opaque\":{},\"from\":{},\"to\":{},\"text\":{},\"children\":[{}]}}",
+        "{{\"id\":{},\"kind\":{},\"level\":{level},\"container\":{},\"offset\":{},\"opaque\":{},\"from\":{},\"to\":{},\"text\":{},\"children\":[{}]{lock}}}",
         quote(&token(id)),
         quote(&name),
         container,
@@ -801,6 +812,40 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId) -> String {
         utf16(extent.end),
         quote(&text),
         children.join(",")
+    )
+}
+
+/// What a locked block says about itself (`docs/block-view-wire.md`, "Locked
+/// blocks"): why it is there, as far as the checks can tell, how far it
+/// reaches, and its text.
+fn lock_json(source: &str, format: &str, extent: &Range<usize>, found: &Diagnosis) -> String {
+    // Lines and columns count from 1; a column counts characters.
+    let line = |byte: usize| source[..byte].matches('\n').count() + 1;
+    let mismatch = found.mismatch.map_or_else(
+        || "null".to_owned(),
+        |at| {
+            let start = source[..at].rfind('\n').map_or(0, |i| i + 1);
+            format!(
+                "{{\"at\":{},\"line\":{},\"column\":{}}}",
+                source[..at].encode_utf16().count(),
+                line(at),
+                source[start..at].chars().count() + 1
+            )
+        },
+    );
+    let text = &source[extent.clone()];
+    // The line the last byte is on, its line ending included.
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let blank = |t: &str| t.trim().is_empty();
+    format!(
+        "{{\"code\":{},\"format\":{},\"mismatch\":{mismatch},\"first_line\":{},\"last_line\":{},\"bytes\":{},\"whole_file\":{},\"original\":{}}}",
+        quote(found.cause.code()),
+        quote(format),
+        line(extent.start),
+        line(extent.start + body.len()),
+        text.len(),
+        blank(&source[..extent.start]) && blank(&source[extent.end..]),
+        quote(text)
     )
 }
 

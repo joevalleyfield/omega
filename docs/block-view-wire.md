@@ -56,6 +56,7 @@ A block in a reply looks like this:
 | `from`, `to` | where it sits in the file text, in UTF-16 units |
 | `text` | a leaf's whole text with surrounding whitespace trimmed; a section's title; empty for other containers |
 | `children` | the nested blocks |
+| `lock` | on a `locked` block alone: why it is there and how far it reaches (below) |
 
 A `locked` block holds text the front end can't read faithfully (README,
 "Locked blocks"). It is sent like an opaque leaf (`opaque` true, no
@@ -71,8 +72,28 @@ Its text changes through `op=replace` on it, which treats it like any block the
 page shows trimmed (the blank space around the text is kept), or through
 `op=text`, the whole file text. Either is a text edit: it is accepted, and the
 block stops being locked once the result reads faithfully. The page doesn't edit
-a locked block in place yet, so in the page it is repaired in the file text. The
-reply carries no cause yet.
+a locked block in place yet, so in the page it is repaired in the file text.
+
+### Locked blocks
+
+A `locked` block is distinct from an ordinary opaque block (a directive, a
+table), which also has `opaque` true and has no `lock` field. Its `lock` object
+holds facts for a surface to word; the server sends no prose. The codes are
+**proposed** (README, "Cause codes") and may change.
+
+| Field | Meaning |
+|---|---|
+| `code` | the cause: `lock-print-back`, `lock-tree-shape`, `lock-split-character`, `lock-parser-panic` or `lock-unconfirmed` |
+| `format` | the front end that couldn't read it, `md` or `rst` |
+| `mismatch` | where a mismatch first appears, or `null` if that isn't known: `at` (UTF-16 units into the file text), `line` and `column` (from 1, the column counting characters). It is not claimed to be where the cause lies |
+| `first_line`, `last_line` | the first and last lines of the file the block covers, from 1 |
+| `bytes` | its length in bytes of the file |
+| `whole_file` | whether nothing but blank space lies outside it |
+| `original` | its exact text, line endings included. This is what Delete removes and a move carries (a delete also takes blank lines beside it) |
+
+The causes are worked out again from the text for every reply that carries the
+tree, so they follow moves and edits. The server sends them to whoever asks for
+the state, and nowhere else.
 
 ## Requests
 
