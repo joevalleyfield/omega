@@ -980,3 +980,29 @@ fn a_file_that_is_all_locked_says_so() {
     let server = Server::start("lock-none.md", DOC);
     assert!(!server.get("/state").contains("\"lock\""));
 }
+
+/// What the view says it will do, and did, to locked text names its lines.
+#[test]
+fn a_delete_or_move_that_takes_locked_text_says_which_lines() {
+    let doc = "# A\n\n- item\n\n- - > quoted text\n\nAfter.\n\n## B\n\nb\n";
+    let server = Server::start("lock-notes.md", doc);
+    let state = server.get("/state");
+    let lock = id_of(&state, "locked", 0);
+    let can = server.get(&format!("/can?ids={lock}"));
+    assert!(
+        can.contains("deletes the locked block on lines 3\u{2013}5 (3 lines)"),
+        "{can}"
+    );
+    let section = id_of(&state, "section", 0);
+    let can = server.get(&format!("/can?ids={section}"));
+    assert!(
+        can.contains("deletes section 'A', with the locked text on lines 3\u{2013}5 (3 lines)"),
+        "{can}"
+    );
+    let reply = server.op(&[("op", "delete"), ("ids", &lock)]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(
+        string_after(&reply, "\"message\":"),
+        "deletes the locked block on lines 3\u{2013}5 (3 lines)"
+    );
+}

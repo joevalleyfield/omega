@@ -130,13 +130,13 @@ Failing inputs observed lossy on 2026-11-26 include `- - > q`, `- - > quoted tex
 
 ### Slice 4: block view
 - [x] Before code: the README lists the cause codes (the set is now questioned), and the wire document describes the new fields.
-- [ ] A locked block is marked as locked, with a short label and a plain explanation.
-- [ ] Details give the cause's category, the first mismatch where known (not presented as the cause) and the original text.
+- [x] A locked block is marked as locked, with a short label and a plain explanation.
+- [x] Details give the cause's category, the first mismatch where known (not presented as the cause) and the original text.
 - [ ] Its raw text can be edited as a whole; nothing inside it can be selected, moved or split.
 - [ ] The text and cursor stay in place when typing locks a block and when a repair unlocks it.
-- [ ] Deleting a locked block can be undone.
-- [ ] Copying a report is something the user does; the view sends the text nowhere by itself.
-- [ ] On `- - > quoted text\n\nafter\n` plus a dozen blank lines, editing what the view shows can't rewrite line 1.
+- [x] Deleting a locked block can be undone.
+- [x] Copying a report is something the user does; the view sends the text nowhere by itself.
+- [x] On `- - > quoted text\n\nafter\n` plus a dozen blank lines, editing what the view shows can't rewrite line 1.
 - [ ] The wire tests and the page test cover these.
 
 ### Across the task

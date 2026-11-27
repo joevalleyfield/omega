@@ -552,6 +552,135 @@ test('the preview shows hostile text as text: no handlers, no script links, no e
   assert(r.code.includes('**literal** [no](y.md)') && r.code.includes('code'), `code spans keep their text: ${r.code}`);
 }, HOSTILE);
 
+// ---- locked blocks (README, "Locked blocks in the page") ----
+
+// The list item above the failing shape is pulled into its lock (a lock can't
+// begin between two list items), so the lock is longer than what failed. Both
+// lines try to run script if they are read as markup. Beside it, an ordinary
+// opaque block.
+const LOCK_TEXT = '- item <img src=x onerror="window.ran=1">\n\n- - > quoted <b onclick="window.ran=2">text\n';
+const LOCKDOC = '# Title\n\nFirst paragraph.\n\n' + LOCK_TEXT + '\nAfter paragraph.\n\n<div>\nopaque\n</div>\n';
+
+const lockInfo = () => evaluate(`(() => {
+  const all = [...document.querySelectorAll('.tree .block.locked')];
+  const b = all[0];
+  if (!b) return null;
+  const text = s => b.querySelector(s)?.textContent ?? null;
+  return { n: all.length, kind: text('.kind'), label: text('.locklabel'), why: text('.lockwhy'),
+    start: text('.lockstart'), body: text('.locktext'), end: text('.lockend'), note: text('.locknote'),
+    open: b.querySelector('details')?.open ?? null, selected: b.classList.contains('sel'),
+    tags: [...new Set([...b.querySelectorAll('*')].map(e => e.tagName))].sort(),
+    handlers: [...b.querySelectorAll('*')].flatMap(e => e.getAttributeNames().filter(n => n.startsWith('on'))) };
+})()`);
+const selectLock = () => evaluate(`document.querySelector('.tree .block.locked > .row').click()`);
+const toolbarNotice = () => evaluate(`document.querySelector('#toolbar .locknotice')?.textContent ?? null`);
+
+test('a locked block is marked, labelled and explained, shows its whole extent, and reads as text', async ({ port }) => {
+  await loadPage(port);
+  const l = await lockInfo();
+  assert(l && l.n === 1, `one locked block, got ${JSON.stringify(l)}`);
+  assert(l.kind === 'locked', `the kind label, got ${l.kind}`);
+  assert(/^Locked: /.test(l.label), `a short label, got ${l.label}`);
+  assert(/Markdown/.test(l.why) && /may well be valid/.test(l.why), `a plain explanation, got ${l.why}`);
+  assert(/line 5\b/.test(l.start), `where it starts, got ${l.start}`);
+  assert(/line 7\b/.test(l.end) && /3 lines/.test(l.end) && /bytes/.test(l.end), `where it ends, got ${l.end}`);
+  assert(/begin and end at a safe place/.test(l.note), `why it can reach past the failure: ${l.note}`);
+  assert(l.body === LOCK_TEXT.replace(/\n$/, ''), `all of the locked text, got ${JSON.stringify(l.body)}`);
+  assert(l.open === false, 'details are closed until asked for');
+  assert(l.handlers.length === 0 && !l.tags.includes('IMG') && !l.tags.includes('B'), `the text is not read as HTML: ${l.tags} ${l.handlers}`);
+  assert((await evaluate('window.ran')) === undefined, 'script from the document ran');
+  // The ordinary opaque block is not called locked.
+  const other = await evaluate(`(() => { const b = [...document.querySelectorAll('.tree .block.opaque')];
+    return { n: b.length, locked: b.some(x => x.classList.contains('locked') || /locked/i.test(x.textContent)) }; })()`);
+  assert(other.n === 1 && !other.locked, `one plain opaque block, got ${JSON.stringify(other)}`);
+  await evaluate(`document.querySelector('.tree .block.locked .kind').click()`);
+  await sleep(200);
+  assert(await evaluate(`document.getElementById('kindmenu').hidden`), 'a locked block has no kind menu');
+}, LOCKDOC);
+
+test('details give the code, what was found, where the mismatch first appears and the original text', async ({ port }) => {
+  await loadPage(port);
+  await evaluate(`document.querySelector('.tree .block.locked details summary').click()`);
+  const d = await evaluate(`(() => { const d = document.querySelector('.tree .block.locked details');
+    return { open: d.open, text: d.textContent, original: d.querySelector('pre.lockoriginal').textContent,
+      handlers: [...d.querySelectorAll('*')].some(e => e.getAttributeNames().some(n => n.startsWith('on'))) }; })()`);
+  assert(d.open && !d.handlers, 'the details open');
+  assert(d.text.includes('lock-print-back') && d.text.includes('Markdown'), `code and reader: ${d.text}`);
+  assert(/first appears[^]*line 7, column \d+/.test(d.text), `the position: ${d.text}`);
+  assert(/cause may be elsewhere/.test(d.text), 'a position is not presented as the cause');
+  assert(d.original === LOCK_TEXT, `the original text, got ${JSON.stringify(d.original)}`);
+  // They stay open when the tree is drawn again.
+  await evaluate('render()');
+  assert(await evaluate(`document.querySelector('.tree .block.locked details').open`), 'the details stay open');
+}, LOCKDOC);
+
+test('a report is copied when the user asks, and the page sends it nowhere', async ({ port }) => {
+  await loadPage(port);
+  await evaluate(`(() => {
+    window.copied = []; window.requests = [];
+    navigator.clipboard.writeText = async t => { window.copied.push(t); };
+    const f = window.fetch;
+    window.fetch = (u, o) => { window.requests.push(String(u) + ' ' + String(o?.body ?? '')); return f(u, o); };
+    navigator.sendBeacon = (u) => { window.requests.push('beacon ' + u); return true; };
+    document.querySelector('.tree .block.locked details summary').click(); return true; })()`);
+  assert((await evaluate('window.copied.length')) === 0, 'opening the details copies nothing');
+  assert(await clickButton('Copy report (includes the locked text)'), 'no copy button');
+  await waitFor('the copy', () => evaluate('window.copied.length === 1'));
+  const report = await evaluate('window.copied[0]');
+  assert(report.includes('lock-print-back') && report.includes(LOCK_TEXT) && /line 7, column \d+/.test(report), `the report: ${report}`);
+  assert(!report.includes('doc.md'), `the report names no file: ${report}`);
+  await sleep(1300); // past a follow poll
+  const requests = await evaluate('window.requests');
+  assert(requests.every(r => r === '/follow '), `only the page's own poll was requested: ${JSON.stringify(requests)}`);
+  // Without a clipboard, the report is there to copy by hand.
+  await evaluate(`navigator.clipboard.writeText = async () => { throw new Error('denied'); }`);
+  await clickButton('Copy report (includes the locked text)');
+  const shown = await waitFor('the report shown', () => evaluate(`(() => { const t = document.querySelector('.tree .block.locked textarea.lockreport');
+    return t && !t.hidden ? { value: t.value, selected: t.selectionEnd - t.selectionStart, readOnly: t.readOnly } : null; })()`));
+  assert(shown.value === report && shown.selected === report.length && shown.readOnly, `selected and read-only: ${JSON.stringify(shown)}`);
+}, LOCKDOC);
+
+test('before a delete the page says how much locked text goes, and Undo brings it back', async ({ port }) => {
+  await loadPage(port);
+  assert((await toolbarNotice()) === null, 'no notice with nothing selected');
+  await selectLock();
+  let notice = await waitFor('the notice', toolbarNotice);
+  assert(/Delete removes/.test(notice) && /3 lines/.test(notice) && /lines 5–7/.test(notice) && /Undo/.test(notice), `the notice: ${notice}`);
+  await evaluate('document.activeElement && document.activeElement.blur()');
+  await key('x');
+  await waitFor('the delete', async () => !(await serverState(port)).text.includes('quoted'));
+  let s = await serverState(port);
+  assert(s.text === LOCKDOC.replace(LOCK_TEXT + '\n', ''), `the whole lock went, got ${JSON.stringify(s.text)}`);
+  const said = await waitFor('what was said', async () => { const t = await evaluate(`document.getElementById('status').textContent`); return /lines 5–7/.test(t) ? t : null; });
+  assert(/Undo brings it back/.test(said), `the report of the delete: ${said}`);
+  // Headless Chrome's default window is 800px wide.
+  const clipped = await evaluate(`(() => { const e = document.getElementById('status'); return e.scrollWidth - e.clientWidth; })()`);
+  assert(clipped <= 0, `the whole message shows, ${clipped}px are cut off`);
+  assert(await clickButton('Undo'), 'no Undo button');
+  s = await waitFor('the undo', async () => { const t = await serverState(port); return t.text === LOCKDOC ? t : null; });
+  assert(await waitFor('the lock back', lockInfo), 'the lock is back');
+  // A section that holds the lock says so too.
+  await evaluate(`document.querySelector('.tree .block > .row').click()`);
+  notice = await waitFor('the section notice', toolbarNotice);
+  assert(/holds/.test(notice) && /lines 5–7/.test(notice) && /Delete/.test(notice), `the section's notice: ${notice}`);
+  // An ordinary block gets none.
+  await evaluate(`[...document.querySelectorAll('.tree .row')].find(r => r.querySelector('.text').textContent === 'First paragraph.').click()`);
+  assert((await toolbarNotice()) === null, 'no notice for a paragraph');
+}, LOCKDOC);
+
+const REPORTED = '- - > quoted text\n\nafter\n' + '\n'.repeat(12);
+
+test('on the reported file, editing the paragraph the page shows leaves line 1 alone', async ({ port }) => {
+  await page.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  await waitFor('the lock', lockInfo);
+  assert((await evaluate(`${leaf(0)}.textContent`)) === 'after', 'the paragraph shows its own text');
+  await evaluate(`(() => { const el = ${leaf(0)}; el.focus(); const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return true; })()`);
+  await type('uotedZ');
+  await evaluate('document.activeElement.blur()');
+  const s = await waitFor('the commit', async () => { const t = await serverState(port); return t.text.includes('uotedZ') ? t : null; });
+  assert(s.text === REPORTED.replace('after', 'uotedZ'), `only the paragraph changed, got ${JSON.stringify(s.text)}`);
+}, REPORTED);
+
 function assert(ok, message) { if (!ok) throw new Error(message); }
 
 // ---- run ----

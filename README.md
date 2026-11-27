@@ -69,8 +69,9 @@ In the page you can edit text in the blocks or in the file text, add, move,
 delete and retype blocks, undo, and save. It follows the file while another
 program writes to it ([when the file changes
 underneath](#when-the-file-changes-underneath)). Text the front end can't read
-faithfully appears as a block whose text the page doesn't edit in place. The
-block can be moved or deleted whole, and is repaired in the file text.
+faithfully appears as a locked block, which says why it is locked and how far it
+reaches. The block can be moved or deleted whole, and is repaired in the file
+text.
 That protection has [known gaps](#locked-blocks), so the advice to use a copy or
 version control stands. Started with
 `--send-command CMD`, it also offers Send, which saves the file and runs that
@@ -83,7 +84,7 @@ command runs with your permissions, and it keeps running if the server stops
 | Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 99/99 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`). A GFM ```` ```math ```` fence of several lines in a quote is another. Text that fails the checks opens as [locked blocks](#locked-blocks), which doesn't repair the parser. Some CommonMark misreadings that do print back are also known, and nothing contains them. See `tasks/open/261126-lossy-markdown-parses.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (116 files in all). |
-| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (slices 1 and 2 of 4). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
+| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (slices 1, 2 and part of 4, of 4). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
@@ -198,15 +199,15 @@ Every other write on a locked block or into one is refused, as is putting one
 into a list or quote. A structured write is accepted only if every locked block
 it keeps has the same bytes. Where the build can't do what a rule allows is
 listed under [writes](#writes-around-a-lock-proposed). `omega sem` shows locked
-blocks. The block view shows one as a plain opaque block that its page doesn't
-edit in place, and its move and delete actions work on it. Each lock's
-[cause code](#cause-codes-proposed) and first mismatch are worked out by the
-core and sent to the page.
+blocks. Each lock's [cause code](#cause-codes-proposed) and first mismatch are
+worked out by the core. The block view's page marks a lock, labels and explains
+it, shows its extent and details, says what a delete takes and copies a report
+when asked ([the page](#locked-blocks-in-the-page)). Its move and delete
+actions work on a lock, and Undo brings a deleted one back.
 
 **Not built:** the verbatim block in another format (for now a locked block's
 text travels there in the ordinary opaque carrier, which a rendered rST page
-doesn't show), and the block view's label, explanation, details, in-place
-raw editing and cursor handling.
+doesn't show), and the block view's in-place raw editing and cursor handling.
 
 **Still unprotected.** A write can still change the wrong thing where:
 - a parse prints back and misreads the text (below);
@@ -1067,9 +1068,9 @@ move along two separate axes, and the view keeps them separate:
   mostly on paragraphs, so moving opaque blocks has had less testing.
 - **Text the front end can't read faithfully shows as a locked block**
   (decided; see [Locked blocks](#locked-blocks) for how it is to be edited,
-  moved and explained). *Observed* (2026-11-26): the page so far shows it as a
-  plain opaque block, which it won't edit; its text changes through the file
-  text.
+  moved and explained, and [Locked blocks in the page](#locked-blocks-in-the-page)
+  for what the page does). *Observed* (2026-11-27): the page doesn't edit one
+  in place yet; its text changes through the file text.
 - **After every write the view reads the tree again** (proposed). Changing one
   block can change how the next one parses. In rST, a paragraph that now ends
   in `::` turns the block after it into a literal block. So the view can't
@@ -1161,6 +1162,42 @@ whole file text beside it. There is no separate edit box.
   undo step (V3), however many pauses there were. Add paragraph puts a
   placeholder paragraph after the block, with its text selected so typing
   replaces it.
+
+### Locked blocks in the page
+
+*Proposed* (engineer, 2026-11-27, slice 4 of
+`tasks/open/261126-locked-blocks.md`). That there is a short label with a plain
+explanation, details on request, undo for delete and a report the user chooses
+to copy was decided by the user ([Locked blocks](#locked-blocks)). The wording
+and the arrangement below are the engineer's.
+
+- **Marked apart.** A locked block has a heavy border of its own and the kind
+  label "locked". An ordinary opaque block has neither and is never called
+  locked. The kind label of a locked block opens no menu.
+- **Label and explanation.** One line says which kind of cause it is, and a
+  sentence or two say what that means without Ω's internal terms. It also says
+  that the text may well be valid in its format, since the failure is in Ω's
+  reading of it.
+- **Extent.** The block shows all of its text, between a line that says where
+  the lock starts and one that says where it ends, with the file's line
+  numbers, the number of lines and the number of bytes. A note says that a lock
+  can take in text that reads well, since it must begin and end at a safe
+  place, and a lock that covers the whole file says so.
+- **Before a delete.** While the selection is a locked block, or holds one, the
+  toolbar says in plain sight how many lines of locked text it takes with it,
+  which lines they are and that Undo brings them back. It doesn't rely on
+  hovering, since a key deletes as well. The report of a delete or move names
+  the locked lines too. No dialog asks first.
+- **Details**, closed until asked for, give the cause code, the reader (the
+  format), what the checks found, where the mismatch first appears or that this
+  isn't known, and the original text. A position is introduced as where the
+  difference shows, with the warning that the cause may be elsewhere.
+- **Report.** "Copy report" puts those details in the clipboard as plain text,
+  the original text included, which the button says. It happens on that click
+  alone, and the page makes no request when it does. Where the clipboard can't
+  be written, the report is shown selected for the user to copy.
+- **Safety.** All of this is built from elements whose text is set, as in the
+  preview, so a locked block's text is never read as HTML.
 
 ### Preview
 

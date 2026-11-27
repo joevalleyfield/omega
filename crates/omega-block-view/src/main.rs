@@ -834,15 +834,14 @@ fn lock_json(source: &str, format: &str, extent: &Range<usize>, found: &Diagnosi
         },
     );
     let text = &source[extent.clone()];
-    // The line the last byte is on, its line ending included.
-    let body = text.strip_suffix('\n').unwrap_or(text);
+    let (first_line, last_line) = line_range(source, extent);
     let blank = |t: &str| t.trim().is_empty();
     format!(
         "{{\"code\":{},\"format\":{},\"mismatch\":{mismatch},\"first_line\":{},\"last_line\":{},\"bytes\":{},\"whole_file\":{},\"original\":{}}}",
         quote(found.cause.code()),
         quote(format),
-        line(extent.start),
-        line(extent.start + body.len()),
+        first_line,
+        last_line,
         text.len(),
         blank(&source[..extent.start]) && blank(&source[extent.end..]),
         quote(text)
@@ -950,7 +949,9 @@ fn describe<E: Embed>(session: &Session<E>, members: &[NodeId]) -> String {
     let Some(&first) = members.first() else {
         return String::new();
     };
-    let words = if is_section(session, first) {
+    let words = if matches!(session.tree().node(first).kind, Kind::Locked { .. }) {
+        format!("the locked block on {}", lines_of(session, first))
+    } else if is_section(session, first) {
         format!("section '{}'", title_text(session, first))
     } else {
         let text = session.text(session.id(first)).unwrap_or("a block");
@@ -961,9 +962,51 @@ fn describe<E: Embed>(session: &Session<E>, members: &[NodeId]) -> String {
             if text.chars().count() > 24 { "…" } else { "" }
         )
     };
-    match members.len() {
+    let words = match members.len() {
         1 => words,
         n => format!("{words} and {} more", n - 1),
+    };
+    // Locked text that goes along is named by its lines, since what it holds
+    // may reach well past what its first words suggest.
+    let along: Vec<String> = members
+        .iter()
+        .flat_map(|&m| locks_under(session, m))
+        .filter(|&lock| lock != first)
+        .map(|lock| lines_of(session, lock))
+        .collect();
+    if along.is_empty() {
+        words
+    } else {
+        format!("{words}, with the locked text on {}", along.join(" and "))
+    }
+}
+
+/// The locked blocks at or under `n`, in document order.
+fn locks_under<E: Embed>(session: &Session<E>, n: NodeId) -> Vec<NodeId> {
+    let node = session.tree().node(n);
+    if matches!(node.kind, Kind::Locked { .. }) {
+        return vec![n];
+    }
+    node.children
+        .iter()
+        .flat_map(|&c| locks_under(session, c))
+        .collect()
+}
+
+/// The first and last lines of the file, from 1, that `extent` covers, its
+/// last line ending counted with the line it ends.
+fn line_range(source: &str, extent: &Range<usize>) -> (usize, usize) {
+    let line = |byte: usize| source[..byte].matches('\n').count() + 1;
+    let text = &source[extent.clone()];
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    (line(extent.start), line(extent.start + body.len()))
+}
+
+/// "line 3", or "lines 3–5 (3 lines)".
+fn lines_of<E: Embed>(session: &Session<E>, n: NodeId) -> String {
+    match line_range(session.flush(), &session.tree().node(n).extent()) {
+        (first, last) if first == last => format!("line {first}"),
+        (first, last) => format!("lines {first}\u{2013}{last} ({} lines)", last - first + 1),
     }
 }
 

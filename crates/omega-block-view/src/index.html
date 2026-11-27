@@ -6,10 +6,10 @@
 <title>Block view</title>
 <style>
   :root { --bg:#fbfaf7; --fg:#201f1c; --muted:#6d6a62; --line:#d9d5ca; --card:#fff;
-          --sel:#e7f0ff; --selline:#3b6fd4; --bad:#a3261d; --ok:#2b6b3a; --accent:#3b6fd4; }
+          --sel:#e7f0ff; --selline:#3b6fd4; --bad:#a3261d; --ok:#2b6b3a; --accent:#3b6fd4; --lock:#9a5b00; }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#1b1a18; --fg:#ece9e1; --muted:#9b978c; --line:#3a3833; --card:#242320;
-            --sel:#22304a; --selline:#7aa2f0; --bad:#ff8b80; --ok:#7fd091; --accent:#7aa2f0; }
+            --sel:#22304a; --selline:#7aa2f0; --bad:#ff8b80; --ok:#7fd091; --accent:#7aa2f0; --lock:#e8ad4a; }
   }
   * { box-sizing: border-box; }
   html, body { height:100%; }
@@ -19,7 +19,8 @@
   header button, #toolbar button { margin:0; padding:3px 9px; }
   header .grp { display:inline-flex; gap:4px; align-items:center; }
   header label { font-size:12px; color:var(--muted); display:inline-flex; gap:3px; align-items:center; cursor:pointer; }
-  #status { margin:0 0 0 auto; min-height:0; font-size:13px; max-width:50ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  /* A long message wraps; cut off, it could lose the part that says what to do. */
+  #status { margin:0 0 0 auto; min-height:0; font-size:13px; max-width:60ch; overflow-wrap:anywhere; }
   #toolbar { flex:none; padding:5px 12px; border-bottom:1px solid var(--line); background:var(--card); display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; min-height:34px; }
   #toolbar .group { margin:0; display:inline-flex; gap:3px; align-items:center; flex-wrap:wrap; }
   #toolbar .gtitle { min-width:0; margin-right:3px; font-size:11px; }
@@ -54,6 +55,24 @@
   .tree .text { white-space:pre-wrap; overflow-wrap:anywhere; }
   .tree .block.opaque .text { font-family:ui-monospace, monospace; font-size:13px; color:var(--muted); }
   .tree .kids { margin:0 8px 8px 18px; }
+  /* A locked block is marked apart from an ordinary opaque block: its own
+     border, and a rule above and below the text that is locked. */
+  .tree .block.locked { border:2px solid var(--lock); }
+  .tree .block.locked > .row .kind { color:var(--lock); font-weight:700; cursor:pointer; border-bottom:0; }
+  .tree .locklabel { font-weight:600; }
+  .lockbody { padding:0 10px 8px; cursor:pointer; }
+  .lockbody p { margin:2px 0 6px; font-size:13px; }
+  .lockbody .lockedge { font-size:12px; color:var(--lock); font-weight:600; border-top:2px dashed var(--lock); padding-top:2px; }
+  .lockbody .lockend { border-top:0; border-bottom:2px dashed var(--lock); padding:0 0 2px; margin-bottom:4px; }
+  .lockbody .locktext { max-height:none; margin:4px 0; padding:4px 8px; border-left:4px solid var(--lock); background:color-mix(in srgb, var(--lock) 9%, transparent); }
+  .lockbody .locknote { color:var(--muted); font-size:12px; }
+  .lockdetails { font-size:13px; cursor:auto; }
+  .lockdetails summary { cursor:pointer; color:var(--accent); }
+  .lockdetails dl { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; margin:6px 0; }
+  .lockdetails dt { color:var(--muted); } .lockdetails dd { margin:0; }
+  .lockdetails .lockoriginal { margin:0 0 6px; padding:4px 8px; border:1px solid var(--line); border-radius:4px; }
+  .lockdetails .lockreport { min-height:150px; margin-top:4px; }
+  #toolbar p.locknotice { flex-basis:100%; color:var(--lock); font-weight:600; }
   .panel { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:12px; margin-bottom:12px; }
   .panel h3 { margin:0 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
   button { font:inherit; padding:4px 10px; border:1px solid var(--line); border-radius:5px; background:var(--bg); color:var(--fg); cursor:pointer; margin:0 4px 6px 0; }
@@ -286,11 +305,128 @@ function zone(parent, index) {
   return z;
 }
 
+// Locked blocks (README, "Locked blocks in the page"). The server sends the
+// cause as a code and facts; the words are here. Each entry gives the label,
+// what happened in plain words, and what the checks found. The codes are a
+// proposed set.
+const CAUSES = {
+  'lock-print-back': ['Ω’s reader doesn’t give this text back unchanged',
+    f => 'Ω checks its ' + f + ' reader by writing out what the reader took in and comparing that with the file. Here the two differ, so Ω can’t trust where the reader says things are.',
+    'what the reader writes back differs from the file'],
+  'lock-tree-shape': ['the reader’s outline of this text contradicts itself',
+    f => 'The ' + f + ' reader gave all of the text back, but its account of which part lies where is inconsistent, so Ω can’t rely on it.',
+    'the text is written back unchanged, and the reader’s outline of it is not well formed'],
+  'lock-split-character': ['the reader’s positions don’t fit this text',
+    f => 'The ' + f + ' reader reported that something begins or ends in the middle of a character, so Ω can’t rely on its positions.',
+    'a position the reader reports falls inside a character'],
+  'lock-parser-panic': ['the reader crashed on this text',
+    f => 'The ' + f + ' reader stopped with an internal error, so Ω has no account of this text.',
+    'the reader stopped with an internal error'],
+  'lock-unconfirmed': ['Ω couldn’t confirm how this text reads',
+    f => 'Read on its own, this text passes Ω’s checks with the ' + f + ' reader, but Ω couldn’t confirm that it reads the same way inside the whole file.',
+    'the text passes the checks on its own; that it reads the same in the whole file is not confirmed'],
+};
+const causeOf = lock => CAUSES[lock.code] || ['Ω can’t read this text reliably', () => '', 'not described by this page'];
+const formatName = f => ({ md: 'Markdown', rst: 'reStructuredText' })[f] || f;
+const lineSpan = l => l.first_line === l.last_line ? 'line ' + l.first_line : 'lines ' + l.first_line + '–' + l.last_line;
+const lineCount = n => n === 1 ? '1 line' : n + ' lines';
+const countOf = l => lineCount(l.last_line - l.first_line + 1);
+const mismatchWords = lock => lock.mismatch
+  ? 'line ' + lock.mismatch.line + ', column ' + lock.mismatch.column + ' of the file. This is where the difference shows; the cause may be elsewhere.'
+  : 'not known';
+const reportOf = lock => [
+  'Ω locked block report',
+  'cause code: ' + lock.code + ' (the set of codes is proposed)',
+  'reader: ' + formatName(lock.format),
+  'what the checks found: ' + causeOf(lock)[2],
+  'where the mismatch first appears: ' + mismatchWords(lock),
+  'locked: ' + lineSpan(lock) + ' of the file, ' + lock.bytes + ' bytes' + (lock.whole_file ? ' (the whole file)' : ''),
+  'original text, between the two marker lines:',
+  '>>>>>>>>',
+].join('\n') + '\n' + lock.original + (lock.original.endsWith('\n') ? '' : '\n') + '<<<<<<<<\n';
+
+// Which locked blocks have their details open: view state, like a fold.
+const openDetails = new Set();
+
+function element(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// What is under a locked block's label: why, how far it reaches, and the
+// details. Everything from the document is set as text.
+function lockBody(node) {
+  const lock = node.lock, name = formatName(lock.format);
+  const body = element('div', 'lockbody');
+  body.onclick = e => { e.stopPropagation(); if (!e.target.closest('.lockdetails')) pick(node.id, e.shiftKey); };
+  body.append(
+    element('p', 'lockwhy', causeOf(lock)[1](name) + ' The text may well be valid ' + name + ': the problem is in Ω’s reading of it. Ω keeps it exactly as it is in the file and doesn’t look inside, so that an edit can’t change the wrong text.'),
+    element('div', 'lockedge lockstart', '▼ Locked from line ' + lock.first_line + ' of the file'),
+    element('pre', 'locktext', lock.original.replace(/\r?\n$/, '')),
+    element('div', 'lockedge lockend', '▲ Locked to the end of line ' + lock.last_line + ': ' + countOf(lock) + ', ' + lock.bytes + ' bytes'),
+    element('p', 'locknote', (lock.whole_file ? 'This lock covers the whole file. ' : '') +
+      'Everything between the two dashed lines is locked, and it can be moved or deleted only as a whole. A lock can take in text that reads well, because it has to begin and end at a safe place. To repair it, edit these lines in the Text pane.'),
+    lockDetails(node));
+  return body;
+}
+
+function lockDetails(node) {
+  const lock = node.lock;
+  const details = element('details', 'lockdetails');
+  details.open = openDetails.has(node.id);
+  details.ontoggle = () => { if (details.open) openDetails.add(node.id); else openDetails.delete(node.id); };
+  const list = element('dl');
+  for (const [term, value] of [
+    ['Cause code', lock.code],
+    ['Reader', formatName(lock.format)],
+    ['What the checks found', causeOf(lock)[2]],
+    ['Where the mismatch first appears', mismatchWords(lock)],
+    ['Original text', 'exactly as in the file, below'],
+  ]) list.append(element('dt', '', term), element('dd', '', value));
+  // The report is shown for copying by hand only if the clipboard can't be
+  // written. Copying is the user's click; nothing is sent anywhere.
+  const shown = element('textarea', 'lockreport');
+  shown.readOnly = true; shown.hidden = true;
+  const copy = element('button', '', 'Copy report (includes the locked text)');
+  copy.onclick = async () => {
+    const report = reportOf(lock);
+    try {
+      await navigator.clipboard.writeText(report);
+      shown.hidden = true;
+      say('Report copied. It was not sent anywhere.', true);
+    } catch {
+      shown.value = report; shown.hidden = false;
+      shown.focus(); shown.select();
+      say('The clipboard couldn’t be written. The report is selected: copy it with Ctrl/Cmd+C.', false);
+    }
+  };
+  details.append(element('summary', '', 'Why it is locked (details)'), list, element('pre', 'lockoriginal', lock.original), copy, shown);
+  return details;
+}
+
+// The locked blocks at or under a block.
+const locksUnder = node => node.lock ? [node] : node.children.flatMap(locksUnder);
+
+// What to say, before anything is done, when the selection takes locked text
+// with it. A key deletes as well as the button, so this is not a hover note.
+function lockNotice() {
+  const chosen = sel.map(i => byId.get(i)).filter(Boolean);
+  const locks = chosen.flatMap(locksUnder);
+  if (!locks.length) return null;
+  const spans = locks.map(n => lineSpan(n.lock) + ' of the file (' + countOf(n.lock) + ', ' + n.lock.bytes + ' bytes)').join(' and ');
+  const own = chosen.length === 1 && chosen[0].lock;
+  return own
+    ? 'Delete removes all of this locked text, ' + spans + '. A move takes all of it too. Undo brings a deletion back.'
+    : 'The selection holds locked text, ' + spans + '. Delete removes all of it with the rest, and a move takes it along. Undo brings a deletion back.';
+}
+
 function draw(node) {
   const el = document.createElement('div');
   const wrap = node.kind === 'document';
   if (!wrap) {
-    el.className = 'block' + (sel.includes(node.id) ? ' sel' : '') + (node.opaque ? ' opaque' : '');
+    el.className = 'block' + (sel.includes(node.id) ? ' sel' : '') + (node.lock ? ' locked' : node.opaque ? ' opaque' : '');
     el.dataset.id = node.id;
     const row = document.createElement('div');
     row.className = 'row';
@@ -300,15 +436,19 @@ function draw(node) {
     const kind = document.createElement('span');
     kind.className = 'kind';
     kind.textContent = node.kind === 'section' ? 'section ' + node.level : node.kind;
-    kind.title = 'Change the kind of this block';
-    kind.onclick = e => { e.stopPropagation(); showKinds(node, kind); };
+    // A locked block has no other kinds to offer.
+    if (!node.lock) {
+      kind.title = 'Change the kind of this block';
+      kind.onclick = e => { e.stopPropagation(); showKinds(node, kind); };
+    }
     const text = document.createElement('span');
-    text.className = 'text';
-    text.textContent = node.text;
+    text.className = node.lock ? 'text locklabel' : 'text';
+    text.textContent = node.lock ? 'Locked: ' + causeOf(node.lock)[0] : node.text;
     row.append(kind, text);
     if ((!node.container && !node.opaque) || node.kind === 'section') makeEditable(text, node, row);
     row.onclick = e => { e.stopPropagation(); pick(node.id, e.shiftKey); };
     el.appendChild(row);
+    if (node.lock) el.appendChild(lockBody(node));
   }
   if (node.container) {
     const kids = wrap ? el : document.createElement('div');
@@ -925,7 +1065,7 @@ function previewNode(n) {
     case 'ordered list': return kids(mk('ol'));
     case 'item': return kids(mk('li'));
     case 'rule': return mk('hr');
-    default: { if (n.container) return kids(mk('div')); const e = mk('pre', 'opaque'); e.textContent = n.text; return e; }
+    default: { if (n.container) return kids(mk('div')); const e = mk('pre', 'opaque'); e.textContent = n.text; if (n.lock) e.title = 'Locked text, shown as it is written'; return e; }
   }
 }
 function renderPreview() {
@@ -986,7 +1126,8 @@ async function act(params) {
     state = j.state;
     if (j.ok) sel = j.select;
     logRun(j.ok ? (j.message || params.op) : j.message, j.ok, j.commands || []);
-    say(j.ok ? (j.message ? 'Done: ' + j.message + '.' : 'Done.') : j.message, j.ok);
+    const lostLocked = params.op === 'delete' && /locked/.test(j.message || '');
+    say(j.ok ? (j.message ? 'Done: ' + j.message + '.' + (lostLocked ? ' Undo brings it back.' : '') : 'Done.') : j.message, j.ok);
     render(); probe(); reveal(true);
     return j;
   } finally { busy = false; }
@@ -1134,6 +1275,14 @@ const keyOps = {
 const help = () => { $('help').hidden = !$('help').hidden; };
 $('help').onclick = () => { $('help').hidden = true; };
 
+// Split goes by the caret, so it isn't probed; a locked block has nothing in
+// it to cut.
+function splitButton(node, fn) {
+  const b = button('Split at caret', null, fn, node.lock ? 'A locked block can’t be split.' : 'Cut this paragraph in two at the caret.');
+  b.disabled = !!node.lock;
+  return b;
+}
+
 function tools() {
   const p = $('toolbar');
   p.replaceChildren();
@@ -1174,16 +1323,18 @@ function tools() {
         button('Paragraph', 'paragraph', op({ op: 'retype', to: 'paragraph' }))),
       group('Text',
         button('Merge with next', 'merge', op({ op: 'merge' })),
-        button('Split at caret', null, async () => {
+        splitButton(one, async () => {
           // The caret was last in this block's text (clicking a button moves focus away).
           if (!caret || caret.id !== sel[0]) { say('Put the caret in the block\'s text where it should be cut, then press Split.', false); return; }
           await act({ ids: sel[0], op: 'split', caret: caret.off });
           const second = document.querySelector('.block[data-id="' + CSS.escape(sel[0] || '') + '"] .text.editable');
           if (second) { second.focus(); setCaret(second, 0); }
-        }, 'Cut this paragraph in two at the caret.'),
+        }),
         button('Add below', null, addBelow, 'Add the most likely block below this one (o)'),
         button('Add above', null, addAbove, 'Add the most likely block above this one (O)')));
   }
+  const notice = lockNotice();
+  if (notice) p.appendChild(element('p', 'locknotice', notice));
   const hint = document.createElement('p');
   hint.id = 'hint'; hint.className = 'none'; hint.textContent = ' ';
   p.appendChild(hint);
