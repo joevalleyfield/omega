@@ -42,7 +42,7 @@ An unlabelled sentence is explanation, not a new commitment.
 
 ## Status
 
-*Observed, 2026-11-26.*
+*Observed, 2026-11-27.*
 
 Both front ends produce lossless concrete syntax trees, and both embed into
 Ω's stage 0 semantic tree (`omega-core`), with sessions and structured
@@ -80,9 +80,9 @@ command runs with your permissions, and it keeps running if the server stops
 
 | Piece | State |
 |---|---|
-| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 97/97 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`). A GFM ```` ```math ```` fence of several lines in a quote is another. Text that fails the checks opens as [locked blocks](#locked-blocks), which doesn't repair the parser. Some CommonMark misreadings that do print back are also known, and nothing contains them. See `tasks/open/261126-lossy-markdown-parses.md`. |
+| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 99/99 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`). A GFM ```` ```math ```` fence of several lines in a quote is another. Text that fails the checks opens as [locked blocks](#locked-blocks), which doesn't repair the parser. Some CommonMark misreadings that do print back are also known, and nothing contains them. See `tasks/open/261126-lossy-markdown-parses.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
-| Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (114 files in all). |
+| Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (116 files in all). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (slices 1 and 2 of 4). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
