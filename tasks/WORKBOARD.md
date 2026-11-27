@@ -43,11 +43,10 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **Two consequences of locked blocks** (`261126-locked-blocks`, Open Fronts).
-  Blocks after a heading caught in a lock stay in the previous section, which
-  starts to matter when slice 2 lets sections carry locks. The decided
-  list-item edge rule also locks a whole long loose list when any part of it
-  fails.
+- **Long loose lists** (`261126-locked-blocks`, Open Fronts). The decided
+  list-item edge rule locks a whole long loose list when any part of it fails.
+  Nothing waits on this. (Blocks after a locked heading staying in the previous
+  section was allowed by the user on 2026-11-26.)
 - **Upstream drafts 11 and 12** (`docs/upstream/panache/`) are the user's to
   post or not.
 - **README "Block view"** is still proposed (`261014-block-view-readme`).

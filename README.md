@@ -363,9 +363,10 @@ carrier written in a source file can't produce this kind.
 5. If any of this fails, or the search needs more than 256 readings, the whole
    file is one locked block.
 
-A heading inside a lock is not a heading to Ω, so the blocks after the lock
-stay in the section that was open before it. Whether that is acceptable is
-*questioned*.
+*Tentatively decided* (user, 2026-11-26), for the first version: a heading
+inside a lock is not a heading to Ω, so the blocks after the lock stay in the
+section that was open before it. When that section moves, they and the lock move
+with it, until a repair lets Ω read the heading again.
 
 **Writes.** In the first slice, no ID names anything inside a lock. An
 operation on a locked block itself, or one that would put something into it,

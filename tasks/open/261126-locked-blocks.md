@@ -44,7 +44,7 @@ Observed 2026-11-26, jj `ywynwxoq` (Git `931dbca5`):
 - observed: with the blank-line rule, generated cases still had a few lock edges inside a reference parser's block. Those inspected had a code fence or HTML block left open across blank lines.
 - proposed, not put to the user on its own: take the spike's method as the starting point. Compare top-level blocks of the concrete tree by kinds and token texts, positions aside; find the open prefix, then the suffix, then the stretches between; parse a stretch apart with the document's link definitions, and with a placeholder paragraph before any stretch not at the start of the file.
 - questioned (README): how to find candidate boundaries; how to rule out the errors the blank-line rule leaves; how to compare text that depends on text elsewhere; how often the rules lock too much; the set of cause codes; what the rST marker records; which parser failures can be caught.
-- unknown: what happens to sections when a heading is inside a lock. Ω can't treat it as a heading there, so the blocks after it would sit under the previous heading until it unlocks. The README doesn't say whether that is acceptable.
+- tentatively decided (user, 2026-11-26): when a heading is inside a lock, Ω doesn't treat it as a heading, and the blocks after it sit under the previous heading until it unlocks (README "Locked blocks").
 - unknown: whether `omega-rst` has any input that fails the checks. The contract is the core's, so it applies to both front ends.
 - observed: the checks can't catch a parse that prints back exactly and misreads the text. That stays with a future Markdown oracle (L10).
 
@@ -195,6 +195,7 @@ The spike's *blank-line* figures for CommonMark were 0.4%, 18.2% and 2 of 234, o
 **Final check:** `scripts/check.sh` passed on the committed tree: 858 cargo tests passed, 0 failed, 4 ignored; identity round trip 116/116; rST oracle self-test; 17 page tests. This record was added after that run.
 
 ## Decisions
+- **tentatively decided** (user, 2026-11-26): blocks after a locked heading stay in the previous section. The PM asked, for slice 2, whether that was allowed, and recommended allowing it for the first version; the user answered: "Yes, allow that." In slice 2, moving that section carries those blocks and the lock along.
 - **proposed** (engineer, slice 1, not reviewed by the user): the choices in README "The front-end contract". In short: a front end implements `Embed::read`, and `Embed::embed` is the checked reading; a lock is its own `Kind::Locked { format }`, so that no carrier in a source can pose as one; the final tree comes from one reading of the source with each lock overwritten by a placeholder paragraph of the same length; the search stops at 256 readings; a section holding a lock is not moved or deleted until slice 2; siblings may share identical spans.
 - The behaviour was decided by the user on 2026-11-26; two parts are tentatively decided for the first version (top-level only; whole-file lock after a panic). The record is in `261126-lossy-markdown-parses`, Decisions.
 - The user holds that opaque carriers should be rare and are a smell to route out (README, the model's opaque layer). A locked block's rST form is one the user chose: a visible verbatim block with a hidden marker.
@@ -203,7 +204,6 @@ The spike's *blank-line* figures for CommonMark were 0.4%, 18.2% and 2 of 234, o
 ## Open Fronts
 - The README's questioned items and the unknowns above. Any that changes decided behaviour goes back to the user.
 - For the user (observed in slice 1; no behaviour was changed):
-  - **Headings in a lock.** The blocks after such a lock stay in the section before it, as the unknown above foresaw. While slice 1 refuses to move or delete a section holding a lock, that section can't carry them off; slice 2 lifts that refusal, so the question matters then.
   - **Long loose lists.** The list-item edge rule gives no edge inside a loose list, so one failure locks all of it, and a document that is one such list locks whole. This follows the decided rule.
 - For slice 2:
   - A file whose only content is failing text is locked whole, blank lines included. So deleting the last open block beside a lock is refused, because the lock's text would grow by the blank lines (observed on the reported file).
