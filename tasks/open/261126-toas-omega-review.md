@@ -38,7 +38,7 @@ The server listens on `127.0.0.1` and checks neither `Host` nor `Origin`, and as
 - observed in the built-in browser: the view's own page edited and saved; from a page on another local port, four `fetch` requests and a form post got `403`, and the file kept only the own page's edit.
 - observed on a scratch merge of the fix with `553feac8`, since removed (conflicts only in the README and workboard, resolved as before): `scripts/check.sh` passed on a second run, 819 tests and 15 page tests. With a foreign `Origin`, `/send`, `/cancel` and `/follow` got `403` and the send command didn't run.
 - observed: on the first run there, `cancel_stops_the_running_command_and_its_children` failed ("the send command did not finish", a 5 s wait). It passed 10 times alone, 10 times with the wire tests, and in the second full run. **Cause not found.** Its command starts a child process, and it is cancelled at once.
-- The `toas-omega` workspace itself, and the saved merge `trslrknk`, don't have the fix: don't run a build of either with `--send-command`.
+- The `toas-omega` workspace itself, and the saved merge `trslrknk`, don't have this fix or those for 2 to 4.
 
 ### 2. The preview runs script from the document (serious; new)
 `inlineHtml` builds HTML from a paragraph's or heading's text. It escapes `&`, `<` and `>` but not quotes, and takes any link target.
@@ -46,14 +46,27 @@ The server listens on `127.0.0.1` and checks neither `Host` nor `Origin`, and as
 - observed: clicking a link with a `javascript:` target ran the send command.
 - It needs the Preview pane on, then a hover or a click. Documents holding agent output are text the user didn't write.
 
+**Fixed** (2026-11-26, `ynyrstvx`). The page builds the preview's elements itself and sets their text; only relative, `http`, `https` and `mailto` targets become links (README, "Preview").
+- observed: a new page test with hostile links, attributes and tags ran the document's script before the fix and passes after it (headless Chrome).
+
 ### 3. Cancel can kill a later run (new)
 Cancel starts a timer that sends SIGKILL after ten seconds if *a* run is going. It doesn't check that it is the run that was cancelled.
 - observed: cancel a run, start another at once; the second, never cancelled, ended with `failed (signal: 9 (SIGKILL))` after 10.0 s.
+
+**Fixed** (2026-11-26, `snuulons`). Runs are numbered and the delayed kill applies only to the run that was cancelled. A new wire test failed before and passes after.
+
+**The failed Cancel test** under finding 1, a likely cause:
+- observed: outside the server, SIGTERM sent to the group 0 to 20 ms after starting `sh -c 'sleep & sleep; wait'` left a child running in 2 of 1500 tries (macOS, `sh` is bash 3.2). The shell was gone and the child kept the output pipe open.
+- inferred: this is what failed the test, which waits 5 s while the SIGKILL comes after 10. The failure itself wasn't caught in the act.
+- The test now cancels only once the command's children are up; 20 repeats passed. The server's behaviour is unchanged and the wire document states the limit: such a Cancel takes 10 s.
 
 ### 4. A conflict can leave no way out (new)
 - observed: with an unsaved edit, an append to the file is merged and clears the undo history. A later rewrite of the file then reports a conflict ("save or undo first"). Save is refused because the file changed, and there is nothing to undo.
 - The edit is still on the page, so it can be copied out by hand. The merge also takes away undo for the unsaved edit.
 - inferred: "save" in that message never works during a conflict, since Save refuses whenever the file differs from what the server last read.
+
+**Fixed** (2026-11-26, `wxoupozu`; the behaviour is the assistant's proposal, README "When the file changes underneath"). A conflict shows **Take the file's version** (`POST /take`): the file isn't written, and the page's text becomes an undo step. A merged append keeps undo, adding what arrived to each older text; it still clears undo when an older text ends differently in a final newline. The messages no longer say "save".
+- observed: three new or extended wire tests failed before and pass after; a page test covers the button.
 
 ### 5. Send through a block can point inside the next block's indentation (new)
 `through` skips all whitespace after the block, including the next line's indentation.
@@ -76,7 +89,7 @@ The command gets its own process group, so that Cancel can signal it.
 The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the user.
 
 ## Gap Analysis
-Findings 1 and 2 decide whether Send is safe to use at all. 1 is fixed on the default line, which has no Send; 2 is open.
+Findings 1 to 4 are fixed, and landed with the `toas-omega` work. 5 to 7 are open.
 
 ## Known Facts / Assumptions / Unknowns
 - unknown: whether the user runs this block view with `--send-command` today.
@@ -89,11 +102,11 @@ Done for this review: see Findings. The reproduction scripts were throwaways; ea
 - risk: fixing 1 without 2 leaves script in the page, which sends requests that pass any origin check.
 
 ## Transformations
-All **proposed** (assistant). Only 1 is made, as described under finding 1:
+All **proposed** (assistant). 1 to 4 are made, as described under their findings:
 1. (made) Accept only a `Host` of `127.0.0.1:PORT` or `localhost:PORT`. For every `POST`, require the page's own `Origin`, or a token made at startup and sent in a custom header; decide what other local clients (the wire tests, scripts) then send.
-2. Build the preview from DOM nodes, not HTML strings, and allow only `http`, `https`, `mailto` and relative link targets.
-3. Give each run a number, and let the timer kill only the run it was started for.
-4. Give a conflict a real way out (keep the page's text aside, or an explicit choice of side), and keep undo across a merged append or say that it is gone.
+2. (made) Build the preview from DOM nodes, not HTML strings, and allow only `http`, `https`, `mailto` and relative link targets.
+3. (made) Give each run a number, and let the timer kill only the run it was started for.
+4. (made) Give a conflict a real way out (keep the page's text aside, or an explicit choice of side), and keep undo across a merged append or say that it is gone.
 5. Skip only blank lines in `through`, stopping at the start of the next line that has text.
 6. Stop the run when the server stops, or say that it keeps going.
 7. Correct both documents.
@@ -103,12 +116,18 @@ All **proposed** (assistant). Only 1 is made, as described under finding 1:
 ## Evidence
 For closure: a test per fixed finding. For 1 and 2, requests with a foreign `Origin` or `Host` are refused, and the two link payloads render as inert.
 
+Merged tree with fixes (2026-11-26): `scripts/check.sh` passed on its second run, 822 tests passed, 0 failed, 3 ignored; identity round trip 116/116; 17 page tests. The first run stopped at a Clippy lint in the `/take` code, since corrected.
+
+**Not done:** a hands-on test of the fixes in the built-in browser. It needed an approval nobody was there to give, and the user chose to land without it.
+
 ## Decisions
-- The user asked for this review before landing (2026-11-26), then for finding 1 to be fixed on the default line. Whether and when to land, and the order of the other fixes, are open.
+- The user asked for this review before landing (2026-11-26), then for finding 1 to be fixed on the default line.
+- The user then said "Fix and land" (2026-11-26), answering whether to land with fixes for the preview, Cancel and conflict bugs, and later to land without the built-in browser test.
 
 ## Open Fronts
-- Landing order against `261126-locked-blocks` slice 1.
+- None beyond findings 5 to 7.
 
 ## Next Actions
-- The user decides which of 2 to 7 to fix before landing.
-- Until a build has the fixes for both 1 and 2: don't use `--send-command` on a machine that is also browsing, or with documents from others.
+- Fix or accept 5 to 7.
+- Try the preview and the conflict button by hand.
+- Builds of the `toas-omega` workspace as it stands, or of `trslrknk`, still have findings 1 to 4: don't run them with `--send-command`.

@@ -56,7 +56,7 @@ Observed 2026-11-26, read-only: the `toas-omega` workspace (head `b49c0468`, wor
 - It adds `Session::insert_section`, a new write that the lock rules must cover.
 - It changes the block view heavily (`index.html`, `main.rs`, `wire.rs`, the page test and the wire document), where slice 4 also works.
 
-**An idea of mine:** land that work before slice 1, so the lock is written once against every write and the block view isn't changed in two places at once. Landing it is the user's call; this task doesn't touch that workspace.
+**Landed** (2026-11-26, user's call), with fixes for review findings 2 to 4. The notes above describe the state before it. `insert_section` is on the default line, so slice 2 must cover it.
 
 ## Investigations
 - Before slice 1 code: decide the front-end contract and write it in the README, labelled proposed.
@@ -148,8 +148,6 @@ Not in this task: fixing parser causes (`261126-lossy-markdown-parses`), locks i
 
 ## Open Fronts
 - The README's questioned items and the unknowns above. Any that changes decided behaviour goes back to the user.
-- Whether `toas-omega` lands first.
 
 ## Next Actions
-- Get the user's call on landing `toas-omega` before slice 1.
 - Slice 1: write the front-end contract in the README, then red tests with the unfaithful toy front end.

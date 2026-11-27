@@ -21,6 +21,12 @@
    Measuring how often the known shapes occur in harvested messages needs no
    further decision and should guide which parser causes to fix.
 
+Landed 2026-11-26: the `toas-omega` block-view and core work (Send, Cancel,
+following the file, adding blocks, `insert_section`, math), with fixes for four
+review findings: other sites' requests, script in the preview, Cancel stopping a
+later run, and a conflict with no way out. They weren't tried by hand in the
+built-in browser. Three smaller findings stay open (`261126-toas-omega-review`).
+
 Done this cycle: a fence quoted in a list item prints back
 (`261126-fence-in-quoted-list-item`; PM reran `scripts/check.sh` and the
 Markdown round trips).
@@ -29,17 +35,6 @@ Markdown round trips).
 
 - **Upstream drafts 11 and 12** (`docs/upstream/panache/`) are the user's to
   post or not.
-- **Unlanded block-view work.** The `toas-omega` jj workspace holds block-view
-  and core commits (2026-11-08 to 11-11) that are not on the default line,
-  which has since moved. Until they are integrated, block-view work on the
-  default line (`261018-block-view-skeleton`) risks conflicting with it.
-  `261126-locked-blocks` asks whether it lands before the first slice: a trial
-  merge conflicted only in the README and this file, and the merged tree passed
-  `scripts/check.sh`. It is kept as jj `trslrknk`, not landed. The review
-  (`261126-toas-omega-review`) found that the preview runs script from the
-  document, and that the server accepts other sites' requests, which with
-  `--send-command` can run it. The second is now fixed on the default line;
-  the preview and the other bugs are open.
 - **README "Block view"** is still proposed (`261014-block-view-readme`).
 - **Stage 1 styles** have no task. They block `261015-operation-spelling-style`,
   and the Status table lists styles and loss codes as not implemented.
