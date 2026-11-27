@@ -7,18 +7,27 @@
 
 *PM cycle, 2026-11-26 (evening).*
 
-1. **Locked blocks, slice 1: open an unfaithful file safely**
-   (`261126-locked-blocks`, under `261126-lossy-markdown-parses`).
-   Why first: the block view saves to the user's file, and on
-   `- - > quoted text` followed by more text it can save an edit in the wrong
-   place (rechecked this evening: `omega sem` still accepts the file and places
-   the paragraph inside the first line). The user settled the behaviour (README,
-   "Locked blocks"; two rules are for the first version only), and the work that
-   had overlapped it has landed. Slice 1 starts with the front-end contract in
-   the README. Slices 2 to 4 (writes, the rST form, the block view) follow in
-   order.
+1. **Locked blocks, slice 2: writes** (`261126-locked-blocks`, under
+   `261126-lossy-markdown-parses`). Slice 1 landed this cycle: a file with text
+   that fails the checks opens with that text locked, and no ID names anything
+   inside a lock. The reported `- - > quoted text` file now places the later
+   paragraph correctly. Slice 2 finishes what the user decided for editing
+   around locks; it starts in the README. Today a lock, or a section holding
+   one, can't be moved or deleted. Deleting the last open block beside a lock
+   can also be refused. Slices 3 (rST form) and 4 (block view) follow.
+   Writes can still go wrong where a lock ends too early (an HTML comment or
+   code fence left open across a blank line) or where a parse prints back and
+   misreads the text, so the advice to use a copy or version control stands.
    Measuring how often the known shapes occur in harvested messages needs no
-   further decision and should guide which parser causes to fix.
+   further decision and should guide which parser causes to fix. The PM
+   suggests including the GFM math fence in a quote found this cycle, since
+   Ω's CommonMark projector can write that shape.
+
+PM review of slice 1: `scripts/check.sh` rerun (858 passed, 0 failed, 4
+ignored; 17 page tests). `omega sem` on the reported input shows the lock over
+line 1. In 72 generated inputs that repeat the failing text's last word in later
+paragraphs, no open block began inside the failing shape; this is a narrow probe
+of a risk the engineer inferred and did not test.
 
 Landed 2026-11-26: the `toas-omega` block-view and core work (Send, Cancel,
 following the file, adding blocks, `insert_section`, math), with fixes for four
@@ -28,12 +37,17 @@ built-in browser. Two smaller findings stay open (`261126-toas-omega-review`:
 Send through a block can point inside the next block's indentation, and a run
 outlives the server).
 
-Done this cycle: a fence quoted in a list item prints back
+Done earlier on 2026-11-26: a fence quoted in a list item prints back
 (`261126-fence-in-quoted-list-item`; PM reran `scripts/check.sh` and the
 Markdown round trips).
 
 **Waiting on the user:**
 
+- **Two consequences of locked blocks** (`261126-locked-blocks`, Open Fronts).
+  Blocks after a heading caught in a lock stay in the previous section, which
+  starts to matter when slice 2 lets sections carry locks. The decided
+  list-item edge rule also locks a whole long loose list when any part of it
+  fails.
 - **Upstream drafts 11 and 12** (`docs/upstream/panache/`) are the user's to
   post or not.
 - **README "Block view"** is still proposed (`261014-block-view-readme`).
