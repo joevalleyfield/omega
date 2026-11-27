@@ -1051,3 +1051,60 @@ fn a_lock_with_mixed_line_endings_is_not_rewritten_in_place() {
     assert!(reply.contains("line endings"), "{reply}");
     assert_eq!(server.text(), doc);
 }
+
+#[test]
+fn text_from_a_box_keeps_the_files_line_endings() {
+    let doc = "One.\r\n\nTwo\r\nlines.\n";
+    let server = Server::start("eol.md", doc);
+    let root = id_of(&server.get("/state"), "document", 0);
+    let typed = "One!\n\nTwo\nlines.\nMore.\n";
+    let reply = server.op(&[
+        ("op", "text"),
+        ("ids", &root),
+        ("text", typed),
+        ("lines", "lf"),
+    ]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), "One!\r\n\nTwo\r\nlines.\nMore.\n");
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), doc);
+
+    // A block of one line has no ending of its own: a new line gets the file's.
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    let reply = server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "One\nand."),
+        ("lines", "lf"),
+    ]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), "One\r\nand.\r\n\nTwo\r\nlines.\n");
+}
+
+#[test]
+fn text_not_said_to_come_from_a_box_is_written_as_sent() {
+    let server = Server::start("eol-raw.md", "One.\r\n\r\nTwo.\r\n");
+    let root = id_of(&server.get("/state"), "document", 0);
+    let reply = server.op(&[("op", "text"), ("ids", &root), ("text", "One.\n\nTwo.\n")]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), "One.\n\nTwo.\n");
+}
+
+#[test]
+fn a_caret_from_a_box_counts_a_crlf_once() {
+    let server = Server::start("eol-split.md", "ab\r\ncd ef\r\n");
+    let paragraph = id_of(&server.get("/state"), "paragraph", 0);
+    // In the box the text is "ab\ncd ef": 5 is just after "cd".
+    let reply = server.op(&[
+        ("op", "split"),
+        ("ids", &paragraph),
+        ("caret", "5"),
+        ("lines", "lf"),
+    ]);
+    assert!(ok(&reply), "{reply}");
+    let text = server.text();
+    assert!(
+        text.starts_with("ab\r\ncd") && text.replace('\r', "").starts_with("ab\ncd\n\n"),
+        "{text:?}"
+    );
+}

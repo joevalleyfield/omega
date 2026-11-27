@@ -933,6 +933,118 @@ test('opening the details straight from a lock box, its text sent or not, leaves
   assert(d.text === (await serverState(port)).text.slice(ONE_LOCK.indexOf('- - >'), ONE_LOCK.indexOf('- - >') + d.text.length) && d.text.includes('more'), `current details: ${JSON.stringify(d.text)}`);
 }, ONE_LOCK);
 
+// ---- line endings (README "Line endings") ----
+
+// Put the Text pane's caret after the first occurrence of `after`.
+const caretInFile = after => evaluate(`(() => {
+  const ta = document.getElementById('text'); ta.focus();
+  const at = ta.value.indexOf(${JSON.stringify(after)}) + ${JSON.stringify(after)}.length;
+  ta.setSelectionRange(at, at); return at; })()`);
+const textBecomes = async (port, want, what) => {
+  let last;
+  try {
+    await waitFor(what, async () => (last = (await serverState(port)).text) === want);
+  } catch {
+    throw new Error(`${what}: wanted ${JSON.stringify(want)}, got ${JSON.stringify(last)}`);
+  }
+};
+const CRLF = '# Title\r\n\r\nFirst paragraph\r\nover two lines.\r\n\r\nSecond paragraph.\r\n';
+const MIXED = 'One.\r\n\nTwo.\nThree.\r\n\r\nFour.\n';
+
+test('typing in the Text pane keeps a CRLF file CRLF, in the session and when saved', async ({ port, file }) => {
+  await loadPage(port);
+  await caretInFile('over two');
+  await type('X');
+  await evaluate('document.activeElement.blur()');
+  const typed = CRLF.replace('over two', 'over twoX');
+  await textBecomes(port, typed, 'the edit');
+  await caretInFile('Second');
+  await type('\nnew line');
+  await evaluate('document.activeElement.blur()');
+  const added = typed.replace('Second', 'Second\r\nnew line');
+  await textBecomes(port, added, 'a new line');
+  assert(await clickButton('Save'), 'no Save button');
+  await waitFor('the saved bytes', async () => readFileSync(file, 'utf8') === added);
+}, CRLF);
+
+test('typing in the Text pane keeps each ending of a mixed file', async ({ port }) => {
+  await loadPage(port);
+  await caretInFile('Two');
+  await type('!');
+  await evaluate('document.activeElement.blur()');
+  await textBecomes(port, MIXED.replace('Two', 'Two!'), 'the edit');
+  await caretInFile('Three.');
+  await type('\nmore');
+  await evaluate('document.activeElement.blur()');
+  await textBecomes(port, MIXED.replace('Two', 'Two!').replace('Three.\r\n', 'Three.\r\nmore\r\n'), 'a new line');
+}, MIXED);
+
+test('editing a block of several lines in a CRLF file keeps its endings', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 'First'.length);
+  await type('!');
+  await evaluate('document.activeElement.blur()');
+  await textBecomes(port, CRLF.replace('First', 'First!'), 'the block edit');
+  // A new line, in a block of one line, which has no ending of its own.
+  await loadPage(port);
+  await focusLeaf(1, 'Second'.length);
+  await type('\n');
+  await evaluate('document.activeElement.blur()');
+  await textBecomes(port, CRLF.replace('First', 'First!').replace('Second ', 'Second\r\n '), 'a new line in a block');
+}, CRLF);
+
+test('Split in a CRLF block cuts where the caret is', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 'First paragraph\nover '.length);
+  assert(await clickButton('Split at caret'), 'no Split button');
+  await waitFor('the split', async () => (await serverState(port)).undo === 1);
+  const text = (await serverState(port)).text;
+  assert(/over ?(\r?\n){2}two lines\./.test(text), `cut elsewhere: ${JSON.stringify(text)}`);
+}, CRLF);
+
+test('in a CRLF file the Text pane marks the selected block and its caret selects one', async ({ port }) => {
+  await loadPage(port);
+  await caretInFile('Second');
+  await evaluate(`document.getElementById('text').click()`);
+  const selected = await waitFor('the selection', () => evaluate(`sel.length === 1 && byId.get(sel[0])?.text`));
+  assert(selected === 'Second paragraph.', `selected ${JSON.stringify(selected)}`);
+  await evaluate('document.activeElement.blur()');
+  await evaluate(`(() => { const n = [...byId.values()].find(n => n.text.startsWith('First')); sel = [n.id]; applySel(true); })()`);
+  const marked = await evaluate(`[...document.querySelectorAll('#back mark')].map(m => m.textContent).join('')`);
+  assert(marked.trim() === 'First paragraph\nover two lines.', `marked ${JSON.stringify(marked)}`);
+  assert((await serverState(port)).undo === 0, 'looking changed nothing');
+}, CRLF);
+
+test('a streamed reply with CRLF line endings stays out of the document text', async ({ port }) => {
+  await loadPage(port);
+  const same = await evaluate(`(() => { setTail('a\\r\\nb\\r\\n', undefined); return doc() === state.text; })()`);
+  assert(same, 'the text without the reply is the document');
+}, CRLF);
+
+const CRLF_LOCK = 'Before.\r\n\r\n- - > quoted text\r\n\r\nAfter.\r\n';
+
+test('a lock box in a CRLF file keeps its endings, and typing that locks and repairs does too', async ({ port }) => {
+  await loadPage(port);
+  const box = `document.querySelector('.tree textarea.lockedit')`;
+  await waitFor('the lock', () => evaluate(`!!${box}`));
+  await evaluate(`(() => { const b = ${box}; b.focus(); b.setSelectionRange(b.value.indexOf('text') + 4, b.value.indexOf('text') + 4); })()`);
+  await type('!');
+  await evaluate('document.activeElement.blur()');
+  const edited = CRLF_LOCK.replace('text', 'text!');
+  await textBecomes(port, edited, 'the box edit');
+  // Typing a failing shape into the last paragraph, then taking it out again.
+  await loadPage(port);
+  await focusLeaf(1, 0);
+  await type('- - > ');
+  await waitFor('the second lock', async () => (await serverState(port)).text === edited.replace('After.', '- - > After.'));
+  await waitFor('its box', () => evaluate(`document.activeElement?.tagName === 'TEXTAREA' && document.activeElement.value.includes('After.')`));
+  await evaluate(`(() => { const b = document.activeElement, at = b.value.indexOf('- - > After.'); b.setSelectionRange(at, at + 6); })()`);
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace' });
+  await evaluate('document.activeElement.blur()');
+  await textBecomes(port, edited, 'the repair');
+}, CRLF_LOCK);
+
 function assert(ok, message) { if (!ok) throw new Error(message); }
 
 // ---- run ----

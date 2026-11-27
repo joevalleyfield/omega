@@ -7,10 +7,13 @@
 
 *PM cycle, 2026-11-27 (after slice 4).*
 
-1. **The Text pane's line endings** (`261127-text-pane-crlf`, proposed by the
-   engineer and the PM to come first). Typing one character there on a CRLF file
-   sent the whole file back with LF endings. It changes bytes the user didn't
-   edit, with or without a lock, and the page's description doesn't warn of it.
+1. **Line endings in the Text pane: done** (`261127-text-pane-crlf`, put first
+   by the user). Text typed in the page now keeps a file's endings. Structural
+   writes still add bare LF lines to a CRLF file
+   (`261127-crlf-structural-writes`, new, not triaged). The rule in README
+   "Line endings" is the assistant's **proposal**. `scripts/check.sh`: exit 0,
+   909 passed, 0 failed, 4 ignored; 41 page tests. Only headless Chrome ran
+   the page.
 2. **Locked blocks, slice 3** (`261126-locked-blocks`, the rST form). It is the
    last slice. It starts in the README with what the marker records, and then
    the task's README and Status check can close.
@@ -85,7 +88,6 @@ Markdown round trips).
 - **[`261126-lossy-markdown-parses`]** No Markdown input loses or reorders bytes, and none that does can reach a write.
 - **[`261126-toas-omega-review`]** The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ...
 - **[`261127-crlf-structural-writes`]** Lines a structural write adds or respells in a CRLF file end in CRLF.
-- **[`261127-text-pane-crlf`]** An edit in the page changes the line endings of no line the user didn't edit, in the page's session and in the saved file.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -108,7 +110,6 @@ Markdown round trips).
   - `261126-lossy-markdown-parses`: No Markdown input loses or reorders bytes, and none that does can reach a write. (related `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `261018-block-view-skeleton`)
   - `261126-toas-omega-review`: The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ... (related `261018-block-view-skeleton`, `261126-locked-blocks`)
   - `261127-crlf-structural-writes`: Lines a structural write adds or respells in a CRLF file end in CRLF. (related `261127-text-pane-crlf`, `261015-operation-spelling-style`)
-  - `261127-text-pane-crlf`: An edit in the page changes the line endings of no line the user didn't edit, in the page's session and in the saved file. (related `261018-block-view-skeleton`, `261126-locked-blocks`, `261127-crlf-structural-writes`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -120,6 +121,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261127-text-pane-crlf`]** Closed 2026-11-27: text typed in the Text pane or in a block keeps the file's line endings, in the session and in the sa
 - **[`261126-fence-in-quoted-list-item`]** Closed 2026-11-26: the fence opener is fixed in the fork (two local commits), the reported input and its variants print 
 - **[`261014-structured-operations`]** Closed 2026-10-15. Commits (jj), in order: `8bac0353` laws and delete; `c737693c` insert and move; `633aebc5` split and 
 - **[`261012-rst-tabs-inside-lines`]** - `tab_after_bar` un-ignored and passing; `tests/tabs.rs` has a case per marker (bullet, enumerator, field, option, `..`
@@ -129,5 +131,4 @@ Markdown round trips).
 - **[`261012-omega-core-stage-0`]** - **L2 through Ω:** `flush(embed(x)) = x` for every corpus and dogfood document, Markdown (all three flavors) and rST; p
 - **[`261012-cross-format-projection`]** - Unit tests per projector: each vocabulary construct spelled in default style; escaping; carriers encode and decode exa
 - **[`261011-scaffold-rust-workspace`]** Build, test, clippy and fmt all pass on the empty workspace; `cargo llvm-cov` reports 66.67% regions, and `omega` prints
-- **[`261011-scaffold-project-disciplines`]** Workboard sync ran cleanly: 4 open, 0 inbox, 1 closed, tree rooted at `261011-omega-requirements`.
 <!-- WORKBOARD:CLOSED:END -->

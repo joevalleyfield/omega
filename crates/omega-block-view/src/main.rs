@@ -5,6 +5,8 @@
 //! standard library, one request at a time. It follows the contract in the
 //! README ("Block view"); see `tasks/open/261018-block-view-skeleton.md`.
 
+mod eol;
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -1888,7 +1890,12 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
         });
     }
     if op == "text" {
-        let command = write_text(session, &get(form, "text")).map_err(|e| why(&e))?;
+        let mut text = get(form, "text");
+        if from_a_box(form) {
+            let old = session.flush();
+            text = eol::restore(old, &text, eol::first_ending(old));
+        }
+        let command = write_text(session, &text).map_err(|e| why(&e))?;
         return Ok(Outcome {
             select: selected,
             note: String::new(),
@@ -1966,11 +1973,15 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
                 let lead = whole.len() - whole.trim_start().len();
                 let mut units = 0;
                 let mut bytes = 0;
-                for c in whole.trim().chars() {
+                let mut chars = whole.trim().chars().peekable();
+                while let Some(c) = chars.next() {
                     if units >= caret {
                         break;
                     }
-                    units += c.len_utf16();
+                    // A text box holds a CRLF as one character.
+                    if !(from_a_box(form) && c == '\r' && chars.peek() == Some(&'\n')) {
+                        units += c.len_utf16();
+                    }
                     bytes += c.len_utf8();
                 }
                 lead + bytes
@@ -2007,13 +2018,21 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             // part of its span, so a block edit keeps them. The whole document
             // is written as given.
             let text = get(form, "text");
+            let file = session.flush();
+            let endings = |old: &str, new: &str| {
+                if from_a_box(form) {
+                    eol::restore(old, new, eol::first_ending(file))
+                } else {
+                    new.to_owned()
+                }
+            };
             let text = match session.text(id) {
                 Ok(old) if session.tree().parent(node).is_some() => {
                     let lead = &old[..old.len() - old.trim_start().len()];
                     let tail = &old[old.trim_end().len()..];
-                    format!("{lead}{}{tail}", text.trim())
+                    format!("{lead}{}{tail}", endings(old.trim(), text.trim()))
                 }
-                _ => text,
+                _ => endings(file, &text),
             };
             session.replace(id, &text).map(|()| one_block(id))
         }
@@ -2029,6 +2048,12 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
 
 /// Run an action. A group action is first run on a scratch copy of the
 /// document, so it either happens completely or not at all.
+/// Whether the text sent comes from a text box, whose line breaks are all
+/// `\n`, so that the document's endings are to be restored.
+fn from_a_box(form: &Form) -> bool {
+    form.iter().any(|(k, v)| k == "lines" && v == "lf")
+}
+
 /// The text a block gets when it has to hold some to exist: a synthetic mark
 /// that is not words, selected on creation so typing replaces it.
 const PLACEHOLDER: &str = "\u{b6}";

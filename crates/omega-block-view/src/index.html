@@ -183,9 +183,34 @@
 let state = null, sel = [], can = {}, parentOf = new Map(), byId = new Map();
 const $ = id => document.getElementById(id);
 
+// A text box gives every line break back as `\n`, so the page works on `\n`
+// alone and says so when it sends text; the server restores the file's endings
+// (README, "Line endings").
+const lf = text => text.replace(/\r\n?/g, '\n');
+// A state from the server, with its text and positions as the page counts
+// them: a CRLF is one character here and two in the file.
+function inPage(s) {
+  const pairs = [];
+  for (let i = s.text.indexOf('\r\n'); i >= 0; i = s.text.indexOf('\r\n', i + 2)) pairs.push(i);
+  const here = at => {
+    let low = 0, high = pairs.length;   // how many pairs start before `at`
+    while (low < high) { const mid = (low + high) >> 1; if (pairs[mid] < at) low = mid + 1; else high = mid; }
+    return at - low;
+  };
+  (function walk(n) {
+    n.from = here(n.from); n.to = here(n.to); n.text = lf(n.text);
+    if (n.lock && n.lock.mismatch) n.lock.mismatch.at = here(n.lock.mismatch.at);
+    n.children.forEach(walk);
+  })(s.tree);
+  s.text = lf(s.text);
+  return s;
+}
 async function post(path, params) {
-  const r = await fetch(path, { method: 'POST', body: new URLSearchParams(params) });
-  return r.json();
+  const sent = path === '/op' ? { ...params, lines: 'lf' } : params;
+  const r = await fetch(path, { method: 'POST', body: new URLSearchParams(sent) });
+  const j = await r.json();
+  if (j.state) inPage(j.state);
+  return j;
 }
 function say(msg, ok) { const s = $('status'); s.textContent = msg; s.className = ok ? 'ok' : 'bad'; }
 
@@ -706,6 +731,7 @@ const doc = () => { const v = $('text').value; return tail === '' ? v : v.slice(
 // the text after it starts on one too.
 function tailFor(reply, at) {
   if (reply === null) return '';
+  reply = lf(reply);   // as the text box will hold it
   const d = doc();
   const before = d.slice(0, at), after = d.slice(at);
   return (before === '' || before.endsWith('\n') ? '' : '\n') + '>>> arriving (not yet in the file) - read only\n' +
@@ -938,12 +964,9 @@ function arrowOn(el, e) {
 // keeps, for as long as it is on the screen, which stretch of the file it
 // holds (`hold`: like the caret, a matter of where the typing is going). That
 // is checked against the file text before anything is written over it.
-const inFile = (box, text) => text.replace(/\n/g, box.hold.eol);
-
 function makeLockEditable(box, node) {
   const hold = () => {
-    const eol = node.lock.eol;
-    box.hold = { id: node.id, from: node.from, to: node.from + node.text.replace(/\n/g, eol).length, text: node.text, base: state.text, eol };
+    box.hold = { id: node.id, from: node.from, to: node.from + node.text.length, text: node.text, base: state.text };
   };
   box.addEventListener('focus', () => {
     box.dataset.group = 'g' + (++groups);
@@ -990,7 +1013,7 @@ async function doCommitLock(box, leaving) {
   const whole = lock && lock.lock && lock.from === hold.from && lock.text === hold.text;
   const j = await post('/op', whole
     ? { ids: hold.id, op: 'replace', text, group }
-    : { ids: state.tree.id, op: 'text', text: was.slice(0, hold.from) + inFile(box, text) + was.slice(hold.to), group });
+    : { ids: state.tree.id, op: 'text', text: was.slice(0, hold.from) + text + was.slice(hold.to), group });
   state = j.state;
   logRun(j.ok ? (whole ? 'edited a locked block' : 'edited text that was locked') : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null, group, was);
   if (!j.ok) {
@@ -1000,7 +1023,7 @@ async function doCommitLock(box, leaving) {
     return;
   }
   say('Saved.', true);
-  hold.text = text; hold.to = hold.from + inFile(box, text).length; hold.base = state.text;
+  hold.text = text; hold.to = hold.from + text.length; hold.base = state.text;
   reindex();
   syncText();
   renderPreview();
@@ -1146,7 +1169,7 @@ function rerenderKeepingFocus(editedId) {
   const group = live ? live.dataset.group : null;   // the redraw is not a new focus
   // Where the caret is in the file text, by the block (or box) as it was.
   let abs = -1;
-  if (wasBox && live.hold) abs = live.hold.from + inFile(live, live.value.slice(0, at)).length;
+  if (wasBox && live.hold) abs = live.hold.from + at;
   else if (liveId && byId.has(liveId)) abs = byId.get(liveId).from + at;
   render();
   if (!live) return;
@@ -1159,8 +1182,7 @@ function rerenderKeepingFocus(editedId) {
     (function walk(n) { for (const c of n.children) { if (c.from <= abs && abs <= c.to) { best = c; walk(c); } } })(state.tree);
     if (best && !best.container && (!best.opaque || best.lock)) {
       again = document.querySelector('.block[data-id="' + CSS.escape(best.id) + '"] .text.editable');
-      // A lock's box shows a CRLF as one character.
-      off = best.lock ? state.text.slice(best.from, abs).replace(/\r\n/g, '\n').length : abs - best.from;
+      off = abs - best.from;
       if (again && !(sel.length === 1 && sel[0] === best.id)) { sel = [best.id]; applySel(false); }
     }
   }
@@ -1701,7 +1723,7 @@ $('send').onclick = async () => {
   follow();
 };
 
-(async () => { state = await (await fetch('/state')).json(); render(); follow(); })();
+(async () => { state = inPage(await (await fetch('/state')).json()); render(); follow(); })();
 </script>
 </body>
 </html>

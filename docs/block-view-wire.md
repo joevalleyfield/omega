@@ -161,6 +161,22 @@ server finds what changed between the old and new text and replaces the
 smallest paragraph, code block, rule or title that holds all of it, or the
 document when no single block does. The `commands` in the reply show which.
 
+## Line endings
+
+`text` and `caret` in an action are taken as they are sent, and the state's
+text, positions and block texts are the file's own, CRLFs included. A client
+whose text box gives every line break back as `\n`, as a browser's does, adds
+`lines=lf` to the action. Then:
+
+- the line breaks in `text` for `op=text` and `op=replace` stand for the
+  document's own, which the server restores (README, "Line endings"). A locked
+  block's `replace` writes its `eol` either way;
+- for `op=split`, `caret` counts a CRLF as one unit.
+
+The page sends `lines=lf` with every action. It converts each state it receives
+to `\n` line breaks, and moves `from`, `to` and a lock's `mismatch.at` to match.
+The text in a lock's `original` stays as in the file.
+
 ## Following the file
 
 A second writer, such as an agent appending a turn's result to a transcript,
