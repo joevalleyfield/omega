@@ -1849,7 +1849,8 @@ unsettled; its own label says how far it is accepted.*
 | `omega-math` | math expressions: a lossless LaTeX syntax tree, the expression tree it means, and a canonical encoder (the front ends hold math as LaTeX text in a `Math` node and do not depend on it) |
 | `omega-rst` | rST front end: own lossless `rowan` parser; `table::structure`; `outline` / `inline_outline` for the oracle |
 | `omega-roundtrip` | round-trip harness and corpus discovery |
-| `omega-cli` | `omega roundtrip`, `tree`, `sem`, `view`, `outline`, `tables`, `inlines` |
+| `omega-cli` | `omega roundtrip`, `tree`, `sem`, `view`, the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`), and the oracle's `outline`, `tables`, `inlines` |
+| `omega-block-view` | the experimental [block view](#block-view): a local web server and page over a session |
 | `tools/rst_oracle.py` | compares `omega-rst` with docutils (blocks, tables, inlines), applying documented deviations as patches |
 | `corpus/` | round-trip corpus; never reformatted (see `corpus/SOURCES.md`) |
 
