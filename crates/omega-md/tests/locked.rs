@@ -335,7 +335,7 @@ fn a_fence_left_open_across_a_blank_line_leaves_its_inside_open() {
     assert!(open);
 }
 
-// Slice 2, writes, over real failing inputs (`tasks/open/261126-locked-blocks.md`).
+// Slice 2, writes, over real failing inputs (`tasks/closed/261126-locked-blocks.md`).
 
 type Md = Session<Panache>;
 
@@ -800,7 +800,7 @@ fn the_nested_list_move_behaves_the_same_in_debug_and_release_builds() {
     }
 }
 
-/// Measurements for `tasks/open/261126-locked-blocks.md`, not a check of
+/// Measurements for `tasks/closed/261126-locked-blocks.md`, not a check of
 /// speed: `cargo test --release -p omega-md --test locked -- --ignored
 /// --nocapture`. Over the repository's Markdown files, it times opening the
 /// largest one and reports how much locks when a failing shape is inserted at

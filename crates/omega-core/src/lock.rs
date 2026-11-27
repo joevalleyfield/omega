@@ -1264,7 +1264,7 @@ mod tests {
         assert_eq!(locks_in(s.tree(), s.flush()), ["a\n\n!panic\n"]);
     }
 
-    // Slice 2: writes (`tasks/open/261126-locked-blocks.md`).
+    // Slice 2: writes (`tasks/closed/261126-locked-blocks.md`).
 
     fn open(source: &str) -> Session<Flaky> {
         Session::open(Flaky, source.to_owned())

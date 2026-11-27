@@ -72,10 +72,24 @@ fn write(tree: &Tree, source: &str, dollars: bool, gfm: bool) -> String {
     };
     let lines = writer.blocks(&tree.node(tree.root()).children);
     let mut out = lines.join("\n");
-    if !out.is_empty() {
+    if !out.is_empty() && !ends_in_unterminated_lock(tree, source) {
         out.push('\n');
     }
     out
+}
+
+/// Whether the document's last block is locked Markdown text, restored from
+/// another format's view, that had no final line ending: it gets none.
+fn ends_in_unterminated_lock(tree: &Tree, source: &str) -> bool {
+    let mut last = tree.root();
+    while matches!(tree.node(last).kind, Kind::Document | Kind::Section { .. }) {
+        match tree.node(last).children.last() {
+            Some(&child) => last = child,
+            None => return false,
+        }
+    }
+    matches!(&tree.node(last).kind, Kind::Opaque { format: "md", kind } if kind == "LOCKED")
+        && !tree.raw(last, source).ends_with('\n')
 }
 
 impl Project for CommonMark {

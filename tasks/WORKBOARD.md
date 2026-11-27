@@ -7,27 +7,21 @@
 
 *PM cycle, 2026-11-27 (after slice 4).*
 
-1. **CRLF line endings: done** (`261127-text-pane-crlf` and
-   `261127-crlf-structural-writes`, both put first by the user). Text typed in
-   the page keeps a file's endings, and structured writes on an all-CRLF file
-   add no bare LF. Documents with mixed endings still get LF on lines a
-   structured write adds. Both rules in README "Line endings" are the
-   assistant's **proposals**. `scripts/check.sh`: exit 0, 917 passed, 0 failed,
-   4 ignored; 41 page tests. Only headless Chrome has run the page.
-2. **Locked blocks, slice 3** (`261126-locked-blocks`, the rST form). It is the
-   last slice. It starts in the README with what the marker records, and then
-   the task's README and Status check can close.
-3. **Measure the known failing shapes** in harvested messages
+1. **Measure the known failing shapes** in harvested messages
    (`261126-lossy-markdown-parses`). It needs no further decision and should
    guide which parser causes to fix.
 
-Slice 4 landed this cycle: the block view marks a locked block, explains it,
-shows how far it reaches before a delete, offers its details and a report to
-copy, and edits its raw text in place. The cause codes, the page's wording and
-layout, and the report's contents are the engineer's **proposals**. PM review:
-`scripts/check.sh` rerun (exit 0; 898 passed, 0 failed, 4 ignored; 34 page
-tests) and two of the engineer's headless Chrome screenshots read. The PM didn't
-try the page by hand, and no browser other than headless Chrome has run it.
+Done on 2026-11-27, the later items at the user's request:
+- **Locked blocks are built** (`261126-locked-blocks`, closed). Slice 4: the
+  block view marks, explains and edits a lock. Slice 3: an rST view shows a
+  lock's Markdown as a literal block, and the Markdown view of it has the same
+  bytes. `scripts/check.sh` after slice 3: exit 0, 925 passed, 0 failed, 4
+  ignored; 41 page tests.
+- **CRLF line endings** (`261127-text-pane-crlf`,
+  `261127-crlf-structural-writes`). Documents with mixed endings still get LF
+  on lines a structured write adds.
+
+Only headless Chrome has run the page.
 
 Writes can still go wrong where a lock ends too early (an HTML comment or code
 fence left open across a blank line) or where a parse prints back and misreads
@@ -48,11 +42,15 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **Slice 3 proposals** (README "Locked blocks in rST") are unreviewed. The
+  literal block is the only copy of the text, so editing it edits the Markdown.
+  A damaged pair is read as ordinary rST, and nothing reports it.
+- **Line-ending proposals** (README "Line endings") are unreviewed.
 - **Slice 4 proposals** (README "Cause codes" and "Locked blocks in the page")
   are unreviewed: five `lock-` codes, a notice before delete in place of a
   dialog, and a copied report that includes the locked text. The code set stays
   questioned.
-- **How far a lock reaches** (`261126-locked-blocks`, Open Fronts). The engineer
+- **How far a lock reaches** (closed `261126-locked-blocks`, Open Fronts). The engineer
   saw typing `- - > ` before one paragraph between two lists lock 14 lines, and
   a short file ending in a failing shape lock whole (cause not analyzed). No
   rule was changed.
@@ -61,7 +59,7 @@ Markdown round trips).
 - **Decided rules with effects that may surprise** (no change made): two locks
   can't become neighbors, so the only open block between them can't be moved or
   deleted; and a large lock is deleted whole.
-- **Long loose lists** (`261126-locked-blocks`, Open Fronts). The decided
+- **Long loose lists** (closed `261126-locked-blocks`, Open Fronts). The decided
   list-item edge rule locks a whole long loose list when any part of it fails.
   Nothing waits on this. (Blocks after a locked heading staying in the previous
   section was allowed by the user on 2026-11-26.)
@@ -84,7 +82,6 @@ Markdown round trips).
 - **[`261018-block-view-skeleton`]** A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as...
 - **[`261101-math-expressions`]** An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N...
 - **[`261108-harvest-conversation-examples`]** A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),...
-- **[`261126-locked-blocks`]** A file with text the front end can't read faithfully opens. That text is one or more locked blocks, and the rest works as before. No write acts on pos...
 - **[`261126-lossy-markdown-parses`]** No Markdown input loses or reorders bytes, and none that does can reach a write.
 - **[`261126-toas-omega-review`]** The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ...
 <!-- WORKBOARD:NOW:END -->
@@ -105,7 +102,6 @@ Markdown round trips).
   - `261018-block-view-skeleton`: A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as... (depends on `261014-structured-operations`; related `261014-block-view-readme`, `261016-section-moves`, `261011-spatial-world-view`)
   - `261101-math-expressions`: An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N... (related `261018-block-view-skeleton`, `261015-operation-spelling-style`, `261011-style-scope-policy`)
   - `261108-harvest-conversation-examples`: A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),... (related `261101-math-expressions`)
-  - `261126-locked-blocks`: A file with text the front end can't read faithfully opens. That text is one or more locked blocks, and the rest works as before. No write acts on pos... (related `261126-lossy-markdown-parses`, `261126-fence-in-quoted-list-item`, `261018-block-view-skeleton`)
   - `261126-lossy-markdown-parses`: No Markdown input loses or reorders bytes, and none that does can reach a write. (related `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `261018-block-view-skeleton`)
   - `261126-toas-omega-review`: The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ... (related `261018-block-view-skeleton`, `261126-locked-blocks`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
@@ -121,6 +117,7 @@ Markdown round trips).
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261127-text-pane-crlf`]** Closed 2026-11-27: text typed in the Text pane or in a block keeps the file's line endings, in the session and in the sa
 - **[`261127-crlf-structural-writes`]** Closed 2026-11-27: structured writes on an all-CRLF document add no bare LF, and do what they do on the same document wi
+- **[`261126-locked-blocks`]** Closed 2026-11-27: all four slices are built and every acceptance box is ticked; the questions left for the user are und
 - **[`261126-fence-in-quoted-list-item`]** Closed 2026-11-26: the fence opener is fixed in the fork (two local commits), the reported input and its variants print 
 - **[`261014-structured-operations`]** Closed 2026-10-15. Commits (jj), in order: `8bac0353` laws and delete; `c737693c` insert and move; `633aebc5` split and 
 - **[`261012-rst-tabs-inside-lines`]** - `tab_after_bar` un-ignored and passing; `tests/tabs.rs` has a case per marker (bullet, enumerator, field, option, `..`
@@ -128,5 +125,4 @@ Markdown round trips).
 - **[`261012-rst-line-and-doctest-blocks`]** - Tests pass; oracle before and after; `omega roundtrip rst` 14/14; `scripts/check.sh`; operator check of `omega tree` o
 - **[`261012-rst-inline-markup`]** - Tests from docutils for each rule; oracle inline comparison on the corpus; `scripts/check.sh`; operator check of `omeg
 - **[`261012-omega-core-stage-0`]** - **L2 through Ω:** `flush(embed(x)) = x` for every corpus and dogfood document, Markdown (all three flavors) and rST; p
-- **[`261012-cross-format-projection`]** - Unit tests per projector: each vocabulary construct spelled in default style; escaping; carriers encode and decode exa
 <!-- WORKBOARD:CLOSED:END -->

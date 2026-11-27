@@ -316,6 +316,76 @@ impl Embedder<'_> {
         }
     }
 
+    /// The locked text that `comment` and what follows it show (README,
+    /// "Locked blocks in rST"), and where they end: a marker, `::`, and a
+    /// literal block indented under the marker, with only blank lines
+    /// between. `None` leaves each to be read as what it is.
+    fn verbatim(&self, comment: &SyntaxNode) -> Option<(carrier::Carried, usize)> {
+        use SyntaxKind::*;
+        let marker = carrier::decode_marker(&self.raw_block(comment))?;
+        let mut colons = false;
+        let mut next = comment.next_sibling_or_token();
+        let block = loop {
+            match next? {
+                NodeOrToken::Node(node) if node.kind() == BLANK_LINE => {
+                    next = node.next_sibling_or_token();
+                }
+                NodeOrToken::Node(node) if node.kind() == LITERAL_BLOCK && colons => break node,
+                NodeOrToken::Node(_) => return None,
+                NodeOrToken::Token(token) => {
+                    match token.kind() {
+                        LITERAL_MARKER if !colons => colons = true,
+                        WHITESPACE | NEWLINE => {}
+                        _ => return None,
+                    }
+                    next = token.next_sibling_or_token();
+                }
+            }
+        };
+        // The marker's column, plus the three that put the block under it.
+        let at = range(comment).start;
+        let dots = at + self.source[at..].find("..")?;
+        let under = " ".repeat(column_at(self.source, dots) + 3);
+        let r = range(&block);
+        let from = self.source[..r.start]
+            .rfind(['\n', '\r'])
+            .map_or(0, |i| i + 1);
+        let text = self.source[from..r.end]
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        let shown = text
+            .strip_suffix('\n')
+            .unwrap_or(&text)
+            .split('\n')
+            .map(|line| {
+                line.strip_prefix(under.as_str())
+                    .or_else(|| line.chars().all(is_blank_char).then_some(""))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((marker.restore(&shown)?, r.end))
+    }
+
+    /// Whether `block`, a literal block, is the one a marker before it shows,
+    /// and so already read with the marker.
+    fn shown_by_a_marker(&self, block: &SyntaxNode) -> bool {
+        let mut before = block.prev_sibling_or_token();
+        while let Some(element) = before {
+            match element {
+                NodeOrToken::Node(node) if node.kind() == SyntaxKind::BLANK_LINE => {
+                    before = node.prev_sibling_or_token();
+                }
+                NodeOrToken::Node(node) => {
+                    return node.kind() == SyntaxKind::COMMENT
+                        && self
+                            .verbatim(&node)
+                            .is_some_and(|(_, end)| end == range(block).end);
+                }
+                NodeOrToken::Token(token) => before = token.prev_sibling_or_token(),
+            }
+        }
+        false
+    }
+
     fn opaque(&mut self, parent: NodeId, node: &SyntaxNode, inline: bool) -> NodeId {
         let r = range(node);
         let raw = if inline {
@@ -379,6 +449,7 @@ impl Embedder<'_> {
                     self.block(id, &child);
                 }
             }
+            LITERAL_BLOCK if self.shown_by_a_marker(node) => {}
             LITERAL_BLOCK => {
                 let id = self.tree.push(parent, Kind::CodeBlock, vec![r.clone()]);
                 let value = literal_value(self.range_text(r));
@@ -392,7 +463,9 @@ impl Embedder<'_> {
                 if text.trim() == ".." {
                     return;
                 }
-                if let Some(carried) = carrier::decode_block(&text) {
+                if let Some((carried, end)) = self.verbatim(node) {
+                    self.carried(parent, carried, r.start..end);
+                } else if let Some(carried) = carrier::decode_block(&text) {
                     self.carried(parent, carried, r);
                 } else {
                     self.opaque(parent, node, false);

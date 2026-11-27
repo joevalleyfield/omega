@@ -3,7 +3,7 @@ FKA:
 AKA: locked verbatim block; refuse to descend; guard against a bad parse
 Legacy index:
 
-keywords: implementation, active, core, markdown, correctness, block-view, roundtrip
+keywords: implementation, historical, core, markdown, correctness, block-view, roundtrip
 
 Parent: `261011-omega-requirements`
 Depends on:
@@ -18,6 +18,8 @@ Build README "Locked blocks": where a front end can't read text faithfully, keep
 README "Locked blocks" is the spec and carries the labels (decided, tentatively decided, proposed, questioned). This task says how to tell that it has been built. Where the two differ, the README wins.
 
 ## Current Reality
+Observed 2026-11-27, after slice 3: all four slices are built. The slice 3 record is under Evidence.
+
 Observed 2026-11-27, after slice 4: slices 1, 2 and 4 are built, and slice 3 is not. The slice 4 record is under Evidence.
 
 Observed 2026-11-27, after slice 2: slices 1 and 2 are built, and slices 3 and 4 are not. README "Locked blocks" says what is protected and what isn't, and "Writes around a lock" lists where a write is refused. The cases that need the user are under Open Fronts.
@@ -89,6 +91,8 @@ Slices 1 and 2 stop bad writes through the block view as far as the checks reach
 Proposed, for the engineer to settle: the representation (a new `Kind`, or an `Opaque` with its own name) and the contract's signature.
 
 ## Evidence
+Closed 2026-11-27: all four slices are built and every acceptance box is ticked; the questions left for the user are under Open Fronts.
+
 Each slice closes when its checks are tests that pass, `scripts/check.sh` passes, and the output has been read on a real file (AGENTS.md, operator-perspective verification). Record commands and results here.
 
 Failing inputs observed lossy on 2026-11-26 include `- - > q`, `- - > quoted text`, `> - - pre\n>\n>     # h`, and in GFM `> - item\n>   [!NOTE]\n>   x`. Recheck that they still fail before relying on them.
@@ -124,11 +128,11 @@ Failing inputs observed lossy on 2026-11-26 include `- - > q`, `- - > quoted tex
 - [x] The README's three-line nested list move (`261126-lossy-markdown-parses`) behaves the same in debug and release builds.
 
 ### Slice 3: another format
-- [ ] Before code: the README says what the marker records (now questioned).
-- [ ] The rST view shows a locked block's original Markdown as a verbatim block that docutils renders visibly.
-- [ ] `md → rST → md` gives back the exact bytes, including trailing blank lines, CRLF and a missing final newline.
-- [ ] Restored text that still fails locks again.
-- [ ] An edited verbatim block or damaged marker never silently drops or replaces text; what happens instead is written in the README first.
+- [x] Before code: the README says what the marker records (it was questioned).
+- [x] The rST view shows a locked block's original Markdown as a verbatim block that docutils renders visibly.
+- [x] `md → rST → md` gives back the exact bytes, including trailing blank lines, CRLF and a missing final newline.
+- [x] Restored text that still fails locks again.
+- [x] An edited verbatim block or damaged marker never silently drops or replaces text; what happens instead is written in the README first.
 
 ### Slice 4: block view
 - [x] Before code: the README lists the cause codes (the set is now questioned), and the wire document describes the new fields.
@@ -142,7 +146,7 @@ Failing inputs observed lossy on 2026-11-26 include `- - > q`, `- - > quoted tex
 - [x] The wire tests and the page test cover these.
 
 ### Across the task
-- [ ] README "Locked blocks" and its Status row say what is built, and the block view's warning matches what is still unprotected.
+- [x] README "Locked blocks" and its Status row say what is built, and the block view's warning matches what is still unprotected.
 - [x] Remaining known boundary errors (open fence or HTML block) are stated, with a test that records the present behavior. **Untested idea:** run a lock to the end of the file while it holds an unclosed one; adopting it changes the boundary rules, so it goes to the user.
 
 Not in this task: fixing parser causes (`261126-lossy-markdown-parses`), locks inside lists and quotes, narrowing a lock after a panic, a Markdown oracle, and reworking existing opaque carriers.
@@ -268,7 +272,18 @@ Code: `crates/omega-core/src/lock.rs` (`Cause`, `Diagnosis`, `diagnose`; `faithf
 
 **Final check:** `scripts/check.sh` passed (its own exit status 0): 898 cargo tests passed, 0 failed, 4 ignored; clippy and format clean; identity round trip 116/116; rST oracle self-test, 17 files; 34 page tests (17 before this slice). `cargo test --release` passed for `omega-core --lib` (64) and `omega-md --test locked` (24, 1 ignored). Coverage was not run. This paragraph was added after those runs.
 
+### Slice 3 record (2026-11-27)
+README "Locked blocks in rST (proposed)" was written before the code. Code: `crates/omega-rst/src/carrier.rs` (the marker, `encode_locked`, `Marker::restore`), `embed.rs` (the marker and its literal block read as one opaque Markdown block), `project.rs`, and `omega-md/src/project.rs` (no final line ending after restored text that had none and ends the document). The block view names the pair `verbatim markdown`, since its old name for it was a real lock's.
+
+- **Red first:** five of the six first tests in `crates/omega-cli/tests/locked_rst.rs` failed before the code. The damaged-pair test passed then, when every such pair was ordinary rST. One failure showed that a Markdown file with no final newline gained one on the way back. The block view's naming test failed before its fix. The property test was written after the code.
+- **By box.** Marker in the README first. Literal block: `the_view_shows_the_text_as_a_literal_block_under_a_hidden_marker`. Exact bytes and locking again: `a_locked_block_crosses_rst_and_back_byte_for_byte` (15 documents), `a_document_that_is_all_locked_comes_back_whole`, and `any_locked_text_is_restored_exactly` (2000 generated texts, alone and inside a section with a paragraph after). Edits and damage: `an_edit_to_the_literal_block_is_an_edit_to_the_text`, `a_damaged_pair_is_kept_as_written` (10 kinds of damage). In an rST session: `in_rst_the_pair_is_one_block`.
+- **Read on real files** (release `omega`, throwaway script): two failing shapes inserted, with LF and with CRLF endings, into the repo's 102 Markdown files without a carriage return. In all 382 cases that locked, the locked bytes were identical after md, rST and md; docutils showed each lock's text in a literal block (compared with tabs expanded, trailing spaces and common indentation aside); and no view drew more docutils warnings than the same file without the shape.
+- **Rendered:** a small document's rST view through docutils' HTML writer, screenshot in headless Chrome. The locked lines show as written in a code block between the surrounding sections, and the marker doesn't show. Nothing on the page says the block was locked.
+- **Limits.** Only the locked text is promised byte for byte. With mixed endings the block shows escapes. Ω doesn't report a damaged pair. The README lists the rest.
+- **Final check:** `scripts/check.sh` exit 0: 925 passed, 0 failed, 4 ignored; clippy and format clean; identity round trip 118/118; 41 page tests. `python3 tools/rst_oracle.py`: 17/17 files match docutils.
+
 ## Decisions
+- **proposed** (assistant, slice 3, not reviewed by the user): README "Locked blocks in rST". The literal block is the only copy of the text, so an edit to it is an edit to the Markdown; the marker records only line endings, escapes and the blank characters at each end; a damaged pair is read as ordinary rST and nothing reports it.
 - **proposed** (engineer, slice 4, not reviewed by the user): the five cause codes, their `lock-` names and the rule for which lock gets which (README "Cause codes"); the wording and arrangement of the page, the delete notice in place of a dialog, the report's contents (no file name), and how raw editing keeps the box until the caret leaves (README "Locked blocks in the page"); the wire's raw `text` and `replace` for a lock, read-only where line endings are mixed; calling an ordinary opaque node's block an "opaque block" so that "locked block" means one thing.
 - **decided** (user, 2026-11-27): when no block can be left open and the parser didn't panic, the lock leaves the blank lines at both ends outside it. Offered "lock only the non-blank lines" (the engineer's and the PM's recommendation) or "let delete remove the far blank line" (an exception to L4), the user chose "Lock only text lines". README "Locked blocks".
 - **tentatively decided** (user, 2026-11-26): blocks after a locked heading stay in the previous section. The PM asked, for slice 2, whether that was allowed, and recommended allowing it for the first version; the user answered: "Yes, allow that." In slice 2, moving that section carries those blocks and the lock along.
@@ -293,9 +308,4 @@ Code: `crates/omega-core/src/lock.rs` (`Cause`, `Diagnosis`, `diagnose`; `faithf
 - Outside this task, observed: `omega sem` reports a file with an `omega-nest` carrier as a malformed tree, before and after slice 1.
 
 ## Next Actions
-- ~~Slice 1: write the front-end contract in the README, then red tests with the unfaithful toy front end.~~ Built 2026-11-26.
-- ~~Slice 2: writes, starting with the README.~~ Built 2026-11-27.
-- ~~Slice 4: block view.~~ Built 2026-11-27.
-- Slice 3 (rST verbatim block): first write in the README what the marker records (now questioned) and what happens to an edited block or damaged marker, then red tests for `md → rST → md` on exact bytes (trailing blank lines, CRLF, no final newline).
-- Then the box under "Across the task": check README "Locked blocks", its Status row and the block view's warning against what is built, and close the task.
-- For the user's review: the proposals under Decisions (slice 4), the cause codes first.
+- None for building. For the user's review: the proposals under Decisions, slice 3's and slice 4's (the cause codes) among them, and the questions under Open Fronts.

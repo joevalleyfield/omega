@@ -224,6 +224,117 @@ pub(crate) fn encode_block(format: &str, kind: &str, raw: &str) -> Vec<String> {
     lines
 }
 
+/// The first words of the marker over a locked block's verbatim text.
+const LOCKED_MARKER: &str = ".. omega:locked ";
+
+/// The marker over a verbatim block: how to get the locked text's bytes back
+/// from the lines the block shows (README, "Locked blocks in rST").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Marker {
+    pub(crate) format: &'static str,
+    crlf: bool,
+    esc: bool,
+    lead: String,
+    tail: String,
+}
+
+/// The lines (unindented) of the marker and the literal block that show
+/// `raw`, the text of a locked block. `None` if `raw` is blank lines alone,
+/// which no literal block can hold.
+pub(crate) fn encode_locked(format: &str, raw: &str) -> Option<Vec<String>> {
+    let count = |of: &str| raw.matches(of).count();
+    let pairs = count("\r\n");
+    let crlf = pairs > 0 && pairs == count("\r") && pairs == count("\n");
+    let text = if crlf {
+        raw.replace("\r\n", "\n")
+    } else {
+        raw.to_owned()
+    };
+    let first = text.find(|c| !is_blank_char(c))?;
+    let (lead, rest) = text.split_at(text[..first].rfind('\n').map_or(0, |at| at + 1));
+    let (head, tail) = rest.split_at(rest.trim_end_matches(is_blank_char).len());
+    let esc = head.chars().any(is_line_special);
+    let mut marker = format!("{LOCKED_MARKER}{format}");
+    if crlf {
+        marker.push_str(" crlf");
+    }
+    if esc {
+        marker.push_str(" esc");
+    }
+    if !lead.is_empty() {
+        marker.push_str(" lead=");
+        marker.push_str(&encode_tail(lead));
+    }
+    if tail != "\n" {
+        marker.push_str(" tail=");
+        marker.push_str(&encode_tail(tail));
+    }
+    let mut lines = vec![marker, String::new(), "::".to_owned(), String::new()];
+    lines.extend(head.split('\n').map(|line| {
+        let line = if esc {
+            escape_block(line)
+        } else {
+            line.to_owned()
+        };
+        if line.is_empty() {
+            line
+        } else {
+            format!("   {line}")
+        }
+    }));
+    Some(lines)
+}
+
+/// The marker a comment's text is, if it is one whole and well-formed line.
+/// Locked text is Markdown: no other format has this form.
+pub(crate) fn decode_marker(text: &str) -> Option<Marker> {
+    let mut words = text.trim_end().strip_prefix(LOCKED_MARKER)?.split(' ');
+    let format = format_name(words.next()?).filter(|&f| f == "md")?;
+    let mut marker = Marker {
+        format,
+        crlf: false,
+        esc: false,
+        lead: String::new(),
+        tail: "\n".to_owned(),
+    };
+    for word in words {
+        match word {
+            "crlf" => marker.crlf = true,
+            "esc" => marker.esc = true,
+            _ => {
+                if let Some(codes) = word.strip_prefix("lead=") {
+                    marker.lead = decode_tail(codes)?;
+                } else {
+                    marker.tail = decode_tail(word.strip_prefix("tail=")?)?;
+                }
+            }
+        }
+    }
+    Some(marker)
+}
+
+impl Marker {
+    /// The locked text, from the lines of the literal block with the
+    /// indentation that put them under the marker removed.
+    pub(crate) fn restore(&self, shown: &[&str]) -> Option<Carried> {
+        let mut head = shown.join("\n");
+        if self.esc {
+            head = unescape(&head, false)?;
+        }
+        // Blank characters at the end are the tail's to say.
+        let head = head.trim_end_matches(is_blank_char);
+        let mut raw = format!("{}{head}{}", self.lead, self.tail);
+        if self.crlf {
+            raw = raw.replace('\n', "\r\n");
+        }
+        Some(Carried {
+            format: self.format,
+            kind: "LOCKED".to_owned(),
+            raw,
+        })
+    }
+}
+
 /// The comment that gives the title after it section level `level`, where
 /// rST's own rule (the order in which adornment styles first appear) would
 /// give another. It is an annotation on the next block, not a carrier of

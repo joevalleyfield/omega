@@ -48,7 +48,7 @@ A block in a reply looks like this:
 | Field | Meaning |
 |---|---|
 | `id` | the token |
-| `kind` | `document`, `section`, `paragraph`, `quote`, `bullet list`, `ordered list`, `item`, `code`, `rule`, `locked`, or the lowercased name of an opaque construct |
+| `kind` | `document`, `section`, `paragraph`, `quote`, `bullet list`, `ordered list`, `item`, `code`, `rule`, `locked`, `verbatim markdown` (the pair an rST file holds [another format's locked text](../README.md#locked-blocks-in-rst-proposed) in, an opaque block and no lock), or the lowercased name of an opaque construct |
 | `level` | heading level for a section, otherwise 0 |
 | `container` | whether it holds blocks (`children`) or is a leaf |
 | `offset` | 1 for a section (its title is shown as `text`), otherwise 0 |

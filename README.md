@@ -84,7 +84,7 @@ command runs with your permissions, and it keeps running if the server stops
 | Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 101/101 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`). A GFM ```` ```math ```` fence of several lines in a quote is another. Text that fails the checks opens as [locked blocks](#locked-blocks), which doesn't repair the parser. Some CommonMark misreadings that do print back are also known, and nothing contains them. See `tasks/open/261126-lossy-markdown-parses.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (118 files in all). |
-| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (slices 1, 2 and 4 of 4; the rST form, slice 3, is not built). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
+| Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
@@ -185,9 +185,9 @@ machinery out of the critical path.
 
 ### Locked blocks
 
-*Partly built (observed, 2026-11-27): slices 1, 2 and 4 of the four in
-`tasks/open/261126-locked-blocks.md`.* The rules below describe the whole
-design.
+*Built (observed, 2026-11-27): the four slices of
+`tasks/closed/261126-locked-blocks.md`.* The rules below describe the whole
+design, and the limits of what is built are listed under it.
 
 **Built:** both front ends are read through the checks, and a file with text
 that fails them opens with that text locked. No ID names anything inside a lock.
@@ -206,9 +206,9 @@ when asked ([the page](#locked-blocks-in-the-page)). Its move and delete
 actions work on a lock, and Undo brings a deleted one back. Its raw text is
 edited in a box that stays under the caret while typing locks or unlocks it.
 
-**Not built:** the verbatim block in another format (for now a locked block's
-text travels there in the ordinary opaque carrier, which a rendered rST page
-doesn't show).
+In an rST view a locked block's text shows as a literal block under a hidden
+marker, from which the Markdown view restores it
+([in rST](#locked-blocks-in-rst-proposed)).
 
 **Still unprotected.** A write can still change the wrong thing where:
 - a parse prints back and misreads the text (below);
@@ -316,8 +316,6 @@ doesn't widen the lock over a blank line on its far side.
   the spike (proposed). Other cross-references weren't tried.
 - How often these rules lock more than they need to.
 - The set of cause codes.
-- What the rST marker must record so that the verbatim block gives back the
-  exact bytes (trailing blank lines, for one).
 - Which parser failures can be caught. A crash of the whole process can't be.
 
 The checks apply whether or not the parser panics: a build that skips a
@@ -326,7 +324,7 @@ parser's own assertion can return a bad tree instead.
 #### The front-end contract (proposed)
 
 *Proposed* (assistant, 2026-11-26, for slice 1 of
-`tasks/open/261126-locked-blocks.md`). The behaviour above is the user's. This
+`tasks/closed/261126-locked-blocks.md`). The behaviour above is the user's. This
 part is how the engineer built it, and the user has not reviewed it.
 
 **What a front end gives.** For one text, a *reading*:
@@ -418,7 +416,7 @@ them are in the task):
 #### Writes around a lock (proposed)
 
 *Proposed* (engineer, 2026-11-27, for slice 2 of
-`tasks/open/261126-locked-blocks.md`). The rules under "Decided" above are the
+`tasks/closed/261126-locked-blocks.md`). The rules under "Decided" above are the
 user's. This section is how the engineer applied them, and the user has not
 reviewed it.
 
@@ -473,6 +471,75 @@ stands.
 misreads the text. Finding that needs a reference to compare with (L10), and
 Markdown has no structural oracle yet.
 
+#### Locked blocks in rST (proposed)
+
+*Proposed* (assistant, 2026-11-27, for slice 3 of
+`tasks/closed/261126-locked-blocks.md`). That an rST view shows the original
+Markdown as a verbatim block, with a hidden marker from which Ω restores it
+exactly, was decided by the user. The marker's contents and what happens after
+an edit are the assistant's, and the user has not reviewed them.
+
+```rst
+.. omega:locked md
+
+::
+
+   - - > quoted text
+```
+
+The marker is a one-line rST comment, which docutils doesn't show. The block is
+rST's own literal block, which docutils shows as written and accepts without a
+warning (*observed*; `.. code:: markdown` warns where Pygments isn't
+installed).
+
+**The block is the only copy of the text.** The marker holds no second one. It
+records only how to get the exact bytes back from the lines shown:
+
+| In the marker | Means | Without it |
+|---|---|---|
+| `md` | the format of the text | required |
+| `crlf` | every line ending of the text is CRLF | the endings are as written, in `\n` |
+| `esc` | the lines write a backslash as `\\` and a character rST can't hold on a line as `\u{HEX}` (a carriage return in a text of mixed endings, a form feed) | the lines are taken as they stand |
+| `lead=CODES` | the blank lines before the first line shown | none |
+| `tail=CODES` | the blank characters after the last one shown, the final line ending among them; `tail=-` means none | one line ending |
+
+`CODES` are the block carrier's: `n` a line ending, `s` a space, `t` a tab,
+`u{HEX}` any other character.
+
+**Reading it back.** The marker and the literal block after it, with nothing
+but blank lines and the `::` between them, are read as one opaque Markdown
+block, whose text is: the lines of the literal block, each without the three
+columns that put it under the marker, then restored as the marker says. The
+Markdown view writes that text as it is, and adds no final line ending when the
+text has none and ends the document. Reading the result checks it afresh, so
+text that still fails locks again.
+
+**After an edit.** Since the block is the only copy, an edit to its lines is an
+edit to the text: the Markdown view gets the lines as they now read. Nothing
+older can take their place. The marker still applies, so a text that had no
+final line ending still has none.
+
+**A damaged pair** is not guessed at. It is read as what it looks like in rST,
+an ordinary comment and whatever follows it, and crosses into Markdown as
+those, so every character is still there. That is the case when the marker's
+line has an unknown or malformed word, or lines of its own under it; when
+something other than `::` and a literal block follows; when a line of the
+block that isn't blank is indented by fewer than three spaces from the marker,
+or by a tab; or when an `esc` line has a bad escape. Ω doesn't yet say that a
+pair was damaged.
+
+**Limits.** A program that strips trailing spaces from the rST file edits the
+block, and a Markdown hard line break written as two spaces goes with them.
+Blank lines added above or below the lines shown aren't part of an rST literal
+block, and neither are spaces added after its last one, so they don't reach
+the text. In a text with mixed line endings, or with a character rST can't hold
+on a line, the block shows the escapes (`\u{d}`, and each backslash doubled),
+which is harder to read. A
+locked text made of blank lines alone has no literal block and travels in the
+ordinary [block carrier](#carriers-implemented-v0). The blocks around a locked
+one are projected in rST's and Markdown's default spellings as always, so only
+the locked text is promised byte for byte.
+
 *Observed* (2026-11-26): a throwaway spike found the separate parse cheap with
 the document's link definitions. In generated cases the blank-line rule removed
 nearly all lock edges that fell inside a reference parser's block; those
@@ -483,7 +550,7 @@ inputs known to fail, the method and the measurements are in
 #### Cause codes (proposed)
 
 *Proposed* (engineer, 2026-11-27, for slice 4 of
-`tasks/open/261126-locked-blocks.md`). What the user decided is under "Why it
+`tasks/closed/261126-locked-blocks.md`). What the user decided is under "Why it
 is locked" above. The codes, their names and the rule for which lock gets which
 are the engineer's, and the user has not reviewed them. The set stays
 **questioned**: a name or a boundary between two causes may change until the
@@ -896,7 +963,9 @@ carrier choices, written so later styles can offer others.*
     Roman numbering.
 
 **rST+Ω** (`omega-rst`, `carrier.rs`; designed by the Sonnet session).
-Docutils accepts every carrier with no warnings.
+Docutils accepts every carrier with no warnings. Markdown's
+[locked text](#locked-blocks-in-rst-proposed) has its own form, a marker and a
+literal block, so that a reader sees it.
 - **Nested inline markup:** an emphasis, strong or link that holds anything
   but text (code in strong, a link in emphasis, code in a link) is written as
   one `` :omega-nest:`INLINE <strong>bold <code>x</code></strong>` ``, the
@@ -1166,7 +1235,7 @@ whole file text beside it. There is no separate edit box.
 ### Locked blocks in the page
 
 *Proposed* (engineer, 2026-11-27, slice 4 of
-`tasks/open/261126-locked-blocks.md`). That there is a short label with a plain
+`tasks/closed/261126-locked-blocks.md`). That there is a short label with a plain
 explanation, details on request, undo for delete and a report the user chooses
 to copy was decided by the user ([Locked blocks](#locked-blocks)). The wording
 and the arrangement below are the engineer's.

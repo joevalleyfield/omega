@@ -1161,3 +1161,16 @@ fn a_longer_title_lengthens_a_crlf_underline() {
         );
     }
 }
+
+/// The verbatim form of another format's locked text is an ordinary opaque
+/// block here, so it isn't given the name a real lock has.
+#[test]
+fn an_rst_files_verbatim_markdown_is_not_called_locked() {
+    let server = Server::start(
+        "verbatim.rst",
+        "Before.\n\n.. omega:locked md\n\n::\n\n   - - > q\n",
+    );
+    let state = server.get("/state");
+    assert!(state.contains("\"kind\":\"verbatim markdown\""), "{state}");
+    assert!(!state.contains("\"kind\":\"locked\""), "{state}");
+}

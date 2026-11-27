@@ -94,6 +94,13 @@ impl Project for RstProjector {
     }
 }
 
+/// Another format's locked text: shown verbatim, or, when it is blank lines
+/// alone, in the ordinary block carrier.
+fn locked_lines(format: &str, raw: &str) -> Vec<String> {
+    carrier::encode_locked(format, raw)
+        .unwrap_or_else(|| carrier::encode_block(format, "LOCKED", raw))
+}
+
 /// Underline characters by depth.
 const ADORNMENTS: [char; 13] = [
     '=', '-', '~', '^', '"', '\'', '`', ':', '.', '_', '*', '+', '#',
@@ -314,15 +321,16 @@ impl Projector<'_> {
                     } else {
                         raw.split('\n').map(str::to_owned).collect()
                     }
+                } else if *format == "md" && kind == "LOCKED" {
+                    locked_lines(format, &raw)
                 } else {
                     carrier::encode_block(format, kind, &raw)
                 };
                 (lines, Prev::Other)
             }
-            // Until a view has its own verbatim block for it, a locked
-            // block's text travels like any other opaque block's. One of
-            // rST's own is only written when a tree is projected: viewing an
-            // rST document as rST gives its source.
+            // A locked block is shown, as a literal block under a marker. One
+            // of rST's own is only written when a tree is projected: viewing
+            // an rST document as rST gives its source.
             Kind::Locked { format } => {
                 let raw = self.tree.raw(id, self.source).into_owned();
                 let lines = if *format == "rst" {
@@ -331,7 +339,7 @@ impl Projector<'_> {
                         .map(str::to_owned)
                         .collect()
                 } else {
-                    carrier::encode_block(format, "LOCKED", &raw)
+                    locked_lines(format, &raw)
                 };
                 (lines, Prev::Other)
             }

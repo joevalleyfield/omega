@@ -763,6 +763,11 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
         Kind::ListItem => ("item".to_owned(), 0, true),
         Kind::CodeBlock => ("code".to_owned(), 0, false),
         Kind::ThematicBreak => ("rule".to_owned(), 0, false),
+        // Another format's locked text, as an rST file shows it. It is an
+        // ordinary opaque block here, so it isn't called locked.
+        Kind::Opaque { format: "md", kind } if kind == "LOCKED" => {
+            ("verbatim markdown".to_owned(), 0, false)
+        }
         Kind::Opaque { kind, .. } => (kind.to_lowercase(), 0, false),
         Kind::Locked { .. } => ("locked".to_owned(), 0, false),
         other => (format!("{other:?}").to_lowercase(), 0, false),
