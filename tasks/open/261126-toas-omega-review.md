@@ -82,6 +82,8 @@ The command gets its own process group, so that Cancel can signal it.
 - README "Adding blocks" says it is not built in the page yet; the page has the `+` bar, and the page tests cover it.
 - The wire document says the send command's output is dropped, then that its standard output is the preview.
 
+**Fixed** (2026-11-26, PM cycle): both documents corrected. The same pass added the page's follow, Send and Cancel to the README Status section.
+
 ### No problem found
 `insert_section`, read through: it builds candidate texts and keeps one only through the session's checked path, like the other structural writes. `261126-locked-blocks` has to cover it.
 
@@ -89,7 +91,7 @@ The command gets its own process group, so that Cancel can signal it.
 The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the user.
 
 ## Gap Analysis
-Findings 1 to 4 are fixed, and landed with the `toas-omega` work. 5 to 7 are open.
+Findings 1 to 4 are fixed, and landed with the `toas-omega` work. 7 is fixed. 5 and 6 are open.
 
 ## Known Facts / Assumptions / Unknowns
 - unknown: whether the user runs this block view with `--send-command` today.
@@ -125,9 +127,9 @@ Merged tree with fixes (2026-11-26): `scripts/check.sh` passed on its second run
 - The user then said "Fix and land" (2026-11-26), answering whether to land with fixes for the preview, Cancel and conflict bugs, and later to land without the built-in browser test.
 
 ## Open Fronts
-- None beyond findings 5 to 7.
+- None beyond findings 5 and 6.
 
 ## Next Actions
-- Fix or accept 5 to 7.
+- Fix or accept 5 and 6.
 - Try the preview and the conflict button by hand.
 - Builds of the `toas-omega` workspace as it stands, or of `trslrknk`, still have findings 1 to 4: don't run them with `--send-command`.

@@ -5,19 +5,18 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-26.*
+*PM cycle, 2026-11-26 (evening).*
 
-1. **Keep a bad parse from reaching a write** (`261126-lossy-markdown-parses`).
-   Why first: on `- - > quoted text` the CommonMark tree covers only part of
-   the file, `omega sem` accepts it without complaint, and the block view can
-   save an edit in the wrong place. The remedy is to lock the affected blocks as
-   verbatim text in `omega-core` instead of refusing the file. The user has
-   settled its rules (README, "Locked blocks"; two are for the first version
-   only); it is not built. A spike
-   found the checks cheap but not sufficient alone, so lock edges also need a
-   blank line (decided). The implementation task is `261126-locked-blocks`:
-   four slices, starting with the core opening such files safely.
-   One cause, a multi-line setext heading in a list item, is fixed.
+1. **Locked blocks, slice 1: open an unfaithful file safely**
+   (`261126-locked-blocks`, under `261126-lossy-markdown-parses`).
+   Why first: the block view saves to the user's file, and on
+   `- - > quoted text` followed by more text it can save an edit in the wrong
+   place (rechecked this evening: `omega sem` still accepts the file and places
+   the paragraph inside the first line). The user settled the behaviour (README,
+   "Locked blocks"; two rules are for the first version only), and the work that
+   had overlapped it has landed. Slice 1 starts with the front-end contract in
+   the README. Slices 2 to 4 (writes, the rST form, the block view) follow in
+   order.
    Measuring how often the known shapes occur in harvested messages needs no
    further decision and should guide which parser causes to fix.
 
@@ -25,7 +24,9 @@ Landed 2026-11-26: the `toas-omega` block-view and core work (Send, Cancel,
 following the file, adding blocks, `insert_section`, math), with fixes for four
 review findings: other sites' requests, script in the preview, Cancel stopping a
 later run, and a conflict with no way out. They weren't tried by hand in the
-built-in browser. Three smaller findings stay open (`261126-toas-omega-review`).
+built-in browser. Two smaller findings stay open (`261126-toas-omega-review`:
+Send through a block can point inside the next block's indentation, and a run
+outlives the server).
 
 Done this cycle: a fence quoted in a list item prints back
 (`261126-fence-in-quoted-list-item`; PM reran `scripts/check.sh` and the
@@ -43,12 +44,12 @@ Markdown round trips).
 
 <!-- WORKBOARD:NOW:START -->
 - **[`261011-omega-requirements`]** `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c...
-- **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω...
-- **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
+- **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω... ⚠️ Stale
+- **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document. ⚠️ Stale
 - **[`261013-panache-local-fixes`]** One local branch per bug, based on upstream `main`, each passing Panache's full validation command and containing: a golden parser fixture (and snapsh...
-- **[`261014-block-view-readme`]** A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown...
+- **[`261014-block-view-readme`]** A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown... ⚠️ Stale
 - **[`261015-operation-spelling-style`]** A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ...
-- **[`261016-section-moves`]** A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w...
+- **[`261016-section-moves`]** A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w... ⚠️ Stale
 - **[`261018-block-view-skeleton`]** A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as...
 - **[`261101-math-expressions`]** An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N...
 - **[`261108-harvest-conversation-examples`]** A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),...

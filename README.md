@@ -65,6 +65,15 @@ and refuses requests addressed to another host name and changes posted by
 another site's page. Other programs on the same computer can still use it
 ([which requests it answers](docs/block-view-wire.md#which-requests-it-answers)).
 
+In the page you can edit text in the blocks or in the file text, add, move,
+delete and retype blocks, undo, and save. It follows the file while another
+program writes to it ([when the file changes
+underneath](#when-the-file-changes-underneath)). Started with
+`--send-command CMD`, it also offers Send, which saves the file and runs that
+command on it, and Cancel ([the contract](docs/block-view-wire.md#send)). The
+command runs with your permissions, and it keeps running if the server stops
+(`tasks/open/261126-toas-omega-review.md`, finding 6).
+
 | Piece | State |
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 97/97 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`); on such a file the block view can crash, show wrong text or save an edit in the wrong place. Some CommonMark misreadings that do print back are also known. The planned containment is [locked blocks](#locked-blocks), not built. See `tasks/open/261126-lossy-markdown-parses.md`. |
@@ -872,13 +881,10 @@ Observed, cases the operations refuse:
 - in rST, a new heading level ahead of the first use of a shallower one;
 - moving the only block out of a list item, when the empty item left behind
   would read as something else;
-- moving a section (with `move_block`) anywhere its headings would have to
-  change level, or among the blocks of its new parent. `section_out` and
-  `section_in` do the level changes. In rST they are refused when the new level
-  has no underline style the document can introduce there;
-- a numbered list whose markers aren't digits (letters, roman numerals): moves
-  and deletes can't renumber those, so they are refused where the result would
-  be out of order;
+- moving a section among the blocks of its new parent, or inside itself;
+- a section move or level change that needs a heading the format can't write
+  there (in rST, a level with no underline style the document can introduce);
+- a change that would need a lettered list to count past `z`;
 - changing anything inside an opaque node.
 
 `tasks/open/261015-operation-spelling-style.md` says which of these are
@@ -928,8 +934,10 @@ stays as the text it was written as.
 
 ### Adding blocks
 
-*Decided (user, 2026-11-08) for the model; proposed for the rest. Not built in
-the page yet; the operation underneath, `insert_section`, is.*
+*Decided (user, 2026-11-08) for the model; proposed for the rest. Observed,
+2026-11-26: the page has the `+` bar and the kind selector. It doesn't add list
+items, the selector has no code block, and the rule below doesn't yet read
+evidence from the document.*
 
 - **Places.** A block can be added inside, outside, above or below another, and
   each is a gap, a container and an index (the same places a drop can land).
@@ -971,8 +979,8 @@ both axes at once, and it is where the destination is explicit.
 - Hovering a zone also shows the session calls a drop there would make, and the
   page keeps a log of what each action ran. In the skeleton a drop is one
   `move_block` per block, in order, and nothing else.
-- A drop that would change a section's level is refused with that reason. Out
-  and In are the way to change a section's level for now (V1).
+- A drop that changes a section's level is allowed, and the zone names the new
+  level and how many headings change (V1).
 
 ### What it keeps
 

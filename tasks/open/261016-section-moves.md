@@ -24,6 +24,8 @@ A block editor needs to move a section, and to adjust where a section starts. Mo
 - decided (user, 2026-10-16): shifting a heading is wanted, "but not super far". Hence the refusal to cross another heading: crossing one would change levels and nesting.
 - observed: a section is the whole element, as in DocBook. Markdown and rST mark only its opening, so it ends at the next heading of its level or higher. A section's blocks come before its subsections.
 
+- observed (PM cycle, 2026-11-26): the sentences above about moving to any parent not being built are out of date. `move_block` has done it since 2026-11-07 (README "Block view", V1, decided by the user and built; `261018-block-view-skeleton`, finding 39), and `enclose_section` wraps neighbours. Checked with `omega move` on a three-section Markdown file: a level-1 section moved under another became level 2. Not yet decided: whether this task closes on that, since Desired Reality also asks the operation itself to report which headings changed (the page's plan names the new level and count).
+
 ## Desired Reality
 - A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, with the level worked out from that.
 - The operation reports where the section landed, what it now holds, and which headings changed level.
@@ -51,4 +53,4 @@ A block editor needs to move a section, and to adjust where a section starts. Mo
 - Done for section moves that keep their level: `laws::move_block` over both corpora with sections, and exact outputs in Markdown. Done for `section_out` and `section_in`: `laws::section_move` over both corpora, and the user's example pinned in both formats. Still to do: moving a section to a chosen parent, and wrapping neighbours in a new section.
 
 ## Next Actions
-- Decide the interface (README V1), then build `move_section`.
+- Triage for closure: compare Desired Reality with `move_block` as built (README V1). The interface question is settled and no separate `move_section` is needed for placement.

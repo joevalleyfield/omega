@@ -142,8 +142,8 @@ it while there is a conflict.
 ## Send
 
 `omega-block-view FILE --send-command CMD` gives the server one command, run as
-`sh -c CMD omega-send FILE` (so `$1` is the file) with its output dropped and
-its last line of standard error kept as `last`. Its standard output is the
+`sh -c CMD omega-send FILE` (so `$1` is the file), with its last line of
+standard error kept as `last`. Its standard output is the
 **preview**: text for the page to show after the document while the run goes
 (an answer arriving word by word), where a form feed (U+000C) clears what came
 before it, and kept at most 64 KiB. The preview is not document text and is
