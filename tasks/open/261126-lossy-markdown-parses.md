@@ -3,19 +3,27 @@ FKA:
 AKA: Markdown that does not print back; block view writes at the wrong offset; refuse an unfaithful tree; locked verbatim block; refuse to descend
 Legacy index:
 
-keywords: implementation, inception, markdown, panache, correctness, roundtrip
+keywords: implementation, active, markdown, panache, correctness, roundtrip, harvest, oracle
 
 Parent: `261011-omega-requirements`
 Depends on:
 Blocks:
 Blocked by:
-Related: `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `261018-block-view-skeleton`
+Related: `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `261018-block-view-skeleton`, `261108-harvest-conversation-examples`
 
 # Markdown that still doesn't print back, and the guard against it
 
 Fixing the quoted fence turned up more inputs where the Markdown front end breaks L1/L2 or misreads CommonMark. Some of them let the block view save an edit in the wrong place.
 
 ## Current Reality
+Observed 2026-11-27, over 8,284 distinct real Markdown documents (Investigations, "How often real documents hit these"):
+- The shapes in the table below occur in none of them. Five documents don't print back, all from inline-level causes that weren't on the list.
+- Lossless misreadings are the larger problem: in CommonMark, 43 open documents differed in block structure from both references before the quote fix below, and 28 after it. No guard catches these, and they reach writes.
+- Fixed in the fork: a list item after a quote was read as the quote's lazy continuation (below).
+- Still open and ranked first: an unclosed fence in a list item doesn't end with the item, so a code block takes in the text and headings after the list.
+
+The rest of this section was observed on 2026-11-26.
+
 All observed 2026-11-26 on `panache-omega` `364a3313` (`v3.18.0` plus the fence fix). A probe (28 block constructs, 17 container nestings, LF and CRLF, three flavors, comparing `tree.to_string()` with the source) found 2216 of 26,622 inputs lossy. It found the same total on upstream `main` (`70aa767c`). The probe was a throwaway; its shapes are described here and in `261126-fence-in-quoted-list-item`. Its inputs are generated, so the counts say nothing about how common each shape is in real documents.
 
 ### Reaches the block view and the file
@@ -66,6 +74,11 @@ Both behave the same before and after that slice, and neither involves a locked 
 - CommonMark: `# H` with `---` on the next line reads as a setext heading whose title is `# H` (the misreading of an ATX heading above an underline, noted above). A move that changes the section's level respells it `# # H` and drops the underline.
 - Pandoc: in `[r]: http://x/`, then `    indented` on the next line, the second line is a paragraph, and moving it drops its four spaces.
 
+### Fixed: a list item after a quote (2026-11-27)
+- observed: in CommonMark and GFM, a list marker on a line without the quote's `>` was taken as the quoted paragraph's lazy continuation. `> q` / `- b` read as one quote holding `q - b`, and so did `- a` / `  > q` / `- b` and `1. a` / `   > q` / `2. b`. The tree printed back, so no check saw it. In a session, deleting the quote of `1. one` / `   > quote` / `2. two` / `3. three` left only `1. one`.
+- cause: the helper that decides whether a lazy line ends the quote (`lazy_interrupts`, in the parser's `core/blockquotes.rs`) looked for thematic breaks, fences, headings, HTML and div closers, and had no check for list items. Upstream `v3.18.0` reads the inputs the same way.
+- done: a commit on `../panache-omega`'s `omega` branch, on top of `906418a4` (local only; the old tip is `omega-pre-quote-list`). In the CommonMark dialect a marker indented at most three columns past the content column of the innermost list item the line reaches ends the quoted paragraph. Pandoc is unchanged. The draft is `docs/upstream/panache/13-list-item-ends-lazy-quote-paragraph/`.
+
 ### Smaller
 - GFM: a ```` ```math ```` fence gives a `Math` node whose `source` includes the fence lines, at top level and in a quote (not on a list marker's line), so `view --as rst` writes the backticks into `.. math::`. CommonMark gives `x`. This is `omega-md` or Panache's GFM `DISPLAY_MATH` shape; not analyzed.
 - Panache's formatter (not used by Ω) isn't idempotent on an unclosed fence in a quote: `> ```\n> x\n\ny\n` gains a `>` on each run.
@@ -77,8 +90,10 @@ No Markdown input loses or reorders bytes, and none that does can reach a write.
 Two separate things: fix each parser cause in the fork (one upstream-shaped change each, as in `261013`), and keep Ω from descending into a part whose tree doesn't print back, so the next unknown cause is contained and visible (see Decisions).
 
 ## Known Facts / Assumptions / Unknowns
-- observed: the corpus has none of these shapes, so `roundtrip panache:*` stays exact.
-- unknown: how often real documents hit them. The harvest tool (`261108`) could measure it by comparing each message's parse with its source.
+- observed: the corpus has none of the shapes in the table above, so `roundtrip panache:*` stays exact.
+- observed (2026-11-27): how often real documents hit them, below. The earlier unknown is answered for these sources only.
+- unknown: how often Markdown from other sources hits them: hand-written notes, project documentation outside this repo, web pages. Nothing outside the harvest's three transcript stores and this repo was read.
+- unknown: inline-level misreadings that print back. The comparison looks at blocks only.
 
 ## Investigations
 - observed (2026-11-26), boundary probe: four failing shapes (`- - > quoted text`; a setext heading in a list item; `> 2. ---` / `>    a: 1` / `>    ---`; `> - - pre` / `>` / `>     # h`), each between headings and paragraphs and separated from them by blank lines; release build, CommonMark only, throwaway script.
@@ -128,11 +143,101 @@ A release build took 3 parses and under 10 ms at most, with the 109 KB README am
 
 Outcome: the user adopted the *blank-line* rule (Decisions). It trades larger locks, much larger where blank lines are scarce, for far fewer open blocks that are wrong. *Context* (link definitions and the placeholder paragraph) is how the spike ran the separate parse; it is **proposed** as the method and wasn't put to the user on its own. **untested idea:** also run a lock to the end of the file while it holds an unclosed fence or HTML block, for the remaining cuts.
 
+### How often real documents hit these (2026-11-27)
+**Method.** `python3 tools/md_parse_check.py run` (new; its measuring half is `crates/omega-md/examples/parse_probe.rs`). For each flavor it compares the concrete tree with the source, records panics, opens the document with `Session::open` and records locks and cause codes. For each document that prints back and has no lock, it compares block kinds, nesting and each leaf's first and last line with cmark-gfm 0.29.0.gfm.13 and markdown-it-py 3.0.0 (CommonMark, GFM), counting a difference where the two agree with each other and not with Ω. Pandoc is compared with `pandoc` 3.13 without lines. `--self-test` checks that every shape in the table above (and the GFM math fence) is reported as failing in its flavor, that ordinary Markdown with LF and CRLF endings is clean and agrees, that hand-written outlines of the misreadings are reported and labelled, that a stack overflow is pinned on its document, and that reduction keeps a failure. It passed in release and debug.
+
+**Documents.** Distinct texts: the repo's 102 `.md` files and the harvest's prose and `.md` writes (tool output left out; sessions about omega skipped). A newline was added to a message that lacked one. Measured at `906418a4`, before the fix.
+
+| Source | Documents |
+|---|---|
+| Antigravity: assistant / user / files written / edit fragments | 2984 / 725 / 188 / 276 |
+| Claude: assistant / user / files written / edit fragments | 1061 / 302 / 71 / 164 |
+| Codex: assistant / user | 406 / 2005 |
+| Repo: corpus / other | 22 / 80 |
+| All | 8284 (8.2 MB, 238 sessions or files) |
+
+**How representative.** These are one user's transcripts, and agent conversation is most of them. Of the 4,009 documents with a known project (Claude and Codex), one project holds 2,237 and the next two 382 and 336; Antigravity's logs give no project. Many Codex "user" messages are tool-call traces from the harness, not something a person wrote. Edit fragments aren't whole documents. Deduplication is by exact text, so near-copies (a file rewritten with small changes) count separately. The inputs these shapes need are rare here: 119 documents have a line starting with `>`, 32 an indented one, 220 an indented fence line, 6 contain CRLF, and 2 have a line with a list marker followed on the same line by another marker or `>`.
+
+**Print-back, panics and locks.**
+
+| | CommonMark | GFM | Pandoc |
+|---|---|---|---|
+| don't print back | 0 | 1 | 4 |
+| panics or aborts (release and debug) | 0 | 0 | 0 |
+| open with locks | 0 | 1 | 4 |
+| bytes locked, of 8,155,735 | 0 | 2,052 | 8,680 |
+| share of a locking document | | 86.5% | 100% (all four whole) |
+| cause code | | `lock-print-back` | `lock-print-back` |
+
+- The GFM document is an Antigravity assistant message. The four Pandoc ones are Codex "user" tool-call traces from 2 sessions in 1 project.
+- No release or debug run panicked, aborted or timed out, so no panic's debug behaviour is left to describe.
+- With sessions about omega included (10,105 documents) and with messages as the harvest strips them (no newline added, 8,290), the failing documents were the same 1 and 4.
+
+**Causes of the five, none in the table above.** Each is inline parsing. Reduced automatically, then checked by removing one character class from the original, which made it print back:
+| Flavor | Synthetic input | Where |
+|---|---|---|
+| GFM | `*$*$` | An emphasis closer is matched inside `$…$`. `build_ir` hides math from emphasis matching only when the dialect isn't CommonMark (`inline_ir.rs`), GFM's dialect is CommonMark, and the emitter (`core.rs`) still reads dollar math. Also `Globs *$HOME/*$USER`. Upstream `v3.18.0` too. |
+| Pandoc | `[_[_]_]` | Emphasis around a nested bracket pair; the tree repeats bytes. Not analyzed past that. Upstream `v3.18.0` too. |
+| Pandoc | `[***[*]]` | The same family with `*`. |
+
+**Lossless but wrong (before the fix).** Of the open documents:
+
+| | CommonMark | GFM | Pandoc |
+|---|---|---|---|
+| compared | 8284 | 8283 | 8280 |
+| agree | 8232 | 8195 | 8195 |
+| blocks or nesting differ from both references (Pandoc: from pandoc) | 43 | 47 | 38 |
+| leaf lines differ only | 0 | 18 | |
+| references disagree with each other | 9 | 9 | |
+| a dialect kind in Ω's tree, not compared | 0 | 14 | 44 |
+| reference failed | 0 | 0 | 3 |
+
+CommonMark's 43, labelled from each document's first difference:
+
+| Label | Documents | Sessions or files | Where from | Synthetic input |
+|---|---|---|---|---|
+| `fence-outlives-list-item` | 17 | 5 | Antigravity assistant 14, files written 3 | `- a`, then an indented three-backtick fence and `x`, blank, `after`, blank, `## H` |
+| `quote-takes-list-item` | 16 | 8 | Antigravity assistant 14, repo corpus 1, Claude user 1 | `> q` / `- b` |
+| `indented-code-on-marker-line` | 7 | 6 | Codex user 7 (5 are harness traces holding diffs) | `-     x` / `      y` |
+| `other` | 3 | 3 | 1 each: repo, Codex user, Antigravity assistant | |
+
+- None of Claude's 1,061 assistant messages or Codex's 406 differed in CommonMark. Antigravity assistant prose had 29 of 2,984.
+- Inspected: the first difference of all 43 (word-blotted excerpts), with synthetic reproductions of the three labelled shapes confirmed against both references.
+- `fence-outlives-list-item` takes in 3 to 29 lines more than the references' code block (median 12), a heading among them in 11 of 17. 11 have two bare fence lines in a row, where the second opens a block that nothing closes. 5 contain a `<truncated N bytes>` marker, so up to that many may come from how the log was stored rather than from what was written.
+- `quote-takes-list-item` took in 1 to 4 lines (median 2), no heading.
+- `indented-code-on-marker-line` splits one code block into two.
+- The 3 `other`: indented code in a deeply nested list read as list items; a long paragraph with a `---` underline not read as a setext heading; a list item nested a level too deep.
+- GFM has the same three labelled counts and 7 `other`: the same 3 documents, 3 tables that Ω ends early where both references keep them going (synthetic: `| a |` / `|---|` / `| b |` / `c`), and a quote in a document with a `[!NOTE]`-style line. All 18 of its line-only differences are in documents with such a line; the two inspected were alert quotes, which neither reference reads.
+- Pandoc's 38 are **leads, not defects**; they weren't sorted into causes. Seen among them: raw `<div>` read by pandoc as a `Div`; a `##` line or a quote with no blank line before it, read by Ω as a new block and by pandoc as text; some deeply nested lists.
+
+**Limits of the comparison.** Blocks only: nothing inline, no list tightness, no code or HTML content. cmark-gfm implements an older CommonMark than the 0.31.2 Ω targets. markdown-it's GFM has no task lists or alerts, and neither reference reads front matter or math. Where the references disagree, nothing is concluded. Agreement with both isn't proof of a right reading. A label comes from the first difference alone, so a document with two causes is counted once (one did turn out to have two).
+
+**After the quote fix** (same command, same documents): CommonMark 43 to 28 differing documents, GFM 47 to 32. 15 of the 16 `quote-takes-list-item` documents now agree; the sixteenth shows a second, unrelated difference (the nesting kind), now counted under `other`. No document newly differs. Print-back, lock and Pandoc results are unchanged.
+
 ## Models / Forecasts / Risks
 - risk: the user opens a real document with one of these shapes in the block view and saves a wrong edit. Until the lock or another guard exists, the README's advice (use a copy or version control) is the protection.
 
+## Acceptance Criteria
+The measurement (done 2026-11-27):
+- [x] A rerunnable command reports, per flavor and source with denominators: documents that don't print back, panics and aborts in release and debug, locks, cause codes and locked bytes.
+- [x] Its self-test fails nothing on the known failing shapes (each is reported) and on ordinary Markdown (clean).
+- [x] It reports block disagreements with the reference readers, with the comparison's limits stated, and labels the recurring ones.
+- [x] Only counts and synthetic reproductions are committed.
+
+The task as a whole stays open while Desired Reality isn't met. Each further parser fix:
+- [ ] has a synthetic regression test in `omega-md` that failed first, and a golden case in the fork;
+- [ ] passes the fork's validation and `scripts/check.sh`;
+- [ ] lowers its label's count in `md_parse_check.py run` and makes no document newly differ, fail to print back or panic.
+
 ## Evidence
-To be set per follow-on.
+### Quote fix (2026-11-27)
+- Red first: `a_list_item_after_a_quote_is_not_a_lazy_continuation` and `deleting_a_quote_keeps_the_list_items_after_it` (`crates/omega-md/tests/omega.rs`) failed before the fix (the quote's text was `q\n- b`; the delete left `1. one`) and pass after.
+- Fork: golden case `lazy_list_item_ends_quote_paragraph_commonmark`, nine inputs that now end the quote and three that stay lazy; both references agree with all twelve in CommonMark and GFM. `cargo test --workspace` 7051 passed, 0 failed, 10 ignored (7050 before); `check`, `clippy --all-targets --all-features -D warnings` and `fmt --check` clean. The draft hasn't been ported to upstream `main`: the commit the earlier drafts used (`70aa767c`) isn't in the local clones, and nothing was fetched.
+- Before and after on 241,855 generated inputs (containers and list markers, two to five lines, some CRLF), release and debug, same CommonMark and GFM results: nothing became lossy, began to panic or changed in Pandoc; 2 became lossless; nothing that matched both references differs now. Changed CommonMark parses that differed before: 19,539 now match, 3,235 still differ. GFM: 19,438 and 3,223. In Pandoc the generated inputs panic 274 times in release and 284 in debug, the same before and after; no real document did.
+- **Not covered** (observed): a list item's text two quotes deep, then a line with one `>` and a marker (`>>- b` / `>+`). It takes the list item's lazy path, not the paragraph's. 22 of the 3,235 carry the quote label; ten of them, reduced, all had this form. It was misread before too, and no real document has it.
+- Most others that still differ do so for other reasons; for one, `- 1.` (an empty ordered item on a bullet's line) is read as text. 1,149 of the 3,235 agree once every `>` is removed, so quoting is involved in some way in those; they weren't sorted further.
+- Read on output (release `omega`): `sem --values` on `1. one` / `   > quote` / `2. two` / `3. three` gives three items and a quote reading `quote`; `delete` of the quote prints all three. The unfixed fence shape still gives one code block holding `after`, `## H` and `body`, and deleting it prints `- a`. The GFM dollar shape locks just its own paragraph.
+- Read on the one affected corpus file: its quote now ends before the list item that followed it.
 
 ## Decisions
 - **direction (user, 2026-11-26), not built:** refusing the whole file is too broad. In the user's words: "We could make the section an opaque verbatim markdown block while in block view -- refuse to descend rather than refuse to admit." This sets aside the assistant's recommendation to refuse (option (a) in `261126-fence-in-quoted-list-item`, "Proposal: refuse a tree that does not print back").
@@ -159,10 +264,18 @@ To be set per follow-on.
 
 ## Open Fronts
 - The questions under README "Locked blocks": finding boundaries (including two failures in one file), link definitions, over-locking, cause codes, the rST marker and which crashes can be caught.
-- Which causes to fix first. The setext heading is fixed. **An idea of mine:** the lock, then `- - > q`, because it is in the CommonMark flavor the block view uses.
+- Which causes to fix first. The setext heading and the list item after a quote are fixed. The earlier idea of fixing `- - > q` after the lock predates the measurement, which found it in no real document. The ranking under Next Actions replaces it.
+- **proposed** (engineer, 2026-11-27, not put to the user): `omega-md` still has no structural oracle for Markdown. `md_parse_check.py` is a block-level comparison over real documents, not a check in `scripts/check.sh`, and it doesn't contain anything at run time.
+- For the user: whether to widen the measurement to other Markdown on the machine. Nothing outside the transcript stores and this repo was read.
 
 ## Next Actions
 - ~~Describe the locked block in the README before code.~~ Drafted 2026-11-26 (README, "Locked blocks"), and its choices settled with the user the same day. The draft was held until the setext panic it reached through the corpus move law was fixed.
 - ~~Spike the boundary check.~~ Done 2026-11-26 (Investigations, "Spike: finding a safe boundary").
 - ~~Open the implementation follow-on with acceptance criteria.~~ Opened 2026-11-26: `261126-locked-blocks`. Parser causes stay here.
-- Triage: measure the shapes over harvested messages before picking parser fixes.
+- ~~Triage: measure the shapes over harvested messages before picking parser fixes.~~ Done 2026-11-27 (Investigations, "How often real documents hit these").
+- **proposed** (engineer's ranking, 2026-11-27), by damage and count in real documents:
+  1. `fence-outlives-list-item` (CommonMark, GFM): most documents left, and a code block can hold whole sections that a delete would take. Seen in the code: `parse_fenced_code_block` (`blocks/code_blocks.rs`) stops at the closing fence or when quote depth drops, and never at a line too shallow for the list item. Not tried as a fix; quoted lists, nested items and blank lines need the same before-and-after comparison.
+  2. `indented-code-on-marker-line` (7 documents, mostly harness traces). Not analyzed.
+  3. GFM tables that end early (3 documents). Not analyzed.
+  4. GFM dollar math against emphasis (1 document, locked, so contained).
+  5. Last: Pandoc's nested brackets (4 documents, all harness traces, contained) and the container shapes in the table above (no real document here).

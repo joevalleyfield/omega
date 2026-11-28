@@ -33,6 +33,7 @@ All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
 | 10 | `fix/ordered-list-interrupt-start-in-list-item` | inside an item, a non-`1` or empty list interrupts a paragraph |  | superseded: upstream fixed #563 itself (`2592b04f`) |
 | 11 | none yet (suggested: `fix/fenced-code-in-quote-prefix-repeated`) | a fence quoted in a list item, or on a quoted list marker's line, repeats prefix bytes (lossless parsing broken) |  | not pushed or filed (drafted 2026-11-26) |
 | 12 | none yet (suggested: `fix/multiline-setext-in-list-item`) | a setext heading of two or more lines in a list item panics a debug build and reorders bytes |  | not pushed or filed (drafted 2026-11-26) |
+| 13 | none yet (suggested: `fix/list-item-ends-lazy-quote-paragraph`) | a list item after a quote is read as the quoted paragraph's lazy continuation (lossless, misread) |  | not pushed or filed; not ported to `main` (drafted 2026-11-27) |
 
 Each folder has:
 - `pr.md`, the PR body: summary, demo, tests, notes, and the PR template's
@@ -74,6 +75,8 @@ its folder is `12-multiline-setext-in-list-item/`. Ω builds on the same change
 on `v3.18.0`, after 11, in `../panache-omega`'s `omega` branch (the tip before
 it is `omega-pre-setext-fold`). Its `demo.md` panics an unpatched debug build.
 Task: `tasks/open/261126-lossy-markdown-parses.md`.
+
+**13** (2026-11-27) is one commit. Its folder, `13-list-item-ends-lazy-quote-paragraph/`, holds the patch as committed on Ω's `omega` branch (on `v3.18.0` after 11 and 12; the tip before it is `omega-pre-quote-list`). It hasn't been ported to upstream `main`, and whether `main` has the bug wasn't checked. It's authored like the others, with a `Co-Authored-By: Claude Sonnet 5.5` trailer. Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 ## Reproducing a demo
 

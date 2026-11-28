@@ -198,7 +198,11 @@ def outline_cmark(source: str, gfm: bool) -> list:
                 out.append((name, walk(child)))
             else:
                 name = names.get(tag) or (f"h{child.get('level')}" if tag == "heading" else tag)
-                a, b = child.get("sourcepos").split("-")
+                where = child.get("sourcepos")
+                if where is None:
+                    # A paragraph that a table splits off has no position.
+                    raise ValueError(f"cmark-gfm gave a {tag} no sourcepos")
+                a, b = where.split("-")
                 first, last = int(a.split(":")[0]) - 1, int(b.split(":")[0]) - 1
                 out.append((name, trim(lines, first, max(first, last))))
         return out
@@ -684,15 +688,17 @@ FAILING = [
     (("pandoc",), "- > - | a\n  >   | b\n\nafter\n"),
     (("gfm",), "> ```math\n> a\n> b\n> ```\n"),
 ]
-# Lossless and misread: no check but a reference sees it. Each with the name
-# the report gives it.
+# Lossless and misread: no check but a reference sees it. Each is a text, a
+# wrong outline of it (what a parser has made of it, written out here so that
+# fixing the parser doesn't stop the test) and the name the report gives that.
 MISREAD = [
-    ("-    > q\n  > r\n", "other"),
-    ("> q\n- b\n", "quote-takes-list-item"),
-    ("1. a\n   > q\n2. b\n", "quote-takes-list-item"),
-    ("- a\n  ```\n  x\n\nafter\n\n## H\n", "fence-outlives-list-item"),
-    ("- ```\n  x\nafter\n", "fence-outlives-list-item"),
-    ("-     x\n      y\n", "indented-code-on-marker-line"),
+    ("-    > q\n  > r\n", "ul(li(quote(p@0-1)))", "other"),
+    ("> q\n- b\n", "quote(p@0-1)", "quote-takes-list-item"),
+    ("1. a\n   > q\n2. b\n", "ol(li(p@0-0,quote(p@1-2)))", "quote-takes-list-item"),
+    ("- a\n  ```\n  x\n\nafter\n\n## H\n", "ul(li(p@0-0,code@1-6))",
+     "fence-outlives-list-item"),
+    ("- ```\n  x\nafter\n", "ul(li(code@0-2))", "fence-outlives-list-item"),
+    ("-     x\n      y\n", "ul(li(code@0-0,code@1-1))", "indented-code-on-marker-line"),
 ]
 
 
@@ -719,10 +725,9 @@ def cmd_self_test(args) -> int:
         if len(refs[flavor]) < 2:
             wrong.append(f"{flavor}: a reference is missing")
             continue
-        for text, name in MISREAD:
-            r = probe(binary, flavor, [text])[0]
-            verdict = {} if failed(r) else compare(flavor, refs[flavor], text, r["outline"])
-            if verdict.get("verdict") != "structure" or verdict.get("shape") != name:
+        for text, outline, name in MISREAD:
+            verdict = compare(flavor, refs[flavor], text, outline)
+            if verdict["verdict"] != "structure" or verdict.get("shape") != name:
                 wrong.append(f"{flavor}: {name} not seen in {text!r}: {verdict}")
     # A crash that takes the process is pinned on its document.
     deep = "- " * 20000 + "x\n"

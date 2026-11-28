@@ -1,0 +1,378 @@
+From 2a7799109bbbf3de61fe77fd78205bccd3f26758 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 20:59:39 -0500
+Subject: [PATCH] fix(parser): end a lazy quote paragraph at a CommonMark list
+ item
+
+In the CommonMark dialect, a list marker on a line without the quote's `>` was taken as lazy continuation of the quoted paragraph, so `> q\n- b\n` read as one quote holding `q - b`, and `- a\n  > q\n- b\n` folded the item `b` into the quote inside item `a`. The tree stayed lossless, so only a comparison with another reader showed it. cmark-gfm and markdown-it end the quote and start a list.
+
+The lazy-line check looked for thematic breaks, fences, headings, HTML and div closers, and not for list items. A marker now ends the paragraph when it is indented at most three columns past the content column of the innermost list item the line reaches. An empty item and an ordered number other than 1 do too, since a lazy line hasn't matched the quote whose paragraph those limits protect. Pandoc-markdown reads these shapes as continuation and is unchanged.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ crates/panache-parser/src/parser/core.rs      |   2 +-
+ .../src/parser/core/blockquotes.rs            |  31 +++
+ .../input.md                                  |  42 ++++
+ .../parser-options.toml                       |   1 +
+ .../tests/golden_parser_cases.rs              |   1 +
+ ..._item_ends_quote_paragraph_commonmark.snap | 224 ++++++++++++++++++
+ 6 files changed, 300 insertions(+), 1 deletion(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/lazy_list_item_ends_quote_paragraph_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/lazy_list_item_ends_quote_paragraph_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_lazy_list_item_ends_quote_paragraph_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 989e15ca..6cdb1e0c 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -1165,7 +1165,7 @@ impl<'a> Parser<'a> {
+                     inner_content,
+                     &LazyInterruptContext::for_paragraph(),
+                 );
+-                if !interrupts.any() {
++                if !interrupts.any() && !self.lazy_list_item_interrupts(inner_content, bq_depth) {
+                     if bq_depth > 0 {
+                         let marker_info = self.marker_info_for_line(
+                             blockquote_payload.as_ref(),
+diff --git a/crates/panache-parser/src/parser/core/blockquotes.rs b/crates/panache-parser/src/parser/core/blockquotes.rs
+index 0a745e5a..715a8bf7 100644
+--- a/crates/panache-parser/src/parser/core/blockquotes.rs
++++ b/crates/panache-parser/src/parser/core/blockquotes.rs
+@@ -468,6 +468,37 @@ impl<'a> Parser<'a> {
+         }
+     }
+ 
++    /// CommonMark: whether a line that carries only `bq_depth` of the open
++    /// quotes' markers starts a list item, and so ends the quoted paragraph
++    /// instead of continuing it. Any marker does, including an empty item and
++    /// an ordered number other than 1: the limits on what may interrupt a
++    /// paragraph apply to a paragraph in a container the line has matched, and
++    /// a lazy line hasn't matched the quote. The marker may be indented up to
++    /// three columns past the content column of the innermost list item the
++    /// line still reaches. Further than that, it is paragraph text.
++    pub(super) fn lazy_list_item_interrupts(&self, inner_content: &str, bq_depth: usize) -> bool {
++        if self.config.dialect != crate::options::Dialect::CommonMark {
++            return false;
++        }
++        let (indent_cols, _) = leading_indent(inner_content);
++        let mut quotes = 0;
++        let mut reached = 0;
++        for container in &self.containers.stack {
++            match container {
++                Container::BlockQuote { .. } => quotes += 1,
++                Container::ListItem { content_col, .. }
++                    if quotes == bq_depth && *content_col <= indent_cols =>
++                {
++                    reached = reached.max(*content_col);
++                }
++                _ => {}
++            }
++        }
++        indent_cols - reached < 4
++            && try_parse_list_marker(inner_content, self.config, lists::OpenListHint::None)
++                .is_some()
++    }
++
+     /// Whether a `:::` line carrying `markers` blockquote markers closes the
+     /// innermost open div, given that it is lazy at the current depth.
+     ///
+diff --git a/crates/panache-parser/tests/fixtures/cases/lazy_list_item_ends_quote_paragraph_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/lazy_list_item_ends_quote_paragraph_commonmark/input.md
+new file mode 100644
+index 00000000..64ffff22
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/lazy_list_item_ends_quote_paragraph_commonmark/input.md
+@@ -0,0 +1,42 @@
++> top
++- bullet
++
++> top
++2. ordered, not starting at 1
++
++- item:
++  > quoted
++- next
++
++1. item:
++   > quoted
++2. next
++
++- > on the marker line
++- next
++
++- a
++  - b:
++    > quoted
++  - c
++
++- item
++  > quoted
++  - nested
++
++> first
++second
++   * indented three
++
++> > inner
++> - in the outer quote
++
++> four columns
++    - stays lazy
++
++- item
++  > quoted
++      - stays lazy, four past the item
++
++> no space
++-stays lazy
+diff --git a/crates/panache-parser/tests/fixtures/cases/lazy_list_item_ends_quote_paragraph_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/lazy_list_item_ends_quote_paragraph_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/lazy_list_item_ends_quote_paragraph_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 5919396f..6fef047c 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -698,6 +698,7 @@ golden_test_cases!(
+     fence_closer_scan_stops_at_list_item_end_pandoc,
+     fence_interrupts_blockquote_paragraph_commonmark,
+     fence_interrupts_reduced_marker_lazy_blockquote_commonmark,
++    lazy_list_item_ends_quote_paragraph_commonmark,
+     tilde_fence_mid_paragraph_pandoc,
+     blockquote_paragraph_tilde_continuation_pandoc,
+     blockquote_marker_does_not_interrupt_paragraph_pandoc,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_lazy_list_item_ends_quote_paragraph_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_lazy_list_item_ends_quote_paragraph_commonmark.snap
+new file mode 100644
+index 00000000..3d084c55
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_lazy_list_item_ends_quote_paragraph_commonmark.snap
+@@ -0,0 +1,224 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..386
++  BLOCK_QUOTE@0..6
++    BLOCK_QUOTE_MARKER@0..1 ">"
++    WHITESPACE@1..2 " "
++    PARAGRAPH@2..6
++      TEXT@2..5 "top"
++      NEWLINE@5..6 "\n"
++  LIST@6..15
++    LIST_ITEM@6..15
++      LIST_MARKER@6..7 "-"
++      WHITESPACE@7..8 " "
++      PLAIN@8..15
++        TEXT@8..14 "bullet"
++        NEWLINE@14..15 "\n"
++  BLANK_LINE@15..16
++    BLANK_LINE@15..16 "\n"
++  BLOCK_QUOTE@16..22
++    BLOCK_QUOTE_MARKER@16..17 ">"
++    WHITESPACE@17..18 " "
++    PARAGRAPH@18..22
++      TEXT@18..21 "top"
++      NEWLINE@21..22 "\n"
++  LIST@22..52
++    LIST_ITEM@22..52
++      LIST_MARKER@22..24 "2."
++      WHITESPACE@24..25 " "
++      PLAIN@25..52
++        TEXT@25..51 "ordered, not starting ..."
++        NEWLINE@51..52 "\n"
++  BLANK_LINE@52..53
++    BLANK_LINE@52..53 "\n"
++  LIST@53..79
++    LIST_ITEM@53..72
++      LIST_MARKER@53..54 "-"
++      WHITESPACE@54..55 " "
++      PLAIN@55..61
++        TEXT@55..60 "item:"
++        NEWLINE@60..61 "\n"
++      BLOCK_QUOTE@61..72
++        WHITESPACE@61..63 "  "
++        BLOCK_QUOTE_MARKER@63..64 ">"
++        WHITESPACE@64..65 " "
++        PARAGRAPH@65..72
++          TEXT@65..71 "quoted"
++          NEWLINE@71..72 "\n"
++    LIST_ITEM@72..79
++      LIST_MARKER@72..73 "-"
++      WHITESPACE@73..74 " "
++      PLAIN@74..79
++        TEXT@74..78 "next"
++        NEWLINE@78..79 "\n"
++  BLANK_LINE@79..80
++    BLANK_LINE@79..80 "\n"
++  LIST@80..109
++    LIST_ITEM@80..101
++      LIST_MARKER@80..82 "1."
++      WHITESPACE@82..83 " "
++      PLAIN@83..89
++        TEXT@83..88 "item:"
++        NEWLINE@88..89 "\n"
++      BLOCK_QUOTE@89..101
++        WHITESPACE@89..92 "   "
++        BLOCK_QUOTE_MARKER@92..93 ">"
++        WHITESPACE@93..94 " "
++        PARAGRAPH@94..101
++          TEXT@94..100 "quoted"
++          NEWLINE@100..101 "\n"
++    LIST_ITEM@101..109
++      LIST_MARKER@101..103 "2."
++      WHITESPACE@103..104 " "
++      PLAIN@104..109
++        TEXT@104..108 "next"
++        NEWLINE@108..109 "\n"
++  BLANK_LINE@109..110
++    BLANK_LINE@109..110 "\n"
++  LIST@110..201
++    LIST_ITEM@110..133
++      LIST_MARKER@110..111 "-"
++      WHITESPACE@111..112 " "
++      BLOCK_QUOTE@112..133
++        BLOCK_QUOTE_MARKER@112..113 ">"
++        WHITESPACE@113..114 " "
++        PARAGRAPH@114..133
++          TEXT@114..132 "on the marker line"
++          NEWLINE@132..133 "\n"
++    LIST_ITEM@133..140
++      LIST_MARKER@133..134 "-"
++      WHITESPACE@134..135 " "
++      PLAIN@135..140
++        TEXT@135..139 "next"
++        NEWLINE@139..140 "\n"
++    BLANK_LINE@140..141
++      BLANK_LINE@140..141 "\n"
++    LIST_ITEM@141..171
++      LIST_MARKER@141..142 "-"
++      WHITESPACE@142..143 " "
++      PLAIN@143..145
++        TEXT@143..144 "a"
++        NEWLINE@144..145 "\n"
++      LIST@145..171
++        LIST_ITEM@145..165
++          WHITESPACE@145..147 "  "
++          LIST_MARKER@147..148 "-"
++          WHITESPACE@148..149 " "
++          PLAIN@149..152
++            TEXT@149..151 "b:"
++            NEWLINE@151..152 "\n"
++          BLOCK_QUOTE@152..165
++            WHITESPACE@152..156 "    "
++            BLOCK_QUOTE_MARKER@156..157 ">"
++            WHITESPACE@157..158 " "
++            PARAGRAPH@158..165
++              TEXT@158..164 "quoted"
++              NEWLINE@164..165 "\n"
++        LIST_ITEM@165..171
++          WHITESPACE@165..167 "  "
++          LIST_MARKER@167..168 "-"
++          WHITESPACE@168..169 " "
++          PLAIN@169..171
++            TEXT@169..170 "c"
++            NEWLINE@170..171 "\n"
++    BLANK_LINE@171..172
++      BLANK_LINE@171..172 "\n"
++    LIST_ITEM@172..201
++      LIST_MARKER@172..173 "-"
++      WHITESPACE@173..174 " "
++      PLAIN@174..179
++        TEXT@174..178 "item"
++        NEWLINE@178..179 "\n"
++      BLOCK_QUOTE@179..190
++        WHITESPACE@179..181 "  "
++        BLOCK_QUOTE_MARKER@181..182 ">"
++        WHITESPACE@182..183 " "
++        PARAGRAPH@183..190
++          TEXT@183..189 "quoted"
++          NEWLINE@189..190 "\n"
++      LIST@190..201
++        LIST_ITEM@190..201
++          WHITESPACE@190..192 "  "
++          LIST_MARKER@192..193 "-"
++          WHITESPACE@193..194 " "
++          PLAIN@194..201
++            TEXT@194..200 "nested"
++            NEWLINE@200..201 "\n"
++  BLANK_LINE@201..202
++    BLANK_LINE@201..202 "\n"
++  BLOCK_QUOTE@202..217
++    BLOCK_QUOTE_MARKER@202..203 ">"
++    WHITESPACE@203..204 " "
++    PARAGRAPH@204..217
++      TEXT@204..209 "first"
++      NEWLINE@209..210 "\n"
++      TEXT@210..216 "second"
++      NEWLINE@216..217 "\n"
++  LIST@217..237
++    LIST_ITEM@217..237
++      WHITESPACE@217..220 "   "
++      LIST_MARKER@220..221 "*"
++      WHITESPACE@221..222 " "
++      PLAIN@222..237
++        TEXT@222..236 "indented three"
++        NEWLINE@236..237 "\n"
++  BLANK_LINE@237..238
++    BLANK_LINE@237..238 "\n"
++  BLOCK_QUOTE@238..271
++    BLOCK_QUOTE_MARKER@238..239 ">"
++    WHITESPACE@239..240 " "
++    BLOCK_QUOTE@240..248
++      BLOCK_QUOTE_MARKER@240..241 ">"
++      WHITESPACE@241..242 " "
++      PARAGRAPH@242..248
++        TEXT@242..247 "inner"
++        NEWLINE@247..248 "\n"
++    BLOCK_QUOTE_MARKER@248..249 ">"
++    WHITESPACE@249..250 " "
++    LIST@250..271
++      LIST_ITEM@250..271
++        LIST_MARKER@250..251 "-"
++        WHITESPACE@251..252 " "
++        PLAIN@252..271
++          TEXT@252..270 "in the outer quote"
++          NEWLINE@270..271 "\n"
++  BLANK_LINE@271..272
++    BLANK_LINE@271..272 "\n"
++  BLOCK_QUOTE@272..304
++    BLOCK_QUOTE_MARKER@272..273 ">"
++    WHITESPACE@273..274 " "
++    PARAGRAPH@274..304
++      TEXT@274..286 "four columns"
++      NEWLINE@286..287 "\n"
++      TEXT@287..303 "    - stays lazy"
++      NEWLINE@303..304 "\n"
++  BLANK_LINE@304..305
++    BLANK_LINE@304..305 "\n"
++  LIST@305..362
++    LIST_ITEM@305..362
++      LIST_MARKER@305..306 "-"
++      WHITESPACE@306..307 " "
++      PLAIN@307..312
++        TEXT@307..311 "item"
++        NEWLINE@311..312 "\n"
++      BLOCK_QUOTE@312..362
++        WHITESPACE@312..314 "  "
++        BLOCK_QUOTE_MARKER@314..315 ">"
++        WHITESPACE@315..316 " "
++        PARAGRAPH@316..362
++          TEXT@316..322 "quoted"
++          NEWLINE@322..323 "\n"
++          TEXT@323..361 "      - stays lazy, f ..."
++          NEWLINE@361..362 "\n"
++  BLANK_LINE@362..363
++    BLANK_LINE@362..363 "\n"
++  BLOCK_QUOTE@363..386
++    BLOCK_QUOTE_MARKER@363..364 ">"
++    WHITESPACE@364..365 " "
++    PARAGRAPH@365..386
++      TEXT@365..373 "no space"
++      NEWLINE@373..374 "\n"
++      TEXT@374..385 "-stays lazy"
++      NEWLINE@385..386 "\n"
+-- 
+2.54.0
+

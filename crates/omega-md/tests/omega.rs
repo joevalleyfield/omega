@@ -300,6 +300,75 @@ fn a_multi_line_setext_heading_in_a_list_item_prints_back() {
     }
 }
 
+/// A list marker on a line without a quote's `>` ends the quote's paragraph
+/// and starts the item. (Panache took the line, and the ones after it, as the
+/// paragraph's lazy continuation. It printed back, so no check saw it, and
+/// deleting the quote deleted those items too,
+/// `tasks/open/261126-lossy-markdown-parses.md`.)
+#[test]
+fn a_list_item_after_a_quote_is_not_a_lazy_continuation() {
+    // Each source, and the text of the quote's paragraph.
+    let cases = [
+        ("> q\n- b\n", "q"),
+        ("> q\n2. b\n", "q"),
+        ("- a\n  > q\n- b\n", "q"),
+        ("1. a\n   > q\n2. b\n", "q"),
+        ("- > q\n- b\n", "q"),
+        ("- a\n  - b\n    > q\n  - c\n", "q"),
+        ("> q\nr\n   * b\n", "q\nr"),
+        ("> > q\n> - b\n", "q"),
+        // Four columns past what the line reaches, or no space after the
+        // marker, is paragraph text as before.
+        ("> q\n    - b\n", "q\n- b"),
+        ("- a\n  > q\n      - b\n", "q\n- b"),
+        ("> q\n-b\n", "q\n-b"),
+    ];
+    for (source, quoted) in cases {
+        for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+            let tree = Panache::new(flavor).embed(source);
+            tree.check(source.len())
+                .unwrap_or_else(|e| panic!("{} {source:?}: {e}", flavor.name()));
+            let nodes = tree.preorder();
+            let quote = nodes
+                .iter()
+                .find(|&&n| tree.node(n).kind == Kind::BlockQuote)
+                .unwrap_or_else(|| panic!("{} {source:?}: no quote", flavor.name()));
+            // The first paragraph inside it, however deeply it is quoted.
+            let from = nodes.iter().position(|n| n == quote).unwrap();
+            let paragraph = *nodes[from..]
+                .iter()
+                .find(|&&n| tree.node(n).kind == Kind::Paragraph)
+                .unwrap();
+            let text: String = tree
+                .node(paragraph)
+                .children
+                .iter()
+                .filter_map(|&n| tree.node(n).attrs.get("value").cloned())
+                .collect();
+            assert_eq!(text, quoted, "{} {source:?}", flavor.name());
+        }
+    }
+}
+
+/// Deleting a quote leaves the list items that follow it.
+#[test]
+fn deleting_a_quote_keeps_the_list_items_after_it() {
+    let source = "1. one\n   > quote\n2. two\n3. three\n";
+    let mut session = Session::open(Panache::default(), source.to_owned());
+    let quote = session
+        .tree()
+        .preorder()
+        .into_iter()
+        .find(|&n| session.tree().node(n).kind == Kind::BlockQuote)
+        .unwrap();
+    session.delete(session.id(quote)).unwrap();
+    assert!(
+        session.flush().ends_with("2. two\n3. three\n"),
+        "{:?}",
+        session.flush()
+    );
+}
+
 /// A move whose trial text has that shape (a bare `-` left under a two-line
 /// paragraph) is refused and changes nothing.
 #[test]

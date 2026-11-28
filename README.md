@@ -81,7 +81,7 @@ command runs with your permissions, and it keeps running if the server stops
 
 | Piece | State |
 |---|---|
-| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 101/101 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`). A GFM ```` ```math ```` fence of several lines in a quote is another. Text that fails the checks opens as [locked blocks](#locked-blocks), which doesn't repair the parser. Some CommonMark misreadings that do print back are also known, and nothing contains them. See `tasks/open/261126-lossy-markdown-parses.md`. |
+| Markdown front end (`omega-md`, on `panache-parser` 0.35.0) | Byte-exact on 22/22 corpus Markdown files, and 101/101 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Known breaks (observed 2026-11-26, none in the corpus): some inputs still don't print back, breaking L2, among them two list markers and a quote on one line (`- - > q`). A GFM ```` ```math ```` fence of several lines in a quote is another. Text that fails the checks opens as [locked blocks](#locked-blocks), which doesn't repair the parser. Some CommonMark misreadings that do print back are also known, and nothing contains them. The commonest left in a measurement of real documents: an unclosed code fence in a list item doesn't end with the item, so the code block can take in the text and headings that follow (observed 2026-11-27: of 8,284 distinct Markdown documents, mostly agent conversations, 28 differed in CommonMark block structure from both cmark-gfm and markdown-it, 17 of them this way; none failed to print back in CommonMark, 1 in GFM and 4 in Pandoc). Measure with `tools/md_parse_check.py`. See `tasks/open/261126-lossy-markdown-parses.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (118 files in all). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
@@ -211,7 +211,10 @@ marker, from which the Markdown view restores it
 ([in rST](#locked-blocks-in-rst-proposed)).
 
 **Still unprotected.** A write can still change the wrong thing where:
-- a parse prints back and misreads the text (below);
+- a parse prints back and misreads the text (below). In real documents the
+  case seen most is an unclosed code fence in a list item, whose code block
+  runs on past the list: deleting that block deletes the text and headings in
+  it (*observed* 2026-11-27, `tasks/open/261126-lossy-markdown-parses.md`);
 - a lock ends too early. A damaged block can leave an HTML comment or a code
   fence open across a blank line. The lock then stops at the blank line, and
   text that belongs inside the comment or fence is left open (*observed*, with
