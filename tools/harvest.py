@@ -52,6 +52,11 @@ class Message:
     kind: str
     text: str
     path: str = ""
+    # An authored text that is the replacement half of an edit, not a file.
+    fragment: bool = False
+    # Where the session ran, to count how many places hits come from. It names
+    # the user's projects, so it is counted and never printed.
+    project: str = ""
 
 
 def lines(path: str) -> Iterator[dict]:
@@ -74,9 +79,9 @@ def clean(text: str) -> str:
     return INJECTED.sub("", text).strip()
 
 
-def authored(source, session, path, text):
+def authored(source, session, path, text, fragment, project=""):
     if path.lower().endswith(PROSE_EXT) and text.strip():
-        return Message(source, session, "assistant", "authored", text, path)
+        return Message(source, session, "assistant", "authored", text, path, fragment, project)
     return None
 
 
@@ -90,6 +95,7 @@ def from_claude(skip_omega: bool = True) -> Iterator[Message]:
         if skip_omega and "omega" in f.split("/projects/")[1].split("/")[0].lower():
             continue
         session = os.path.basename(f)[:-6]
+        project = f.split("/projects/")[1].split("/")[0]
         for o in lines(f):
             role = o.get("type")
             msg = o.get("message")
@@ -105,7 +111,7 @@ def from_claude(skip_omega: bool = True) -> Iterator[Message]:
                 if kind == "text":
                     text = clean(block.get("text", ""))
                     if text:
-                        yield Message("claude", session, role, "prose", text)
+                        yield Message("claude", session, role, "prose", text, project=project)
                 elif kind == "tool_result":
                     body = block.get("content")
                     if isinstance(body, list):
@@ -116,7 +122,7 @@ def from_claude(skip_omega: bool = True) -> Iterator[Message]:
                     args = block.get("input") or {}
                     path = args.get("file_path") or args.get("path") or ""
                     text = args.get("content") or args.get("new_string") or ""
-                    m = authored("claude", session, path, text)
+                    m = authored("claude", session, path, text, not args.get("content"), project)
                     if m:
                         yield m
 
@@ -126,7 +132,8 @@ def from_codex(skip_omega: bool = True) -> Iterator[Message]:
         session = os.path.basename(f)[:-6]
         stream = list(lines(f))
         meta = next((o.get("payload") or {} for o in stream if o.get("type") == "session_meta"), {})
-        if skip_omega and about_omega(str(meta.get("cwd", ""))):
+        project = str(meta.get("cwd", ""))
+        if skip_omega and about_omega(project):
             continue
         for o in stream:
             if o.get("type") != "response_item":
@@ -137,7 +144,8 @@ def from_codex(skip_omega: bool = True) -> Iterator[Message]:
                     if isinstance(block, dict) and isinstance(block.get("text"), str):
                         text = clean(block["text"])
                         if text:
-                            yield Message("codex", session, p["role"], "prose", text)
+                            yield Message("codex", session, p["role"], "prose", text,
+                                          project=project)
             elif p.get("type") in ("function_call_output", "custom_tool_call_output"):
                 out = p.get("output")
                 if isinstance(out, str) and out.strip():
@@ -172,7 +180,7 @@ def from_antigravity(skip_omega: bool = True) -> Iterator[Message]:
                     path = args.get("TargetFile") or args.get("Path") or ""
                     text = (args.get("CodeContent") or args.get("ReplacementContent")
                             or args.get("Replacement") or "")
-                    m = authored("antigravity", session, path, text)
+                    m = authored("antigravity", session, path, text, not args.get("CodeContent"))
                     if m:
                         yield m
             elif src == "MODEL" and content.strip():
