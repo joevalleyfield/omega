@@ -1,0 +1,660 @@
+From 6946a5a4c11823ca3c10328e548b8cb629f3bc59 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 01:09:51 -0500
+Subject: [PATCH] fix(parser): end an unclosed fence with its CommonMark list
+ item
+
+In the CommonMark dialect, a fenced code block in a list item ran on until a closing fence or the end of the quote around it. A line too shallow for the item didn't end it, so in `- a\n  ```\n  x\n\nafter\n\n## H\n` the code block held `after` and the heading. A bare fence left of the item's content column was taken as its closer. The tree stayed lossless, so only a comparison with another reader showed it. cmark-gfm and markdown-it end the item, and the block with it.
+
+The fence and GFM math fence scans now stop at the first non-blank line that doesn't reach a list item's content column, walking the containers in order and counting columns with tab stops. The containers are those open when the block is parsed: the dispatcher's strip recipe is built before it closes the items a dedented opening line has left, and a fence on a list marker's line is given only the innermost item. Stripping is unchanged. Pandoc-markdown, whose fence needs a closer, is unchanged.
+
+Handing those following lines back to the block parser exposes older defects there that the code block used to hide, such as a bare `- - ` after a list item, which drops a byte.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../src/parser/blocks/code_blocks.rs          |  41 ++-
+ .../src/parser/blocks/container_prefix.rs     |  73 +++++
+ crates/panache-parser/src/parser/core.rs      |  10 +
+ .../src/parser/core/list_items.rs             |   5 +-
+ .../input.md                                  |  62 ++++
+ .../parser-options.toml                       |   1 +
+ .../tests/golden_parser_cases.rs              |   1 +
+ ..._fence_ends_with_list_item_commonmark.snap | 295 ++++++++++++++++++
+ 8 files changed, 486 insertions(+), 2 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/unclosed_fence_ends_with_list_item_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/unclosed_fence_ends_with_list_item_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_unclosed_fence_ends_with_list_item_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/blocks/code_blocks.rs b/crates/panache-parser/src/parser/blocks/code_blocks.rs
+index 39d18801..9cc80700 100644
+--- a/crates/panache-parser/src/parser/blocks/code_blocks.rs
++++ b/crates/panache-parser/src/parser/blocks/code_blocks.rs
+@@ -8,7 +8,8 @@ use rowan::{GreenNodeBuilder, TextRange};
+ 
+ use super::blockquotes::{count_blockquote_markers, strip_n_blockquote_markers};
+ use super::container_prefix::{
+-    StripOp, StrippedLines, advance_emitted_marker_columns, content_line_prefix_tail,
++    ContainerPrefix, StripOp, StrippedLines, advance_emitted_marker_columns,
++    content_line_prefix_tail, leaves_list_item,
+ };
+ use crate::options::{Dialect, Flavor};
+ use crate::parser::utils::container_stack::{byte_index_at_column, leading_indent};
+@@ -1036,6 +1037,34 @@ fn emit_code_info_node(
+     builder.finish_node(); // CodeInfo
+ }
+ 
++/// Where a list item ends a fence that is still open in it. In CommonMark a
++/// line left of the item's content column ends the item and the fence with
++/// it, even a line that would otherwise close the fence. Pandoc has no such
++/// rule: its fence needs a closer, which [`ContainerExitScan`] looks for.
++struct FenceItemEnd<'p> {
++    prefix: Option<&'p ContainerPrefix>,
++}
++
++impl<'p> FenceItemEnd<'p> {
++    fn new(window: &StrippedLines<'_, 'p>, dialect: Dialect) -> Self {
++        let prefix = window.item_bounds();
++        // An opening line that is itself short of the item (and isn't the
++        // marker's line) says the recipe doesn't describe where this fence
++        // sits, so it can't say where the item ends either.
++        let applies = dialect == Dialect::CommonMark
++            && (window.prefix().list_marker_consumed_on_line_0
++                || !leaves_list_item(prefix, window.raw()[window.pos()]));
++        Self {
++            prefix: applies.then_some(prefix),
++        }
++    }
++
++    fn reached(&self, line: &str) -> bool {
++        self.prefix
++            .is_some_and(|prefix| leaves_list_item(prefix, line))
++    }
++}
++
+ /// Parse a fenced code block, consuming lines from the parser.
+ /// Parse a fenced code block, consuming lines from the parser.
+ /// Returns the new position after the code block.
+@@ -1098,6 +1127,7 @@ pub(crate) fn parse_fenced_code_block(
+     }
+     builder.finish_node(); // CodeFenceOpen
+ 
++    let item_end = FenceItemEnd::new(window, Dialect::for_flavor(flavor));
+     let mut current_pos = start_pos + 1;
+     let mut content_lines: Vec<&str> = Vec::new(); // Store original lines for lossless parsing
+     let mut found_closing = false;
+@@ -1105,6 +1135,10 @@ pub(crate) fn parse_fenced_code_block(
+     while current_pos < lines.len() {
+         let line = lines[current_pos];
+ 
++        if item_end.reached(line) {
++            break;
++        }
++
+         let probe = if bq_outer {
+             line
+         } else {
+@@ -1293,6 +1327,7 @@ pub(crate) fn parse_fenced_math_block(
+         builder.token(SyntaxKind::NEWLINE.into(), opening_newline);
+     }
+ 
++    let item_end = FenceItemEnd::new(window, dialect);
+     let mut current_pos = start_pos + 1;
+     let mut content_lines: Vec<&str> = Vec::new();
+     let mut found_closing = false;
+@@ -1300,6 +1335,10 @@ pub(crate) fn parse_fenced_math_block(
+     while current_pos < lines.len() {
+         let line = lines[current_pos];
+ 
++        if item_end.reached(line) {
++            break;
++        }
++
+         let probe = if bq_outer {
+             line
+         } else {
+diff --git a/crates/panache-parser/src/parser/blocks/container_prefix.rs b/crates/panache-parser/src/parser/blocks/container_prefix.rs
+index efa2380d..b7377314 100644
+--- a/crates/panache-parser/src/parser/blocks/container_prefix.rs
++++ b/crates/panache-parser/src/parser/blocks/container_prefix.rs
+@@ -1231,6 +1231,7 @@ pub(crate) struct StrippedLines<'a, 'p> {
+     /// `line_pos`).
+     dispatch: usize,
+     prefix: &'p ContainerPrefix,
++    item_bounds: Option<&'p ContainerPrefix>,
+     hugo_lookahead: Option<&'p std::cell::RefCell<super::hugo::LookaheadCache>>,
+ }
+ 
+@@ -1242,6 +1243,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
+             base,
+             dispatch: base,
+             prefix,
++            item_bounds: None,
+             hugo_lookahead: None,
+         }
+     }
+@@ -1260,10 +1262,27 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
+             base,
+             dispatch,
+             prefix,
++            item_bounds: None,
+             hugo_lookahead: None,
+         }
+     }
+ 
++    /// Name the containers that are open where the block is parsed, when
++    /// [`Self::prefix`] may differ from them: the dispatcher builds its
++    /// recipe before it closes the items a dedented line has left, and a
++    /// fence on a list marker's line gets one that names the innermost item
++    /// only. Stripping still follows `prefix`; this only answers where a
++    /// list item ends.
++    pub(crate) fn with_item_bounds(mut self, bounds: &'p ContainerPrefix) -> Self {
++        self.item_bounds = Some(bounds);
++        self
++    }
++
++    /// The recipe to test with [`leaves_list_item`].
++    pub(crate) fn item_bounds(&self) -> &'p ContainerPrefix {
++        self.item_bounds.unwrap_or(self.prefix)
++    }
++
+     /// Number of lines available from `base` onward (line 0 plus lookahead).
+     pub fn remaining(&self) -> usize {
+         self.raw.len().saturating_sub(self.base)
+@@ -1640,6 +1659,60 @@ fn walk_content_line_prefix<'a>(
+     tail
+ }
+ 
++/// Whether a continuation line is too shallow for a list item in `prefix`:
++/// somewhere along the container walk it has text that starts left of the
++/// item's content column. CommonMark then ends the item, and with it every
++/// block still open inside. Only a paragraph continues lazily, so this is for
++/// blocks that don't, such as a fenced code block.
++///
++/// Columns are measured on the whole line, with tabs stopping every four, so
++/// a tab that follows a quote marker counts for as far as it really reaches.
++/// A blank line leaves nothing. The walk stops at a missing quote marker,
++/// which is the caller's quote-depth check to judge.
++pub(crate) fn leaves_list_item(prefix: &ContainerPrefix, line: &str) -> bool {
++    let bytes = line.as_bytes();
++    // `at` and `column` are the first byte not yet walked and its column.
++    // `base` is the column the next container starts at; it can fall inside
++    // a tab, short of the column of the next text.
++    let (mut at, mut column, mut base) = (0usize, 0usize, 0usize);
++    for op in prefix.ops() {
++        while let Some(&byte @ (b' ' | b'\t')) = bytes.get(at) {
++            column = if byte == b'\t' {
++                (column / 4 + 1) * 4
++            } else {
++                column + 1
++            };
++            at += 1;
++        }
++        if matches!(bytes.get(at), None | Some(b'\n' | b'\r')) {
++            return false;
++        }
++        let indent = column.saturating_sub(base);
++        match *op {
++            StripOp::ListAdvance(n) => {
++                if indent < n as usize {
++                    return true;
++                }
++                base += n as usize;
++            }
++            StripOp::ContentIndent(n) => base += indent.min(n as usize),
++            StripOp::BlockQuoteMarker => {
++                if bytes[at] != b'>' {
++                    return false;
++                }
++                at += 1;
++                column += 1;
++                base = column;
++                // One column of following white space belongs to the marker.
++                if matches!(bytes.get(at), Some(b' ' | b'\t')) {
++                    base += 1;
++                }
++            }
++        }
++    }
++    false
++}
++
+ /// Advance past `target` columns of `line`, counting **any** character
+ /// as a column. Tabs round up to the next 4-column stop; a tab that
+ /// would overshoot the target is left intact (mirrors
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 6cdb1e0c..42fa5f23 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -2342,7 +2342,12 @@ impl<'a> Parser<'a> {
+                 self.note_block_in_list_item();
+ 
+                 let lines_consumed = {
++                    // Taken here, after the containers this line has left
++                    // are closed.
++                    let item_bounds =
++                        ContainerPrefix::from_stack(&self.containers.stack, false, self.config);
+                     let stripped = StrippedLines::new(&self.lines, self.pos, &dispatcher_prefix)
++                        .with_item_bounds(&item_bounds)
+                         .with_hugo_lookahead(&self.hugo_lookahead);
+                     self.block_registry.parse_prepared(
+                         block_match,
+@@ -2588,7 +2593,12 @@ impl<'a> Parser<'a> {
+                 self.note_block_in_list_item();
+ 
+                 let lines_consumed = {
++                    // Taken here, after the containers this line has left
++                    // are closed.
++                    let item_bounds =
++                        ContainerPrefix::from_stack(&self.containers.stack, false, self.config);
+                     let stripped = StrippedLines::new(&self.lines, self.pos, &dispatcher_prefix)
++                        .with_item_bounds(&item_bounds)
+                         .with_hugo_lookahead(&self.hugo_lookahead);
+                     self.block_registry.parse_prepared(
+                         block_match,
+diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
+index c51293dd..ed21daee 100644
+--- a/crates/panache-parser/src/parser/core/list_items.rs
++++ b/crates/panache-parser/src/parser/core/list_items.rs
+@@ -255,7 +255,10 @@ impl<'a> Parser<'a> {
+             true,
+             self.config.dialect,
+         );
+-        let window = StrippedLines::new(&self.lines, self.pos, &prefix);
++        // The recipe above names the innermost item only.
++        let item_bounds = ContainerPrefix::from_stack(&self.containers.stack, true, self.config);
++        let window =
++            StrippedLines::new(&self.lines, self.pos, &prefix).with_item_bounds(&item_bounds);
+         let new_pos = code_blocks::parse_fenced_code_block(
+             &mut self.builder,
+             &window,
+diff --git a/crates/panache-parser/tests/fixtures/cases/unclosed_fence_ends_with_list_item_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/unclosed_fence_ends_with_list_item_commonmark/input.md
+new file mode 100644
+index 00000000..c1fe2740
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/unclosed_fence_ends_with_list_item_commonmark/input.md
+@@ -0,0 +1,62 @@
++- a
++  ```
++  x
++
++after
++
++## H
++
++- ```
++  x
++- b
++
++1. a
++
++   ~~~
++   x
++y
++
++- a
++  - ```
++    x
++  y
++
++> - ```
++>   x
++> y
++
++> - ```
++>   x
++>
++> ## H
++
++- ```
++	x
++y
++
++> - ```
++>	  x
++> y
++
++- ```
++  x
++
++
++   y
++  ```
++
++- ```
++  x
++```
++y
++```
++
++- a
++  - b
++  ```
++  x
++y
++
++- - a
++  ```
++- x
+diff --git a/crates/panache-parser/tests/fixtures/cases/unclosed_fence_ends_with_list_item_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/unclosed_fence_ends_with_list_item_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/unclosed_fence_ends_with_list_item_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 6fef047c..7405dec5 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -1307,6 +1307,7 @@ golden_test_cases!(
+     reference_link_code_span_precedence,
+     reference_links,
+     spaced_reference_links,
++    unclosed_fence_ends_with_list_item_commonmark,
+     unresolved_collapsed_reference_pandoc,
+     unresolved_full_reference_pandoc,
+     unresolved_image_reference_pandoc,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_unclosed_fence_ends_with_list_item_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_unclosed_fence_ends_with_list_item_commonmark.snap
+new file mode 100644
+index 00000000..56dad5ba
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_unclosed_fence_ends_with_list_item_commonmark.snap
+@@ -0,0 +1,295 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..245
++  LIST@0..15
++    LIST_ITEM@0..15
++      LIST_MARKER@0..1 "-"
++      WHITESPACE@1..2 " "
++      PLAIN@2..4
++        TEXT@2..3 "a"
++        NEWLINE@3..4 "\n"
++      CODE_BLOCK@4..15
++        LINE_PREFIX@4..6 "  "
++        CODE_FENCE_OPEN@6..10
++          CODE_FENCE_MARKER@6..9 "```"
++          NEWLINE@9..10 "\n"
++        CODE_CONTENT@10..15
++          LINE_PREFIX@10..12 "  "
++          TEXT@12..13 "x"
++          NEWLINE@13..14 "\n"
++          NEWLINE@14..15 "\n"
++  PARAGRAPH@15..21
++    TEXT@15..20 "after"
++    NEWLINE@20..21 "\n"
++  BLANK_LINE@21..22
++    BLANK_LINE@21..22 "\n"
++  HEADING@22..27
++    ATX_HEADING_MARKER@22..24
++      ATX_HEADING_MARKER@22..24 "##"
++    WHITESPACE@24..25 " "
++    HEADING_CONTENT@25..26
++      TEXT@25..26 "H"
++    NEWLINE@26..27 "\n"
++  BLANK_LINE@27..28
++    BLANK_LINE@27..28 "\n"
++  LIST@28..42
++    LIST_ITEM@28..38
++      LIST_MARKER@28..29 "-"
++      WHITESPACE@29..30 " "
++      CODE_BLOCK@30..38
++        CODE_FENCE_OPEN@30..34
++          CODE_FENCE_MARKER@30..33 "```"
++          NEWLINE@33..34 "\n"
++        CODE_CONTENT@34..38
++          LINE_PREFIX@34..36 "  "
++          TEXT@36..37 "x"
++          NEWLINE@37..38 "\n"
++    LIST_ITEM@38..42
++      LIST_MARKER@38..39 "-"
++      WHITESPACE@39..40 " "
++      PLAIN@40..42
++        TEXT@40..41 "b"
++        NEWLINE@41..42 "\n"
++  BLANK_LINE@42..43
++    BLANK_LINE@42..43 "\n"
++  LIST@43..61
++    LIST_ITEM@43..61
++      LIST_MARKER@43..45 "1."
++      WHITESPACE@45..46 " "
++      PLAIN@46..48
++        TEXT@46..47 "a"
++        NEWLINE@47..48 "\n"
++      BLANK_LINE@48..49
++        BLANK_LINE@48..49 "\n"
++      CODE_BLOCK@49..61
++        LINE_PREFIX@49..52 "   "
++        CODE_FENCE_OPEN@52..56
++          CODE_FENCE_MARKER@52..55 "~~~"
++          NEWLINE@55..56 "\n"
++        CODE_CONTENT@56..61
++          LINE_PREFIX@56..59 "   "
++          TEXT@59..60 "x"
++          NEWLINE@60..61 "\n"
++  PARAGRAPH@61..63
++    TEXT@61..62 "y"
++    NEWLINE@62..63 "\n"
++  BLANK_LINE@63..64
++    BLANK_LINE@63..64 "\n"
++  LIST@64..86
++    LIST_ITEM@64..86
++      LIST_MARKER@64..65 "-"
++      WHITESPACE@65..66 " "
++      PLAIN@66..68
++        TEXT@66..67 "a"
++        NEWLINE@67..68 "\n"
++      LIST@68..82
++        LIST_ITEM@68..82
++          WHITESPACE@68..70 "  "
++          LIST_MARKER@70..71 "-"
++          WHITESPACE@71..72 " "
++          CODE_BLOCK@72..82
++            CODE_FENCE_OPEN@72..76
++              CODE_FENCE_MARKER@72..75 "```"
++              NEWLINE@75..76 "\n"
++            CODE_CONTENT@76..82
++              LINE_PREFIX@76..80 "    "
++              TEXT@80..81 "x"
++              NEWLINE@81..82 "\n"
++      PLAIN@82..86
++        TEXT@82..85 "  y"
++        NEWLINE@85..86 "\n"
++  BLANK_LINE@86..87
++    BLANK_LINE@86..87 "\n"
++  BLOCK_QUOTE@87..105
++    BLOCK_QUOTE_MARKER@87..88 ">"
++    WHITESPACE@88..89 " "
++    LIST@89..101
++      LIST_ITEM@89..101
++        LIST_MARKER@89..90 "-"
++        WHITESPACE@90..91 " "
++        CODE_BLOCK@91..101
++          CODE_FENCE_OPEN@91..95
++            CODE_FENCE_MARKER@91..94 "```"
++            NEWLINE@94..95 "\n"
++          CODE_CONTENT@95..101
++            LINE_PREFIX@95..96 ">"
++            LINE_PREFIX@96..97 " "
++            LINE_PREFIX@97..99 "  "
++            TEXT@99..100 "x"
++            NEWLINE@100..101 "\n"
++    BLOCK_QUOTE_MARKER@101..102 ">"
++    WHITESPACE@102..103 " "
++    PARAGRAPH@103..105
++      TEXT@103..104 "y"
++      NEWLINE@104..105 "\n"
++  BLANK_LINE@105..106
++    BLANK_LINE@105..106 "\n"
++  BLOCK_QUOTE@106..129
++    BLOCK_QUOTE_MARKER@106..107 ">"
++    WHITESPACE@107..108 " "
++    LIST@108..122
++      LIST_ITEM@108..122
++        LIST_MARKER@108..109 "-"
++        WHITESPACE@109..110 " "
++        CODE_BLOCK@110..122
++          CODE_FENCE_OPEN@110..114
++            CODE_FENCE_MARKER@110..113 "```"
++            NEWLINE@113..114 "\n"
++          CODE_CONTENT@114..122
++            LINE_PREFIX@114..115 ">"
++            LINE_PREFIX@115..116 " "
++            LINE_PREFIX@116..118 "  "
++            TEXT@118..119 "x"
++            NEWLINE@119..120 "\n"
++            LINE_PREFIX@120..121 ">"
++            NEWLINE@121..122 "\n"
++    BLOCK_QUOTE_MARKER@122..123 ">"
++    WHITESPACE@123..124 " "
++    HEADING@124..129
++      ATX_HEADING_MARKER@124..126
++        ATX_HEADING_MARKER@124..126 "##"
++      WHITESPACE@126..127 " "
++      HEADING_CONTENT@127..128
++        TEXT@127..128 "H"
++      NEWLINE@128..129 "\n"
++  BLANK_LINE@129..130
++    BLANK_LINE@129..130 "\n"
++  LIST@130..139
++    LIST_ITEM@130..139
++      LIST_MARKER@130..131 "-"
++      WHITESPACE@131..132 " "
++      CODE_BLOCK@132..139
++        CODE_FENCE_OPEN@132..136
++          CODE_FENCE_MARKER@132..135 "```"
++          NEWLINE@135..136 "\n"
++        CODE_CONTENT@136..139
++          LINE_PREFIX@136..137 "\t"
++          TEXT@137..138 "x"
++          NEWLINE@138..139 "\n"
++  PARAGRAPH@139..141
++    TEXT@139..140 "y"
++    NEWLINE@140..141 "\n"
++  BLANK_LINE@141..142
++    BLANK_LINE@141..142 "\n"
++  BLOCK_QUOTE@142..160
++    BLOCK_QUOTE_MARKER@142..143 ">"
++    WHITESPACE@143..144 " "
++    LIST@144..156
++      LIST_ITEM@144..156
++        LIST_MARKER@144..145 "-"
++        WHITESPACE@145..146 " "
++        CODE_BLOCK@146..156
++          CODE_FENCE_OPEN@146..150
++            CODE_FENCE_MARKER@146..149 "```"
++            NEWLINE@149..150 "\n"
++          CODE_CONTENT@150..156
++            LINE_PREFIX@150..151 ">"
++            LINE_PREFIX@151..152 "\t"
++            TEXT@152..155 "  x"
++            NEWLINE@155..156 "\n"
++    BLOCK_QUOTE_MARKER@156..157 ">"
++    WHITESPACE@157..158 " "
++    PARAGRAPH@158..160
++      TEXT@158..159 "y"
++      NEWLINE@159..160 "\n"
++  BLANK_LINE@160..161
++    BLANK_LINE@160..161 "\n"
++  LIST@161..195
++    LIST_ITEM@161..184
++      LIST_MARKER@161..162 "-"
++      WHITESPACE@162..163 " "
++      CODE_BLOCK@163..184
++        CODE_FENCE_OPEN@163..167
++          CODE_FENCE_MARKER@163..166 "```"
++          NEWLINE@166..167 "\n"
++        CODE_CONTENT@167..178
++          LINE_PREFIX@167..169 "  "
++          TEXT@169..170 "x"
++          NEWLINE@170..171 "\n"
++          NEWLINE@171..172 "\n"
++          NEWLINE@172..173 "\n"
++          LINE_PREFIX@173..175 "  "
++          TEXT@175..177 " y"
++          NEWLINE@177..178 "\n"
++        LINE_PREFIX@178..180 "  "
++        CODE_FENCE_CLOSE@180..184
++          CODE_FENCE_MARKER@180..183 "```"
++          NEWLINE@183..184 "\n"
++    BLANK_LINE@184..185
++      BLANK_LINE@184..185 "\n"
++    LIST_ITEM@185..195
++      LIST_MARKER@185..186 "-"
++      WHITESPACE@186..187 " "
++      CODE_BLOCK@187..195
++        CODE_FENCE_OPEN@187..191
++          CODE_FENCE_MARKER@187..190 "```"
++          NEWLINE@190..191 "\n"
++        CODE_CONTENT@191..195
++          LINE_PREFIX@191..193 "  "
++          TEXT@193..194 "x"
++          NEWLINE@194..195 "\n"
++  CODE_BLOCK@195..205
++    CODE_FENCE_OPEN@195..199
++      CODE_FENCE_MARKER@195..198 "```"
++      NEWLINE@198..199 "\n"
++    CODE_CONTENT@199..201
++      TEXT@199..200 "y"
++      NEWLINE@200..201 "\n"
++    CODE_FENCE_CLOSE@201..205
++      CODE_FENCE_MARKER@201..204 "```"
++      NEWLINE@204..205 "\n"
++  BLANK_LINE@205..206
++    BLANK_LINE@205..206 "\n"
++  LIST@206..226
++    LIST_ITEM@206..226
++      LIST_MARKER@206..207 "-"
++      WHITESPACE@207..208 " "
++      PLAIN@208..210
++        TEXT@208..209 "a"
++        NEWLINE@209..210 "\n"
++      LIST@210..216
++        LIST_ITEM@210..216
++          WHITESPACE@210..212 "  "
++          LIST_MARKER@212..213 "-"
++          WHITESPACE@213..214 " "
++          PLAIN@214..216
++            TEXT@214..215 "b"
++            NEWLINE@215..216 "\n"
++      CODE_BLOCK@216..226
++        LINE_PREFIX@216..218 "  "
++        CODE_FENCE_OPEN@218..222
++          CODE_FENCE_MARKER@218..221 "```"
++          NEWLINE@221..222 "\n"
++        CODE_CONTENT@222..226
++          LINE_PREFIX@222..224 "  "
++          TEXT@224..225 "x"
++          NEWLINE@225..226 "\n"
++  PARAGRAPH@226..228
++    TEXT@226..227 "y"
++    NEWLINE@227..228 "\n"
++  BLANK_LINE@228..229
++    BLANK_LINE@228..229 "\n"
++  LIST@229..245
++    LIST_ITEM@229..241
++      LIST_MARKER@229..230 "-"
++      WHITESPACE@230..231 " "
++      LIST@231..235
++        LIST_ITEM@231..235
++          LIST_MARKER@231..232 "-"
++          WHITESPACE@232..233 " "
++          PLAIN@233..235
++            TEXT@233..234 "a"
++            NEWLINE@234..235 "\n"
++      CODE_BLOCK@235..241
++        LINE_PREFIX@235..237 "  "
++        CODE_FENCE_OPEN@237..241
++          CODE_FENCE_MARKER@237..240 "```"
++          NEWLINE@240..241 "\n"
++    LIST_ITEM@241..245
++      LIST_MARKER@241..242 "-"
++      WHITESPACE@242..243 " "
++      PLAIN@243..245
++        TEXT@243..244 "x"
++        NEWLINE@244..245 "\n"
+-- 
+2.54.0
+

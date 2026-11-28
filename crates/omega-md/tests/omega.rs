@@ -384,6 +384,93 @@ fn a_move_that_would_leave_a_setext_underline_is_refused() {
     assert_eq!(session.flush(), source);
 }
 
+/// An unclosed fence in a list item ends with the item: the next non-blank
+/// line that doesn't reach the item's content column is outside it. (Panache
+/// stopped only at a closing fence or a lost quote marker, so the code block
+/// took in the text and headings after the list. It printed back, so no check
+/// saw it, and deleting the block deleted them,
+/// `tasks/open/261126-lossy-markdown-parses.md`.)
+#[test]
+fn an_unclosed_fence_ends_with_its_list_item() {
+    // Each source, and the content of its first code block.
+    let cases = [
+        ("- a\n  ```\n  x\n\nafter\n\n## H\n", "x\n\n"),
+        ("- ```\n  x\nafter\n## H\n", "x\n"),
+        ("- ```\n  x\n- b\n", "x\n"),
+        ("1. a\n\n   ~~~\n   x\ny\n", "x\n"),
+        ("- a\n  - ```\n    x\n  y\n\n## H\n", "x\n"),
+        ("> - ```\n>   x\n> y\n", "x\n"),
+        ("> - ```\n>   x\n>\n> ## H\n", "x\n\n"),
+        ("- > - ```\n  >   x\n  > y\n", "x\n"),
+        // The fence's own line can leave a nested item: its end is then
+        // measured against the item that is still open.
+        ("- a\n  - b\n  ```\n  x\ny\n\n## H\n", "x\n"),
+        ("- - a\n  ```\n- x\n", ""),
+        // On a marker line, every open item counts, not only the innermost.
+        ("- > - ```\n>\tx\n", ""),
+        // A quote marker left of the content column doesn't reach the item.
+        ("- > ```\n  > x\n> y\n", "x\n"),
+        ("- ```\r\n  x\r\ny\r\n", "x\n"),
+        // A bare fence left of the content column doesn't close the item's
+        // fence; it opens another one outside the list.
+        ("- ```\n  x\n```\ny\n", "x\n"),
+        // Blank lines and indented lines stay in the block.
+        ("- ```\n  x\n\n\n   y\n  ```\n", "x\n\n\n y\n"),
+        ("> - ```\n>   x\n>\n>   y\n>   ```\n", "x\n\ny\n"),
+    ];
+    for (source, code) in cases {
+        for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+            let tree = Panache::new(flavor).embed(source);
+            tree.check(source.len())
+                .unwrap_or_else(|e| panic!("{} {source:?}: {e}", flavor.name()));
+            assert!(panache_lossless(source, flavor), "{source:?}");
+            let block = tree
+                .preorder()
+                .into_iter()
+                .find(|&n| tree.node(n).kind == Kind::CodeBlock)
+                .unwrap_or_else(|| panic!("{} {source:?}: no code block", flavor.name()));
+            assert_eq!(
+                tree.node(block).attrs.get("value").map(String::as_str),
+                Some(code),
+                "{} {source:?}",
+                flavor.name()
+            );
+        }
+    }
+    // GFM's math fence is read by a second parser function.
+    let source = "- ```math\n  x\n\nafter\n\n## H\n";
+    let tree = Panache::new(Flavor::Gfm).embed(source);
+    tree.check(source.len()).unwrap();
+    assert!(
+        tree.preorder()
+            .into_iter()
+            .any(|n| matches!(tree.node(n).kind, Kind::Section { .. })),
+        "the heading after the list is inside the math fence"
+    );
+}
+
+/// Deleting an item's unclosed code block leaves what follows the list.
+#[test]
+fn deleting_an_unclosed_fence_in_a_list_item_keeps_what_follows() {
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        let source = "- a\n  ```\n  x\n\nafter\n\n## H\n\nbody\n";
+        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let block = session
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| session.tree().node(n).kind == Kind::CodeBlock)
+            .unwrap();
+        session.delete(session.id(block)).unwrap();
+        assert!(
+            session.flush().ends_with("after\n\n## H\n\nbody\n"),
+            "{} {:?}",
+            flavor.name(),
+            session.flush()
+        );
+    }
+}
+
 // Regression tests for Panache bugs fixed in the local fork
 // (`tasks/open/261013-panache-local-fixes.md`). Each was pinned as a known
 // deviation while `omega-md` built on upstream Panache.

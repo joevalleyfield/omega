@@ -316,23 +316,31 @@ fn a_view_in_either_projector_keeps_a_locked_blocks_text() {
     }
 }
 
-/// The same shortfall with a code fence. The fence in the damaged item ends
-/// where the item does, so the later ```` ``` ```` opens a second one, which
-/// nothing closes. The lock stops at the blank line after it, and `After.`,
-/// which markdown-it-py 3.0.0 reads as code, is left open.
+/// A fence in the damaged item ends where the item does, so the later
+/// ```` ``` ```` opens a second one, which nothing closes and which holds
+/// `After.`, as cmark-gfm and markdown-it-py 3.0.0 read it. The lock covers
+/// the damaged list alone. (Until the parser ended a fence with its item, the
+/// first one ran on to that later fence, which pulled it into the lock and
+/// left `After.` open as a paragraph.)
 #[test]
-fn a_fence_left_open_across_a_blank_line_leaves_its_inside_open() {
+fn a_fence_in_a_damaged_item_ends_with_the_item() {
     let source = "- - > q\n  ```\n\ninside\n\n```\n\nAfter.\n";
     assert!(still_fails(source, CommonMark));
-    assert_eq!(
-        locks(source, CommonMark),
-        ["- - > q\n  ```\n\ninside\n\n```\n"]
-    );
+    assert_eq!(locks(source, CommonMark), ["- - > q\n  ```\n"]);
     let tree = Panache::default().embed(source);
-    let open = tree.preorder().into_iter().any(|n| {
-        tree.node(n).kind == Kind::Paragraph && &source[tree.node(n).extent()] == "After.\n"
-    });
-    assert!(open);
+    let open: Vec<(Kind, &str)> = tree
+        .preorder()
+        .into_iter()
+        .map(|n| (tree.node(n).kind.clone(), &source[tree.node(n).extent()]))
+        .filter(|(kind, _)| matches!(kind, Kind::Paragraph | Kind::CodeBlock))
+        .collect();
+    assert_eq!(
+        open,
+        [
+            (Kind::Paragraph, "inside\n"),
+            (Kind::CodeBlock, "```\n\nAfter.\n")
+        ]
+    );
 }
 
 // Slice 2, writes, over real failing inputs (`tasks/closed/261126-locked-blocks.md`).
