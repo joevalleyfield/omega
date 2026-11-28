@@ -235,7 +235,8 @@ Panache fork note: `omega-md` builds `panache-parser` from
 `../panache-omega` (sibling of this repo; its `omega` branch). The build
 fails without it. Two repositories, two jobs:
 - `../panache` clones the public fork `joevalleyfield/panache`, where `main`
-  and the `fix/*` branches we offer upstream live.
+  and the `fix/*` branches we offer upstream live. `main` tracks upstream's by
+  fast-forward (user, 2026-11-28).
 - `../panache-omega` is Ω's fork of that fork: the fixes stacked, plus any
   Ω-only customization. Its `omega` branch is also pushed to the public fork
   (user, 2026-11-28), under the rules in

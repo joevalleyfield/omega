@@ -23,7 +23,8 @@ Cycles since last maintenance: 0
 
 ## Procedure
 
-1. **Sync.** Fetch `upstream` in `../panache-omega`. Record upstream's tip and
+1. **Sync.** Fetch `upstream` in `../panache-omega`, and bring the fork's `main`
+   up to upstream's (below). Record upstream's tip and
    how far `omega` is ahead and behind. Check the state of our upstream PRs and
    read-only whether upstream has fixed anything we carry.
 2. **See what's still needed.** Run `omega-md`'s tests against upstream's parser
@@ -49,6 +50,23 @@ Cycles since last maintenance: 0
    the workboard, and a run record in `tasks/recurring/runs/`.
 7. **Push `omega`** (below).
 
+## Keeping `main` current
+
+**Decided (user, 2026-11-28):** "No reason not to let my main track
+upstream's."
+
+- After fetching, fast-forward the fork's `main` from `../panache-omega`:
+  `git push fork refs/remotes/upstream/main:refs/heads/main`. Never force it. If
+  the push is refused because `main` has diverged, stop and report.
+- Fast-forward the local clone `../panache` too, without switching its checked
+  out branch: `git fetch --no-tags upstream main`, then
+  `git fetch --no-tags . refs/remotes/upstream/main:refs/heads/main`.
+- A push to `main` starts upstream's `Build and Test` and `Lint` workflows on the
+  fork (observed 2026-11-28). On the first such push both passed; the release
+  job ran, its publishing jobs were skipped, and no pull request, release, tag or
+  branch appeared. The fork had no Actions secrets that day. After a later push, check the runs and
+  report anything they created or any failure.
+
 ## Pushing `omega`
 
 **Decided (user, 2026-11-28):** "We should be pushing our omega branch to our
@@ -68,5 +86,5 @@ change has passed its checks.
   notify people upstream. Messages must describe the branch as it is. Test
   inputs must be synthetic, with no transcript text or private paths.
 - Don't push tags, which start publishing workflows, or any other branch
-  (`main` and `fix/*` need the user's request). Don't push to `upstream`, whose
+  (`fix/*` needs the user's request; `main` moves as described above). Don't push to `upstream`, whose
   push URL stays disabled. Don't open or comment on pull requests or issues.

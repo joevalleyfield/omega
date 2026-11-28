@@ -155,4 +155,6 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
 
 - 2026-11-28: **decided (user):** `omega` is pushed to the public fork, and fork maintenance recurs about every fifth scheduled cycle (`tasks/recurring/templates/panache-fork-maintenance.md`, with the user's words). done: the tip commit's message, which still called it parked, was reworded (`015831dd` to `3a2ae217`, same tree); the `fork` push URL in `../panache-omega` was enabled, `upstream`'s left disabled; `omega` was pushed as a new branch, and `git ls-remote` showed `3a2ae217`. Before the push, the six messages, the added lines and the golden inputs were checked for upstream references and private text. No other branch or tag was pushed, and no pull request or issue was touched.
 
+- 2026-11-28: **decided (user):** "No reason not to let my main track upstream's." done: the fork's `main` fast-forwarded from `87212acd` (`v3.16.0`) to `70aa767c` (`v3.20.0`), and `../panache`'s local `main` with it. No tag was pushed. The push registered the repository's workflows on the fork and started `Build and Test` and `Lint` there. Maintenance now keeps `main` current.
+
 ## Acceptance Evidence
