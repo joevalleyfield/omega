@@ -471,6 +471,75 @@ fn deleting_an_unclosed_fence_in_a_list_item_keeps_what_follows() {
     }
 }
 
+/// A `>` line that doesn't reach the content column of a list item ends the
+/// item, and the item's quote with it: it starts a quote outside. (Panache
+/// counted the markers alone, so the line stayed in the item's quote. It
+/// printed back, so no check saw it, and deleting that quote or its list
+/// deleted the later text too,
+/// `tasks/open/261126-lossy-markdown-parses.md`.)
+#[test]
+fn a_quote_line_short_of_a_list_item_leaves_its_quote() {
+    // Each source, and whether `y` stays inside the list.
+    let cases = [
+        ("- > ***\n> y\n", false),
+        ("- > x\n> y\n", false),
+        ("- > x\n>\n> y\n", false),
+        ("- > # h\n> y\n", false),
+        ("- > - x\n> y\n", false),
+        ("- > x\n > y\n", false),
+        ("- > ```\n  > x\n> y\n", false),
+        ("- a\n  > q\n> y\n", false),
+        ("1. a\n\n   > q\n > y\n", false),
+        ("-    > q\n  > y\n", false),
+        ("> - > x\n> > y\n", false),
+        ("- > x\r\n> y\r\n", false),
+        // The inner item ends; the line still reaches the outer one.
+        ("- a\n  - > x\n  > y\n", true),
+        // The marker reaches the content column, or the line has none.
+        ("- > x\n  > y\n", true),
+        ("- > x\ny\n", true),
+        ("> - > x\n>   > y\n", true),
+        // Four columns past what the line reaches is paragraph text.
+        ("> - > x\n>     > y\n", true),
+        // So is one four or more columns past where an outer quote's marker
+        // may stand: the line is lazy, as cmark-gfm reads it (markdown-it
+        // starts a quote after the list here).
+        ("> - > x\n    > > y\n", true),
+    ];
+    for (source, inside) in cases {
+        for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+            let tree = Panache::new(flavor).embed(source);
+            tree.check(source.len())
+                .unwrap_or_else(|e| panic!("{} {source:?}: {e}", flavor.name()));
+            assert!(panache_lossless(source, flavor), "{source:?}");
+            let cst = omega_md::parse(source, flavor);
+            let y = source.rfind('y').unwrap();
+            let listed = cst
+                .descendants()
+                .filter(|n| format!("{:?}", n.kind()) == "LIST_ITEM")
+                .any(|n| n.text_range().contains(u32::try_from(y).unwrap().into()));
+            assert_eq!(listed, inside, "{} {source:?}\n{cst:#?}", flavor.name());
+        }
+    }
+}
+
+/// Deleting an item's quote leaves the quote that follows the list.
+#[test]
+fn deleting_a_quote_in_a_list_item_keeps_the_quote_after_the_list() {
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        let source = "- item\n  > q\n> r\n";
+        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let quote = session
+            .tree()
+            .preorder()
+            .into_iter()
+            .find(|&n| session.tree().node(n).kind == Kind::BlockQuote)
+            .unwrap();
+        session.delete(session.id(quote)).unwrap();
+        assert_eq!(session.flush(), "- item\n> r\n", "{}", flavor.name());
+    }
+}
+
 // Regression tests for Panache bugs fixed in the local fork
 // (`tasks/open/261013-panache-local-fixes.md`). Each was pinned as a known
 // deviation while `omega-md` built on upstream Panache.

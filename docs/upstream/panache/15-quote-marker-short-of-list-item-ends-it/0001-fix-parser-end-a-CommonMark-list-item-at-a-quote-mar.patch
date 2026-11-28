@@ -1,0 +1,702 @@
+From c878492fd1f0e2547e5b1556d6b7d61eed236b61 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Sat, 28 Nov 2026 10:33:44 -0500
+Subject: [PATCH] fix(parser): end a CommonMark list item at a quote marker
+ short of it
+
+In the CommonMark dialect, a `>` line that didn't reach the content column of a list item stayed in a quote inside the item: `- > ***` followed by `> y` read as one quote holding the break and `y`. The parser compared the number of markers and didn't look at where they sat. The tree stayed lossless, so only a comparison with another reader showed it. cmark-gfm and markdown-it end the item and start a second quote.
+
+Such a line now ends the item, its list and everything open in them before the line is read. Pandoc-markdown, which keeps the line in the item's quote, is unchanged.
+
+Parked: over generated inputs, some that printed back before no longer do, and one newly panics in each CommonMark flavor, through older defects that the line now reaches. Not for the omega branch until that trade-off is decided.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ crates/panache-parser/src/parser/core.rs      |   1 +
+ .../src/parser/core/list_items.rs             |  85 ++++
+ .../input.md                                  |  80 ++++
+ .../parser-options.toml                       |   1 +
+ .../tests/golden_parser_cases.rs              |   1 +
+ ..._marker_short_of_list_item_commonmark.snap | 448 ++++++++++++++++++
+ 6 files changed, 616 insertions(+)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/quote_marker_short_of_list_item_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/quote_marker_short_of_list_item_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_quote_marker_short_of_list_item_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 42fa5f23..232bc3c6 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -730,6 +730,7 @@ impl<'a> Parser<'a> {
+     }
+ 
+     fn parse_line(&mut self, line: &'a str) -> LineDispatch {
++        self.close_list_items_left_by_quote_marker(line);
+         self.close_non_lazy_list_items(line);
+         let (mut bq_depth, mut inner_content) = count_blockquote_markers(line);
+         let mut bq_marker_line = line;
+diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
+index ed21daee..fb2031ab 100644
+--- a/crates/panache-parser/src/parser/core/list_items.rs
++++ b/crates/panache-parser/src/parser/core/list_items.rs
+@@ -34,6 +34,26 @@ impl<'a> Parser<'a> {
+         self.close_lists_above_indent(indent_cols);
+     }
+ 
++    /// CommonMark: end a list item that holds an open quote when the line's
++    /// next text is a `>` left of the item's content column. The line doesn't
++    /// reach the item, so its marker can't continue a quote inside it: the
++    /// item, the quote and everything else in it close, and the line is then
++    /// read in the containers it does reach. Counting a line's markers alone
++    /// can't tell the two quotes apart (`- > a` / `> b` has one on each line).
++    pub(super) fn close_list_items_left_by_quote_marker(&mut self, line: &str) {
++        if self.config.dialect != crate::options::Dialect::CommonMark {
++            return;
++        }
++        let Some(item) = item_left_by_quote_marker(&self.containers.stack, line) else {
++            return;
++        };
++        self.close_containers_to(item);
++        // A quote isn't a sibling item, so it ends the list too.
++        if matches!(self.containers.last(), Some(Container::List { .. })) {
++            self.close_containers_to(self.containers.depth() - 1);
++        }
++    }
++
+     /// Close enclosing list items (and their containing list) whose
+     /// `content_col` exceeds the given indent. Under CommonMark this covers
+     /// every interrupting block (HR, ATX heading, fenced code, ...): per §5.2
+@@ -1526,6 +1546,71 @@ impl<'a> Parser<'a> {
+     }
+ }
+ 
++/// The stack index of the list item that `line`'s next `>` leaves, if that
++/// item holds an open quote. The containers are walked in order along the line,
++/// with tabs stopping every four columns. `None` when the line reaches every
++/// item up to the innermost quote, when the text left of an item isn't a quote
++/// marker (including a `>` four or more columns past the container reached,
++/// which is paragraph text), and when an outer quote's marker is missing, which
++/// the quote-depth handling judges.
++fn item_left_by_quote_marker(stack: &[Container], line: &str) -> Option<usize> {
++    let innermost_quote = stack
++        .iter()
++        .rposition(|c| matches!(c, Container::BlockQuote { .. }))?;
++    let bytes = line.as_bytes();
++    // `at` and `column` are the first byte not yet walked and its column.
++    // `base` is the column the current run of containers starts at; it can
++    // fall inside a tab, short of the column of the next text. `items` is the
++    // content column, from `base`, of the last list item reached: adjacent
++    // items measure theirs from the same place.
++    let (mut at, mut column, mut base, mut items) = (0usize, 0usize, 0usize, 0usize);
++    for (index, container) in stack[..=innermost_quote].iter().enumerate() {
++        while let Some(&byte @ (b' ' | b'\t')) = bytes.get(at) {
++            column = if byte == b'\t' {
++                (column / 4 + 1) * 4
++            } else {
++                column + 1
++            };
++            at += 1;
++        }
++        let indent = column.saturating_sub(base);
++        match container {
++            Container::ListItem { content_col, .. } => {
++                if indent < *content_col {
++                    let marker = bytes.get(at) == Some(&b'>')
++                        && indent.saturating_sub(items) < 4
++                        && index < innermost_quote;
++                    return marker.then_some(index);
++                }
++                items = *content_col;
++            }
++            Container::BlockQuote { .. } => {
++                // Four or more columns past the items reached, a `>` is
++                // text, not this quote's marker.
++                if bytes.get(at) != Some(&b'>') || indent.saturating_sub(items) > 3 {
++                    return None;
++                }
++                at += 1;
++                column += 1;
++                base = column;
++                // One column of following white space belongs to the marker.
++                if matches!(bytes.get(at), Some(b' ' | b'\t')) {
++                    base += 1;
++                }
++                items = 0;
++            }
++            Container::FootnoteDefinition { content_col }
++            | Container::Admonition { content_col }
++            | Container::Definition { content_col, .. } => {
++                base += items + indent.saturating_sub(items).min(*content_col);
++                items = 0;
++            }
++            _ => {}
++        }
++    }
++    None
++}
++
+ /// Try each enabled table kind in dispatcher order.
+ fn try_parse_any_table_kind(
+     window: &StrippedLines,
+diff --git a/crates/panache-parser/tests/fixtures/cases/quote_marker_short_of_list_item_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/quote_marker_short_of_list_item_commonmark/input.md
+new file mode 100644
+index 00000000..bb0e5672
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/quote_marker_short_of_list_item_commonmark/input.md
+@@ -0,0 +1,80 @@
++## Case 1
++
++- > ***
++> y
++
++## Case 2
++
++- > x
++> y
++
++## Case 3
++
++- > x
++>
++> y
++
++## Case 4
++
++- > # h
++> y
++
++## Case 5
++
++- > - x
++> y
++
++## Case 6
++
++- > x
++ > y
++
++## Case 7
++
++- a
++  > q
++> y
++
++## Case 8
++
++1. a
++
++   > q
++ > y
++
++## Case 9
++
++-    > q
++  > y
++
++## Case 10
++
++> - > x
++> > y
++
++## Case 11
++
++- a
++  - > x
++  > y
++
++## Case 12
++
++- > x
++  > y
++
++## Case 13
++
++- > x
++y
++
++## Case 14
++
++> - > x
++>   > y
++
++## Case 15
++
++> - > x
++>     > y
++
+diff --git a/crates/panache-parser/tests/fixtures/cases/quote_marker_short_of_list_item_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/quote_marker_short_of_list_item_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/quote_marker_short_of_list_item_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 7405dec5..0f73c43d 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -1308,6 +1308,7 @@ golden_test_cases!(
+     reference_links,
+     spaced_reference_links,
+     unclosed_fence_ends_with_list_item_commonmark,
++    quote_marker_short_of_list_item_commonmark,
+     unresolved_collapsed_reference_pandoc,
+     unresolved_full_reference_pandoc,
+     unresolved_image_reference_pandoc,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_quote_marker_short_of_list_item_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_quote_marker_short_of_list_item_commonmark.snap
+new file mode 100644
+index 00000000..5ccbe1cc
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_quote_marker_short_of_list_item_commonmark.snap
+@@ -0,0 +1,448 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..388
++  HEADING@0..10
++    ATX_HEADING_MARKER@0..2
++      ATX_HEADING_MARKER@0..2 "##"
++    WHITESPACE@2..3 " "
++    HEADING_CONTENT@3..9
++      TEXT@3..9 "Case 1"
++    NEWLINE@9..10 "\n"
++  BLANK_LINE@10..11
++    BLANK_LINE@10..11 "\n"
++  LIST@11..19
++    LIST_ITEM@11..19
++      LIST_MARKER@11..12 "-"
++      WHITESPACE@12..13 " "
++      BLOCK_QUOTE@13..19
++        BLOCK_QUOTE_MARKER@13..14 ">"
++        WHITESPACE@14..15 " "
++        HORIZONTAL_RULE@15..19
++          HORIZONTAL_RULE@15..18 "***"
++          NEWLINE@18..19 "\n"
++  BLOCK_QUOTE@19..23
++    BLOCK_QUOTE_MARKER@19..20 ">"
++    WHITESPACE@20..21 " "
++    PARAGRAPH@21..23
++      TEXT@21..22 "y"
++      NEWLINE@22..23 "\n"
++  BLANK_LINE@23..24
++    BLANK_LINE@23..24 "\n"
++  HEADING@24..34
++    ATX_HEADING_MARKER@24..26
++      ATX_HEADING_MARKER@24..26 "##"
++    WHITESPACE@26..27 " "
++    HEADING_CONTENT@27..33
++      TEXT@27..33 "Case 2"
++    NEWLINE@33..34 "\n"
++  BLANK_LINE@34..35
++    BLANK_LINE@34..35 "\n"
++  LIST@35..41
++    LIST_ITEM@35..41
++      LIST_MARKER@35..36 "-"
++      WHITESPACE@36..37 " "
++      BLOCK_QUOTE@37..41
++        BLOCK_QUOTE_MARKER@37..38 ">"
++        WHITESPACE@38..39 " "
++        PARAGRAPH@39..41
++          TEXT@39..40 "x"
++          NEWLINE@40..41 "\n"
++  BLOCK_QUOTE@41..45
++    BLOCK_QUOTE_MARKER@41..42 ">"
++    WHITESPACE@42..43 " "
++    PARAGRAPH@43..45
++      TEXT@43..44 "y"
++      NEWLINE@44..45 "\n"
++  BLANK_LINE@45..46
++    BLANK_LINE@45..46 "\n"
++  HEADING@46..56
++    ATX_HEADING_MARKER@46..48
++      ATX_HEADING_MARKER@46..48 "##"
++    WHITESPACE@48..49 " "
++    HEADING_CONTENT@49..55
++      TEXT@49..55 "Case 3"
++    NEWLINE@55..56 "\n"
++  BLANK_LINE@56..57
++    BLANK_LINE@56..57 "\n"
++  LIST@57..63
++    LIST_ITEM@57..63
++      LIST_MARKER@57..58 "-"
++      WHITESPACE@58..59 " "
++      BLOCK_QUOTE@59..63
++        BLOCK_QUOTE_MARKER@59..60 ">"
++        WHITESPACE@60..61 " "
++        PARAGRAPH@61..63
++          TEXT@61..62 "x"
++          NEWLINE@62..63 "\n"
++  BLOCK_QUOTE@63..69
++    BLOCK_QUOTE_MARKER@63..64 ">"
++    BLANK_LINE@64..65
++      BLANK_LINE@64..65 "\n"
++    BLOCK_QUOTE_MARKER@65..66 ">"
++    WHITESPACE@66..67 " "
++    PARAGRAPH@67..69
++      TEXT@67..68 "y"
++      NEWLINE@68..69 "\n"
++  BLANK_LINE@69..70
++    BLANK_LINE@69..70 "\n"
++  HEADING@70..80
++    ATX_HEADING_MARKER@70..72
++      ATX_HEADING_MARKER@70..72 "##"
++    WHITESPACE@72..73 " "
++    HEADING_CONTENT@73..79
++      TEXT@73..79 "Case 4"
++    NEWLINE@79..80 "\n"
++  BLANK_LINE@80..81
++    BLANK_LINE@80..81 "\n"
++  LIST@81..89
++    LIST_ITEM@81..89
++      LIST_MARKER@81..82 "-"
++      WHITESPACE@82..83 " "
++      BLOCK_QUOTE@83..89
++        BLOCK_QUOTE_MARKER@83..84 ">"
++        WHITESPACE@84..85 " "
++        HEADING@85..89
++          ATX_HEADING_MARKER@85..86
++            ATX_HEADING_MARKER@85..86 "#"
++          WHITESPACE@86..87 " "
++          HEADING_CONTENT@87..88
++            TEXT@87..88 "h"
++          NEWLINE@88..89 "\n"
++  BLOCK_QUOTE@89..93
++    BLOCK_QUOTE_MARKER@89..90 ">"
++    WHITESPACE@90..91 " "
++    PARAGRAPH@91..93
++      TEXT@91..92 "y"
++      NEWLINE@92..93 "\n"
++  BLANK_LINE@93..94
++    BLANK_LINE@93..94 "\n"
++  HEADING@94..104
++    ATX_HEADING_MARKER@94..96
++      ATX_HEADING_MARKER@94..96 "##"
++    WHITESPACE@96..97 " "
++    HEADING_CONTENT@97..103
++      TEXT@97..103 "Case 5"
++    NEWLINE@103..104 "\n"
++  BLANK_LINE@104..105
++    BLANK_LINE@104..105 "\n"
++  LIST@105..113
++    LIST_ITEM@105..113
++      LIST_MARKER@105..106 "-"
++      WHITESPACE@106..107 " "
++      BLOCK_QUOTE@107..113
++        BLOCK_QUOTE_MARKER@107..108 ">"
++        WHITESPACE@108..109 " "
++        LIST@109..113
++          LIST_ITEM@109..113
++            LIST_MARKER@109..110 "-"
++            WHITESPACE@110..111 " "
++            PLAIN@111..113
++              TEXT@111..112 "x"
++              NEWLINE@112..113 "\n"
++  BLOCK_QUOTE@113..117
++    BLOCK_QUOTE_MARKER@113..114 ">"
++    WHITESPACE@114..115 " "
++    PARAGRAPH@115..117
++      TEXT@115..116 "y"
++      NEWLINE@116..117 "\n"
++  BLANK_LINE@117..118
++    BLANK_LINE@117..118 "\n"
++  HEADING@118..128
++    ATX_HEADING_MARKER@118..120
++      ATX_HEADING_MARKER@118..120 "##"
++    WHITESPACE@120..121 " "
++    HEADING_CONTENT@121..127
++      TEXT@121..127 "Case 6"
++    NEWLINE@127..128 "\n"
++  BLANK_LINE@128..129
++    BLANK_LINE@128..129 "\n"
++  LIST@129..135
++    LIST_ITEM@129..135
++      LIST_MARKER@129..130 "-"
++      WHITESPACE@130..131 " "
++      BLOCK_QUOTE@131..135
++        BLOCK_QUOTE_MARKER@131..132 ">"
++        WHITESPACE@132..133 " "
++        PARAGRAPH@133..135
++          TEXT@133..134 "x"
++          NEWLINE@134..135 "\n"
++  BLOCK_QUOTE@135..140
++    WHITESPACE@135..136 " "
++    BLOCK_QUOTE_MARKER@136..137 ">"
++    WHITESPACE@137..138 " "
++    PARAGRAPH@138..140
++      TEXT@138..139 "y"
++      NEWLINE@139..140 "\n"
++  BLANK_LINE@140..141
++    BLANK_LINE@140..141 "\n"
++  HEADING@141..151
++    ATX_HEADING_MARKER@141..143
++      ATX_HEADING_MARKER@141..143 "##"
++    WHITESPACE@143..144 " "
++    HEADING_CONTENT@144..150
++      TEXT@144..150 "Case 7"
++    NEWLINE@150..151 "\n"
++  BLANK_LINE@151..152
++    BLANK_LINE@151..152 "\n"
++  LIST@152..162
++    LIST_ITEM@152..162
++      LIST_MARKER@152..153 "-"
++      WHITESPACE@153..154 " "
++      PLAIN@154..156
++        TEXT@154..155 "a"
++        NEWLINE@155..156 "\n"
++      BLOCK_QUOTE@156..162
++        WHITESPACE@156..158 "  "
++        BLOCK_QUOTE_MARKER@158..159 ">"
++        WHITESPACE@159..160 " "
++        PARAGRAPH@160..162
++          TEXT@160..161 "q"
++          NEWLINE@161..162 "\n"
++  BLOCK_QUOTE@162..166
++    BLOCK_QUOTE_MARKER@162..163 ">"
++    WHITESPACE@163..164 " "
++    PARAGRAPH@164..166
++      TEXT@164..165 "y"
++      NEWLINE@165..166 "\n"
++  BLANK_LINE@166..167
++    BLANK_LINE@166..167 "\n"
++  HEADING@167..177
++    ATX_HEADING_MARKER@167..169
++      ATX_HEADING_MARKER@167..169 "##"
++    WHITESPACE@169..170 " "
++    HEADING_CONTENT@170..176
++      TEXT@170..176 "Case 8"
++    NEWLINE@176..177 "\n"
++  BLANK_LINE@177..178
++    BLANK_LINE@177..178 "\n"
++  LIST@178..191
++    LIST_ITEM@178..191
++      LIST_MARKER@178..180 "1."
++      WHITESPACE@180..181 " "
++      PLAIN@181..183
++        TEXT@181..182 "a"
++        NEWLINE@182..183 "\n"
++      BLANK_LINE@183..184
++        BLANK_LINE@183..184 "\n"
++      BLOCK_QUOTE@184..191
++        WHITESPACE@184..187 "   "
++        BLOCK_QUOTE_MARKER@187..188 ">"
++        WHITESPACE@188..189 " "
++        PARAGRAPH@189..191
++          TEXT@189..190 "q"
++          NEWLINE@190..191 "\n"
++  BLOCK_QUOTE@191..196
++    WHITESPACE@191..192 " "
++    BLOCK_QUOTE_MARKER@192..193 ">"
++    WHITESPACE@193..194 " "
++    PARAGRAPH@194..196
++      TEXT@194..195 "y"
++      NEWLINE@195..196 "\n"
++  BLANK_LINE@196..197
++    BLANK_LINE@196..197 "\n"
++  HEADING@197..207
++    ATX_HEADING_MARKER@197..199
++      ATX_HEADING_MARKER@197..199 "##"
++    WHITESPACE@199..200 " "
++    HEADING_CONTENT@200..206
++      TEXT@200..206 "Case 9"
++    NEWLINE@206..207 "\n"
++  BLANK_LINE@207..208
++    BLANK_LINE@207..208 "\n"
++  LIST@208..217
++    LIST_ITEM@208..217
++      LIST_MARKER@208..209 "-"
++      WHITESPACE@209..213 "    "
++      BLOCK_QUOTE@213..217
++        BLOCK_QUOTE_MARKER@213..214 ">"
++        WHITESPACE@214..215 " "
++        PARAGRAPH@215..217
++          TEXT@215..216 "q"
++          NEWLINE@216..217 "\n"
++  BLOCK_QUOTE@217..223
++    WHITESPACE@217..219 "  "
++    BLOCK_QUOTE_MARKER@219..220 ">"
++    WHITESPACE@220..221 " "
++    PARAGRAPH@221..223
++      TEXT@221..222 "y"
++      NEWLINE@222..223 "\n"
++  BLANK_LINE@223..224
++    BLANK_LINE@223..224 "\n"
++  HEADING@224..235
++    ATX_HEADING_MARKER@224..226
++      ATX_HEADING_MARKER@224..226 "##"
++    WHITESPACE@226..227 " "
++    HEADING_CONTENT@227..234
++      TEXT@227..234 "Case 10"
++    NEWLINE@234..235 "\n"
++  BLANK_LINE@235..236
++    BLANK_LINE@235..236 "\n"
++  BLOCK_QUOTE@236..250
++    BLOCK_QUOTE_MARKER@236..237 ">"
++    WHITESPACE@237..238 " "
++    LIST@238..244
++      LIST_ITEM@238..244
++        LIST_MARKER@238..239 "-"
++        WHITESPACE@239..240 " "
++        BLOCK_QUOTE@240..244
++          BLOCK_QUOTE_MARKER@240..241 ">"
++          WHITESPACE@241..242 " "
++          PARAGRAPH@242..244
++            TEXT@242..243 "x"
++            NEWLINE@243..244 "\n"
++    BLOCK_QUOTE_MARKER@244..245 ">"
++    WHITESPACE@245..246 " "
++    BLOCK_QUOTE@246..250
++      BLOCK_QUOTE_MARKER@246..247 ">"
++      WHITESPACE@247..248 " "
++      PARAGRAPH@248..250
++        TEXT@248..249 "y"
++        NEWLINE@249..250 "\n"
++  BLANK_LINE@250..251
++    BLANK_LINE@250..251 "\n"
++  HEADING@251..262
++    ATX_HEADING_MARKER@251..253
++      ATX_HEADING_MARKER@251..253 "##"
++    WHITESPACE@253..254 " "
++    HEADING_CONTENT@254..261
++      TEXT@254..261 "Case 11"
++    NEWLINE@261..262 "\n"
++  BLANK_LINE@262..263
++    BLANK_LINE@262..263 "\n"
++  LIST@263..281
++    LIST_ITEM@263..281
++      LIST_MARKER@263..264 "-"
++      WHITESPACE@264..265 " "
++      PLAIN@265..267
++        TEXT@265..266 "a"
++        NEWLINE@266..267 "\n"
++      LIST@267..275
++        LIST_ITEM@267..275
++          WHITESPACE@267..269 "  "
++          LIST_MARKER@269..270 "-"
++          WHITESPACE@270..271 " "
++          BLOCK_QUOTE@271..275
++            BLOCK_QUOTE_MARKER@271..272 ">"
++            WHITESPACE@272..273 " "
++            PARAGRAPH@273..275
++              TEXT@273..274 "x"
++              NEWLINE@274..275 "\n"
++      BLOCK_QUOTE@275..281
++        WHITESPACE@275..277 "  "
++        BLOCK_QUOTE_MARKER@277..278 ">"
++        WHITESPACE@278..279 " "
++        PARAGRAPH@279..281
++          TEXT@279..280 "y"
++          NEWLINE@280..281 "\n"
++  BLANK_LINE@281..282
++    BLANK_LINE@281..282 "\n"
++  HEADING@282..293
++    ATX_HEADING_MARKER@282..284
++      ATX_HEADING_MARKER@282..284 "##"
++    WHITESPACE@284..285 " "
++    HEADING_CONTENT@285..292
++      TEXT@285..292 "Case 12"
++    NEWLINE@292..293 "\n"
++  BLANK_LINE@293..294
++    BLANK_LINE@293..294 "\n"
++  LIST@294..306
++    LIST_ITEM@294..306
++      LIST_MARKER@294..295 "-"
++      WHITESPACE@295..296 " "
++      BLOCK_QUOTE@296..306
++        BLOCK_QUOTE_MARKER@296..297 ">"
++        WHITESPACE@297..298 " "
++        PARAGRAPH@298..306
++          TEXT@298..299 "x"
++          NEWLINE@299..300 "\n"
++          LINE_PREFIX@300..302 "  "
++          LINE_PREFIX@302..303 ">"
++          LINE_PREFIX@303..304 " "
++          TEXT@304..305 "y"
++          NEWLINE@305..306 "\n"
++  BLANK_LINE@306..307
++    BLANK_LINE@306..307 "\n"
++  HEADING@307..318
++    ATX_HEADING_MARKER@307..309
++      ATX_HEADING_MARKER@307..309 "##"
++    WHITESPACE@309..310 " "
++    HEADING_CONTENT@310..317
++      TEXT@310..317 "Case 13"
++    NEWLINE@317..318 "\n"
++  BLANK_LINE@318..319
++    BLANK_LINE@318..319 "\n"
++  LIST@319..327
++    LIST_ITEM@319..327
++      LIST_MARKER@319..320 "-"
++      WHITESPACE@320..321 " "
++      BLOCK_QUOTE@321..327
++        BLOCK_QUOTE_MARKER@321..322 ">"
++        WHITESPACE@322..323 " "
++        PARAGRAPH@323..327
++          TEXT@323..324 "x"
++          NEWLINE@324..325 "\n"
++          TEXT@325..326 "y"
++          NEWLINE@326..327 "\n"
++  BLANK_LINE@327..328
++    BLANK_LINE@327..328 "\n"
++  HEADING@328..339
++    ATX_HEADING_MARKER@328..330
++      ATX_HEADING_MARKER@328..330 "##"
++    WHITESPACE@330..331 " "
++    HEADING_CONTENT@331..338
++      TEXT@331..338 "Case 14"
++    NEWLINE@338..339 "\n"
++  BLANK_LINE@339..340
++    BLANK_LINE@339..340 "\n"
++  BLOCK_QUOTE@340..356
++    BLOCK_QUOTE_MARKER@340..341 ">"
++    WHITESPACE@341..342 " "
++    LIST@342..356
++      LIST_ITEM@342..356
++        LIST_MARKER@342..343 "-"
++        WHITESPACE@343..344 " "
++        BLOCK_QUOTE@344..356
++          BLOCK_QUOTE_MARKER@344..345 ">"
++          WHITESPACE@345..346 " "
++          PARAGRAPH@346..356
++            TEXT@346..347 "x"
++            NEWLINE@347..348 "\n"
++            LINE_PREFIX@348..349 ">"
++            LINE_PREFIX@349..350 " "
++            LINE_PREFIX@350..352 "  "
++            LINE_PREFIX@352..353 ">"
++            LINE_PREFIX@353..354 " "
++            TEXT@354..355 "y"
++            NEWLINE@355..356 "\n"
++  BLANK_LINE@356..357
++    BLANK_LINE@356..357 "\n"
++  HEADING@357..368
++    ATX_HEADING_MARKER@357..359
++      ATX_HEADING_MARKER@357..359 "##"
++    WHITESPACE@359..360 " "
++    HEADING_CONTENT@360..367
++      TEXT@360..367 "Case 15"
++    NEWLINE@367..368 "\n"
++  BLANK_LINE@368..369
++    BLANK_LINE@368..369 "\n"
++  BLOCK_QUOTE@369..387
++    BLOCK_QUOTE_MARKER@369..370 ">"
++    WHITESPACE@370..371 " "
++    LIST@371..387
++      LIST_ITEM@371..387
++        LIST_MARKER@371..372 "-"
++        WHITESPACE@372..373 " "
++        BLOCK_QUOTE@373..387
++          BLOCK_QUOTE_MARKER@373..374 ">"
++          WHITESPACE@374..375 " "
++          PARAGRAPH@375..387
++            TEXT@375..376 "x"
++            NEWLINE@376..377 "\n"
++            LINE_PREFIX@377..378 ">"
++            LINE_PREFIX@378..379 " "
++            TEXT@379..386 "    > y"
++            NEWLINE@386..387 "\n"
++  BLANK_LINE@387..388
++    BLANK_LINE@387..388 "\n"
+-- 
+2.54.0
+

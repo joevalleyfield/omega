@@ -5,36 +5,30 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-28 (after sizing the two Markdown misreadings).*
+*PM cycle, 2026-11-28 (after landing the quote-line fix).*
 
-1. **Decide on the parked quote-line fix** (the user's decision;
-   `261126-lossy-markdown-parses`, Decisions). In CommonMark and GFM, a `>` line
-   short of a list item's content column stays in a quote inside the item, so an
-   accepted delete of that quote or its list also removes the later text.
-   `- item` / `  > q` / `> r`, deleting the quote, prints `- item`. The PM
-   reproduced this on the default line. The fix is on the local bookmark
-   `parked/quote-leaves-item` (fork branch `omega-quote-leaves-item`,
-   `c878492f`).
-   - For landing (engineer's run, 366,848 generated inputs): inputs with the
-     shape fall from 125,331 to 897 in CommonMark and from 124,491 to 1,031 in
-     GFM. None of 8,601 real documents has the shape or changes.
-   - Against: 219 CommonMark and 2,694 GFM generated inputs newly fail to print
-     back, so they open locked. Each flavor gains one panic, which locks the
-     whole file, and one newly misread input, which nothing would flag.
-2. **Then, or while that waits, indented code on a list marker's line.** It
-   accounts for 12 real documents in CommonMark and GFM, all Codex "user"
-   messages. In 18 split pairs written to, no delete removed text outside the
-   selected block. Deleting a first half respelled an unselected code line in 9,
-   and all 54 moves were refused. Text edits weren't tested. It has two parts, in
-   the parser and in `omega-md`. A new parser commit on `omega` would mean
-   rebasing the parked fix. This order is the PM's proposal.
+1. **Fix indented code on a list marker's line**
+   (`261126-lossy-markdown-parses`). It accounts for 12 real documents in
+   CommonMark and GFM, all Codex "user" messages. In 18 split pairs written to,
+   no delete removed text outside the selected block. Deleting a first half
+   respelled an unselected code line in 9, and all 54 moves were refused. Text
+   edits weren't tested. It has two parts, in the parser and in `omega-md`.
+   Taking it next is the PM's proposal.
 
-The engineer took the quote line first because its loss is the more severe one
-(recorded as tentative). The sources are mostly agent conversations, so a count
-of zero says little about hand-written Markdown. This cycle the PM reran
-`scripts/check.sh` on the default line (exit 0, 929 passed, 0 failed, 4 ignored,
-41 page tests). The PM did not rerun the measurements, the fork's tests or the
-parked build.
+**The quote-line misreading is fixed for most shapes** (`c878492f` in the local
+fork, not pushed; the old tip is `omega-pre-quote-item`). The user decided on
+2026-11-28 to land it. In CommonMark and GFM, a `>` line short of a list item's
+content column had stayed in a quote inside the item, so deleting that quote
+also removed the later text. On the engineer's 366,848 generated inputs, those
+with the shape fell from 125,331 to 897 in CommonMark and from 124,491 to 1,031
+in GFM. The cost on the same inputs: 219 CommonMark and 2,694 GFM newly fail to
+print back (they open locked), and each flavor gains one panic (the whole file
+locks) and one newly misread input that nothing flags. After landing, the PM
+reran `scripts/check.sh` (exit 0, 931 passed, 0 failed, 4 ignored, 41 page
+tests), the fork's tests (7053 passed, 0 failed, 10 ignored), check, Clippy and
+format, and `md_parse_check.py run` in release and debug (CommonMark 17, GFM 20,
+Pandoc 38 differing, as before the fix). The PM did not rerun the generated
+comparison.
 
 **The unclosed fence in a list item is fixed** in the local fork (`6946a5a4`,
 not pushed; the old tip is `omega-pre-list-fence`). On one set of 8,367 real
@@ -72,7 +66,7 @@ Only headless Chrome has run the page.
 
 Writes can still go wrong where a lock ends too early (an HTML comment or code
 fence left open across a blank line) or where a parse prints back and misreads
-the text, such as the quote line in item 1. Such a lock can now be moved or deleted,
+the text, such as the remaining shapes of the quote line. Such a lock can now be moved or deleted,
 apart from the text that belongs with it. The advice to use a copy or version
 control stands.
 
@@ -90,13 +84,8 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **The parked quote-line fix** (Current Focus, item 1). An idea of mine (PM):
-  land it, because today's failure loses text through a write that is accepted,
-  while nearly all the new failures show up as locks. The exception is the one
-  newly misread generated input in each flavor. The engineer proposes fixing the
-  older defects first.
-- **Draft 15** (`docs/upstream/panache/`, on the parked bookmark) is the user's
-  to post or not. It hasn't been tried on upstream `main`.
+- **Draft 15** (`docs/upstream/panache/`) is the user's to post or not. It
+  hasn't been tried on upstream `main`.
 - **Draft 14** (`docs/upstream/panache/`) is the user's to post or not. It
   hasn't been tried on upstream `main`, and the engineer suggests fixing the
   older defects it exposes first.
