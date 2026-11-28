@@ -5,27 +5,41 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-27 (after the measurement of real documents).*
+*PM cycle, 2026-11-28 (after the fix for fences in list items).*
 
-1. **Fix the unclosed fence in a list item** (`261126-lossy-markdown-parses`,
-   CommonMark and GFM). The fence should end with its item; today the code
-   block can take in the text and headings that follow, and deleting it deletes
-   them. It prints back, so no check or lock catches it. It was the commonest
-   misreading left in 8,284 real documents, mostly agent conversations: 17 of
-   the 28 that differed from both CommonMark references (from 5 sessions or
-   files; up to 5 documents may owe it to truncated logs). A fix has not been
-   tried. The order of the causes after it is the engineer's proposal in the
-   task.
+1. **Size the two misreadings that come next** (`261126-lossy-markdown-parses`),
+   then fix the one with the greater delete risk. Both print back, so no check or
+   lock catches them. This order is the PM's proposal.
+   - A `>` line short of a list item's content column stays in a quote inside
+     the item (`- > ***`, then `> y`), so deleting that quote deletes `y`. It
+     also accounts for part of what the fence fix leaves misread. How often real
+     documents hit it hasn't been counted. The engineer proposes taking it
+     first.
+   - Indented code on a list marker's line is read as two code blocks: 9 of the
+     13 documents that still differ from both CommonMark references. Its cause
+     and its effect on writes haven't been analyzed.
 
-Measured on 2026-11-27 (`tools/md_parse_check.py`): none of the container
-shapes the task had listed occurs in those documents, none failed to print back
-in CommonMark (1 in GFM, 4 in Pandoc, all locked), and none panicked the
-parser. One misreading is fixed in the local fork (`2a779910`, not pushed): a
-list item after a quote was read as part of the quote, so deleting the quote
-deleted the item. The PM reran `scripts/check.sh` (exit 0, 927 passed, 0
-failed, 4 ignored; 41 page tests) and the tool's self-test. The comparison
-covers blocks only, and nothing outside the transcript stores and this
-repository was read.
+**The unclosed fence in a list item is fixed** in the local fork (`6946a5a4`,
+not pushed; the old tip is `omega-pre-list-fence`). On one set of 8,367 real
+documents, the engineer measured those differing in structure from both
+references falling from 30 to 13 in CommonMark and from 33 to 16 in GFM, with
+no document newly differing, failing to print back, locking or panicking, and no
+Pandoc result changing. The PM reran `scripts/check.sh` (exit 0, 929 passed, 0
+failed, 4 ignored) but not that measurement or the fork's own tests.
+
+The fix has a cost on generated inputs (engineer's run, 323,706 of them): 2,394
+in CommonMark and 2,868 in GFM newly fail to print back, and 6 GFM ones newly
+panic. The engineer traced each to the old parser failing on a related input.
+The PM tried one print-back failure, which opens with a locked block, and the
+shortest older form of the panic, which a release build also opens locked. The
+other cases weren't tried by the PM. The task records its "no generated input
+newly fails" box as not met.
+
+Earlier measurement, 2026-11-27 (`tools/md_parse_check.py`): none of the
+container shapes the task had listed occurs in real documents. A second
+misreading was fixed that day (`2a779910`): a list item after a quote was read
+as part of the quote. The comparison covers blocks only, and nothing outside the
+transcript stores and this repository has been read.
 
 Done on 2026-11-27, the later items at the user's request:
 - **Locked blocks are built** (`261126-locked-blocks`, closed). Slice 4: the
@@ -41,7 +55,7 @@ Only headless Chrome has run the page.
 
 Writes can still go wrong where a lock ends too early (an HTML comment or code
 fence left open across a blank line) or where a parse prints back and misreads
-the text, such as the fence above. Such a lock can now be moved or deleted,
+the text, such as the quote above. Such a lock can now be moved or deleted,
 apart from the text that belongs with it. The advice to use a copy or version
 control stands.
 
@@ -59,6 +73,14 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **The fence fix's cost** (above). The PM's view is to keep it: it removes a
+  silent misreading seen in real documents, and the new failures seen so far are
+  visible locks, on shapes not seen there. It doesn't meet the earlier fix's
+  result of nothing newly lossy over generated inputs. Returning the fork's
+  `omega` branch to `omega-pre-list-fence` also means reverting `e490a2b2` here.
+- **Draft 14** (`docs/upstream/panache/`) is the user's to post or not. It
+  hasn't been tried on upstream `main`, and the engineer suggests fixing the
+  older defects it exposes first.
 - **Slice 3 proposals** (README "Locked blocks in rST"): what the marker
   records, and that a damaged pair is read as ordinary rST with nothing
   reporting it, are unreviewed. (The user accepted on 2026-11-27 that editing
