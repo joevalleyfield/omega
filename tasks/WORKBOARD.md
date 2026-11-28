@@ -33,7 +33,7 @@ panic. The engineer traced each to the old parser failing on a related input.
 The PM tried one print-back failure, which opens with a locked block, and the
 shortest older form of the panic, which a release build also opens locked. The
 other cases weren't tried by the PM. The task records its "no generated input
-newly fails" box as not met.
+newly fails" box as not met. The user decided on 2026-11-28 to keep the fix.
 
 Earlier measurement, 2026-11-27 (`tools/md_parse_check.py`): none of the
 container shapes the task had listed occurs in real documents. A second
@@ -73,11 +73,6 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **The fence fix's cost** (above). The PM's view is to keep it: it removes a
-  silent misreading seen in real documents, and the new failures seen so far are
-  visible locks, on shapes not seen there. It doesn't meet the earlier fix's
-  result of nothing newly lossy over generated inputs. Returning the fork's
-  `omega` branch to `omega-pre-list-fence` also means reverting `e490a2b2` here.
 - **Draft 14** (`docs/upstream/panache/`) is the user's to post or not. It
   hasn't been tried on upstream `main`, and the engineer suggests fixing the
   older defects it exposes first.

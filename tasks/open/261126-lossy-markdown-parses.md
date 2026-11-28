@@ -295,6 +295,7 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
 - Read on the one affected corpus file: its quote now ends before the list item that followed it.
 
 ## Decisions
+- **decided (user, 2026-11-28): keep the fence fix** (`6946a5a4` in the fork, `e490a2b2` here). Asked whether to keep it despite its new failures on generated inputs, the user answered: "Keep it." The criterion "No generated input newly fails to print back or panics" stays recorded as not met. The decision is about this fix; it sets no rule for later parser fixes.
 - **direction (user, 2026-11-26), not built:** refusing the whole file is too broad. In the user's words: "We could make the section an opaque verbatim markdown block while in block view -- refuse to descend rather than refuse to admit." This sets aside the assistant's recommendation to refuse (option (a) in `261126-fence-in-quoted-list-item`, "Proposal: refuse a tree that does not print back").
   - inferred: it applies L8, opaque over wrong, to a part the front end can't read faithfully.
 - **decided (user, 2026-11-26): what the lock covers.** Asked whether "section" meant only the failing block, the user answered: "Only that block or consecutive affected blocks." It does not mean the Ω heading section.
