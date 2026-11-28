@@ -5,11 +5,27 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-27 (after slice 4).*
+*PM cycle, 2026-11-27 (after the measurement of real documents).*
 
-1. **Measure the known failing shapes** in harvested messages
-   (`261126-lossy-markdown-parses`). It needs no further decision and should
-   guide which parser causes to fix.
+1. **Fix the unclosed fence in a list item** (`261126-lossy-markdown-parses`,
+   CommonMark and GFM). The fence should end with its item; today the code
+   block can take in the text and headings that follow, and deleting it deletes
+   them. It prints back, so no check or lock catches it. It was the commonest
+   misreading left in 8,284 real documents, mostly agent conversations: 17 of
+   the 28 that differed from both CommonMark references (from 5 sessions or
+   files; up to 5 documents may owe it to truncated logs). A fix has not been
+   tried. The order of the causes after it is the engineer's proposal in the
+   task.
+
+Measured on 2026-11-27 (`tools/md_parse_check.py`): none of the container
+shapes the task had listed occurs in those documents, none failed to print back
+in CommonMark (1 in GFM, 4 in Pandoc, all locked), and none panicked the
+parser. One misreading is fixed in the local fork (`2a779910`, not pushed): a
+list item after a quote was read as part of the quote, so deleting the quote
+deleted the item. The PM reran `scripts/check.sh` (exit 0, 927 passed, 0
+failed, 4 ignored; 41 page tests) and the tool's self-test. The comparison
+covers blocks only, and nothing outside the transcript stores and this
+repository was read.
 
 Done on 2026-11-27, the later items at the user's request:
 - **Locked blocks are built** (`261126-locked-blocks`, closed). Slice 4: the
@@ -25,8 +41,9 @@ Only headless Chrome has run the page.
 
 Writes can still go wrong where a lock ends too early (an HTML comment or code
 fence left open across a blank line) or where a parse prints back and misreads
-the text. Such a lock can now be moved or deleted, apart from the text that
-belongs with it. The advice to use a copy or version control stands.
+the text, such as the fence above. Such a lock can now be moved or deleted,
+apart from the text that belongs with it. The advice to use a copy or version
+control stands.
 
 Landed 2026-11-26: the `toas-omega` block-view and core work (Send, Cancel,
 following the file, adding blocks, `insert_section`, math), with fixes for four
@@ -64,8 +81,13 @@ Markdown round trips).
   list-item edge rule locks a whole long loose list when any part of it fails.
   Nothing waits on this. (Blocks after a locked heading staying in the previous
   section was allowed by the user on 2026-11-26.)
-- **Upstream drafts 11 and 12** (`docs/upstream/panache/`) are the user's to
-  post or not.
+- **Upstream drafts 11 to 13** (`docs/upstream/panache/`) are the user's to
+  post or not. Draft 13 has not been ported to upstream `main`, so whether
+  `main` has that bug is unchecked.
+- **A wider measurement** (optional): running the same comparison over other
+  Markdown on this machine would show whether the rates hold outside agent
+  conversations. It means reading more of the user's files, so it has not been
+  done.
 - **README "Block view"** is still proposed (`261014-block-view-readme`).
 - **Stage 1 styles** have no task. They block `261015-operation-spelling-style`,
   and the Status table lists styles and loss codes as not implemented.
