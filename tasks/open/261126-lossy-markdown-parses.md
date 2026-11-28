@@ -16,6 +16,8 @@ Related: `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `2610
 Fixing the quoted fence turned up more inputs where the Markdown front end breaks L1/L2 or misreads CommonMark. Some of them let the block view save an edit in the wrong place.
 
 ## Current Reality
+Observed 2026-11-28 (second cycle that day; Investigations, "Sizing the two misreadings"): on 8,601 real documents, none has a `>` line that Panache keeps in a quote inside a list item whose content column the line doesn't reach. Indented code on a marker line differs from both references in 12 (CommonMark and GFM alike), and 5 differ for other reasons (GFM: 8). A fix for the quote line is written and **parked, not landed**: over generated inputs it makes some stop printing back and newly panic (Evidence, "A quote line short of a list item"). It waits for the user. The parser Ω builds on is unchanged (`6946a5a4`).
+
 Observed 2026-11-28: an unclosed fence in a list item now ends with the item (below, "Fixed: an unclosed fence in a list item"). On the same 8,367 real documents, those differing in CommonMark block structure from both references fell from 30 to 13: 9 `indented-code-on-marker-line` and 4 `other` (GFM: 33 to 16, with 7 `other`). Misreadings that print back remain and nothing contains them, and the fix exposes older parser defects on generated inputs. Desired Reality isn't met.
 
 Observed 2026-11-27, over 8,284 distinct real Markdown documents (Investigations, "How often real documents hit these"), before that day's fix and this one:
@@ -104,7 +106,7 @@ The lines after an item now reach the block parser. On generated inputs (Evidenc
 Also observed in passing: in GFM, a footnote definition's list item whose fence opens on the marker line doesn't recognise its indented closer.
 
 #### Still misread around this shape (observed 2026-11-28, all older)
-- A `>` line short of an item's content column stays in a quote inside the item: `- > ***` / `> y` (all three flavors). Deleting that quote would delete `y`. With the fix, `- > ```` ``` ```` / `  > x` / `> y` now ends the code block before `y`, which then reads as a paragraph in the item's quote; the references put it in a second quote.
+- A `>` line short of an item's content column stays in a quote inside the item: `- > ***` / `> y` (Panache does this in all three flavors; it is wrong in CommonMark and GFM, and `pandoc -f markdown` agrees with the Pandoc reading). A fix is parked (Evidence). Deleting that quote would delete `y`. With the fix, `- > ```` ``` ```` / `  > x` / `> y` now ends the code block before `y`, which then reads as a paragraph in the item's quote; the references put it in a second quote.
 - Panache can hold a fence in an item that such a line should have closed (`- > a` / `>` / `  ~~~` / `> - x`). The fix then ends the block at that wrong item, sooner than the references. Before, the block's extent happened to match.
 - A fence that leaves a nested item without a blank line is still stripped by the closed item's column: in `- a` / `  - b` / fence at two columns / six spaces and `x` / closer, the value keeps two leading spaces where cmark-gfm keeps four.
 - A tab before a closing fence can leave it unrecognised, so the block runs on (`- ``` ` / a tab indented closer / `a`).
@@ -135,6 +137,22 @@ Two separate things: fix each parser cause in the fork (one upstream-shaped chan
   - not tested: blocks with no blank line between them; the GFM and Pandoc flavors; link reference definitions used from elsewhere in the file; whether the neighbours keep the same structure when parsed alone (only print-back was compared); a parser panic.
 - Run the print-back comparison over all harvested messages and the user's documents.
 - Property test: generate nested containers around blocks and assert print-back, with known causes excluded by name.
+
+### Sizing the two misreadings (2026-11-28)
+**Documents.** `md_parse_check.py run` as before, on the same sources, which have grown: 8,601 distinct documents. CommonMark: 8,557 open documents agree, 27 are ones where the references disagree, and 17 differ from both (12 `indented-code-on-marker-line`, all Codex "user" messages from 8 sessions; 5 `other`). GFM: 20 differ (12 and 8). Print-back and locks are as before (CommonMark none, GFM 1, Pandoc 4).
+
+**(a) A `>` line short of a list item's content column.**
+- observed: it is a misreading in CommonMark and GFM. In Pandoc, `pandoc -f markdown -t native` also keeps `y` of `- > ***` / `> y` in the item's quote, so the earlier "all three flavors" describes Panache's behaviour and the Pandoc reading isn't wrong.
+- observed, by cause: a throwaway detector walked every quote inside a list item in each concrete tree and reported each `>` line that doesn't reach the item's content column, with the block before it, so it doesn't depend on the first difference. It found **0 such lines in 8,601 documents** in all three flavors (122 documents have a line starting with `>`). The 1 GFM and 4 Pandoc documents that don't print back weren't searched; they open locked.
+- observed, writes: an accepted delete takes the later text with it. `- item` / `  > q` / `> r`, deleting the quote, prints `- item`, so `r` is gone, which both references read as a separate quote outside the list. Over 196 generated inputs with the shape, 261 of 1,288 attempted block deletes, in 172 inputs, removed marked text that markdown-it puts outside the block of that kind starting on the same line (all 261 were of a list or a quote); 614 were refused.
+
+**(b) Indented code on a marker line.**
+- cause (observed): `maybe_open_indented_code_in_new_list_item` (`parser/core/list_items.rs`) emits a finished one-line code block for the marker line, and the next code line opens a second block through the ordinary path.
+- observed, a second defect in `omega-md`: `decode::code_block_value` strips four columns from indented code whatever contains it, so a block that doesn't start on a marker line keeps its list item's indentation in its value (`- a`, blank, six spaces and `y` gives `"  y"`; the references give `y`). This reaches `view --as rst`, and it gives the second half of a split its extra spaces. In markdown-it's reading, 445 indented code blocks in the real documents are in list items; 425 are one line on the marker line, 18 are longer ones starting there (these split), and 2 start on a later line.
+- observed, writes on the real documents (12 with the split, 18 pairs; all pairs written to): no delete removed text outside the selected block. Deleting the first half left markdown-it reading a code line it hadn't read before in 9 of 18 pairs, in 8 documents (in the synthetic form, `-     x` / `      y` becomes `-       y`, so `y` gains two spaces); deleting the second half was clean in 18 of 18. Deleting the item was clean 13 times and refused 5; the list, clean 15 and refused 3. All 54 moves of a half were refused. Over 120 generated inputs, 48 of 696 attempted deletes respelled code, none removed text outside the block, and 252 were refused.
+- not examined: text edits (replacing a half's text through the block view).
+
+**Which first (engineer, 2026-11-28).** (a) has the greater delete risk: of the two, it is the one where an accepted write removes text outside the selected block, as much of it as the following quote holds. (b) is ahead on observed frequency, 12 real documents against 0, and the damage seen from it is added indentation on one unselected line. The sources are mostly agent conversations, so the count of 0 says little about hand-written Markdown. (a) was taken first on the severity of the loss.
 
 ### Spike: finding a safe boundary (2026-11-26)
 A throwaway Rust prototype over `panache-parser` (`906418a4`), kept outside the repo; what follows is enough to rebuild it.
@@ -264,12 +282,42 @@ A fence in a list item (refined 2026-11-28 before the fix; CommonMark and GFM):
 - [x] On real documents the label's count falls, and none newly differs, fails to print back, locks or panics, in release and debug.
 - [ ] No generated input newly fails to print back or panics. **Not met**: see Evidence. All are traced to older defects; fixing those is separate work.
 
+A quote that a list item should have left (refined 2026-11-28 before the fix; CommonMark and GFM). Boxes record the **parked** change; none of it is on the default line:
+- [x] In the CommonMark dialect, a line whose next text is a `>` that doesn't reach the content column of a list item around an open quote ends that item, with everything open in it, where the line is dispatched to the containers. This holds after a paragraph, a thematic break, a heading, a fence, a list and a bare `>` line, in bullet, ordered, nested and quoted lists, and with CRLF. Lines a block parser takes by looking ahead aren't covered (Evidence).
+- [x] A `>` that reaches the content column stays in the item's quote. A `>` four or more columns past the container it does reach stays paragraph text. A lazy line without `>` still continues the paragraph.
+- [x] Deleting the item's quote through a session keeps the text of the quote that follows it.
+- [x] The tree prints back on the tested shapes, and Pandoc's parses don't change.
+- [x] Regression tests in `omega-md` that failed first, and a golden case in the fork.
+- [x] The fork's `check`, `test`, `clippy` and `fmt`, and `scripts/check.sh`, pass.
+- [x] No real document newly differs, fails to print back, locks or panics, in release and debug.
+- [ ] Over generated inputs, no input newly fails to print back, newly panics, or is newly misread where it was read right before. **Not met**, so the fix is parked (Evidence; Decisions).
+
 The task as a whole stays open while Desired Reality isn't met. Each further parser fix:
 - [ ] has a synthetic regression test in `omega-md` that failed first, and a golden case in the fork;
 - [ ] passes the fork's validation and `scripts/check.sh`;
 - [ ] lowers its label's count in `md_parse_check.py run` and makes no document newly differ, fail to print back or panic.
 
 ## Evidence
+### A quote line short of a list item: parked (2026-11-28)
+**Where it is.** Fork: branch `omega-quote-leaves-item`, commit `c878492f` on top of `6946a5a4`, which `omega` still points to (marker `omega-pre-quote-item`). Ω: `jj` bookmark `parked/quote-leaves-item` (the two `omega-md` tests and draft 15). All local.
+
+**The change.** Before a line is read, in the CommonMark dialect, the open containers are walked along it. If the next text left of a list item's content column is a `>` that could start a quote and a quote is open inside that item, the item and its list close.
+
+- Red first: `a_quote_line_short_of_a_list_item_leaves_its_quote` and `deleting_a_quote_in_a_list_item_keeps_the_quote_after_the_list` failed on `6946a5a4` (the delete printed `- item`) and pass with the change.
+- A first version accepted a `>` four or more columns in as an outer quote's marker. The reference comparison found it (48 CommonMark parses that had matched a reference's structure then matched neither). A case was added that failed first, and the walk was corrected. The numbers here are for the corrected version.
+- Fork: `cargo test --workspace` 7053 passed, 0 failed, 10 ignored (7052 before); `cargo check --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `cargo fmt --check` clean. No existing snapshot changed. Golden case `quote_marker_short_of_list_item_commonmark`; its 15 cases read the same as both references in blocks, nesting and leaf lines. The untracked files with " 2" in their names were left alone and didn't affect the tests.
+- `scripts/check.sh` on the parked change: exit 0, 931 passed, 0 failed, 4 ignored, 41 page tests (929 passed on the default line, the difference being the two new tests).
+- Real documents (one snapshot of 8,601, old and new probe, release and debug): **no document's result changed** in any flavor. `md_parse_check.py run` on the first version in both builds, and on the corrected one in release, gave the same differing, print-back and lock counts as the unchanged parser (8,603 documents, as the transcripts had grown). The self-test passed in release and debug. The label counts don't fall, because no real document in these sources has the shape.
+- Generated inputs: 366,848 (every two-line pairing of an item holding a quote with a quoted or other line; random inputs from containers, markers and block openings; 25,000 CRLF copies; 134,196 with a tab; fixed seed; throwaway scripts). Release and debug agree: the same new failures, and the same outline wherever both print back.
+  - Pandoc: no result or outline changed.
+  - By cause, with the detector: inputs with a short `>` line kept in an item's quote fell from 125,331 to 897 in CommonMark and from 124,491 to 1,031 in GFM. In CommonMark before the change, the commonest blocks ahead of the first such line in each quote were a paragraph (56,291 inputs), an item's plain text (20,806), a fence opener (11,928), an HTML block (11,915) and a thematic break (7,960); an input can count under more than one. Of the 897 left, 716 follow an HTML block tag and 139 plain text. These lines are read by lookahead or by paths the new check doesn't see; GFM also has table rows (134).
+  - Against both references, changed parses that print back: 91,421 CommonMark and 66,431 GFM went from matching neither's block structure to matching both.
+  - **New failures.** Newly not printing back: CommonMark 219, GFM 2,694 (newly printing back: 4,749 and 4,057). Newly panicking: one in each, `- >` / `>-` / four spaces and `>- >=` with no final newline. All newly open with a lock; the panic locks the whole file and prints the parser's message to stderr.
+  - Control: for every newly failing input, the unchanged parser also fails to print back some tail of it, alone or after a plain list item or footnote label. This shows an older failure within reach. It is a loose test and doesn't rule out a second cause. Shortest new forms: `- >` / `>1.` / four spaces and `>-`; `- -  >` / a tab and `>`; GFM, `[^a]:` / `- >` / `>`, tab, `a`; GFM, `- >a` / `>`, two spaces, `[!NOTE]`.
+  - **Newly misread:** one input in each flavor matched both references before and doesn't now: `>  - d` / `> - > > e` / `>   > -->` / `- - | a |`. The cause is older (observed with a temporary trace): after `>  - d`, the sibling `> - > e` is on the container stack with content column 3 where it should be 2, and the new check trusts that column. Before the change the wrong column had no visible effect on this input.
+- Read on output (release `omega`, parked build): `sem --values` on `- item` / `  > quote` / `> after` gives the list, then a second quote holding `after`. `delete` of the item's quote prints `- item` / `> after` (before: `- item`). `view --as rst` shows two block quotes separated by an empty comment. Deleting the list of `- > ***` / `> y` prints `> y` (before: nothing). With `--flavor pandoc`, `y` stays in the item's quote.
+- Not verified: the draft on upstream `main`; the block view page by hand; `omega` output on real documents (none has the shape); Markdown outside these sources.
+
 ### Fence in a list item (2026-11-28)
 - Red first: the two `omega-md` tests and the golden case fail without the source change and pass with it (rerun after the final change).
 - Fork: `cargo test --workspace` 7052 passed, 0 failed, 10 ignored (7051 before); `check`, `clippy --all-targets --all-features -D warnings` and `fmt --check` clean. No existing snapshot changed. The golden case matches markdown-it on blocks, nesting and leaf lines, and cmark-gfm on blocks and nesting. The two `- > ...` shapes that run into the older quote defect are left out of it and checked in `omega-md` by the code block's content.
@@ -295,6 +343,9 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
 - Read on the one affected corpus file: its quote now ends before the list item that followed it.
 
 ## Decisions
+- **needed from the user (open, 2026-11-28): whether to land the parked fix for the quote line.** For it: an accepted delete can now remove a following quote, and the fix removes that on all but the shapes listed as not covered. Against it: the new failures above on generated inputs (219 CommonMark and 2,694 GFM stop printing back, one new panic in each, one new misreading in each). No document in the measurement changes either way. The 2026-11-28 decision on the fence fix set no rule for this.
+  - **proposed** (an idea of the engineer's): fix the older defects first and then land, which could remove the reason for parking. Most of the reduced GFM samples start with a footnote label, and a tab or extra spaces around a later `>` recurs in both flavors. How many of the new failures each older defect accounts for wasn't counted.
+- **tentative** (engineer, 2026-11-28): (a) was taken before (b) on severity (Investigations, "Sizing the two misreadings").
 - **decided (user, 2026-11-28): keep the fence fix** (`6946a5a4` in the fork, `e490a2b2` here). Asked whether to keep it despite its new failures on generated inputs, the user answered: "Keep it." The criterion "No generated input newly fails to print back or panics" stays recorded as not met. The decision is about this fix; it sets no rule for later parser fixes.
 - **direction (user, 2026-11-26), not built:** refusing the whole file is too broad. In the user's words: "We could make the section an opaque verbatim markdown block while in block view -- refuse to descend rather than refuse to admit." This sets aside the assistant's recommendation to refuse (option (a) in `261126-fence-in-quoted-list-item`, "Proposal: refuse a tree that does not print back").
   - inferred: it applies L8, opaque over wrong, to a part the front end can't read faithfully.
@@ -325,6 +376,8 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
 - For the user: whether to widen the measurement to other Markdown on the machine. Nothing outside the transcript stores and this repo was read.
 
 ## Next Actions
+- **The user decides** on `parked/quote-leaves-item` (Decisions). If it lands: fast-forward `omega` in `../panache-omega` to `c878492f`, rebase the bookmark onto the default line and rerun `scripts/check.sh` and `md_parse_check.py`; then update the README row and `docs/dependencies.md`.
+- (b), indented code on a marker line (12 real documents), is ready to be taken. It has two parts: the parser's one-line block for the marker line, and `omega-md`'s fixed four-column strip for indented code in a list item. A parser fix alone would leave the merged block's value with the item's indentation.
 - ~~Describe the locked block in the README before code.~~ Drafted 2026-11-26 (README, "Locked blocks"), and its choices settled with the user the same day. The draft was held until the setext panic it reached through the corpus move law was fixed.
 - ~~Spike the boundary check.~~ Done 2026-11-26 (Investigations, "Spike: finding a safe boundary").
 - ~~Open the implementation follow-on with acceptance criteria.~~ Opened 2026-11-26: `261126-locked-blocks`. Parser causes stay here.
@@ -336,3 +389,4 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
   4. GFM dollar math against emphasis (1 document, locked, so contained).
   5. Last: Pandoc's nested brackets (4 documents, all harness traces, contained) and the container shapes in the table above (no real document here).
 - **proposed** (engineer, 2026-11-28), an addition to that ranking: consider the quote continued from outside a list item (`- > ***` / `> y`) next, ahead of rank 2. It's a way a delete can still take text, and it's the cause behind part of what the fence fix leaves misread. How often real documents hit it wasn't counted.
+  - Sized 2026-11-28: no real document in the measurement (Investigations, "Sizing the two misreadings"). The fix is parked.
