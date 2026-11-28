@@ -234,11 +234,14 @@ keg-only. If `cargo` isn't found, prepend `/opt/homebrew/opt/rustup/bin` to
 Panache fork note: `omega-md` builds `panache-parser` from
 `../panache-omega` (sibling of this repo; its `omega` branch). The build
 fails without it. Two repositories, two jobs:
-- `../panache` clones the public fork `joevalleyfield/panache`, which holds
-  only `main` and the `fix/*` branches we offer upstream. Push nothing else
-  there.
-- `../panache-omega` is Ω's fork of that fork, local only (pushes disabled):
-  the fixes stacked, plus any Ω-only customization.
+- `../panache` clones the public fork `joevalleyfield/panache`, where `main`
+  and the `fix/*` branches we offer upstream live.
+- `../panache-omega` is Ω's fork of that fork: the fixes stacked, plus any
+  Ω-only customization. Its `omega` branch is also pushed to the public fork
+  (user, 2026-11-28), under the rules in
+  [tasks/recurring/templates/panache-fork-maintenance.md](tasks/recurring/templates/panache-fork-maintenance.md).
+  Nothing is pushed or posted upstream without the user's request. That file
+  also sets the recurring maintenance of the fork.
 
 After changing a fix branch, push it to the public fork, restack `omega`
 in `../panache-omega`, and rerun `scripts/check.sh` (see

@@ -1,0 +1,72 @@
+# Recurring: parser fork maintenance
+
+Task: `261013-panache-local-fixes`. Decided (user, 2026-11-28): about every
+fifth run of the scheduled PM and engineering cycle does maintenance on
+`../panache-omega` ahead of all other work. The user's words: "we should be
+doing maintenance on our panache-omega fork above all else (syncing/rebasing to
+current upstream, seeing what's still needed, keeping omega current against our
+most up-to-date rebased patch-set)." The details below are the assistant's
+reading of that, **proposed** unless labelled otherwise.
+
+## Cadence
+
+Cycles since last maintenance: 0
+
+- A cycle that starts with the count at 4 or more is a maintenance cycle: this
+  procedure is its selected issue.
+- An ordinary cycle that finishes adds 1 to the count, in its last commit.
+- A maintenance cycle resets the count to 0 once it has synced and either landed
+  the result or recorded a decision that waits on the user. If it couldn't do the
+  work (no network, say), it leaves the count alone, so the next cycle tries
+  again.
+- Maintenance asked for by the user also resets the count.
+
+## Procedure
+
+1. **Sync.** Fetch `upstream` in `../panache-omega`. Record upstream's tip and
+   how far `omega` is ahead and behind. Check the state of our upstream PRs and
+   read-only whether upstream has fixed anything we carry.
+2. **See what's still needed.** Run `omega-md`'s tests against upstream's parser
+   alone, and test each patch's behaviour. Drop a patch that upstream has made
+   unnecessary, and say what shows it.
+3. **Rebase on a trial branch** in a separate worktree. Mark the old tip with an
+   `omega-pre-…` branch before `omega` moves.
+4. **Verify.** The fork's `cargo test --workspace`, `check`, `clippy` and
+   `fmt --check`; Ω's `scripts/check.sh` against the trial; and a before and after
+   comparison of the old and new parsers over real documents (`tools/md_parse_check.py`
+   in release and debug, plus per-document outlines and syntax trees) and over
+   generated inputs. No generated-input comparison tool is committed; earlier
+   ones were throwaway scripts. A scratch `jj` workspace needs the
+   `panache-parser` path in `crates/omega-md/Cargo.toml` pointed at the trial
+   worktree, and a link to `third_party/`.
+5. **Land or park.** If the checks pass and nothing newly fails to print back,
+   panics or is misread, move `omega`, update the version pin, and commit. If
+   something does, leave `omega` where it is, keep the trial branch, and report
+   the numbers: that trade-off is the user's.
+6. **Records.** `docs/dependencies.md` (hashes, what each patch is),
+   `docs/upstream/panache/` (PR states; regenerate saved patches with
+   `git format-patch` so they apply to current upstream), the README's version,
+   the workboard, and a run record in `tasks/recurring/runs/`.
+7. **Push `omega`** (below).
+
+## Pushing `omega`
+
+**Decided (user, 2026-11-28):** "We should be pushing our omega branch to our
+panache fork on github as well. I'm not trying to hide that work -- just not
+looking to create any upstream chaos except when we've got things pretty
+polished."
+
+This applies after any cycle that moves `omega`, maintenance or not, once the
+change has passed its checks.
+
+- Push `omega` alone, to the `fork` remote of `../panache-omega`
+  (`joevalleyfield/panache`). After a rebase, use
+  `git push --force-with-lease=omega:LAST_PUSHED_SHA fork omega`. If the lease
+  fails, stop and report.
+- Before pushing, read what is new. Commit messages must have no `@` mentions,
+  issue or PR references (`#123`, `owner/repo#123`) or upstream links, which can
+  notify people upstream. Messages must describe the branch as it is. Test
+  inputs must be synthetic, with no transcript text or private paths.
+- Don't push tags, which start publishing workflows, or any other branch
+  (`main` and `fix/*` need the user's request). Don't push to `upstream`, whose
+  push URL stays disabled. Don't open or comment on pull requests or issues.

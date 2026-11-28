@@ -15,13 +15,15 @@
    edits weren't tested. It has two parts, in the parser and in `omega-md`.
    Taking it next is the PM's proposal.
 
-**The parser fork is on upstream `v3.20.0`** (`015831dd`, local; the old tip is
-`omega-pre-320`), by the user's decision on 2026-11-28. All six local fixes are
+**The parser fork is on upstream `v3.20.0`** (`3a2ae217`, pushed as `omega` to
+the public fork; the old tip is `omega-pre-320`), by the user's decision on 2026-11-28. All six local fixes are
 still needed. `scripts/check.sh` passes (931 passed, 0 failed, 4 ignored, 41 page
 tests), as do the fork's tests (7211 passed, 0 failed, 10 ignored). Documents
 differing in structure from both references fell from 17 to 14 in CommonMark and
 from 20 to 17 in GFM. Generated inputs weren't compared across the rebase, so
-the generated-input figures below describe the `v3.18.0` stack.
+the generated-input figures below describe the `v3.18.0` stack. Fork maintenance
+now recurs about every fifth scheduled cycle
+(`tasks/recurring/templates/panache-fork-maintenance.md`, which keeps the count).
 
 **The quote-line misreading is fixed for most shapes** (`c878492f` in the local
 fork, not pushed; the old tip is `omega-pre-quote-item`). The user decided on

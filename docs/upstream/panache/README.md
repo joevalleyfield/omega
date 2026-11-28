@@ -87,7 +87,7 @@ Task: `tasks/open/261126-lossy-markdown-parses.md`.
 **14** (2026-11-28) is one commit. Its folder, `14-unclosed-fence-ends-with-list-item/`, holds the patch as committed on Ω's `omega` branch (on `v3.18.0` after 11 to 13; the tip before it is `omega-pre-list-fence`). It hasn't been ported to upstream `main`, and whether `main` has the bug wasn't checked. It hands following lines to code with older defects that the runaway code block used to hide (its `pr.md`, "What this exposes"), which matters for when to offer it. It's authored like the others, with a `Co-Authored-By: Claude Sonnet 5.5` trailer. Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 **On `v3.20.0`** (2026-11-28): the commits behind 11 to 15 were rebased onto
-`70aa767c`, and Ω's `omega` branch now holds them there (hashes in
+`70aa767c`, and Ω's `omega` branch, also pushed to the public fork on 2026-11-28, now holds them there (hashes in
 [docs/dependencies.md](../../dependencies.md)). The notes above that say a draft
 wasn't ported to `main` describe its patch file. The patch files weren't
 regenerated, so those for 13 to 15 are still relative to `v3.18.0`. For a patch
