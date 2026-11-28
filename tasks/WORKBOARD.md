@@ -15,6 +15,14 @@
    edits weren't tested. It has two parts, in the parser and in `omega-md`.
    Taking it next is the PM's proposal.
 
+**The parser fork is on upstream `v3.20.0`** (`015831dd`, local; the old tip is
+`omega-pre-320`), by the user's decision on 2026-11-28. All six local fixes are
+still needed. `scripts/check.sh` passes (931 passed, 0 failed, 4 ignored, 41 page
+tests), as do the fork's tests (7211 passed, 0 failed, 10 ignored). Documents
+differing in structure from both references fell from 17 to 14 in CommonMark and
+from 20 to 17 in GFM. Generated inputs weren't compared across the rebase, so
+the generated-input figures below describe the `v3.18.0` stack.
+
 **The quote-line misreading is fixed for most shapes** (`c878492f` in the local
 fork, not pushed; the old tip is `omega-pre-quote-item`). The user decided on
 2026-11-28 to land it. In CommonMark and GFM, a `>` line short of a list item's
@@ -84,11 +92,11 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **Draft 15** (`docs/upstream/panache/`) is the user's to post or not. It
-  hasn't been tried on upstream `main`.
-- **Draft 14** (`docs/upstream/panache/`) is the user's to post or not. It
-  hasn't been tried on upstream `main`, and the engineer suggests fixing the
-  older defects it exposes first.
+- **Draft 15** (`docs/upstream/panache/`) is the user's to post or not. Its
+  commit now sits on upstream `v3.20.0` in the local fork.
+- **Draft 14** (`docs/upstream/panache/`) is the user's to post or not. Its
+  commit now sits on upstream `v3.20.0` in the local fork, and the engineer
+  suggests fixing the older defects it exposes first.
 - **Slice 3 proposals** (README "Locked blocks in rST"): what the marker
   records, and that a damaged pair is read as ordinary rST with nothing
   reporting it, are unreviewed. (The user accepted on 2026-11-27 that editing
@@ -112,8 +120,8 @@ Markdown round trips).
   Nothing waits on this. (Blocks after a locked heading staying in the previous
   section was allowed by the user on 2026-11-26.)
 - **Upstream drafts 11 to 13** (`docs/upstream/panache/`) are the user's to
-  post or not. Draft 13 has not been ported to upstream `main`, so whether
-  `main` has that bug is unchecked.
+  post or not. Upstream `v3.20.0` alone still fails `omega-md`'s tests for
+  them.
 - **A wider measurement** (optional): running the same comparison over other
   Markdown on this machine would show whether the rates hold outside agent
   conversations. It means reading more of the user's files, so it has not been

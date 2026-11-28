@@ -29,9 +29,17 @@ Decisions (2026-10-11):
 - **tree-sitter-rst:** rejected as a dependency. Its block layer misses tables and option lists and gets list boundaries wrong (details in `tasks/closed/261011-choose-rst-concrete-syntax-parser.md`), and its range-based model differs from Panache's token CST. Ω writes its own rST parser instead (`261011-omega-rst-parser`).
 - **docutils:** adopted as the reference oracle for rST structure.
 
-Fork (2026-10-13, `tasks/open/261013-panache-local-fixes.md`): **depend → fork**. `omega-md` moved from crates.io to a local fork (then `panache-parser` 0.33.0; 0.35.0 as of 2026-11-27), because the fork fixed seven parser bugs `omega-md` had been working around. The current stack is under *Ω's fork of the fork* below.
+Fork (2026-10-13, `tasks/open/261013-panache-local-fixes.md`): **depend → fork**. `omega-md` moved from crates.io to a local fork (then `panache-parser` 0.33.0; 0.37.0 as of 2026-11-28), because the fork fixed seven parser bugs `omega-md` had been working around. The current stack is under *Ω's fork of the fork* below.
 - **Public fork** [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache) (decided, user, 2026-10-13): a clean fork carrying only what we choose to offer upstream, namely `main` (= upstream) and one `fix/*` branch per bug, each shaped as an upstream PR. Mirrored upstream branches were removed. The local clone is `../panache`, with `origin` = the fork and `upstream` = jolars/panache.
-- **Ω's fork of the fork** `../panache-omega`: a separate, local-only repository (pushes disabled), whose `omega` branch is, since 2026-11-26, upstream `v3.18.0` (`0fefcb26`) plus two local commits (`2d816eb7`, `364a3313`) fixing fenced code that didn't print back inside a quote and a list (`tasks/closed/261126-fence-in-quoted-list-item.md`; draft 11, not offered upstream yet; upstream `main` at `70aa767c` still has the bug), and a third (`906418a4`) folding a multi-line setext heading in a list item (`tasks/open/261126-lossy-markdown-parses.md`; draft 12, same status). A fourth (`2a779910`, 2026-11-27) ends a quoted paragraph at a CommonMark list item (`tasks/open/261126-lossy-markdown-parses.md`; draft 13, same status, not ported to `main`). A fifth (`6946a5a4`, 2026-11-28) ends an unclosed fence with its CommonMark list item (same task; draft 14, same status, not ported to `main`). A sixth (`c878492f`, 2026-11-28) ends a CommonMark list item at a `>` line short of its content column (same task; draft 15, same status, not ported to `main`; kept by the user's decision despite new failures on generated inputs). The tip without the first two is `omega-pre-1126`, without the third `omega-pre-setext-fold`, without the fourth `omega-pre-quote-list`, without the fifth `omega-pre-list-fence`, and without the sixth `omega-pre-quote-item`; earlier stacks are `omega-pre-318` and older. It's the customization point for anything Ω-only. `omega-md` path-depends on it.
+- **Ω's fork of the fork** `../panache-omega`: a separate, local-only repository (pushes disabled), whose `omega` branch is, since 2026-11-28, upstream `v3.20.0` (`70aa767c`, `panache-parser` 0.37.0) plus six local commits, none offered upstream yet. `omega-md` path-depends on it, and it's the customization point for anything Ω-only. In order:
+  - `af4cf02f`, `78f22326`: fenced code that didn't print back inside a quote and a list (`tasks/closed/261126-fence-in-quoted-list-item.md`; draft 11);
+  - `beab8962`: fold a multi-line setext heading in a list item (draft 12);
+  - `756179ff`: end a quoted paragraph at a CommonMark list item (draft 13);
+  - `418a80d5`: end an unclosed fence with its CommonMark list item (draft 14);
+  - `015831dd`: end a CommonMark list item at a `>` line short of its content column (draft 15; kept by the user's decision despite new failures on generated inputs).
+
+  The last four belong to `tasks/open/261126-lossy-markdown-parses.md`. observed (2026-11-28): with upstream `v3.20.0`'s parser alone, `omega-md` tests for each of these drafts fail. The user decided on 2026-11-28 to move `omega` onto `v3.20.0`.
+- **Earlier stack** (on `v3.18.0`, tip `omega-pre-320`): the same six were `2d816eb7`, `364a3313`, `906418a4`, `2a779910`, `6946a5a4` and `c878492f`; task files and the patches of drafts 13 to 15 name these. Its tip without the first two is `omega-pre-1126`, without the third `omega-pre-setext-fold`, without the fourth `omega-pre-quote-list`, without the fifth `omega-pre-list-fence`, and without the sixth `omega-pre-quote-item`; stacks before it are `omega-pre-318` and older.
 - A git dependency on the published fork was considered and dropped. Ω itself is local-only (no remotes), and the integration branch is Ω's, not the public fork's. Revisit if Ω gets published.
 - Each fix's patch and PR draft is kept in `docs/upstream/panache/`.
 
@@ -52,7 +60,7 @@ Pin notes:
 
 | Crate | Version | License | Role | Status |
 |---|---|---|---|---|
-| `panache-parser` | 0.35.0 | MIT | Markdown CST | **adopted via the local fork** (`omega-md`, exact version, path dependency) |
+| `panache-parser` | 0.37.0 | MIT | Markdown CST | **adopted via the local fork** (`omega-md`, exact version, path dependency) |
 | `rowan` | 0.17.0 | MIT OR Apache-2.0 | lossless tree infrastructure (rust-analyzer's); Panache uses it, and `omega-rst` will | candidate (planned for `omega-rst`) |
 | `cstree` | 0.14.0 | MIT OR Apache-2.0 | rowan alternative with interning and thread safety | candidate |
 | `tree-sitter` | 0.27.1 | MIT | runtime for the tree-sitter grammars | not chosen |

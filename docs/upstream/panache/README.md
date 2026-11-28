@@ -5,14 +5,19 @@ hit while building `omega-md` on `panache-parser`. Each fix is shaped as an
 upstream pull request: one behavior, test first, the full validation command
 passing. Task: `tasks/open/261013-panache-local-fixes.md`.
 
-**Status (2026-10-14):** 01, 02 and 07 are merged. 03, 06 and 08 are open
-PRs, invited by the maintainer and rebased onto `main` at `0b852ef7`. 04
-follows #573. On #566 (05), all three requested changes are pushed (stacked on #573). The maintainer fixed #562 and #563 his own way, so 09 and
-10 aren't offered. Earlier status: the branches are published on the public fork,
+**Status (observed 2026-11-28):** upstream has merged the PRs for 01, 02, 03,
+05, 06, 07 and 08 (#564, #565, #573, #566, #574, #567, #575, on 2026-10-14 and
+10-15). No PR for 04 is among those; the maintainer's own `598fd82d`, "start
+HTML blocks after list markers" (2026-10-15), appears to cover it (inferred from
+its title and a golden case of the same name). The maintainer fixed #562 and
+#563 his own way, so 09 and 10 weren't offered. 11 to 15 haven't been pushed or
+filed. Ω carries them on `v3.20.0`, where `omega-md`'s tests for each still
+fail without them. The user decides what goes upstream, and when.
+
+Earlier status: the branches were published on the public fork,
 [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).
 Issues and PRs follow the plan the user approved: issues first for the larger
-changes, PRs for the small ones. The user decides what goes upstream, and
-when.
+changes, PRs for the small ones.
 
 ## The drafts
 
@@ -23,12 +28,12 @@ All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
 |---|---|---|---|---|
 | 01 | `fix/email-autolink-single-char-label` | panic on `<a@b.co>` (a one-character domain label) |  | [merged #564](https://github.com/jolars/panache/pull/564) |
 | 02 | `fix/backslash-hard-break-before-crlf` | backslash hard break before CRLF read as text; formatter not idempotent on CRLF |  | [merged #565](https://github.com/jolars/panache/pull/565) |
-| 03 | `fix/html-block-ends-with-list-item` | an HTML block in a list item runs past the item |  | [PR #573](https://github.com/jolars/panache/pull/573) (#559) |
-| 04 | `fix/html-block-on-list-marker-line` | HTML on a list marker's line is always inline | 03 | after #573 (#559) |
-| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected |  | [PR #566](https://github.com/jolars/panache/pull/566), review addressed (stacked on #573) |
-| 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block |  | [PR #574](https://github.com/jolars/panache/pull/574) (#560) |
+| 03 | `fix/html-block-ends-with-list-item` | an HTML block in a list item runs past the item |  | [merged #573](https://github.com/jolars/panache/pull/573) (#559) |
+| 04 | `fix/html-block-on-list-marker-line` | HTML on a list marker's line is always inline | 03 | appears fixed upstream by `598fd82d` |
+| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected |  | [merged #566](https://github.com/jolars/panache/pull/566) |
+| 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block |  | [merged #574](https://github.com/jolars/panache/pull/574) (#560) |
 | 07 | `fix/commonmark-deep-ordered-list-nesting` | a deep ordered marker at the content column becomes a sibling |  | [merged #567](https://github.com/jolars/panache/pull/567) |
-| 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering |  | [PR #575](https://github.com/jolars/panache/pull/575) (#561) |
+| 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering |  | [merged #575](https://github.com/jolars/panache/pull/575) (#561) |
 | 09 | `fix/blockquote-after-list` | a blockquote after a list lands inside the list |  | superseded: upstream fixed #562 itself (`0b852ef7`) |
 | 10 | `fix/ordered-list-interrupt-start-in-list-item` | inside an item, a non-`1` or empty list interrupts a paragraph |  | superseded: upstream fixed #563 itself (`2592b04f`) |
 | 11 | none yet (suggested: `fix/fenced-code-in-quote-prefix-repeated`) | a fence quoted in a list item, or on a quoted list marker's line, repeats prefix bytes (lossless parsing broken) |  | not pushed or filed (drafted 2026-11-26) |
@@ -80,6 +85,14 @@ Task: `tasks/open/261126-lossy-markdown-parses.md`.
 **13** (2026-11-27) is one commit. Its folder, `13-list-item-ends-lazy-quote-paragraph/`, holds the patch as committed on Ω's `omega` branch (on `v3.18.0` after 11 and 12; the tip before it is `omega-pre-quote-list`). It hasn't been ported to upstream `main`, and whether `main` has the bug wasn't checked. It's authored like the others, with a `Co-Authored-By: Claude Sonnet 5.5` trailer. Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 **14** (2026-11-28) is one commit. Its folder, `14-unclosed-fence-ends-with-list-item/`, holds the patch as committed on Ω's `omega` branch (on `v3.18.0` after 11 to 13; the tip before it is `omega-pre-list-fence`). It hasn't been ported to upstream `main`, and whether `main` has the bug wasn't checked. It hands following lines to code with older defects that the runaway code block used to hide (its `pr.md`, "What this exposes"), which matters for when to offer it. It's authored like the others, with a `Co-Authored-By: Claude Sonnet 5.5` trailer. Task: `tasks/open/261126-lossy-markdown-parses.md`.
+
+**On `v3.20.0`** (2026-11-28): the commits behind 11 to 15 were rebased onto
+`70aa767c`, and Ω's `omega` branch now holds them there (hashes in
+[docs/dependencies.md](../../dependencies.md)). The notes above that say a draft
+wasn't ported to `main` describe its patch file. The patch files weren't
+regenerated, so those for 13 to 15 are still relative to `v3.18.0`. For a patch
+against `main`, run `git format-patch` on the rebased commit; it sits on top of
+the earlier ones in the stack.
 
 ## Reproducing a demo
 
