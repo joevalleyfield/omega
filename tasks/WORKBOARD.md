@@ -42,9 +42,10 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **Slice 3 proposals** (README "Locked blocks in rST") are unreviewed. The
-  literal block is the only copy of the text, so editing it edits the Markdown.
-  A damaged pair is read as ordinary rST, and nothing reports it.
+- **Slice 3 proposals** (README "Locked blocks in rST"): what the marker
+  records, and that a damaged pair is read as ordinary rST with nothing
+  reporting it, are unreviewed. (The user accepted on 2026-11-27 that editing
+  the visible block edits the Markdown.)
 - **Line-ending proposals** (README "Line endings") are unreviewed.
 - **Slice 4 proposals** (README "Cause codes" and "Locked blocks in the page")
   are unreviewed: five `lock-` codes, a notice before delete in place of a

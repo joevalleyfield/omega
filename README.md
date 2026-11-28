@@ -476,8 +476,10 @@ Markdown has no structural oracle yet.
 *Proposed* (assistant, 2026-11-27, for slice 3 of
 `tasks/closed/261126-locked-blocks.md`). That an rST view shows the original
 Markdown as a verbatim block, with a hidden marker from which Ω restores it
-exactly, was decided by the user. The marker's contents and what happens after
-an edit are the assistant's, and the user has not reviewed them.
+exactly, was decided by the user. So is what an edit to the block does, under
+"After an edit" (2026-11-27; the rule was the assistant's proposal). The
+marker's contents and the handling of a damaged pair are the assistant's, and
+the user has not reviewed them.
 
 ```rst
 .. omega:locked md
@@ -514,7 +516,7 @@ Markdown view writes that text as it is, and adds no final line ending when the
 text has none and ends the document. Reading the result checks it afresh, so
 text that still fails locks again.
 
-**After an edit.** Since the block is the only copy, an edit to its lines is an
+**After an edit** (*decided*, user, 2026-11-27). Since the block is the only copy, an edit to its lines is an
 edit to the text: the Markdown view gets the lines as they now read. Nothing
 older can take their place. The marker still applies, so a text that had no
 final line ending still has none.
