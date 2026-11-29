@@ -8,6 +8,7 @@
 //! These cover the document's own format. A write through a *foreign* view
 //! is the next stage.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::session::{Embed, Enclose, Id, Retype, Session, WriteError};
@@ -253,6 +254,12 @@ fn named<E: Embed>(session: &Session<E>) -> Vec<(Id, Kind)> {
         .collect()
 }
 
+/// The IDs among [`named`] nodes, for asking whether a node was there before.
+/// A set, because the answer is wanted for every node after a write.
+fn ids_of(nodes: &[(Id, Kind)]) -> HashSet<Id> {
+    nodes.iter().map(|(id, _)| *id).collect()
+}
+
 /// **Insert**: writing `source` as child `index` of `parent` either
 ///
 /// - is refused (`Ok(false)`) and changes nothing, or
@@ -292,9 +299,10 @@ pub fn insert<E: Embed>(
         return Err(format!("{what}: the tree is not what a fresh embed gives"));
     }
     let now = named(session);
+    let had = ids_of(&old);
     let kept: Vec<_> = now
         .iter()
-        .filter(|(id, _)| old.iter().any(|(o, _)| o == id))
+        .filter(|(id, _)| had.contains(id))
         .cloned()
         .collect();
     if kept != old {
@@ -317,7 +325,7 @@ pub fn insert<E: Embed>(
             "{what}: the new blocks are not at the requested place"
         ));
     }
-    if new.iter().any(|id| old.iter().any(|(o, _)| o == id)) {
+    if new.iter().any(|id| had.contains(id)) {
         return Err(format!("{what}: a new block reused an old ID"));
     }
     // The inverse: delete what was inserted.
@@ -638,9 +646,10 @@ pub fn insert_node<E: Embed>(
             session.text(new).unwrap_or("?")
         ));
     }
+    let had = ids_of(&old);
     let kept: Vec<_> = named(session)
         .into_iter()
-        .filter(|(id, _)| old.iter().any(|(o, _)| o == id))
+        .filter(|(id, _)| had.contains(id))
         .collect();
     if kept != old {
         return Err(format!(
@@ -753,9 +762,10 @@ pub fn retype<E: Embed>(
         return Err(format!("{what}: the old ID outlived its kind"));
     }
     let gone: Vec<Id> = [id].into_iter().chain(title_id).collect();
+    let had = ids_of(&old);
     let kept: Vec<_> = named(session)
         .into_iter()
-        .filter(|(i, _)| old.iter().any(|(o, _)| o == i))
+        .filter(|(i, _)| had.contains(i))
         .collect();
     let expect: Vec<_> = old
         .iter()
@@ -1259,10 +1269,8 @@ pub fn move_convert<E: Embed>(
     if let Some(lost) = gone.iter().find(|g| !allowed(g)) {
         return Err(format!("{what}: {:?} was destroyed", lost.1));
     }
-    let created: Vec<&(Id, Kind)> = now
-        .iter()
-        .filter(|(i, _)| !old.iter().any(|(o, _)| o == i))
-        .collect();
+    let had = ids_of(&old);
+    let created: Vec<&(Id, Kind)> = now.iter().filter(|(i, _)| !had.contains(i)).collect();
     if created.len() > usize::from(!was_item && into_list)
         || created.iter().any(|(_, k)| *k != Kind::ListItem)
     {
@@ -1367,9 +1375,10 @@ pub fn enclose<E: Embed>(
             return Err(format!("{what}: {kind:?} changed kind"));
         }
     }
+    let had = ids_of(&old);
     let made = named(session)
         .into_iter()
-        .filter(|(i, _)| !old.iter().any(|(o, _)| o == i))
+        .filter(|(i, _)| !had.contains(i))
         .count();
     let wanted = match with {
         Enclose::Quote => 1,
@@ -1465,9 +1474,10 @@ pub fn enclose_section<E: Embed>(
             return Err(format!("{what}: {kind:?} changed kind"));
         }
     }
+    let had = ids_of(&old);
     let made = named(session)
         .into_iter()
-        .filter(|(i, _)| !old.iter().any(|(o, _)| o == i))
+        .filter(|(i, _)| !had.contains(i))
         .count();
     if made != 3 {
         return Err(format!("{what}: {made} new nodes, expected 3"));
@@ -1544,9 +1554,10 @@ pub fn insert_section<E: Embed>(
             return Err(format!("{what}: {kind:?} changed kind"));
         }
     }
+    let had = ids_of(&old);
     let made = named(session)
         .into_iter()
-        .filter(|(i, _)| !old.iter().any(|(o, _)| o == i))
+        .filter(|(i, _)| !had.contains(i))
         .count();
     if made != 3 {
         return Err(format!("{what}: {made} new nodes, expected 3"));
@@ -1646,10 +1657,8 @@ pub fn nest_item<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Resul
         .filter(|(i, _)| session.node(*i).is_some())
         .collect();
     let gone = old.len() - kept.len();
-    let created: Vec<&(Id, Kind)> = now
-        .iter()
-        .filter(|(i, _)| !old.iter().any(|(o, _)| o == i))
-        .collect();
+    let had = ids_of(&old);
+    let created: Vec<&(Id, Kind)> = now.iter().filter(|(i, _)| !had.contains(i)).collect();
     let is_list = |k: &Kind| matches!(k, Kind::BulletList | Kind::OrderedList);
     if gone > 1
         || old
@@ -1663,7 +1672,7 @@ pub fn nest_item<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Resul
     let survivors: Vec<Id> = now
         .iter()
         .map(|(i, _)| *i)
-        .filter(|i| old.iter().any(|(o, _)| o == i))
+        .filter(|i| had.contains(i))
         .collect();
     if survivors != kept.iter().map(|(i, _)| *i).collect::<Vec<_>>() {
         return Err(format!("{what}: the reading order changed"));
@@ -1779,7 +1788,8 @@ pub fn dissolve<E: Embed>(session: &mut Session<E>, id: Id) -> Result<bool, Stri
         return Err(format!("{what}: the tree is not what a fresh embed gives"));
     }
     let now = named(session);
-    if let Some((_, k)) = now.iter().find(|(i, _)| !old.iter().any(|(o, _)| o == i)) {
+    let had = ids_of(&old);
+    if let Some((_, k)) = now.iter().find(|(i, _)| !had.contains(i)) {
         return Err(format!("{what}: a {k:?} was created"));
     }
     for (i, k) in &old {
@@ -2023,8 +2033,8 @@ pub fn line_endings<E: Embed + Clone + 'static>(
     let mut done = Writes::default();
     let mut wrong = Vec::new();
     for (name, operation) in &operations {
-        let mut plain = Session::open(embedder.clone(), source.to_owned());
-        let mut long = Session::open(embedder.clone(), crlf.clone());
+        let mut plain = probe.clone();
+        let mut long = other.clone();
         let (a, b) = (operation(&mut plain), operation(&mut long));
         done.tried += 1;
         match (a, b) {

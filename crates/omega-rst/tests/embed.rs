@@ -75,6 +75,14 @@ fn every_rst_corpus_document_embeds_and_flushes_exactly() {
     assert!(docs.len() >= 14);
     for (path, text) in docs {
         let session = Session::open(Rst, text.clone());
+        // Reading depends on the text alone: a second reading is the same
+        // tree. `replace` relies on it when the text is unchanged.
+        assert_eq!(
+            session.tree(),
+            &Rst.embed(&text),
+            "{}: two readings differ",
+            path.display()
+        );
         assert_eq!(session.flush(), text, "{}", path.display());
         assert_eq!(
             session.tree().check(text.len()),
@@ -453,7 +461,7 @@ fn the_lens_laws_hold_on_every_corpus_file() {
             let id = probe.id(node);
             let Ok(old) = probe.text(id) else { continue };
             for new in variants(old) {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 laws::put_get(&mut session, id, &new)
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             }
@@ -481,7 +489,7 @@ fn delete_holds_on_every_corpus_file() {
             if i % stride != 0 && !top_paragraph {
                 continue;
             }
-            let mut session = Session::open(Rst, text.clone());
+            let mut session = probe.clone();
             let ok = laws::delete(&mut session, probe.id(node))
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             if top_paragraph {
@@ -522,7 +530,7 @@ fn insert_and_move_hold_on_every_corpus_file() {
         let step = (containers.len() / 6).max(1);
         for &c in containers.iter().step_by(step) {
             let first = usize::from(tree.node(c).kind != Kind::Document);
-            let mut session = Session::open(Rst, text.clone());
+            let mut session = probe.clone();
             let ok = laws::insert(&mut session, probe.id(c), first, "Inserted paragraph.\n")
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             asked += 1;
@@ -539,7 +547,7 @@ fn insert_and_move_hold_on_every_corpus_file() {
             .collect();
         let step = (blocks.len() / 6).max(1);
         for &b in blocks.iter().step_by(step) {
-            let mut session = Session::open(Rst, text.clone());
+            let mut session = probe.clone();
             let ok = laws::move_block(&mut session, probe.id(b), probe.id(home), 1)
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             moves += 1;
@@ -593,7 +601,7 @@ fn split_and_merge_hold_on_every_corpus_file() {
             let middle = boundary(own.len() / 2);
             let word = own[middle..].find(' ').map(|k| middle + k);
             for at in [word, Some(boundary(own.len() / 3))].into_iter().flatten() {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ok = laws::split(&mut session, id, at)
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 cuts += 1;
@@ -607,7 +615,7 @@ fn split_and_merge_hold_on_every_corpus_file() {
                 .get(at + 1)
                 .filter(|&&k| tree.node(k).kind == Kind::Paragraph)
             {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ok = laws::merge(&mut session, id, probe.id(next))
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 joins += 1;
@@ -676,7 +684,7 @@ fn insert_node_holds_on_every_corpus_file() {
         for &c in containers.iter().step_by(step) {
             let first = usize::from(tree.node(c).kind != Kind::Document);
             for spec in &specs {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ok = laws::insert_node(
                     &mut session,
                     probe.id(c),
@@ -755,13 +763,13 @@ fn nested_containers_hold_on_every_corpus_file() {
         let step = (nested.len() / 6).max(1);
         for &c in nested.iter().step_by(step) {
             let end = tree.node(c).children.len();
-            let mut session = Session::open(Rst, text.clone());
+            let mut session = probe.clone();
             let ok = laws::insert(&mut session, probe.id(c), end, "Inserted paragraph.\n")
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             asked += 1;
             inserted += usize::from(ok);
             for spec in specs.iter().step_by(2) {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ok = laws::insert_node(
                     &mut session,
                     probe.id(c),
@@ -783,7 +791,7 @@ fn nested_containers_hold_on_every_corpus_file() {
                 .filter(|&n| tree.node(n).kind == Kind::Paragraph)
                 .collect();
             if let Some(&p) = top.first() {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ok = laws::move_block(&mut session, probe.id(p), probe.id(c), end)
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 moves += 1;
@@ -795,7 +803,7 @@ fn nested_containers_hold_on_every_corpus_file() {
                 .iter()
                 .find(|&&n| tree.node(n).kind == Kind::Paragraph)
             {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ok = laws::move_block(&mut session, probe.id(inner), probe.id(tree.root()), 0)
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 moves += 1;
@@ -845,7 +853,7 @@ fn retype_holds_on_every_corpus_file() {
         let step = (paragraphs.len() / 6).max(1);
         for &(n, above) in paragraphs.iter().step_by(step) {
             for (k, level) in [above + 1, above + 2].into_iter().enumerate() {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ok = laws::retype(&mut session, probe.id(n), Retype::Heading { level })
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 asked += 1;
@@ -861,7 +869,7 @@ fn retype_holds_on_every_corpus_file() {
             .collect();
         let step = (secs.len() / 6).max(1);
         for &n in secs.iter().step_by(step) {
-            let mut session = Session::open(Rst, text.clone());
+            let mut session = probe.clone();
             let ok = laws::retype(&mut session, probe.id(n), Retype::Paragraph)
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             sections += 1;
@@ -942,7 +950,7 @@ fn shift_heading_holds_on_every_corpus_file() {
         let step = (sections.len() / 6).max(1);
         for &n in sections.iter().step_by(step) {
             for by in [-2, -1, 1, 2] {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ok = laws::shift_heading(&mut session, probe.id(n), by)
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 asked += 1;
@@ -1007,7 +1015,7 @@ fn section_moves_hold_on_every_corpus_file() {
                     if to < first || to >= kids.len() {
                         continue;
                     }
-                    let mut session = Session::open(Rst, text.clone());
+                    let mut session = probe.clone();
                     let ok = laws::move_block(&mut session, probe.id(kid), probe.id(parent), to)
                         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                     asked += 1;
@@ -1064,7 +1072,7 @@ fn section_out_and_in_hold_on_every_corpus_file() {
         let step = (sections.len() / 8).max(1);
         for &n in sections.iter().step_by(step) {
             for out in [true, false] {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ok = laws::section_move(&mut session, probe.id(n), out)
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 asked += 1;
@@ -1166,7 +1174,7 @@ fn moves_that_convert_hold_on_every_corpus_file() {
             }
         }
         for (what, into, at) in attempts {
-            let mut session = Session::open(Rst, text.clone());
+            let mut session = probe.clone();
             let ok = laws::move_convert(&mut session, probe.id(what), probe.id(into), at)
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             asked += 1;
@@ -1230,7 +1238,7 @@ fn enclosing_holds_on_every_corpus_file() {
         let step = (runs.len() / 12).max(1);
         for run in runs.into_iter().step_by(step) {
             for with in [Enclose::Quote, Enclose::Item, Enclose::List] {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ids: Vec<_> = run.iter().map(|&n| probe.id(n)).collect();
                 let ok = laws::enclose(&mut session, &ids, with)
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -1274,7 +1282,7 @@ fn enclosing_as_a_section_holds_on_every_document() {
         }
         let step = (runs.len() / 12).max(1);
         for run in runs.into_iter().step_by(step) {
-            let mut session = Session::open(Rst, text.clone());
+            let mut session = probe.clone();
             let ids: Vec<_> = run.iter().map(|&n| probe.id(n)).collect();
             let ok = laws::enclose_section(&mut session, &ids, "Wrapped")
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -1327,7 +1335,7 @@ fn inserting_a_section_holds_on_every_rst_document() {
         }
         let step = (gaps.len() / 16).max(1);
         for (parent, index) in gaps.into_iter().step_by(step) {
-            let mut session = Session::open(Rst, text.clone());
+            let mut session = probe.clone();
             let ok = laws::insert_section(&mut session, parent, index, "Added")
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             asked += 1;
@@ -1573,14 +1581,14 @@ fn every_enumerator_style_holds_the_laws() {
                 for &item in &items {
                     let what =
                         format!("{name} in {outer_name} ({label}) item {:?}", probe.id(item));
-                    let mut session = Session::open(Rst, text.clone());
+                    let mut session = probe.clone();
                     done += usize::from(
                         laws::delete(&mut session, probe.id(item))
                             .unwrap_or_else(|e| panic!("{what}: delete: {e}")),
                     );
                     asked += 1;
                     for out in [false, true] {
-                        let mut session = Session::open(Rst, text.clone());
+                        let mut session = probe.clone();
                         done += usize::from(
                             laws::nest_item(&mut session, probe.id(item), out)
                                 .unwrap_or_else(|e| panic!("{what}: nest(out={out}): {e}")),
@@ -1624,7 +1632,7 @@ fn nesting_items_holds_on_every_document() {
         let step = (items.len() / 40).max(1);
         for &item in items.iter().step_by(step) {
             for out in [false, true] {
-                let mut session = Session::open(Rst, text.clone());
+                let mut session = probe.clone();
                 let ok = laws::nest_item(&mut session, probe.id(item), out)
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 asked += 1;
@@ -1693,7 +1701,7 @@ fn dissolving_holds_on_every_document() {
             .collect();
         let step = (containers.len() / 40).max(1);
         for &n in containers.iter().step_by(step) {
-            let mut session = Session::open(Rst, text.clone());
+            let mut session = probe.clone();
             let ok = laws::dissolve(&mut session, probe.id(n))
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             asked += 1;
@@ -1761,7 +1769,7 @@ fn placing_sections_holds_on_every_document() {
                 // The gap just after the heading's blocks is unknown in
                 // general, so try the end and the first gap that could fit.
                 for index in [count.saturating_sub(1).max(1), count] {
-                    let mut session = open(text.clone());
+                    let mut session = probe.clone();
                     let ok = laws::section_place(
                         &mut session,
                         probe.id(section),

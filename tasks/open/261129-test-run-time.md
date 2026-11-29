@@ -12,7 +12,7 @@ keywords: tooling, investigation, active, performance
 
 decided (user, 2026-11-29): profile the tests. If the time is plain volume, it can probably be left alone. If it shows a wasteful algorithm or plainly redundant tests, probably act on that.
 
-Status: profiled, and dev builds are now optimized (decided, user, 2026-11-29). The other proposals are not started.
+Status: profiled; dev builds are optimized and the three kinds of wasted work are fixed (both decided, user, 2026-11-29). Whether to limit tests over the project's own documents is left open.
 
 ## How to read the numbers
 
@@ -63,15 +63,27 @@ The rebuild column used a touched file, so it may understate the cost of a real 
 
 observed: `scripts/check.sh` took 237 s up to the browser step, where the sandbox stops Chrome; the latest full run before, which stopped at the same step, took 673 s. The build directory wasn't emptied for either. 977 tests passed, none failed, 4 ignored; clippy, format, 133 of 133 round trips and the rST oracle's self-test passed. Run separately outside the sandbox, the 41 page tests passed.
 
-## Proposals (proposed)
+## Done: the wasted work (decided, user, 2026-11-29)
 
-In the order I'd take them.
+- Tests that open a probe session and then try many writes copy it for each trial (48 places in the Markdown and rST tests), as does the line-ending law. `Session` is now cloneable.
+- `Session::replace` keeps its tree when the text is unchanged. The self-assignment test still matches IDs for every node, and the corpus checks that embed every document now also compare two readings, since that test no longer reads twice. A core test counts the reads.
+- Eleven lookups in `laws.rs` use a set of the old IDs.
 
-1. Copy the opened session in tests that try many writes on one document. This needs `Session` to be cloneable, a small public addition, or a test helper.
-2. Let `replace` skip the re-read when the text is unchanged. This changes product code, and the self-assignment test would then no longer check that reading the same text twice gives the same tree, so keep a separate check of that.
-3. Use sets in the law checks. The measured gain is small.
+observed, every test run alone, optimized, before and after these three together (same machine, one run each):
 
-Keeping the project's own documents as test input is the other part of this: the time they cost is volume. Revisit if the run is still too slow after the changes above.
+| | before | after |
+|---|---|---|
+| all tests, one at a time | 179 s (981 tests) | 118 s (983 tests, two new) |
+| `omega-md`'s `omega` binary | 112 s | 61 s |
+| `self_assignment_of_every_node_is_a_no_op` | 44 s | 11 s |
+| `nesting_items_holds_on_every_document` | 9.6 s | 6.6 s |
+| `placing_sections_holds_on_every_document` | 8.0 s | 4.8 s |
+
+About 32 s of each total is the block-view wire tests, which these changes don't touch. The 51 lines of accepted-operation counts that the Markdown and rST tests print were identical before and after. The three changes weren't measured one at a time in the optimized build.
+
+## Left open
+
+Keeping the project's own documents as test input has a cost that grows with them: it is volume. Revisit if the run gets too slow again.
 
 ## Not established
 

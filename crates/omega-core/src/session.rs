@@ -117,7 +117,7 @@ pub enum Enclose {
 
 /// A node's name for the length of a session. IDs survive writes that
 /// don't touch their node; they never name a different node, and they mean
-/// nothing to another session.
+/// nothing to another session (for a clone, see [`Session`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Id(u64);
 
@@ -153,6 +153,11 @@ pub enum WriteError {
 }
 
 /// A document under Ω's authority. `E` is the front end that embeds it.
+///
+/// A clone is the session as it stands, without reading the text again: it
+/// names every node by the same [`Id`]. From then on the two are separate,
+/// and an ID either one hands out afterwards means nothing in the other.
+#[derive(Clone)]
 pub struct Session<E: Embed> {
     embedder: E,
     source: String,
@@ -322,7 +327,13 @@ impl<E: Embed> Session<E> {
         let edit = self.single_span(id)?;
         let target = self.nodes[&id];
         let text = splice(&self.source, &edit, source);
-        let tree = self.embedder.embed(&text);
+        // Reading depends on the text alone, so an unchanged text keeps the
+        // tree it was already read as.
+        let tree = if text == self.source {
+            self.tree.clone()
+        } else {
+            self.embedder.embed(&text)
+        };
         let write = Write::Node {
             target,
             edit,
@@ -3076,6 +3087,7 @@ mod tests {
 
     /// A toy front end: blank-line-separated blocks; a block starting with
     /// `# ` is a level-1 section title, and the section runs to the next one.
+    #[derive(Clone)]
     struct Toy;
 
     impl Embed for Toy {
@@ -3167,6 +3179,45 @@ mod tests {
         assert_eq!(s.flush(), "# A\n\npara\n\n# B\n\nmore\n");
         assert_eq!(s.tree().outline(), before);
         assert!(ids.iter().all(|&id| s.node(id).is_some()));
+    }
+
+    /// [`Toy`], counting the texts it is asked to read.
+    struct Counted<'a>(&'a std::cell::Cell<usize>);
+
+    impl Embed for Counted<'_> {
+        fn format(&self) -> &'static str {
+            Toy.format()
+        }
+
+        fn read(&self, source: &str) -> Reading {
+            self.0.set(self.0.get() + 1);
+            Toy.read(source)
+        }
+    }
+
+    #[test]
+    fn a_replace_that_leaves_the_text_unchanged_reads_nothing_again() {
+        let reads = std::cell::Cell::new(0);
+        let mut s = Session::open(Counted(&reads), "one\n\ntwo\n".to_owned());
+        let para = s.id(s.tree().preorder()[1]);
+        let opened = reads.get();
+        s.replace(para, "one").unwrap();
+        assert_eq!(reads.get(), opened);
+        s.replace(para, "1").unwrap();
+        assert!(reads.get() > opened);
+        assert_eq!(s.flush(), "1\n\ntwo\n");
+    }
+
+    #[test]
+    fn a_clone_names_the_same_nodes_and_is_written_on_its_own() {
+        let original = session("one\n\ntwo\n");
+        let mut copy = original.clone();
+        let para = nth(&original, 1);
+        assert_eq!(copy.text(para), Ok("one"));
+        copy.replace(para, "1").unwrap();
+        assert_eq!(copy.flush(), "1\n\ntwo\n");
+        assert_eq!(original.flush(), "one\n\ntwo\n");
+        assert_eq!(original.text(para), Ok("one"));
     }
 
     #[test]

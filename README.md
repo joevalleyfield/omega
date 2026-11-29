@@ -706,6 +706,15 @@ be offered later as an opt-in view.
   a threshold (the metric is open). Even a rewrite keeps the original's styles
   unless they are explicitly abandoned.
 
+Built (2026-11-29), to stop repeated reading
+(`tasks/open/261129-test-run-time.md`):
+- **Reading depends on the text alone.** A front end reads the same text as the
+  same tree, and the corpus checks compare two readings. So a `replace` that
+  leaves the text unchanged keeps the tree it has and doesn't read it again.
+- **A session can be copied** without reading the text again. The copy names
+  every node by the same ID. From then on the two are separate sessions, and an
+  ID that either hands out afterwards means nothing in the other.
+
 Proposed (the assistant's; not yet decided):
 - **Detached views carry a back-reference, not a payload.** A view saved as
   its own file records its source and the version it came from. Bringing it
