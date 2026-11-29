@@ -1,0 +1,75 @@
+# Test run time
+
+Filed as: 261129-test-run-time
+FKA:
+AKA: slow tests; test profiling
+Legacy index:
+Related: `261129-stage-1-styles`
+
+keywords: tooling, investigation, active, performance
+
+## Question
+
+decided (user, 2026-11-29): profile the tests. If the time is plain volume, it can probably be left alone. If it shows a wasteful algorithm or plainly redundant tests, probably act on that.
+
+Status: profiled. Nothing is changed yet.
+
+## How to read the numbers
+
+All timings are from the user's machine while it was also running `llama-server`. observed (user): that load is mostly on the GPU, and the machine is probably thermally throttling. The same unchanged test took 67 to 144 seconds across runs, so take times as rough. Coverage figures and the comparison between documents within one run don't depend on the load in the same way.
+
+## Findings (observed, tree `1eb4ba96`, debug build)
+
+- 981 tests, each run alone: 1,301 s in total. `omega-md`'s `omega` test binary holds 987 s of it. The fifteen slowest tests hold about 79%.
+- `self_assignment_of_every_node_is_a_no_op` is the slowest, at 378 s. It writes each node's own text back, and every such write reads the whole document again, although the text is unchanged. In a sample, 99% of the time was in `Session::replace`: 78% in reading and 18% in matching old IDs to new nodes (`align_by_span`). The cost grows with nodes times document size.
+- Documents in that test: 114, 901 KB. The corpus is 106 KB of it and took 12 s of 530 s in a second, slower run. The rest, the project's own documents, took about 98% of the time. `README.md` alone took 287 s.
+- On a made-up document of 2 to 18 KB, reading and each write that succeeded grew roughly in line with size. A write cost about one or two reads. The timings were single runs with outliers, and this doesn't test larger or differently shaped documents.
+- Most of the other slow tests sampled spend their time reading. In the five sampled, many trials open the same unchanged document again; opening was roughly a fifth to two fifths of the samples in the four whose opening share was read.
+- About a dozen places in `crates/omega-core/src/laws.rs` find new or surviving IDs by comparing every node after a write with every node before it.
+- Suspected earlier and not borne out: `Tree::parent` searches the whole tree, but took at most about 2% in the six tests sampled.
+
+## Trials (temporary edits, all undone)
+
+| change | test | before | with the change |
+|---|---|---|---|
+| copy the opened session in place of opening again | `nesting_items_holds_on_every_document` | 81 to 111 s | 59 to 65 s |
+| same | `placing_sections_holds_on_every_document` | 67 to 144 s | 38 to 44 s |
+| skip the re-read when `replace` leaves the text unchanged | `self_assignment_of_every_node_is_a_no_op` | 378 s | 101 s (one run) |
+| look up old IDs in a set, in the `nest_item` check only | `nesting_items_holds_on_every_document` | 111 s | 101 s (one run, within the noise) |
+
+Both nesting and placing reported the same counts of accepted operations with the first change.
+
+Compiler optimization, whole `cargo test`, 977 passed and none failed at each level tried. Debug assertions stay on, since the level doesn't change them.
+
+| `opt-level` | test run | slowest binary | clean test build | rebuild after editing `omega-core/src/lib.rs` (touched) |
+|---|---|---|---|---|
+| 0 (today) | about 600 s, from the binaries' own times in an earlier run | 458 s | 13.5 s | 2.3 s |
+| 1 | 115 s | 76 s | 32 s | 1.8 s |
+| 2 | 93 s | 59 s | 38 s | 1.8 s |
+
+The rebuild column used a touched file, so it may understate the cost of a real edit. About 10 s of each run is one block-view test that waits ten seconds by design. The savings from optimization and from the other changes overlap; they weren't measured together.
+
+## Redundancy
+
+- observed: no tests found that plainly repeat one another, going by what the slow ones do. Per-test coverage overlap wasn't measured.
+- observed: the repeated reading above is redundant work inside tests, not redundant tests.
+- observed: the 18 `every_document` tests in `omega-md`, built at level 1, took 4.7 s on the corpus alone and 41 s with the project's own documents. Those documents added 47 covered lines (4,878 to 4,925 of 6,373 in `omega-core` and `omega-md`). After counting every test that doesn't have `every_document` in its name, the places reached only through own documents are 10 coverage regions, on 7 lines of `session.rs`: 641, 653, 722, 1128, 1129, 1211, 1322. The comparison covers the `omega-md` tests only.
+- observed: coverage understates what these inputs do. They have found real bugs: a marker-line bug (`261013-panache-local-fixes`, 2026-10-13) and the skipped-heading-level section move (`261016-section-moves`, 2026-11-29).
+- inferred: the project's documents keep growing, so the tests over them will keep getting slower.
+
+## Proposals (proposed)
+
+In the order I'd take them. The first is an idea of the agent's: build tests with `opt-level = 2`. It is one setting, removes no checks, and gave the largest saving.
+
+1. Optimize test builds. Level 1 saves a little build time for a slightly slower run.
+2. Copy the opened session in tests that try many writes on one document. This needs `Session` to be cloneable, a small public addition, or a test helper.
+3. Let `replace` skip the re-read when the text is unchanged. This changes product code, and the self-assignment test would then no longer check that reading the same text twice gives the same tree, so keep a separate check of that.
+4. Use sets in the law checks. The measured gain is small.
+
+Keeping the project's own documents as test input is the other part of this: the time they cost is volume. Revisit if the run is still too slow after the changes above.
+
+## Not established
+
+- Why the first full check that was stopped ran for more than ten minutes. It included the since-fixed quadratic spelling inventory.
+- Anything about build or run time in CI; there is none.
+- The five-test sample covered 25 s of each test.

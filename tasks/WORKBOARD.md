@@ -184,6 +184,7 @@ Markdown round trips).
 - **[`261126-lossy-markdown-parses`]** No Markdown input loses or reorders bytes, and none that does can reach a write.
 - **[`261126-toas-omega-review`]** The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ...
 - **[`261129-stage-1-styles`]** A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi...
+- **[`261129-test-run-time`]** Test run time
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
