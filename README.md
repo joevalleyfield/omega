@@ -807,6 +807,8 @@ nodes are equal only byte for byte.
   projector for CRLF documents with hard breaks. It rewrites two-space breaks
   into backslash breaks, which its parser then reads as text before CRLF
   (upstream #306 closed: no opt-out).
+  Observed 2026-11-29: the parser Ω builds now reads a backslash break before
+  CRLF as a hard break in all three flavors. The formatter wasn't rechecked.
 
 ### Spelling inventory
 
@@ -891,6 +893,48 @@ Not covered: a described node spelled by a projector (`insert_node`, which no
 command or view calls today), the projections themselves, and choices the
 inventory doesn't count, such as a setext underline's length or the spacing
 after a marker.
+
+### Config schema and community drafts (proposed)
+
+*Proposed* (assistant, 2026-11-29), for review before any code reads it. The
+user asked for a style drafted from what is normal and legible in the
+community. Two drafts are in `docs/styles/drafts/`, one for
+[CommonMark](docs/styles/drafts/community-commonmark.toml) and one for
+[docutils rST](docs/styles/drafts/community-rst.toml), each with a sample
+document. The sources behind each value, and where they disagree, are in
+[docs/styles/community-drafts.md](docs/styles/community-drafts.md).
+
+A config has these parts:
+
+| Key | Meaning |
+|---|---|
+| `schema` | the version of this layout; `0` while it is a draft |
+| `format`, `flavor` | what the style applies to. A style has one flavor |
+| `[fixed]` | each choice the style fixes, with its value. A choice that isn't listed is free |
+| `[formatter]` | `name`, `version` and `options` of the external formatter the style is proven against. Neither draft has one |
+
+- A choice's key is its [inventory](#spelling-inventory) name with hyphens.
+  Spacing keys have no inventory entry yet.
+- A choice takes one value, for every depth and level. `section-adornment` is
+  a list by level, and a level past its end is free. A list by depth could be
+  allowed for other choices later without changing what an existing config
+  means.
+- `adjacent-bullet` and `adjacent-ordered-delimiter` spell a list that
+  directly follows a list spelled the first way, which would otherwise join it.
+- A name, such as `community-commonmark`, isn't part of the file: a selector
+  resolves a name to a hash.
+- **Identity.** Parse the TOML, write the data as JSON in the canonical form of
+  RFC 8785, and take its SHA-256. The values allowed are strings, integers,
+  booleans, arrays and tables. So comments, layout and key order don't change
+  the hash, and any change to a key or value does. No default is filled in
+  before hashing.
+- A key or value that Ω doesn't know makes the config unusable. Ω doesn't
+  ignore it.
+
+These drafts aren't nameable styles. A style is nameable only once it has
+passed L5 against its real formatter, and none of the formatters and style
+guides surveyed produces exactly either draft. How the decided option of
+Ω-native rules gets its proof isn't specified.
 
 ## Document choices: flavor, readers, style
 

@@ -1,0 +1,29 @@
+# DRAFT for review (2026-11-29). Nothing reads this file. It names no selector
+# and has no proof. Evidence for each value: ../community-drafts.md
+schema = 0
+format = "rst"
+flavor = "docutils"
+
+# What the style fixes. A choice that isn't listed is free.
+[fixed]
+# One entry per section level, outermost first. A deeper level is free. An
+# adornment is as long as its title.
+section-adornment = [
+    { char = "#", overline = true },
+    { char = "*", overline = true },
+    { char = "=", overline = false },
+    { char = "-", overline = false },
+    { char = "^", overline = false },
+    { char = '"', overline = false },
+]
+bullet = "*"                  # at every nesting depth
+adjacent-bullet = "-"
+ordered-delimiter = "."
+transition = "----------"
+
+# Spacing. `omega spellings` doesn't count these yet.
+spaces-after-list-marker = 1
+blank-lines-between-blocks = 1
+line-wrap = "preserve"
+line-ending = "lf"
+final-newline = true

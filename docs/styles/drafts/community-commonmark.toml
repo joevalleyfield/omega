@@ -1,0 +1,27 @@
+# DRAFT for review (2026-11-29). Nothing reads this file. It names no selector
+# and has no proof. Evidence for each value: ../community-drafts.md
+schema = 0
+format = "md"
+flavor = "commonmark"
+
+# What the style fixes. A choice that isn't listed is free: each document
+# keeps its own spelling.
+[fixed]
+heading-form = "atx"
+atx-closing-hashes = false
+bullet = "-"                  # at every nesting depth
+adjacent-bullet = "*"         # a list right after a list that used `bullet`
+ordered-delimiter = "."
+adjacent-ordered-delimiter = ")"
+emphasis-marker = "*"
+strong-marker = "**"
+code-block-form = "backtick-fence"
+thematic-break = "---"
+hard-break = "backslash"
+
+# Spacing. `omega spellings` doesn't count these yet.
+spaces-after-list-marker = 1
+blank-lines-between-blocks = 1
+line-wrap = "preserve"
+line-ending = "lf"
+final-newline = true

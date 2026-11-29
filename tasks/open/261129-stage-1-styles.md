@@ -152,7 +152,27 @@ document's form for the level first.
 
 ### Slice 3: style config and selector
 
-Not ready. It fixes a file format and a hash identity, which are expensive to change once documents or project configs refer to them, so the schema and normalization rule go into README for review before code. Depends on slice 1 for the list of choices.
+**Drafted for review (2026-11-29), not built.** The user asked for a style based
+on what is normal and legible in the community. README, "Config schema and
+community drafts" (**proposed**), holds the schema and hash rule;
+`docs/styles/drafts/` the two configs and samples;
+`docs/styles/community-drafts.md` the evidence.
+- The question of a value per nesting depth: no formatter surveyed that states
+  or shows its depth rule varies the bullet by depth by default, so the drafts
+  take one value (**proposed**; a list by depth can be added later).
+- The drafts' values were checked by writing a sample in each style: `omega
+  spellings` and `omega sem` read the intended constructs, and the rST oracle
+  matched docutils on the sample (28/28 blocks, 6/6 sections). Both TOML files
+  parse. Under a throwaway version of the hash rule (sorted-key JSON, close to
+  RFC 8785 for these value types), removing comments kept each hash and
+  changing `line-wrap` changed it.
+- observed: both samples use adjacent lists, which the inventory reports as a
+  `mixed` bullet. Slice 2 therefore treats a document that follows the draft's
+  alternation as inconsistent, and a new list there gets `-`. That is the
+  draft's bullet in Markdown and not in rST. Matching a document to a style
+  (slices 5 and 6) has to treat the adjacent spelling as predicted, and slice
+  2 could do the same.
+- The code criteria below still wait on the review. It fixes a file format and a hash identity, which are expensive to change once documents or project configs refer to them, so the schema and normalization rule go into README for review before code. Depends on slice 1 for the list of choices.
 
 - C1. Editing a config's meaning changes its hash; changing only what normalization removes doesn't (L6).
 - C2. A config declares which choices it fixes; every other choice is free.
@@ -196,9 +216,9 @@ Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-sc
 
 ### Still needed from the user
 
-- **Before slice 3:** whether a choice such as the bullet can have a value per
-  nesting depth (see the measurement above). It shapes the config schema. Slice
-  2 judges a bullet at its depth, which doesn't settle what a config records.
+- **Before slice 3's code:** review of the drafted schema, hash rule and values,
+  and what proves a style that no external formatter produces (see
+  `docs/styles/community-drafts.md`, "Proof").
 
 ## Gap Analysis
 
@@ -215,5 +235,5 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. Before slice 3: ask about a value per nesting depth, and draft the config
-   schema and hash normalization in README for review.
+1. The user's review of the drafts. Then build criteria C1 to C3, and settle how
+   the first style is proven (slice 4).

@@ -44,9 +44,9 @@ decided what writes spell. Items 1 and 2 are from earlier that day.*
    it. Checks: 977 tests passed (0 failed, 4 ignored) before a layout-only fix
    to one test file, then format, Clippy, 129/129 round trips and the oracle
    self-test passed; 41 page tests passed outside the sandbox.
-4. **Next** (PM's proposal): draft the style config schema and hash rule in the
-   README for the user's review (slice 3). It starts with whether a choice can
-   differ by nesting depth.
+4. **Style config drafts await the user's review** (slice 3, asked for by the
+   user): a schema and hash rule in the README, and community-based configs
+   with samples in `docs/styles/drafts/`. Nothing reads them yet.
 
 **The parser fork is on upstream `v3.20.0`**, by the user's decision on
 2026-11-28 (tip then `3a2ae217`; the old tip is `omega-pre-320`). The six local
