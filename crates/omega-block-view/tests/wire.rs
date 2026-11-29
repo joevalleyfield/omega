@@ -24,6 +24,12 @@ impl Server {
     }
 
     fn start_with(name: &str, text: &str, extra: &[&str]) -> Server {
+        Server::start_by(name, text, extra, |_| {})
+    }
+
+    /// As [`Server::start_with`], with `set_up` applied to the server's
+    /// command before it is started.
+    fn start_by(name: &str, text: &str, extra: &[&str], set_up: impl Fn(&mut Command)) -> Server {
         let file = std::env::temp_dir().join(format!("omega-wire-{}-{name}", std::process::id()));
         std::fs::write(&file, text).unwrap();
         // A port found free by binding to 0 can be taken before the server
@@ -34,13 +40,14 @@ impl Server {
                 .local_addr()
                 .unwrap()
                 .port();
-            let mut child = Command::new(env!("CARGO_BIN_EXE_omega-block-view"))
+            let mut command = Command::new(env!("CARGO_BIN_EXE_omega-block-view"));
+            command
                 .arg(&file)
                 .args(["--port", &port.to_string()])
                 .args(extra)
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
+                .stdout(Stdio::piped());
+            set_up(&mut command);
+            let mut child = command.spawn().unwrap();
             // The server prints one line once it is listening.
             let mut line = String::new();
             BufReader::new(child.stdout.take().unwrap())
@@ -736,6 +743,186 @@ fn sending_through_a_block_tells_the_command_where_the_result_goes() {
     let _ = std::fs::remove_file(format!("{}.at", server.file.display()));
 }
 
+/// `OMEGA_SEND_AT` for a run through the `n`th block of `kind`.
+fn offset_through(server: &Server, kind: &str, n: usize) -> usize {
+    let block = id_of(&server.get("/state"), kind, n);
+    let sent = server.request("POST", "/send", &format!("ids={block}"));
+    assert!(ok(&sent), "{sent}");
+    wait_for_run(server);
+    let at = format!("{}.at", server.file.display());
+    let offset = std::fs::read_to_string(&at).unwrap().parse().unwrap();
+    std::fs::remove_file(&at).unwrap();
+    offset
+}
+
+#[test]
+fn the_offset_is_the_start_of_the_next_line_that_has_text() {
+    // For each document and block: the line the offset has to be the start of,
+    // given as the text from there on ("" for the end of the text).
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static str,
+        usize,
+        &'static str,
+    );
+    let cases: &[Case] = &[
+        (
+            "code.md",
+            "para\n\n    code line\n",
+            "paragraph",
+            0,
+            "    code line\n",
+        ),
+        (
+            "spaces.md",
+            "para   \n   \n\t\n\u{c}\n    code\n",
+            "paragraph",
+            0,
+            "    code\n",
+        ),
+        (
+            "crlf.md",
+            "para\r\n\r\n    code\r\n",
+            "paragraph",
+            0,
+            "    code\r\n",
+        ),
+        (
+            "crlf-item.md",
+            "- a\r\n\r\n  b\r\n",
+            "paragraph",
+            0,
+            "  b\r\n",
+        ),
+        (
+            "fence.md",
+            "p\n\n  ```\n  x\n  ```\n",
+            "paragraph",
+            0,
+            "  ```\n  x\n  ```\n",
+        ),
+        ("items.md", "- a\n- b\n", "item", 0, "- b\n"),
+        (
+            "item-paras.md",
+            "- a\n\n  second\n\n- b\n",
+            "paragraph",
+            0,
+            "  second\n\n- b\n",
+        ),
+        (
+            "item-code.md",
+            "- a\n\n      code\n\n- b\n",
+            "paragraph",
+            0,
+            "      code\n\n- b\n",
+        ),
+        (
+            "nested.md",
+            "- a\n  - x\n  - y\n- b\n",
+            "paragraph",
+            0,
+            "  - x\n  - y\n- b\n",
+        ),
+        (
+            "nested-in.md",
+            "- a\n  - x\n  - y\n- b\n",
+            "item",
+            1,
+            "  - y\n- b\n",
+        ),
+        ("one-line.md", "- - x\n  - y\n", "paragraph", 0, "  - y\n"),
+        ("quote.md", "> a\n>\n> b\n", "paragraph", 0, ">\n> b\n"),
+        (
+            "quote-then.md",
+            "> a\n\n    code\n",
+            "quote",
+            0,
+            "    code\n",
+        ),
+        ("last.md", "a\n\nlast\n\n  \n", "paragraph", 1, ""),
+        ("no-newline.md", "a\n\nlast", "paragraph", 1, ""),
+        (
+            "quote.rst",
+            "para\n\n   quoted\n\nafter\n",
+            "paragraph",
+            0,
+            "   quoted\n\nafter\n",
+        ),
+        (
+            "literal.rst",
+            "para::\n\n    literal\n",
+            "paragraph",
+            0,
+            "    literal\n",
+        ),
+        (
+            "item.rst",
+            "- a\n\n  second\n\n- b\n",
+            "paragraph",
+            0,
+            "  second\n\n- b\n",
+        ),
+        (
+            "nested.rst",
+            "- a\n\n  - x\n\n  - y\n\n- b\n",
+            "item",
+            1,
+            "  - y\n\n- b\n",
+        ),
+        (
+            "quotes.rst",
+            "p\n\n    one\n\n    two\n\n  three\n",
+            "paragraph",
+            1,
+            "    two\n\n  three\n",
+        ),
+        (
+            "crlf.rst",
+            "para\r\n\r\n    quoted\r\n",
+            "paragraph",
+            0,
+            "    quoted\r\n",
+        ),
+    ];
+    let command = "printf '%s' \"$OMEGA_SEND_AT\" > \"$1.at\"";
+    let mut wrong = Vec::new();
+    for &(name, doc, kind, n, rest) in cases {
+        let server =
+            Server::start_with(&format!("offset-{name}"), doc, &["--send-command", command]);
+        assert!(doc.ends_with(rest), "{name}");
+        let (got, want) = (offset_through(&server, kind, n), doc.len() - rest.len());
+        if got != want {
+            wrong.push(format!("{name}: {got}, not {want}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_result_inserted_at_the_offset_leaves_the_code_after_it_alone() {
+    // A stand-in command that puts a paragraph where it is told to.
+    let command = "{ head -c \"$OMEGA_SEND_AT\" \"$1\"; printf 'RESULT\\n\\n'; \
+         tail -c \"+$((OMEGA_SEND_AT + 1))\" \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"";
+    let doc = "para\n\n    code line\n";
+    let server = Server::start_with("send-insert.md", doc, &["--send-command", command]);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.request(
+        "POST",
+        "/send",
+        &format!("ids={first}")
+    )));
+    let reply = wait_for_run(&server);
+    assert!(reply.contains("\"last\":\"done\""), "{reply}");
+    assert_eq!(
+        std::fs::read_to_string(&server.file).unwrap(),
+        "para\n\nRESULT\n\n    code line\n"
+    );
+    let state = server.get("/state");
+    assert_eq!(state.matches("\"kind\":\"code\"").count(), 1, "{state}");
+    id_with_text(&state, "paragraph", "RESULT");
+}
+
 #[test]
 fn cancel_stops_the_running_command_and_its_children() {
     // The command starts children of its own; all must go. It says when they
@@ -786,6 +973,247 @@ fn cancels_delayed_kill_leaves_a_later_run_alone() {
     assert!(reply.contains("\"running\":true"), "{reply}");
     assert!(ok(&server.request("POST", "/cancel", "")));
     wait_for_run(&server);
+}
+
+/// What happens to a run when the server ends (`docs/block-view-wire.md`,
+/// "When the server stops"). Unix only, like what it tests.
+#[cfg(unix)]
+mod server_end {
+    use super::*;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::time::{Duration, Instant};
+
+    const INT: i32 = 2;
+    const KILL: i32 = 9;
+    const TERM: i32 = 15;
+    const HUP: i32 = 1;
+
+    /// `kill -s SIGNAL -- TARGET`: whether it succeeded. A negative target is
+    /// a process group, and signal `0` only asks whether anything is there.
+    fn kill(signal: &str, target: &str) -> bool {
+        Command::new("kill")
+            .args(["-s", signal, "--", target])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    /// A run's process group, killed when the test is done with it, so a
+    /// failing test leaves nothing behind.
+    struct Group(String);
+
+    impl Group {
+        fn alive(&self) -> bool {
+            kill("0", &self.0)
+        }
+
+        fn gone_within(&self, limit: Duration) -> bool {
+            within(limit, || !self.alive())
+        }
+    }
+
+    impl Drop for Group {
+        fn drop(&mut self) {
+            kill("KILL", &self.0);
+        }
+    }
+
+    fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+        let until = Instant::now() + limit;
+        while !done() {
+            if Instant::now() > until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        true
+    }
+
+    fn beside(server: &Server, suffix: &str) -> PathBuf {
+        PathBuf::from(format!("{}.{suffix}", server.file.display()))
+    }
+
+    /// A server leading a process group of its own, as one started from a
+    /// terminal does.
+    fn start(name: &str, command: &str) -> Server {
+        let server = Server::start_by(name, DOC, &["--send-command", command], |server| {
+            server.process_group(0);
+        });
+        for suffix in ["up", "term", "late", "pid"] {
+            let _ = std::fs::remove_file(beside(&server, suffix));
+        }
+        server
+    }
+
+    /// Send, and wait for the command to write its process id (its group's
+    /// too) to `FILE.up`.
+    fn send_and_wait_until_up(server: &Server) -> Group {
+        assert!(ok(&server.request("POST", "/send", "")));
+        let mut pid = String::new();
+        assert!(
+            within(Duration::from_secs(5), || {
+                pid = std::fs::read_to_string(beside(server, "up")).unwrap_or_default();
+                pid.ends_with('\n')
+            }),
+            "the command did not start"
+        );
+        // Let the shell finish starting its children, so it is only waiting.
+        std::thread::sleep(Duration::from_millis(200));
+        let group = Group(format!("-{}", pid.trim()));
+        assert!(group.alive(), "the check can't see the run");
+        group
+    }
+
+    #[test]
+    fn ending_the_server_stops_the_run_with_sigterm() {
+        let command = "trap 'touch \"$1.term\"; exit 0' TERM; sleep 30 & sleep 30 & \
+             echo $$ > \"$1.up\"; wait";
+        let mut wrong = Vec::new();
+        // Ctrl-C signals the whole foreground group; the others, the server.
+        for (name, signal, number, whole_group) in [
+            ("ctrl-c", "INT", INT, true),
+            ("term", "TERM", TERM, false),
+            ("hup", "HUP", HUP, true),
+            ("kill", "KILL", KILL, false),
+        ] {
+            let mut server = start(&format!("end-{name}.md"), command);
+            let run = send_and_wait_until_up(&server);
+            let sign = if whole_group { "-" } else { "" };
+            let began = Instant::now();
+            assert!(kill(signal, &format!("{sign}{}", server.child.id())));
+            let status = server.child.wait().unwrap();
+            // It ends at once, by the signal.
+            assert_eq!(status.signal(), Some(number), "{name}: {status}");
+            assert!(began.elapsed() < Duration::from_secs(3), "{name}");
+            if !run.gone_within(Duration::from_secs(5)) {
+                wrong.push(format!("{name}: the run is still going"));
+            } else if !beside(&server, "term").exists() {
+                wrong.push(format!("{name}: the run didn't get SIGTERM"));
+            }
+            for suffix in ["up", "term"] {
+                let _ = std::fs::remove_file(beside(&server, suffix));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn a_run_that_ignores_sigterm_is_killed_ten_seconds_after_the_server_ends() {
+        let command = "trap '' TERM; echo $$ > \"$1.up\"; sleep 30";
+        let mut server = start("end-stubborn.md", command);
+        let run = send_and_wait_until_up(&server);
+        assert!(kill("INT", &format!("-{}", server.child.id())));
+        server.child.wait().unwrap();
+        // A second Ctrl-C has no server to reach, and doesn't reach the run.
+        kill("INT", &format!("-{}", server.child.id()));
+        std::thread::sleep(Duration::from_secs(8));
+        assert!(run.alive(), "killed too soon");
+        assert!(run.gone_within(Duration::from_secs(7)), "not killed");
+        let _ = std::fs::remove_file(beside(&server, "up"));
+    }
+
+    #[test]
+    fn a_signal_right_after_send_leaves_no_run_behind() {
+        let mut servers = Vec::new();
+        for wait in [0, 1, 2, 5, 10, 20, 50] {
+            let mut server = start(
+                &format!("end-early-{wait}.md"),
+                "sleep 1; touch \"$1.late\"",
+            );
+            assert!(ok(&server.request("POST", "/send", "")));
+            std::thread::sleep(Duration::from_millis(wait));
+            assert!(kill("TERM", &server.child.id().to_string()));
+            server.child.wait().unwrap();
+            servers.push((wait, server));
+        }
+        std::thread::sleep(Duration::from_millis(2500));
+        let ran_on: Vec<u64> = servers
+            .iter()
+            .filter(|(_, server)| beside(server, "late").exists())
+            .map(|&(wait, _)| wait)
+            .collect();
+        for (_, server) in &servers {
+            let _ = std::fs::remove_file(beside(server, "late"));
+        }
+        assert!(
+            ran_on.is_empty(),
+            "ran on after a signal {ran_on:?} ms after Send"
+        );
+    }
+
+    #[test]
+    fn ending_the_server_leaves_alone_what_a_finished_run_left_behind() {
+        let command = "sleep 20 > /dev/null 2>&1 & echo $! > \"$1.pid\"";
+        let mut server = start("end-finished.md", command);
+        assert!(ok(&server.request("POST", "/send", "")));
+        wait_for_run(&server);
+        let left = std::fs::read_to_string(beside(&server, "pid")).unwrap();
+        let left = left.trim();
+        assert!(kill("TERM", &server.child.id().to_string()));
+        server.child.wait().unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let alive = kill("0", left);
+        kill("KILL", left);
+        let _ = std::fs::remove_file(beside(&server, "pid"));
+        assert!(alive, "what the run left behind was stopped");
+    }
+
+    #[test]
+    fn a_signal_the_server_was_started_ignoring_ends_neither_it_nor_the_run() {
+        // As `nohup` does: the server is started with SIGHUP ignored.
+        let command = "echo $$ > \"$1.up\"; sleep 30";
+        let file = std::env::temp_dir().join(format!("omega-wire-{}-nohup.md", std::process::id()));
+        std::fs::write(&file, DOC).unwrap();
+        let mut child = Command::new("sh")
+            .args(["-c", "trap '' HUP; exec \"$0\" \"$@\""])
+            .arg(env!("CARGO_BIN_EXE_omega-block-view"))
+            .arg(&file)
+            .args(["--port", "0", "--send-command", command])
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let port = line
+            .trim()
+            .trim_end_matches('/')
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut server = Server { child, port, file };
+        let _ = std::fs::remove_file(beside(&server, "up"));
+        let run = send_and_wait_until_up(&server);
+        assert!(kill("HUP", &format!("-{}", server.child.id())));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(server.child.try_wait().unwrap().is_none(), "server ended");
+        assert!(run.alive(), "the run ended");
+        assert!(server.get("/state").contains("\"format\":\"md\""));
+        let _ = std::fs::remove_file(beside(&server, "up"));
+    }
+
+    #[test]
+    fn the_commands_standard_input_is_empty() {
+        let mut server = Server::start_by(
+            "end-stdin.md",
+            DOC,
+            &["--send-command", "echo \"read [$(cat)]\" >&2"],
+            |server| {
+                server.stdin(Stdio::piped());
+            },
+        );
+        let mut stdin = server.child.stdin.take().unwrap();
+        stdin.write_all(b"the server's own input\n").unwrap();
+        drop(stdin);
+        assert!(ok(&server.request("POST", "/send", "")));
+        let reply = wait_for_run(&server);
+        assert!(reply.contains("\"last\":\"done: read []\""), "{reply}");
+    }
 }
 
 #[test]

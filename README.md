@@ -76,8 +76,12 @@ That protection has [known gaps](#locked-blocks), so the advice to use a copy or
 version control stands. Started with
 `--send-command CMD`, it also offers Send, which saves the file and runs that
 command on it, and Cancel ([the contract](docs/block-view-wire.md#send)). The
-command runs with your permissions, and it keeps running if the server stops
-(`tasks/open/261126-toas-omega-review.md`, finding 6).
+command runs with your permissions. Send can also go through one block, telling
+the command where in the file its result belongs; inside a list or quote, what
+the command inserts there can change the blocks around it
+([the limits](docs/block-view-wire.md#send)). On Unix, a run that is still going
+when the server ends is stopped (proposed;
+[when the server stops](docs/block-view-wire.md#when-the-server-stops)).
 
 | Piece | State |
 |---|---|

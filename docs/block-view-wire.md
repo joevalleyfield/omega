@@ -219,13 +219,52 @@ page asks four times a second while a run is going. The server does not know wha
 the command is: for a TOAS transcript it is a step that appends the turn's
 result to the file, and the result reaches the page through `/follow`.
 
+The command's standard input is empty. On a platform without process groups it
+is the server's.
+
 With `ids` naming a block (the first, if several), the run goes only *through*
-that block: the command gets `OMEGA_SEND_AT`, the byte offset in the saved text
-where the next block starts (the end of the text if none), meaning "do the work
-for the text before this point and put the result here". Without `ids` the
-variable is not set. A result inserted mid-file is not an append, so `/follow`
-takes it in only when the page has no unsaved edits, and otherwise reports a
-conflict.
+that block: the command gets `OMEGA_SEND_AT`, a byte offset in the saved text,
+meaning "do the work for the text before this point and put the result here".
+Without `ids` the variable is not set. A result inserted mid-file is not an
+append, so `/follow` takes it in only when the page has no unsaved edits, and
+otherwise reports a conflict.
+
+The offset is the start of the first line after the block that has text. A line
+holding nothing but spaces, tabs, form feeds or vertical tabs is blank, and LF,
+CRLF and a lone CR end a line. The indentation of the line found stays after the
+offset. If no later line has text, the offset is the end of the text; in a file
+that doesn't end in a line ending, that is the end of its last line.
+
+The offset says where the result goes. It doesn't say how to write it there, and
+the server doesn't change what the command inserts. The command has to supply
+the line endings and blank lines the format needs on both sides of its result.
+The following limits were observed on 2026-11-29 by inserting a paragraph and a
+blank line at the offset, unindented, and reading both texts with `omega sem`:
+
+- Where a top-level block followed a blank line, the blocks after the result
+  kept their kinds. This held for a Markdown indented code block and an rST
+  indented block quote.
+- Where no blank line comes before the offset (in a tight list, or before a
+  `>` line), the result is read as a continuation of the paragraph before it. In
+  a tight list it joins that item and the list goes on. In a quote it joins the
+  quoted paragraph, and the quoted lines after it start a second quote.
+- Where a blank line comes before the offset inside a list item, an unindented
+  result ends the list, and a later item starts a new one. A second paragraph of
+  a Markdown item leaves the item. An indented code block in the item leaves it
+  too, and its code gains the spaces that had been the item's indentation. In
+  rST an item's second paragraph becomes a block quote.
+- Starting the result with `> ` in a quote doesn't by itself keep the quote in
+  one piece: with a blank line after the result, the lines that follow start a
+  second quote.
+- In rST, the offset after a paragraph ending in `::` lies before its literal
+  block. A paragraph inserted there takes the `::`, and the literal block
+  becomes a block quote.
+- What the result is matters as well. A bullet item inserted before an rST
+  indented block quote takes the quote into the item.
+
+Keeping a result inside a container would need a prefix or indentation for each
+of its lines, or a different offset, such as the one after the whole container.
+Which of these Send should do is **not decided**.
 
 ## Cancel
 
@@ -238,6 +277,41 @@ to wind down on SIGTERM: TOAS's bridge asks the host to cancel the run and waits
 for it to end, so what is left is the transcript as it was, with no partial
 turn. Whatever way it ends, `last` is `cancelled`. On a platform without process
 groups the server uses `taskkill /T /F` (not tried).
+
+## When the server stops
+
+*Proposed* (the direction is the PM's and the details are the assistant's,
+2026-11-29). A run that is still going when the server ends is stopped as Cancel
+stops it: SIGTERM to the command's process group, and SIGKILL ten seconds later
+if any process is left in the group. This is meant for the signals a terminal or
+a user ordinarily sends (SIGINT, which includes Ctrl-C, SIGTERM and SIGHUP).
+The command's process group would otherwise keep Ctrl-C from reaching it.
+
+The server doesn't catch any signal. For each run it starts a second `sh`
+process, the watchdog, in a process group of its own, holding one end of a pipe
+from the server. The operating system closes the pipe when the server ends, and
+the watchdog then stops the run. When a run finishes, the server tells the
+watchdog to exit. The command is held until the watchdog has been given its
+process group, so a server that ends in between leaves a command that never
+starts. It follows that:
+
+- the server ends as it did before, at once, with the exit status of the signal,
+  whether or not a run is going. It doesn't wait for the run, which can take up
+  to ten more seconds to go. A second Ctrl-C doesn't shorten that;
+- a signal that the server was started ignoring (SIGHUP under `nohup`) ends
+  neither the server nor the run, and the command's signal handling is what it
+  was;
+- the run is also stopped when the server ends in another way, including
+  SIGKILL or a crash;
+- if the server is stopped after Cancel and before the run has gone, the group
+  gets a second SIGTERM.
+
+**Limits.** A process that has left the run's process group (by starting a new
+session or group) isn't reached, by this or by Cancel. A process that a run left
+behind after the run finished isn't signalled. Nothing stops the run if the
+watchdog is itself killed, along with the server, say. If the watchdog can't be
+started, the command isn't run and `last` says why. On a platform without
+process groups there is no watchdog, and a run can outlive the server.
 
 ## Undo
 

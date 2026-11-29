@@ -6,6 +6,8 @@
 //! README ("Block view"); see `tasks/open/261018-block-view-skeleton.md`.
 
 mod eol;
+#[cfg(unix)]
+mod watchdog;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -340,30 +342,61 @@ fn signal_group(_signal: &str, pid: u32) {
 }
 
 /// Run `sh -c COMMAND omega-send FILE`, keeping its standard output as the
-/// run's preview while it goes. Returns how it ended.
+/// run's preview while it goes. Returns how it ended. On Unix a watchdog stops
+/// the run if the server ends first ([`watchdog`]).
 fn run_command(command: &str, path: &str, at: Option<usize>, run: &Mutex<Run>) -> String {
     use std::process::{Command, Stdio};
     const KEEP: usize = 64 * 1024;
+    // Started first: with nothing to stop the run, the command isn't run.
+    #[cfg(unix)]
+    let mut watchdog = match watchdog::Watchdog::start() {
+        Ok(watchdog) => watchdog,
+        Err(e) => return format!("failed: no watchdog for the run: {e}"),
+    };
     let mut shell = Command::new("sh");
+    #[cfg(unix)]
     shell
-        .args(["-c", command, "omega-send", path])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .args(["-c", watchdog::GATE, "omega-gate", command, path])
+        .stdin(Stdio::piped());
+    #[cfg(not(unix))]
+    shell.args(["-c", command, "omega-send", path]);
+    shell.stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(at) = at {
         shell.env("OMEGA_SEND_AT", at.to_string());
     }
-    // Its own process group, so Cancel reaches whatever the command started.
+    // Its own process group, so that Cancel and the watchdog reach whatever
+    // the command started.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut shell, 0);
     let mut child = match shell.spawn() {
         Ok(child) => child,
-        Err(e) => return format!("failed: {e}"),
+        Err(e) => {
+            // It has no group to watch, so its input closing just ends it.
+            #[cfg(unix)]
+            watchdog.close();
+            return format!("failed: {e}");
+        }
     };
+    // The watchdog learns the group before the command may start.
+    #[cfg(unix)]
+    let gate = child.stdin.take();
+    #[cfg(unix)]
+    if let Err(e) = watchdog.watch(child.id()) {
+        // Closing the gate unopened ends the command before it starts.
+        drop(gate);
+        let _ = child.wait();
+        watchdog.close();
+        return format!("failed: no watchdog for the run: {e}");
+    }
     if let Ok(mut run) = run.lock() {
         run.pid = Some(child.id());
         if run.cancelling {
             signal_group("TERM", child.id());
         }
+    }
+    #[cfg(unix)]
+    if let Some(gate) = gate {
+        watchdog::open(gate);
     }
     // Standard error is read on its own thread so neither pipe can fill.
     let stderr = child.stderr.take();
@@ -392,6 +425,9 @@ fn run_command(command: &str, path: &str, at: Option<usize>, run: &Mutex<Run>) -
     }
     let status = child.wait();
     let stderr = errors.join().unwrap_or_default();
+    // The run is over, so what it may have left behind is not to be stopped.
+    #[cfg(unix)]
+    watchdog.dismiss();
     let line = stderr.lines().last().unwrap_or("").trim().to_owned();
     match (status.as_ref().is_ok_and(|s| s.success()), line.is_empty()) {
         (true, true) => "done".to_owned(),
@@ -405,14 +441,31 @@ fn run_command(command: &str, path: &str, at: Option<usize>, run: &Mutex<Run>) -
 }
 
 /// Where a result should land when a run goes only through the block named by
-/// `token`: the start of whatever follows it, or the end of the text (a byte
-/// offset into the text). `None` if no such block.
+/// `token`: the start of the first line after it that has text, or the end of
+/// the text (a byte offset into the text). `None` if no such block.
 fn through<E: Embed>(session: &Session<E>, token: &str) -> Option<usize> {
     let node = session.node(find(session, token)?)?;
     let end = session.tree().node(node).extent().end;
-    let text = session.flush();
-    let rest = &text[end.min(text.len())..];
-    Some(text.len() - rest.trim_start().len())
+    Some(next_line_with_text(session.flush(), end))
+}
+
+/// The start of the first line from `end` on that has text, keeping that
+/// line's indentation after the offset, or the length of `text` if there is no
+/// such line. A line holding only spaces, tabs, form feeds and vertical tabs
+/// is blank; LF, CRLF and a lone CR end a line. Text on the rest of the line
+/// that `end` is in gives `end` itself. No block has been seen to end that way.
+fn next_line_with_text(text: &str, end: usize) -> usize {
+    let bytes = text.as_bytes();
+    let mut line = end.min(bytes.len());
+    for (i, &byte) in bytes.iter().enumerate().skip(line) {
+        match byte {
+            b'\n' => line = i + 1,
+            b'\r' if bytes.get(i + 1) != Some(&b'\n') => line = i + 1,
+            b'\r' | b' ' | b'\t' | 0x0b | 0x0c => {}
+            _ => return line,
+        }
+    }
+    bytes.len()
 }
 
 /// Save the page's text, then run the send command on the file in the
@@ -2250,4 +2303,24 @@ fn can<E: Embed + Clone>(embedder: &E, session: &Session<E>, ids: &str) -> Strin
         .map(|(name, json)| format!("{}:{json}", quote(name)))
         .collect();
     format!("{{{}}}", body.join(","))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_line_with_text;
+
+    #[test]
+    fn blank_lines_are_skipped_up_to_the_next_line_with_text() {
+        // A lone CR ends a line, as LF and CRLF do.
+        assert_eq!(next_line_with_text("a\r\r    b\r", 2), 3);
+        // From inside a line whose rest is blank, as from its end.
+        assert_eq!(next_line_with_text("a  \r\n\n  b", 1), 6);
+        // A no-break space is text.
+        assert_eq!(next_line_with_text("a\n\n\u{a0}\nb\n", 2), 3);
+        // With text on the rest of the line, the offset stays.
+        assert_eq!(next_line_with_text("a  b\n", 1), 1);
+        // With no later text, the end.
+        assert_eq!(next_line_with_text("a\n \n\t", 2), 5);
+        assert_eq!(next_line_with_text("a", 1), 1);
+    }
 }
