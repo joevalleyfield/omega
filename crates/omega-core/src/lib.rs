@@ -17,9 +17,11 @@ pub mod laws;
 mod lock;
 mod session;
 mod spec;
+mod spelling;
 mod tree;
 
 pub use lock::{Block, Cause, Diagnosis, Reading, starts_common_list_item};
 pub use session::{Embed, Enclose, Id, Project, Retype, Session, WriteError};
 pub use spec::Spec;
+pub use spelling::{Choice, Inventory, Site, Spelling, inventory, item_marker, ordered_delimiter};
 pub use tree::{Kind, Node, NodeId, Tree};

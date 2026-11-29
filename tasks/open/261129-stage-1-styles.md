@@ -95,6 +95,17 @@ Report how a document spells each of a declared list of choices. It is the evide
 - A6. `omega spellings FILE` prints it, and the output is read on a real document of each format.
 - A7. Reading it changes nothing: no write, session or projection behaves differently.
 
+**Built (observed, 2026-11-29).** `omega spellings`; the walk and the printed
+form are in `crates/omega-core/src/spelling.rs`, and each front end reads its
+own markers in its `spelling.rs`. Tests: `crates/omega-cli/tests/spellings.rs`.
+
+- A1: README, "Spelling inventory".
+- A2: `every_counted_node_in_the_corpus_and_dogfood_is_listed` compares, per document, how many places the inventory lists under each choice with the number of nodes of that kind counted from the tree (GFM for Markdown), and requires that none is `unread`. It counts totals per choice, so it doesn't show that each spelling is the right one. The reading of spellings is covered by the fixed examples, and once by comparing the command with the separate script behind the first table above: 698 per-document, per-choice comparisons of bullets, delimiters, emphasis, strong, breaks and hard breaks, none differing. Both start from the same node spans, and the comparison didn't cover headings, code blocks, adornments or bullet depth.
+- A3, A4, A5: fixed examples, including a locked block, opaque text, depths and mixed choices.
+- A6: read on `README.md` (both flavors), `AGENTS.md`, the workboard, `sphinx/basics.rst`, `docutils/standard.rst`, two adversarial or dirty Markdown files, the throwaway files from Current Reality and an rST view carrying a level annotation. Spot checks against the source lines were right, including the one `_` emphasis in the workboard.
+- A7: the new code takes `&Tree` and the source, and nothing but the command and its tests calls it; `session.rs` and the projectors are unchanged.
+- `OMEGA_LOCAL_PRECHECK=/nonexistent scripts/check.sh` in the sandbox: build, tests (961 passed, 0 failed, 4 ignored), Clippy, format, 129/129 identity round trips and the rST oracle self-test passed; then Chrome failed to start. `node tools/page_test.mjs` run by itself outside the sandbox: 41 passed. Coverage wasn't run.
+
 ### Slice 2: writes follow the effective style
 
 `261015-operation-spelling-style`. **Needs the user's decision D1 below.**
@@ -149,7 +160,7 @@ Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-sc
 
 ## Gap Analysis
 
-Everything in slices 1 to 6 was missing when the task was filed. Slice 1 needs no decision and fixes no stored format. Slice 2 waits on D1.
+Everything in slices 1 to 6 was missing when the task was filed. Slice 1 is now built. Slice 1 needs no decision and fixes no stored format. Slice 2 waits on D1.
 
 ## Models / Forecasts / Risks
 
@@ -162,5 +173,5 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. Slice 1.
-2. Ask the user D1, then slice 2.
+1. Ask the user D1, then slice 2.
+2. Before slice 3: ask about a value per nesting depth, and draft the config schema and hash normalization in README for review.

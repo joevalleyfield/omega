@@ -93,7 +93,7 @@ when the server ends is stopped (proposed;
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
-| Styles, loss codes | Specified below; not implemented. |
+| Styles, loss codes | Specified below; not implemented. A read-only [spelling inventory](#spelling-inventory) reports how a document spells some choices. |
 
 ## Vocabulary
 
@@ -803,6 +803,49 @@ nodes are equal only byte for byte.
   projector for CRLF documents with hard breaks. It rewrites two-space breaks
   into backslash breaks, which its parser then reads as text before CRLF
   (upstream #306 closed: no opt-out).
+
+### Spelling inventory
+
+*Proposed* (engineer, 2026-11-29, `tasks/open/261129-stage-1-styles.md`,
+slice 1). Before Ω can name a style it has to see how a document spells things.
+`omega spellings [--flavor FLAVOR] FILE` reports that, for the choices below.
+It is a report and not a style: it names no selector, stores nothing, and no
+write, session or projection reads it. Its names and its layout are not a
+config format and may change.
+
+| Choice | Markdown | rST |
+|---|---|---|
+| heading form, by section level | `ATX`, `setext` | |
+| ATX closing hashes | `no`, `yes` | |
+| section adornment, by section level | | the underline character, and whether there is an overline |
+| bullet, by bullet-list nesting depth | `-` `+` `*` | `-` `+` `*` `•` `‣` `⁃` |
+| ordered delimiter | `1.` `1)` | `1.` `1)` `(1)` |
+| emphasis marker | `*` `_` | |
+| strong marker | `**` `__` | |
+| code block form | `backtick fence`, `tilde fence`, `indented` | |
+| thematic break (rST: transition) | the line as written | the line as written |
+| hard break | `backslash`, `spaces` | |
+
+In the ordered delimiter, `1` stands for any number, letter or numeral. A
+nesting depth of 1 is a bullet list inside no other bullet list; ordered lists
+around it don't count.
+
+For each choice the report gives every spelling the document uses, how many
+times, and the first line it is on. A choice with two or more spellings is
+marked `mixed`. A place whose spelling the inventory can't tell is listed as
+`unread`, so none is left out silently.
+
+What it doesn't see:
+- structure the chosen flavor doesn't read. Under the default, CommonMark, a
+  pipe table is paragraph text, so markers in it are counted; under GFM the
+  table is opaque and they aren't;
+- anything inside an opaque or locked block, such as a table, a directive, or in
+  Markdown a heading inside a quote or list item. The report says how many of
+  each it didn't look inside, counting opaque inline constructs too;
+- choices that aren't in the table. Line wrapping, blank lines, indentation, the
+  spaces after a marker, fence length and item numbers are the main ones. A
+  document with no `mixed` line can still differ from a formatter's output in
+  these.
 
 ## Document choices: flavor, readers, style
 
@@ -2075,7 +2118,7 @@ unsettled; its own label says how far it is accepted.*
 | `omega-math` | math expressions: a lossless LaTeX syntax tree, the expression tree it means, and a canonical encoder (the front ends hold math as LaTeX text in a `Math` node and do not depend on it) |
 | `omega-rst` | rST front end: own lossless `rowan` parser; `table::structure`; `outline` / `inline_outline` for the oracle |
 | `omega-roundtrip` | round-trip harness and corpus discovery |
-| `omega-cli` | `omega roundtrip`, `tree`, `sem`, `view`, the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`), and the oracle's `outline`, `tables`, `inlines` |
+| `omega-cli` | `omega roundtrip`, `tree`, `sem`, `view`, `spellings` (the [spelling inventory](#spelling-inventory)), the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`), and the oracle's `outline`, `tables`, `inlines` |
 | `omega-block-view` | the experimental [block view](#block-view): a local web server and page over a session |
 | `tools/rst_oracle.py` | compares `omega-rst` with docutils (blocks, tables, inlines), applying documented deviations as patches |
 | `corpus/` | round-trip corpus; never reformatted (see `corpus/SOURCES.md`) |

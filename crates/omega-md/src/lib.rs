@@ -22,12 +22,14 @@ mod decode;
 mod embed;
 mod math_layout;
 mod project;
+mod spelling;
 
 use omega_roundtrip::{Format, RoundTrip};
 use panache_parser::ParserOptions;
 
 pub use panache_parser::SyntaxNode;
 pub use project::{CommonMark, Gfm, Pandoc};
+pub use spelling::spellings;
 
 /// Markdown dialect to parse as. Meaning differs between them, e.g. mixed
 /// bullet characters form one list in Pandoc Markdown but separate lists in

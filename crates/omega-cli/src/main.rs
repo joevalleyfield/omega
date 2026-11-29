@@ -21,6 +21,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega retype [--flavor FLAVOR] FILE ROW heading:LEVEL|paragraph
        omega shift [--flavor FLAVOR] FILE ROW BY
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
+       omega spellings [--flavor FLAVOR] FILE.md|FILE.rst
        omega outline FILE.rst
        omega tables FILE.rst
        omega inlines FILE.rst
@@ -62,6 +63,11 @@ heading.
 view prints a document as viewed in another format through Ω (a projection
 in that format's default spelling, with carriers for what it can't express);
 viewing a document in its own format prints it unchanged.
+spellings reports how a document spells some choices (its bullets, heading
+forms and so on): each spelling used, how often, and the first line that has
+it, with `mixed` where a choice has more than one. In an ordered delimiter,
+`1` stands for any number. It changes nothing, and no write follows it.
+README, \"Spelling inventory\", lists the choices and what it doesn't see.
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
 tables prints the cell structure of each table in an .rst file, one JSON
@@ -80,6 +86,7 @@ fn main() -> ExitCode {
         Some("tree") => tree(&args[1..]),
         Some("sem") => sem(&args[1..]),
         Some("view") => view(&args[1..]),
+        Some("spellings") => spellings(&args[1..]),
         Some("delete") => delete(&args[1..]),
         Some("insert") => edit("insert", &args[1..]),
         Some("move") => edit("move", &args[1..]),
@@ -485,6 +492,40 @@ fn view(args: &[String]) -> ExitCode {
                 _ => source,
             };
             print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("omega: {path}: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn spellings(args: &[String]) -> ExitCode {
+    let (flavor, path) = match args {
+        [path] => (Flavor::default(), path),
+        [flag, flavor, path] if flag == "--flavor" => match Flavor::from_name(flavor) {
+            Some(flavor) => (flavor, path),
+            None => return usage_error(Some(&format!("unknown flavor: {flavor}"))),
+        },
+        _ => return usage_error(Some("spellings takes [--flavor FLAVOR] FILE.md|FILE.rst")),
+    };
+    let Some(format) = Format::from_path(std::path::Path::new(path)) else {
+        return usage_error(Some("spellings needs a .md or .rst file"));
+    };
+    match std::fs::read_to_string(path) {
+        Ok(source) => {
+            let inventory = match format {
+                Format::Markdown => {
+                    let tree = omega_core::Embed::embed(&Panache::new(flavor), &source);
+                    omega_md::spellings(&tree, &source)
+                }
+                Format::Rst => {
+                    let tree = omega_core::Embed::embed(&Rst, &source);
+                    omega_rst::spellings(&tree, &source)
+                }
+            };
+            print!("{inventory}");
             ExitCode::SUCCESS
         }
         Err(error) => {

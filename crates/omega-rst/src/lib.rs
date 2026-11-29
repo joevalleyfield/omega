@@ -24,6 +24,7 @@ mod embed;
 mod explicit;
 mod inline;
 mod project;
+mod spelling;
 mod text;
 mod tree;
 
@@ -33,6 +34,7 @@ pub mod table {
 }
 
 pub use project::RstProjector;
+pub use spelling::spellings;
 
 use omega_roundtrip::{Format, RoundTrip};
 

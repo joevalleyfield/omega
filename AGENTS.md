@@ -187,8 +187,10 @@ fidelity (exit 0 only if everything is exact). Built-in adapters: `identity`
 (must pass everything), `lossy` (must fail on the adversarial and dirty files and on any line that ends in a stray space; `crates/omega-cli/tests/cli.rs` pins the count),
 `exec -- PROGRAM ARGS` for any stdin → stdout tool, and `panache[:FLAVOR]`,
 the Markdown front end in `omega-md`, and `rst`, Ω's own rST parser in
-`omega-rst`. `omega tree FILE.md|FILE.rst` dumps the lossless CST, and
-`omega sem [--flavor F] FILE.md|FILE.rst` the Ω stage 0 semantic tree. Parser candidates implement `omega_roundtrip::RoundTrip` in a spike.
+`omega-rst`. `omega tree FILE.md|FILE.rst` dumps the lossless CST,
+`omega sem [--flavor F] FILE.md|FILE.rst` the Ω stage 0 semantic tree, and
+`omega spellings [--flavor F] FILE.md|FILE.rst` how the document spells some
+choices (README, "Spelling inventory"). Parser candidates implement `omega_roundtrip::RoundTrip` in a spike.
 
 rST oracle: `python3 tools/rst_oracle.py [-v] [FILE.rst ...]` compares
 `omega outline` with docutils' block structure and reports each file's first
