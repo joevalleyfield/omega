@@ -45,7 +45,7 @@
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use omega_core::{Block, Embed, Kind, NodeId, Reading, Tree};
+use omega_core::{Block, Embed, Inventory, Kind, NodeId, Reading, Tree};
 use rowan::NodeOrToken;
 
 use crate::block::list::describe_enumerator;
@@ -120,6 +120,10 @@ impl Embed for Rst {
     /// appears, so a heading at a level the document already has reuses that
     /// level's style, and one a level deeper than any takes a style the
     /// document hasn't used. Any other level has no spelling.
+    fn spellings(&self, tree: &Tree, source: &str) -> Inventory {
+        crate::spellings(tree, source)
+    }
+
     fn heading_spellings(
         &self,
         tree: &Tree,

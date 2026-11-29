@@ -93,7 +93,7 @@ when the server ends is stopped (proposed;
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
-| Styles, loss codes | Specified below; not implemented. A read-only [spelling inventory](#spelling-inventory) reports how a document spells some choices. |
+| Styles, loss codes | Specified below; not implemented. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
 
 ## Vocabulary
 
@@ -771,6 +771,10 @@ nodes are equal only byte for byte.
   projector's default and records it as residual. Nothing is dropped while
   styles are unchosen: that residual is the price of not choosing a canon, and
   it collapses once one is chosen.
+  - **Amended** (decided, user, 2026-11-29): where no canon has been chosen, a
+    write copies the spelling the document uses consistently, and takes the
+    default where the document doesn't. [Writes copy the
+    document](#writes-copy-the-document) says how that is applied today.
 - **Scope** (deferred, decided). One selector per document plus per-node
   residuals in v0. Wider scopes (repository, organization) and narrower ones
   (region, node) are parked in `tasks/open/261011-style-scope-policy.md`.
@@ -809,9 +813,10 @@ nodes are equal only byte for byte.
 *Proposed* (engineer, 2026-11-29, `tasks/open/261129-stage-1-styles.md`,
 slice 1). Before Ω can name a style it has to see how a document spells things.
 `omega spellings [--flavor FLAVOR] FILE` reports that, for the choices below.
-It is a report and not a style: it names no selector, stores nothing, and no
-write, session or projection reads it. Its names and its layout are not a
-config format and may change.
+It is a report and not a style: it names no selector and stores nothing. Some
+writes consult the same reading ([below](#writes-copy-the-document)); no
+projection does. Its names and its layout are not a config format and may
+change.
 
 | Choice | Markdown | rST |
 |---|---|---|
@@ -847,6 +852,45 @@ What it doesn't see:
   spaces after a marker, fence length and item numbers are the main ones. A
   document with no `mixed` line can still differ from a formatter's output in
   these.
+
+### Writes copy the document
+
+The rule is decided (user, 2026-11-29): a write copies a spelling the document
+uses consistently, and takes the default otherwise. How "consistently" is read,
+and which writes apply it, are **proposed** (assistant, 2026-11-29).
+
+| What a write spells | Which writes | Default |
+|---|---|---|
+| the bullet of a new bullet list | `enclose` as an item or as a list | `-` |
+| a heading's form, ATX or setext | `retype`, `enclose_section`, `insert_section`, and the writes that change a section's level | ATX |
+| ATX closing hashes | the same | none |
+
+An rST heading already takes the document's adornment for its level, and an
+item that joins a list already takes that list's marker.
+
+**Consistently** is judged from the [spelling inventory](#spelling-inventory),
+before the write:
+- a bullet is judged at the new list's nesting depth, and a heading form at the
+  heading's level. If the document uses the choice there, it must use one
+  spelling there;
+- if the document doesn't use the choice at that place, it must use one spelling
+  at every place where it does use it. So a first level-2 heading in a document
+  whose headings are all setext is setext;
+- closing hashes have one place, the whole document;
+- an `unread` place makes the choice inconsistent, and what the inventory
+  doesn't see, such as opaque and locked blocks, doesn't count.
+
+Markdown has setext headings for levels 1 and 2 only, so deeper levels are ATX.
+
+The write is checked like any other. If the document's spelling doesn't read
+back as intended (a `*` list placed beside a `*` list would join it), the default
+is tried, and the write is refused only if that fails too. Text outside what is
+written doesn't change.
+
+Not covered: a described node spelled by a projector (`insert_node`, which no
+command or view calls today), the projections themselves, and choices the
+inventory doesn't count, such as a setext underline's length or the spacing
+after a marker.
 
 ## Document choices: flavor, readers, style
 

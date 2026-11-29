@@ -11,6 +11,7 @@ use std::ops::Range;
 
 use crate::lock::{self, Diagnosis, Reading, starts_common_list_item};
 use crate::spec::Spec;
+use crate::spelling::Inventory;
 use crate::tree::{Kind, NodeId, Tree};
 
 /// A front end: turns source text into a semantic [`Tree`] whose spans
@@ -36,6 +37,14 @@ pub trait Embed {
     /// doesn't pass this call. Front ends don't override it.
     fn embed(&self, source: &str) -> Tree {
         lock::open(self, source)
+    }
+
+    /// How the document `tree`, with spans into `source`, spells this
+    /// format's counted choices (README, "Spelling inventory"). Writes ask it
+    /// what the document does. The default counts nothing, so writes take
+    /// their default spelling.
+    fn spellings(&self, _tree: &Tree, _source: &str) -> Inventory {
+        Inventory::default()
     }
 
     /// Ways to write the one-line heading `title` (inline source) at section
@@ -1336,15 +1345,22 @@ impl<E: Embed> Session<E> {
                 .collect()
         };
         let plain = ensure_newline(&whole.plain);
+        let bullets = self.new_list_bullets(nodes[0]);
         let bodies: Vec<String> = match with {
             // Indentation is how rST spells a quote; Markdown reads it as code
             // and the check refuses that candidate.
             Enclose::Quote => vec![quoted(&plain), indent(&plain, "    ")],
-            Enclose::Item => vec![ensure_newline(&wrap_item(&plain, "- "))],
-            Enclose::List => {
-                let items: Vec<String> = singly.iter().map(|t| wrap_item(t, "- ")).collect();
-                vec![items.concat(), items.join("\n")]
-            }
+            Enclose::Item => bullets
+                .iter()
+                .map(|marker| ensure_newline(&wrap_item(&plain, marker)))
+                .collect(),
+            Enclose::List => bullets
+                .iter()
+                .flat_map(|marker| {
+                    let items: Vec<String> = singly.iter().map(|t| wrap_item(t, marker)).collect();
+                    [items.concat(), items.join("\n")]
+                })
+                .collect(),
         };
         let texts: Vec<String> = bodies
             .iter()
@@ -1362,6 +1378,27 @@ impl<E: Embed> Session<E> {
         new.first()
             .map(|&(_, id)| id)
             .ok_or(WriteError::Inexpressible(first_id))
+    }
+
+    /// Markers, best first, for a bullet list wrapped around `first`: the
+    /// document's own bullet at that nesting depth if it has one, then `- `,
+    /// for where the document's doesn't read back (beside a list that has the
+    /// same bullet, say).
+    fn new_list_bullets(&self, first: NodeId) -> Vec<String> {
+        let depth = 1 + std::iter::successors(self.tree.parent(first), |&n| self.tree.parent(n))
+            .filter(|&n| self.tree.node(n).kind == Kind::BulletList)
+            .count();
+        let usual = self
+            .embedder
+            .spellings(&self.tree, &self.source)
+            .usual("bullet", Some(("depth", depth)))
+            .map(|bullet| format!("{bullet} "));
+        let default = "- ".to_owned();
+        usual
+            .filter(|marker| *marker != default)
+            .into_iter()
+            .chain([default.clone()])
+            .collect()
     }
 
     /// The nodes `ids` name and their shared parent, if they are neighbouring
@@ -1691,25 +1728,29 @@ impl<E: Embed> Session<E> {
         } else {
             gone.insert(0, extent.clone());
         }
-        let puts = match (next, kids.last()) {
-            (Some(n), _) => self.insertions(&[n], 0, &moved, "", false),
-            (None, Some(&last)) => self.insertions(&[last], 1, &moved, "", false),
-            (None, None) => return Err(WriteError::Inexpressible(id)),
-        };
-        let texts = self.relocated(&gone, &puts, &[]);
+        let mut texts = Vec::new();
+        for moved in &moved {
+            let puts = match (next, kids.last()) {
+                (Some(n), _) => self.insertions(&[n], 0, moved, "", false),
+                (None, Some(&last)) => self.insertions(&[last], 1, moved, "", false),
+                (None, None) => return Err(WriteError::Inexpressible(id)),
+            };
+            texts.extend(self.relocated(&gone, &puts, &[]));
+        }
         self.realize(id, texts, expected).map(|_| ())
     }
 
     /// The text of the section `target` (whose source is `extent`) with every
     /// heading in it written `delta` levels deeper, in the front end's own
-    /// spelling for that level.
+    /// spellings for the new levels. The texts are best first: the n-th takes
+    /// each heading's n-th spelling, or its last if it has fewer.
     fn relevelled(
         &self,
         id: Id,
         target: NodeId,
         extent: &Range<usize>,
         delta: isize,
-    ) -> Result<String, WriteError> {
+    ) -> Result<Vec<String>, WriteError> {
         let mut headings = Vec::new();
         let mut stack = vec![target];
         while let Some(n) = stack.pop() {
@@ -1730,21 +1771,34 @@ impl<E: Embed> Session<E> {
             stack.extend(node.children.iter().rev());
         }
         headings.sort_by_key(|(at, _, _)| std::cmp::Reverse(at.start));
-        let mut text = self.source[extent.clone()].to_owned();
+        let mut spelled = Vec::new();
         for (at, old, words) in headings {
             let new = usize::try_from(old as isize + delta)
                 .ok()
                 .ok_or(WriteError::Inexpressible(id))?;
-            let spelled = self
+            let ways = self
                 .embedder
-                .heading_spellings(&self.tree, &self.source, new, &words)
-                .into_iter()
-                .next()
-                .ok_or(WriteError::Inexpressible(id))?;
-            text.replace_range(at.start - extent.start..at.end - extent.start, &spelled);
+                .heading_spellings(&self.tree, &self.source, new, &words);
+            if ways.is_empty() {
+                return Err(WriteError::Inexpressible(id));
+            }
+            spelled.push((at, ways));
         }
-        let moved = ensure_newline(self.section_body(target, &text));
-        Ok(moved)
+        let ranks = spelled.iter().map(|(_, ways)| ways.len()).max();
+        let mut texts: Vec<String> = Vec::new();
+        for rank in 0..ranks.unwrap_or(1) {
+            let mut text = self.source[extent.clone()].to_owned();
+            // The headings are last first, so earlier offsets stay good.
+            for (at, ways) in &spelled {
+                let way = &ways[rank.min(ways.len() - 1)];
+                text.replace_range(at.start - extent.start..at.end - extent.start, way);
+            }
+            let moved = ensure_newline(self.section_body(target, &text));
+            if !texts.contains(&moved) {
+                texts.push(moved);
+            }
+        }
+        Ok(texts)
     }
 
     fn move_section(&mut self, id: Id, out: bool) -> Result<(), WriteError> {
@@ -1818,11 +1872,13 @@ impl<E: Embed> Session<E> {
 
         let mut gone = vec![extent.clone()];
         gone.extend(self.removals(&extent, false));
-        let texts = self.relocated(
-            &gone,
-            &self.insertions(&[anchor], index, &moved, "", false),
-            &[],
-        );
+        let texts = moved
+            .iter()
+            .flat_map(|moved| {
+                let puts = self.insertions(&[anchor], index, moved, "", false);
+                self.relocated(&gone, &puts, &[])
+            })
+            .collect();
         self.realize(id, texts, expected).map(|_| ())
     }
 

@@ -1,6 +1,7 @@
 //! The spelling inventory: how a document spells a set of choices (README,
 //! "Spelling inventory"). It is a read-only report over a semantic tree and
-//! its source. It names no style, stores nothing, and no write reads it.
+//! its source. It names no style and stores nothing. Some writes consult it
+//! to copy what the document does ([`Inventory::usual`]).
 //!
 //! This module walks the tree and tallies; each front end says which choices
 //! a node makes and reads them from the node's source ([`inventory`]).
@@ -52,7 +53,7 @@ pub struct Site<'a> {
 
 /// What [`inventory`] found. [`fmt::Display`] gives the text `omega
 /// spellings` prints.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inventory {
     choices: Vec<(Choice, Vec<Spelling>)>,
     opaque: usize,
@@ -64,6 +65,22 @@ impl Inventory {
     /// them, with its spellings in the order they first appear.
     pub fn choices(&self) -> impl Iterator<Item = (Choice, Vec<Spelling>)> + '_ {
         self.choices.iter().cloned()
+    }
+
+    /// The spelling the document uses consistently for the choice `name` at
+    /// the place `at` (README, "Writes copy the document"): the only one used
+    /// there, or, where the document doesn't use the choice there, the only
+    /// one used at any place. `None` if there are several, none, or one that
+    /// is unread.
+    pub fn usual(&self, name: &str, at: Option<(&str, usize)>) -> Option<&str> {
+        let named = || self.choices.iter().filter(|(c, _)| c.name == name);
+        let here = named().any(|(c, _)| c.at == at);
+        let mut seen = named()
+            .filter(|(c, _)| !here || c.at == at)
+            .flat_map(|(_, spellings)| spellings)
+            .map(|s| s.value.as_deref());
+        let first = seen.next()??;
+        seen.all(|value| value == Some(first)).then_some(first)
     }
 
     /// How many opaque nodes, blocks and inline, were not looked inside.
@@ -125,9 +142,23 @@ pub fn inventory(
         locked: 0,
     };
     // Preorder is source order, so a spelling's first sighting is its first
-    // line.
-    for node in tree.preorder() {
+    // line. Each entry carries what its ancestors say about it:
+    // [`Tree::parent`] searches the whole tree, which is too slow to ask of
+    // every node.
+    let mut stack: Vec<(NodeId, Option<NodeId>, usize, usize)> = vec![(tree.root(), None, 0, 0)];
+    while let Some((node, parent, section_level, bullet_depth)) = stack.pop() {
         let here = tree.node(node);
+        let (inside_section, inside_bullets) = match here.kind {
+            Kind::Section { level } => (level, bullet_depth),
+            Kind::BulletList => (section_level, bullet_depth + 1),
+            _ => (section_level, bullet_depth),
+        };
+        stack.extend(
+            here.children
+                .iter()
+                .rev()
+                .map(|&child| (child, Some(node), inside_section, inside_bullets)),
+        );
         match here.kind {
             Kind::Opaque { .. } => out.opaque += 1,
             Kind::Locked { .. } => out.locked += 1,
@@ -136,16 +167,9 @@ pub fn inventory(
         let extent = here.extent();
         let site = Site {
             kind: &here.kind,
-            parent: tree.parent(node).map(|p| &tree.node(p).kind),
-            section_level: ancestors(tree, node)
-                .find_map(|n| match tree.node(n).kind {
-                    Kind::Section { level } => Some(level),
-                    _ => None,
-                })
-                .unwrap_or(0),
-            bullet_depth: ancestors(tree, node)
-                .filter(|&n| tree.node(n).kind == Kind::BulletList)
-                .count(),
+            parent: parent.map(|p| &tree.node(p).kind),
+            section_level,
+            bullet_depth,
             text: &source[extent.clone()],
         };
         for (choice, value) in read(&site) {
@@ -172,10 +196,6 @@ pub fn inventory(
         (rank.unwrap_or(order.len()), c.at.map(|(_, n)| n))
     });
     out
-}
-
-fn ancestors(tree: &Tree, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-    std::iter::successors(tree.parent(node), |&n| tree.parent(n))
 }
 
 /// Where each line begins. A line ends in `\n`, `\r\n` or a lone `\r`.

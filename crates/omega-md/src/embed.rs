@@ -25,7 +25,7 @@
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use omega_core::{Block, Embed, Kind, NodeId, Reading, Tree};
+use omega_core::{Block, Embed, Inventory, Kind, NodeId, Reading, Tree};
 use panache_parser::syntax::{SyntaxElement, SyntaxKind as Md};
 
 use crate::decode::{self, Piece};
@@ -51,23 +51,44 @@ impl Embed for Panache {
         }
     }
 
+    fn spellings(&self, tree: &Tree, source: &str) -> Inventory {
+        crate::spellings(tree, source)
+    }
+
+    /// ATX and, for levels 1 and 2, setext. The form the document uses for
+    /// the level comes first, and ATX where it uses none consistently. Where
+    /// every ATX heading has closing hashes, a closed one is tried before the
+    /// open one.
     fn heading_spellings(
         &self,
-        _tree: &Tree,
-        _source: &str,
+        tree: &Tree,
+        source: &str,
         level: usize,
         title: &str,
     ) -> Vec<String> {
+        let document = crate::spellings(tree, source);
         let mut out = Vec::new();
         if (1..=6).contains(&level) {
-            out.push(format!("{} {title}\n", "#".repeat(level)));
+            let hashes = "#".repeat(level);
+            if document.usual("ATX closing hashes", None) == Some("yes") {
+                out.push(format!("{hashes} {title} {hashes}\n"));
+            }
+            out.push(format!("{hashes} {title}\n"));
         }
         // Setext headings, for the two levels that have one.
         let width = title.chars().count().max(3);
-        match level {
-            1 => out.push(format!("{title}\n{}\n", "=".repeat(width))),
-            2 => out.push(format!("{title}\n{}\n", "-".repeat(width))),
-            _ => {}
+        let rule = match level {
+            1 => Some("="),
+            2 => Some("-"),
+            _ => None,
+        };
+        if let Some(rule) = rule {
+            let setext = format!("{title}\n{}\n", rule.repeat(width));
+            if document.usual("heading form", Some(("level", level))) == Some("setext") {
+                out.insert(0, setext);
+            } else {
+                out.push(setext);
+            }
         }
         out
     }

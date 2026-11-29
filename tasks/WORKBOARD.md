@@ -5,8 +5,8 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-29 (stage 1 styles). Items 1 and 2 are from earlier the same
-day.*
+*PM cycle, 2026-11-29 (stage 1 styles), updated the same day when the user
+decided what writes spell. Items 1 and 2 are from earlier that day.*
 
 1. **The marker-line indented code fix is landed** (`261126-lossy-markdown-parses`;
    decided by the user, 2026-11-29). The fork's `omega` is at `8e291dcc` (old tip
@@ -34,22 +34,19 @@ day.*
    exact, then Chrome failed to start. The engineer ran the page test by itself
    outside the sandbox (41 passed). The PM also tried both fixes on a real
    server and saw the list case break up as documented.
-3. **Stage 1 styles have a task, and its first slice is built**
-   (`261129-stage-1-styles`). `omega spellings FILE` reports, without changing
-   anything, how a document spells its bullets, headings, emphasis and other
-   listed choices (the README section is proposed). This cycle chose it because
-   styles were specified with no task, and blocked
-   `261015-operation-spelling-style`. Observed in the block view: enclosing text
-   as a list in an all-`*` document writes `-`, and retyping to a heading in a
-   setext document writes `##`. Changing that is slice 2, which waits on
-   decision D1 in the task. Slice 3 (config and selector) needs its schema and
-   hash rule reviewed in the README before code. After the task's measurements
-   with the fork's formatter, line wrapping and blank lines look like the main
-   distance between hand-written Markdown and that formatter (inferred; whether
-   its output keeps meaning wasn't checked). The PM reran `scripts/check.sh` in
-   the sandbox, with the local pre-flight hook skipped: 961 passed, 0 failed, 4
-   ignored, then Chrome failed to start. The engineer ran the page test by
-   itself outside the sandbox (41 passed).
+3. **Writes now copy the document's spelling** (`261129-stage-1-styles`; the
+   rule was decided by the user, 2026-11-29, and amends Q5). Enclosing as a
+   list takes the document's bullet, and new or releveled Markdown headings
+   take its ATX or setext form, where it uses one consistently; otherwise `-`
+   and ATX. How "consistently" is read is proposed. `omega spellings` shows
+   what a document uses. Its first version was quadratic or worse (12.8 s on the
+   README in a debug build, 0.22 s after the fix); the PM's review had missed
+   it. Checks: 977 tests passed (0 failed, 4 ignored) before a layout-only fix
+   to one test file, then format, Clippy, 129/129 round trips and the oracle
+   self-test passed; 41 page tests passed outside the sandbox.
+4. **Next** (PM's proposal): draft the style config schema and hash rule in the
+   README for the user's review (slice 3). It starts with whether a choice can
+   differ by nesting depth.
 
 **The parser fork is on upstream `v3.20.0`**, by the user's decision on
 2026-11-28 (tip then `3a2ae217`; the old tip is `omega-pre-320`). The six local
@@ -130,11 +127,6 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **What a write spells when no canon has been chosen** (`261129-stage-1-styles`,
-  D1). It blocks slice 2 and `261015-operation-spelling-style`. The choices are
-  the projector's default until a canon is recorded (Q5 as written), the style
-  `auto` infers, or the spelling the document uses consistently, with the
-  default otherwise (this amends Q5; the engineer recommends it).
 - **Send inside a list or quote** (`261126-toas-omega-review`, Open Fronts):
   where the result should go, with the related question for an rST paragraph
   ending in `::`.
@@ -205,7 +197,7 @@ Markdown round trips).
   - `261011-style-scope-policy`: Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
   - `261013-panache-local-fixes`: One local branch per bug, based on upstream `main`, each passing Panache's full validation command and containing: a golden parser fixture (and snapsh... (related `261012-cross-format-projection`, `261011-evaluate-panache-markdown-front-end`)
   - `261014-block-view-readme`: A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown... (depends on `261014-structured-operations`; related `261014-structured-operations`, `261015-operation-spelling-style`, `261011-spatial-world-view`)
-  - `261015-operation-spelling-style`: A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ... (depends on `261014-structured-operations`; blocked by `261129-stage-1-styles`; related `261011-style-scope-policy`, `261014-block-view-readme`)
+  - `261015-operation-spelling-style`: A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ... (depends on `261014-structured-operations`, `261129-stage-1-styles`; related `261011-style-scope-policy`, `261014-block-view-readme`)
   - `261016-section-moves`: A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w... (depends on `261014-structured-operations`; related `261014-block-view-readme`, `261015-operation-spelling-style`)
   - `261018-block-view-skeleton`: A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as... (depends on `261014-structured-operations`; related `261014-block-view-readme`, `261016-section-moves`, `261011-spatial-world-view`)
   - `261101-math-expressions`: An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N... (related `261018-block-view-skeleton`, `261015-operation-spelling-style`, `261011-style-scope-policy`)

@@ -108,11 +108,47 @@ own markers in its `spelling.rs`. Tests: `crates/omega-cli/tests/spellings.rs`.
 
 ### Slice 2: writes follow the effective style
 
-`261015-operation-spelling-style`. **Needs the user's decision D1 below.**
+`261015-operation-spelling-style`. Decision D1 below is made, so with no styles
+yet "the effective style" is the spelling the document uses consistently.
 
 - B1. For each fixed form named in Current Reality, a test fixes what is written in a document that uses another spelling, for the cases D1 settles: uniform, mixed, and a document that doesn't use the choice.
 - B2. A spelling that doesn't read back correctly is refused or falls back as D1 says; the existing checks stay.
 - B3. Bytes outside the written text don't change (L4).
+
+**Built (observed, 2026-11-29).** README, "Writes copy the document", which
+labels as proposed how "consistently" is read. `Inventory::usual` answers it,
+`Embed::spellings` gives the core each front end's inventory, `enclose` takes
+the bullet at the new list's depth, and Markdown `heading_spellings` puts the
+document's form for the level first.
+- A section that changes level (`section_in`, `section_out`, a section move)
+  used to take each heading's first spelling only. It now tries each heading's
+  second spelling too, so a heading that setext can't spell (`- x`) still
+  moves, in ATX. The candidates are by rank: every heading takes its n-th
+  spelling together, so a result needing different ranks for different
+  headings is refused. Not seen in a test or a document.
+- Not covered: `insert_node`, whose projector keeps its default spelling.
+- B1, B2, B3: `crates/omega-md/tests/spelling_writes.rs` (14 tests) and
+  `crates/omega-rst/tests/spelling_writes.rs` (2). Each compares the whole
+  document. Before the change, 9 of the 13 Markdown tests then written and 1 of
+  the 2 rST tests failed for the missing behaviour.
+- Slice 1's walk was quadratic or worse: it called `Tree::parent`, which searches the
+  whole tree, several times for every node. `omega spellings README.md` took
+  12.8 s in a debug build, and 0.22 s on its first run after the walk was
+  changed to carry that context down. The output was the same on the two files
+  compared. This mattered once writes asked for the inventory.
+- With the inventory switched off by a temporary hook, three corpus law tests
+  (retype, section out and in, enclose) took the same time within 0.4 s.
+- `scripts/check.sh` in the sandbox, local pre-flight hook skipped: build and
+  977 tests passed (0 failed, 4 ignored), then the format check failed on one
+  line of a new test. After `cargo fmt`, the format check, Clippy, 129/129
+  identity round trips and the rST oracle self-test passed when run one by one.
+  The tests weren't rerun after that layout change. The page test, run outside
+  the sandbox because Chrome doesn't start in it: 41 passed.
+- Through a running block view on throwaway files, with the saved file read
+  back: enclosing in all-`*` Markdown and rST wrote `*`; retyping to level 2 in
+  a setext document wrote setext; a mixed document and a `*` list directly
+  after a `*` list got `-`; a copy of the README with a paragraph added took
+  the write in 0.5 s.
 
 ### Slice 3: style config and selector
 
@@ -149,18 +185,24 @@ Depends on slice 5, or on a residual size that can be computed without it.
 
 Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-scope-policy`), and loss codes are outside this task.
 
-## Decisions needed from the user
+## Decisions
 
-- **D1. What does a write spell when no canon has been chosen?** Q5 as decided says the projector's default, recorded as residual. README also says an unrecorded selector is `auto`, inferred on each load. It doesn't say whether a style or spelling inferred under `auto` counts as the file's chosen style when Ω writes. The answers:
-  1. Only a deliberately recorded canon counts (Q5 read literally). Today's fixed forms stay until the user chooses a canon.
-  2. The style `auto` infers counts. Nothing changes until some nameable style exists.
-  3. Where the document spells a choice one way throughout, writes copy it, with or without any nameable style; otherwise the default. This amends Q5.
-  - An idea of mine: 3, because it gives the observed `*` and setext cases the unsurprising result without waiting for slices 3 to 6, and the inventory shows exactly when "one way throughout" holds. It is a change to a decided rule, so it isn't taken here.
-- **Later, before slice 3:** whether a choice such as the bullet can have a value per nesting depth (see the measurement above). It shapes the config schema.
+- **D1, what a write spells when no canon has been chosen. Decided (user,
+  2026-11-29):** where the document spells a choice one way throughout, writes
+  copy it, with or without any nameable style; otherwise they take the default.
+  This amends Q5, which said the projector's default. The other answers offered
+  were to keep the default until a canon is recorded, and to wait for the style
+  that `auto` infers. The user answered "Copy the document".
+
+### Still needed from the user
+
+- **Before slice 3:** whether a choice such as the bullet can have a value per
+  nesting depth (see the measurement above). It shapes the config schema. Slice
+  2 judges a bullet at its depth, which doesn't settle what a config records.
 
 ## Gap Analysis
 
-Everything in slices 1 to 6 was missing when the task was filed. Slice 1 is now built. Slice 1 needs no decision and fixes no stored format. Slice 2 waits on D1.
+Everything in slices 1 to 6 was missing when the task was filed. Slices 1 and 2 are now built, and neither fixes a stored format.
 
 ## Models / Forecasts / Risks
 
@@ -173,5 +215,5 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. Ask the user D1, then slice 2.
-2. Before slice 3: ask about a value per nesting depth, and draft the config schema and hash normalization in README for review.
+1. Before slice 3: ask about a value per nesting depth, and draft the config
+   schema and hash normalization in README for review.
