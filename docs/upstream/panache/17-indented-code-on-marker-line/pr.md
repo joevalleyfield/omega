@@ -1,4 +1,4 @@
-<!-- PR draft for jolars/panache. Not pushed or posted: the patch beside this draft is the local commit `8e291dcc` on the fork branch `parked/indented-code-on-marker-line` in `../panache-omega`, on top of draft 16 and relative to `omega` at `3a2ae217` (`v3.20.0` plus drafts 11 to 15). Ω does not build on it yet: whether to use it, despite the new failures described in "What this exposes", is waiting on the user. It has not been ported to or tried on upstream `main`. -->
+<!-- PR draft for jolars/panache. Not offered upstream or posted: the patch beside this draft is commit `8e291dcc` on Ω's `omega` branch (`../panache-omega`), on top of draft 16, which sits on `3a2ae217` (`v3.20.0` plus drafts 11 to 15). Ω builds on it by the user's decision of 2026-11-29, despite the new failures described in "What this exposes". It has not been ported to or tried on upstream `main`. -->
 
 # fix(parser): keep marker-line indented code in one CommonMark block
 

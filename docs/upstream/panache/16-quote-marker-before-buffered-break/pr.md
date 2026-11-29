@@ -1,4 +1,4 @@
-<!-- PR draft for jolars/panache. Not pushed or posted: the patch beside this draft is the local commit `a90a7247` on the fork branch `parked/indented-code-on-marker-line` in `../panache-omega`, relative to `omega` at `3a2ae217` (`v3.20.0` plus drafts 11 to 15). Ω does not build on it yet. It has not been ported to or tried on upstream `main`. -->
+<!-- PR draft for jolars/panache. Not offered upstream or posted: the patch beside this draft is commit `a90a7247` on Ω's `omega` branch (`../panache-omega`), relative to `3a2ae217` (`v3.20.0` plus drafts 11 to 15). It has not been ported to or tried on upstream `main`. -->
 
 # fix(parser): keep quote markers before a buffered heading or break
 

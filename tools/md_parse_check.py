@@ -681,7 +681,7 @@ EVERY = FLAVORS
 FAILING = [
     (EVERY, "- - > q\n"),
     (EVERY, "- - > p\n    > q\n"),
-    (EVERY, "> - - pre\n>\n>     # h\n\nafter\n"),
+    (EVERY, "> - - > pre\n>\n>     # h\n\nafter\n"),
     (("gfm",), "> - item\n>   [!NOTE]\n>   x\n\nafter\n"),
     (("pandoc",), "> \\begin{x}\n> a\n> \\end{x}\n\nafter\n"),
     (("pandoc",), "- > ::: note\n  > x\n  > :::\n\nafter\n"),

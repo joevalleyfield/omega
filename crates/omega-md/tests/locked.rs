@@ -142,7 +142,7 @@ const FAILING: &[(&str, &[Flavor])] = &[
     ("- - > q\n", &[CommonMark, Gfm, Pandoc]),
     ("- - > quoted text\n", &[CommonMark, Gfm, Pandoc]),
     ("- - > p\n    > q\n", &[CommonMark, Gfm, Pandoc]),
-    ("> - - pre\n>\n>     # h\n", &[CommonMark, Gfm, Pandoc]),
+    ("> - - > pre\n>\n>     # h\n", &[CommonMark, Gfm, Pandoc]),
     ("> - item\n>   [!NOTE]\n>   x\n", &[Gfm]),
     ("- > ::: note\n  > x\n  > :::\n", &[Pandoc]),
 ];
@@ -204,11 +204,12 @@ fn two_failures_apart_make_two_locks_and_together_one() {
         let apart = "- - > q\n\nBetween.\n\n- - > r\n\nAfter.\n";
         assert!(still_fails(apart, flavor));
         assert_eq!(locks(apart, flavor), ["- - > q\n", "- - > r\n"]);
-        let together = "Before.\n\n> - - pre\n>\n>     # h\n\n> - - pre\n>\n>     # i\n\nAfter.\n";
+        let together =
+            "Before.\n\n> - - > pre\n>\n>     # h\n\n> - - > pre\n>\n>     # i\n\nAfter.\n";
         assert!(still_fails(together, flavor));
         assert_eq!(
             locks(together, flavor),
-            ["> - - pre\n>\n>     # h\n\n> - - pre\n>\n>     # i\n"]
+            ["> - - > pre\n>\n>     # h\n\n> - - > pre\n>\n>     # i\n"]
         );
     }
 }
@@ -696,7 +697,7 @@ fn every_public_write_works_beside_a_lock() {
 fn the_lens_delete_insert_and_move_laws_hold_with_real_locks() {
     let documents = [
         format!("# One\n\nalpha\n\n{SHAPE}\n- x\n- y\n\n> held\n\n# Two\n\nlast\n"),
-        "A.\n\n- - > q\n\nB.\n\n> - - pre\n>\n>     # h\n\nC.\n".to_owned(),
+        "A.\n\n- - > q\n\nB.\n\n> - - > pre\n>\n>     # h\n\nC.\n".to_owned(),
         "- - > quoted text\n\nafter\n\n\n\n".to_owned(),
     ];
     for flavor in Flavor::ALL {
@@ -845,7 +846,7 @@ fn measure_the_checks_on_the_repositorys_markdown() {
         "- - > q\n\n",
         "- - > quoted text\n\n",
         "- - > p\n    > q\n\n",
-        "> - - pre\n>\n>     # h\n\n",
+        "> - - > pre\n>\n>     # h\n\n",
     ];
     let median = |mut times: Vec<Duration>| {
         times.sort();

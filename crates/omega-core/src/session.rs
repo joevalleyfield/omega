@@ -722,11 +722,18 @@ impl<E: Embed> Session<E> {
 
     /// What the lines after the first of a list item's content start with: the
     /// prefix of the item's line, then spaces as wide as its marker. A task
-    /// checkbox doesn't count: the lines under it line up with the text.
+    /// checkbox doesn't count: the lines under it line up with the text. Nor
+    /// do spaces that belong to the item's first block, as in Markdown's
+    /// indented code on a marker line.
     fn item_cont(&self, item: NodeId) -> String {
         match self.marker_span(item) {
             Some(m) => {
-                let width = self.source[m].trim_start().chars().count();
+                let first = self.tree.node(item).children.first();
+                let end = first
+                    .map(|&c| self.tree.node(c).extent().start)
+                    .filter(|&start| start > m.start && start < m.end)
+                    .unwrap_or(m.end);
+                let width = self.source[m.start..end].trim_start().chars().count();
                 format!("{}{}", self.cont_of(item), " ".repeat(width))
             }
             None => self

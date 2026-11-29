@@ -16,6 +16,8 @@ Related: `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `2610
 Fixing the quoted fence turned up more inputs where the Markdown front end breaks L1/L2 or misreads CommonMark. Some of them let the block view save an edit in the wrong place.
 
 ## Current Reality
+Observed 2026-11-29: the marker-line fix **landed** by the user's decision (Decisions; Evidence, "On landing the marker-line fix"). The next paragraph describes the day before. Desired Reality still isn't met.
+
 Observed 2026-11-28, third cycle that day: indented code on a list marker's line is fixed and **parked, not landed**, because over generated inputs it adds failures (Evidence, "Indented code on a marker line"). The default line's code and the fork's `omega` branch (`3a2ae217`) are unchanged, so the marker-line misreading described below is still present there. Whether to land it is waiting on the user (Decisions).
 
 Observed 2026-11-28, last: the local fork moved onto upstream `v3.20.0` (`261013-panache-local-fixes`). In `md_parse_check.py run` (8,617 documents) 14 differ in CommonMark structure (12 `indented-code-on-marker-line`, 2 `other`) and 17 in GFM (12 and 5); print-back and locks are unchanged. Commit hashes elsewhere in this task name the earlier `v3.18.0` stack; `docs/dependencies.md` maps them. Where this task calls a commit local only, that describes it before `omega` was pushed to the public fork that day.
@@ -296,7 +298,7 @@ A quote that a list item should have left (refined 2026-11-28 before the fix; Co
 - [x] No real document newly differs, fails to print back, locks or panics, in release and debug.
 - [ ] Over generated inputs, no input newly fails to print back, newly panics, or is newly misread where it was read right before. **Not met** (Evidence). The user decided to land the fix regardless (Decisions).
 
-Indented code on a marker line (CommonMark and GFM unless said otherwise). **Written 2026-11-28 after the work**, from the cycle's brief and the criteria for every parser fix below; the work wasn't held to this list while it was done. **State: parked, not landed.** A ticked box describes the parked code (fork `8e291dcc`, Ω bookmark `parked/indented-code-on-marker-line`), not the default line, and holds for the inputs and runs it names.
+Indented code on a marker line (CommonMark and GFM unless said otherwise). **Written 2026-11-28 after the work**, from the cycle's brief and the criteria for every parser fix below; the work wasn't held to this list while it was done. **State: landed 2026-11-29** by the user's decision, with two boxes still not met. A box ticked on 2026-11-28 describes the then parked code (fork `8e291dcc` and its Ω commit), and holds for the inputs and runs it names.
 - [x] On the inputs of `indented_code_on_a_marker_line_is_one_block` (bullet, ordered, nested and quoted lists, blank lines, CRLF, tabs), marker-line code and the lines that continue it are one block, and the block ends where the test says. Expected values agree with cmark-gfm and markdown-it. Shapes known to be read wrongly are listed under "Not covered", among them a quote four or more columns in.
 - [x] On the inputs of `indented_code_loses_its_containers_columns`, indented code in a list item or quote that starts on a later line has no container indentation in its value; the inputs marked as shared also match `pandoc` in all three flavors.
 - [x] On the tested inputs, a session delete leaves the block's other line as written, replacing the block's text takes the whole block, and the rST view shows one literal block.
@@ -305,9 +307,9 @@ Indented code on a marker line (CommonMark and GFM unless said otherwise). **Wri
 - [x] Seven new `omega-md` tests failed before the change each one covers.
 - [ ] Every added test and golden case was seen failing without its source change. **Not met as worded:** `marker_line_code_is_measured_from_its_own_marker` wasn't run against the decoding it guards against. The golden case `indented_code_on_marker_line_commonmark` failed without its source change; for `quoted_item_break_after_block_keeps_marker_commonmark` the golden test wasn't run that way (its six inputs didn't print back on the unchanged parser).
 - [x] The fork's `cargo test --workspace`, `check`, `clippy` and `fmt --check` pass at both commits.
-- [ ] `scripts/check.sh` passes on the parked tree. **Not met as worded:** run in the sandbox it exited 1 at its last step, where headless Chrome didn't start. The steps before it passed, and that step's command, run separately outside the sandbox, passed (Evidence, "Checks on the Ω trees").
+- [x] `scripts/check.sh` passes on the tree with the fix. Met on landing (2026-11-29), in one run outside the sandbox, exit 0. On 2026-11-28 the sandboxed run had exited 1 where headless Chrome didn't start (Evidence, "Checks on the Ω trees").
 - [x] On the real documents measured, `indented-code-on-marker-line` falls to 0 and no document newly differs, fails to print back, locks or panics, in release and debug.
-- [ ] Over generated inputs, no input newly fails to print back, newly panics, loses a right block structure or a right code value, or gains an accepted write (moves included) whose result the references read differently. **Not met** (Evidence). This is why the fix is parked.
+- [ ] Over generated inputs, no input newly fails to print back, newly panics, loses a right block structure or a right code value, or gains an accepted write (moves included) whose result the references read differently. **Not met** (Evidence). This is why the fix was parked; the user decided to land it regardless (Decisions).
 
 The task as a whole stays open while Desired Reality isn't met. Each further parser fix:
 - [ ] has a synthetic regression test in `omega-md` that failed first, and a golden case in the fork;
@@ -315,7 +317,15 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
 - [ ] lowers its label's count in `md_parse_check.py run` and makes no document newly differ, fail to print back or panic.
 
 ## Evidence
-### Indented code on a marker line (2026-11-28, third cycle; parked)
+### On landing the marker-line fix (2026-11-29)
+- The fork's `omega` fast-forwarded from `3a2ae217` to `8e291dcc` (old tip `omega-pre-marker-code`). The Ω commit rebased without conflicts onto the default line, which by then held the fixes for review findings 5 and 6.
+- `scripts/check.sh`, outside the sandbox: exit 0, 949 passed, 0 failed, 4 ignored, 41 page tests.
+- Fork: `cargo test --workspace` 7213 passed, 0 failed, 10 ignored; `check`, `clippy --workspace --all-targets --all-features -- -D warnings` and `fmt --check` clean.
+- `md_parse_check.py --self-test` passed (release). `run`, release (8,955 documents) and debug (8,959, the transcripts having grown): no document is labelled `indented-code-on-marker-line`; documents differing in structure are 3 in CommonMark, 6 in GFM and 39 in Pandoc; 0, 1 and 4 don't print back; no panics. The 2026-11-28 comparison had 2, 5 and 38. None of the three increases comes from this fix: each document listed as differing in structure in any flavor (44 in the release run) was read again with `md_parse_check.py check` by the code before the fix (`omega-pre-marker-code`, `b61e4719`) and after it. The listed flavors' readings are identical in all of them. One, listed for Pandoc, differs between the builds in CommonMark and GFM only, going from the marker-line split to agreeing. One CommonMark and one Pandoc entry is this task file, whose text grew.
+- Read on output (`omega`, a bullet item with a function on its marker line and a paragraph after it): `sem --values` gives one code block, `def f():` and its indented line, then the paragraph; `view --as rst` shows one literal block.
+- The generated-input and write comparisons weren't rerun.
+
+### Indented code on a marker line (2026-11-28, third cycle; parked then)
 **Where it is.** Nothing landed. Fork (`../panache-omega`), local branch `parked/indented-code-on-marker-line`, two commits on `omega` (`3a2ae217`): `a90a7247` (quote markers before a buffered heading or break) and `8e291dcc` (the merge). Ω: the commit under the local bookmark `parked/indented-code-on-marker-line` (`omega-md` value decoding, one `omega-core` fix, tests). It needs the fork branch checked out to pass. Drafts: `docs/upstream/panache/16-quote-marker-before-buffered-break/` and `17-indented-code-on-marker-line/`. They have no `demo.md`, since draft 16's input doesn't print back on the current parser and the repo's Markdown is part of the round-trip checks.
 
 **Causes** (observed).
@@ -421,7 +431,8 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
 - Read on the one affected corpus file: its quote now ends before the list item that followed it.
 
 ## Decisions
-- **waiting on the user (opened 2026-11-28): whether to land the parked marker-line fix.** Under the cycle's rule it isn't landed: over generated inputs 77 CommonMark and 393 GFM inputs newly fail to print back, 15 GFM ones newly panic, 12 in each flavor lose a right block structure, some code values that were right are wrong in documents already misread, and some moves are newly accepted whose result the references read differently (Evidence, "Indented code on a marker line"). Choices:
+- **decided (user, 2026-11-29): land the whole marker-line fix** (both fork commits and the Ω commit). After the report of 2026-11-28 the user answered: "Land all of it". What had been put to them: the real-document corrections; over generated inputs, 77 CommonMark and 393 GFM inputs newly failing to print back, 15 new GFM panics, 12 in each flavor losing a right block structure, some right code values becoming wrong and some newly accepted moves read differently by the references; and the unmet acceptance boxes. The decision is about this fix; it sets no rule for later parser fixes.
+- **the question as it stood on 2026-11-28:** whether to land the parked marker-line fix. Under the cycle's rule it isn't landed: over generated inputs 77 CommonMark and 393 GFM inputs newly fail to print back, 15 GFM ones newly panic, 12 in each flavor lose a right block structure, some code values that were right are wrong in documents already misread, and some moves are newly accepted whose result the references read differently (Evidence, "Indented code on a marker line"). Choices:
   - land both fork commits and the Ω commit;
   - land the marker fix `a90a7247` alone, with its test and the `> - - > pre` input changes. It adds no failure and changes no outline that printed back, and it opens inputs that were locked, many of them misread;
   - leave all of it parked while older defects are fixed.
@@ -459,8 +470,8 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
 - For the user: whether to widen the measurement to other Markdown on the machine. Nothing outside the transcript stores and this repo was read.
 
 ## Next Actions
-- The user's decision on the parked fix (Decisions). To land: fast-forward the fork's `omega` to `parked/indented-code-on-marker-line` after marking the old tip `omega-pre-marker-code`, rebase the Ω bookmark onto the default line, rerun `scripts/check.sh`, and update `docs/dependencies.md`, the drafts' index and the README's Status.
-- ~~(b), indented code on a marker line (12 real documents), is ready to be taken.~~ Fixed and parked 2026-11-28 (first entry above). It had two parts: the parser's one-line block for the marker line, and `omega-md`'s fixed four-column strip for indented code in a list item. A parser fix alone would leave the merged block's value with the item's indentation.
+- ~~The user's decision on the parked fix.~~ Landed 2026-11-29. Open follow-up: the older defects it exposes ("Older defects" and "Not covered" under its evidence).
+- ~~(b), indented code on a marker line (12 real documents), is ready to be taken.~~ Fixed 2026-11-28, landed 2026-11-29 (first entry above). It had two parts: the parser's one-line block for the marker line, and `omega-md`'s fixed four-column strip for indented code in a list item. A parser fix alone would leave the merged block's value with the item's indentation.
 - ~~Describe the locked block in the README before code.~~ Drafted 2026-11-26 (README, "Locked blocks"), and its choices settled with the user the same day. The draft was held until the setext panic it reached through the corpus move law was fixed.
 - ~~Spike the boundary check.~~ Done 2026-11-26 (Investigations, "Spike: finding a safe boundary").
 - ~~Open the implementation follow-on with acceptance criteria.~~ Opened 2026-11-26: `261126-locked-blocks`. Parser causes stay here.

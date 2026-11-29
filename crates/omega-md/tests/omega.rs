@@ -540,6 +540,247 @@ fn deleting_a_quote_in_a_list_item_keeps_the_quote_after_the_list() {
     }
 }
 
+/// The values of a document's code blocks, in order.
+fn code_values(source: &str, flavor: Flavor) -> Vec<String> {
+    let tree = Panache::new(flavor).embed(source);
+    tree.check(source.len())
+        .unwrap_or_else(|e| panic!("{} {source:?}: {e}", flavor.name()));
+    tree.preorder()
+        .into_iter()
+        .filter(|&n| tree.node(n).kind == Kind::CodeBlock)
+        .map(|n| tree.node(n).attrs["value"].clone())
+        .collect()
+}
+
+/// Indented code that starts on a list marker's line is one block with the
+/// indented lines after it, as cmark-gfm and markdown-it read it. (Panache
+/// ended the first block with the marker's line and opened a second one, so a
+/// delete of one half could respell the other,
+/// `tasks/open/261126-lossy-markdown-parses.md`.)
+#[test]
+fn indented_code_on_a_marker_line_is_one_block() {
+    let cases: &[(&str, &[&str])] = &[
+        ("-     x\n      y\n", &["x\ny\n"]),
+        ("-     x\n\n      y\n", &["x\n\ny\n"]),
+        ("-     x\n      y\n\n      z\nafter\n", &["x\ny\n\nz\n"]),
+        ("-     x\n      \n      y\n", &["x\n\ny\n"]),
+        ("-     x\n          \n      y\n", &["x\n    \ny\n"]),
+        ("-      x\n       y\n", &[" x\n y\n"]),
+        ("-     x\n       y\n", &["x\n y\n"]),
+        ("1.     x\n       y\n", &["x\ny\n"]),
+        ("10.     x\n        y\n", &["x\ny\n"]),
+        ("  -     x\n        y\n", &["x\ny\n"]),
+        ("- a\n-     x\n      y\n- b\n", &["x\ny\n"]),
+        ("- -     x\n        y\n", &["x\ny\n"]),
+        ("- a\n\n  -     x\n        y\n", &["x\ny\n"]),
+        ("> -     x\n>       y\n", &["x\ny\n"]),
+        ("> -     x\n>\n>       y\n", &["x\n\ny\n"]),
+        ("- > -     x\n  >       y\n", &["x\ny\n"]),
+        ("-     x\r\n      y\r\n", &["x\ny\n"]),
+        ("-     x\n      y", &["x\ny\n"]),
+        ("-\t\tx\n\t\ty\n", &["  x\n  y\n"]),
+        ("-\t\tx\n      y\n", &["  x\ny\n"]),
+        ("-     > x\n      - y\n", &["> x\n- y\n"]),
+        ("-     ```\n      y\n", &["```\ny\n"]),
+        // What ends the block.
+        ("-     x\n- b\n", &["x\n"]),
+        ("-     x\n     y\n", &["x\n"]),
+        ("-     x\n\n  y\n", &["x\n"]),
+        ("-     x\ny\n", &["x\n"]),
+        // A blank line without the quote's marker ends the quote.
+        ("> -     x\n\n>       y\n", &["x\n", "  y\n"]),
+        // A line that reaches the inner item's columns but not the quote
+        // inside the outer item.
+        ("- > -     x\n>       y\n", &["x\n", "  y\n"]),
+    ];
+    for (source, values) in cases {
+        for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+            assert!(panache_lossless(source, flavor), "{source:?}");
+            assert_eq!(
+                code_values(source, flavor),
+                *values,
+                "{} {source:?}",
+                flavor.name()
+            );
+        }
+    }
+}
+
+/// Indented code loses the columns of the containers around it and four more.
+/// A tab that crosses that column leaves spaces for the rest of its width.
+/// (Four columns were stripped whatever held the block, so indented code in a
+/// list item kept the item's indentation in its value.)
+#[test]
+fn indented_code_loses_its_containers_columns() {
+    // What pandoc-markdown and CommonMark agree on.
+    let shared = [
+        ("- a\n\n      y\n      z\n", "y\nz\n"),
+        ("1. a\n\n       y\n", "y\n"),
+        ("- - a\n\n        y\n", "y\n"),
+        ("- a\n\n  - b\n\n        y\n", "y\n"),
+        ("- a\n\n       y\n", " y\n"),
+        ("- a\n\n\t\ty\n", "  y\n"),
+        ("- a\n\n\t  y\n", "y\n"),
+        ("- a\n\n      y\n\n\n      z\n", "y\n\n\nz\n"),
+        ("- a\r\n\r\n      y\r\n      z\r\n", "y\nz\n"),
+        ("> - a\n>\n>       y\n", "y\n"),
+        ("    y\n\tz\n", "y\nz\n"),
+    ];
+    let commonmark = [
+        ("-\n      y\n      z\n", "y\nz\n"),
+        (">     y\n>     z\n", "y\nz\n"),
+        (">\t\ty\n", "  y\n"),
+        ("> \t\ty\n", "  y\n"),
+        ("- a\n\n      y\n          \n      z\n", "y\n    \nz\n"),
+    ];
+    for flavor in [Flavor::CommonMark, Flavor::Gfm, Flavor::Pandoc] {
+        for (source, value) in shared {
+            assert_eq!(
+                code_values(source, flavor),
+                [value],
+                "{} {source:?}",
+                flavor.name()
+            );
+        }
+    }
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        for (source, value) in commonmark {
+            assert_eq!(
+                code_values(source, flavor),
+                [value],
+                "{} {source:?}",
+                flavor.name()
+            );
+        }
+    }
+}
+
+/// Code on a marker's line is measured from that marker. (Panache nests lists
+/// that aren't there on some earlier lines, `10)       - n` among them, so
+/// adding up the items around a block can take columns off its code.)
+#[test]
+fn marker_line_code_is_measured_from_its_own_marker() {
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        for (source, value) in [
+            ("> 10)       - n\n> -       :::\n", "  :::\n"),
+            ("p\n\n>1. # h\n>       - m\n>-       [ ] t\n", "  [ ] t\n"),
+        ] {
+            assert_eq!(
+                code_values(source, flavor).last().map(String::as_str),
+                Some(value),
+                "{} {source:?}",
+                flavor.name()
+            );
+        }
+    }
+}
+
+/// The rST view's literal block holds the code, without the list item's
+/// indentation.
+#[test]
+fn the_rst_view_shows_marker_line_code_as_one_literal_block() {
+    let source = "-     x\n      y\n";
+    let session = Session::open(Panache::default(), source.to_owned());
+    let view = session.view(&omega_rst::RstProjector);
+    assert_eq!(view.matches("::").count(), 1, "{view:?}");
+    assert_eq!(view, "- ::\n\n      x\n      y\n");
+}
+
+/// No write respells a line of the block it didn't select: the block is the
+/// only child of its item, so it can't be deleted alone, and deleting what
+/// follows it in the item leaves both its lines as written. (Deleting the
+/// first half of the split block saved `-       y`, giving `y` two spaces.)
+#[test]
+fn deleting_around_indented_code_on_a_marker_line_keeps_its_lines() {
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        let source = "-     x\n      y\n";
+        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let code = first(&session, &Kind::CodeBlock);
+        assert!(session.delete(code).is_err(), "{:?}", session.flush());
+        assert_eq!(session.flush(), source, "{}", flavor.name());
+
+        let source = "-     x\n      y\n\n  p\n- b\n";
+        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let paragraph = first(&session, &Kind::Paragraph);
+        session.delete(paragraph).unwrap();
+        assert_eq!(session.flush(), "-     x\n      y\n- b\n");
+        assert_eq!(code_values(session.flush(), flavor), ["x\ny\n"]);
+    }
+}
+
+/// Replacing the block's text takes both lines, as they are written in the
+/// item.
+#[test]
+fn replacing_indented_code_on_a_marker_line_takes_the_whole_block() {
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        let source = "-     x\n      y\n\n  p\n";
+        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let code = first(&session, &Kind::CodeBlock);
+        assert_eq!(session.text(code).unwrap(), "    x\n      y\n");
+        session.replace(code, "    z\n      w\n      v\n").unwrap();
+        assert_eq!(session.flush(), "-     z\n      w\n      v\n\n  p\n");
+        assert_eq!(code_values(session.flush(), flavor), ["z\nw\nv\n"]);
+    }
+}
+
+/// A block moved into an item whose marker line holds indented code is
+/// written one column past the marker, the item's content column. (The
+/// session took every space after the marker for the item's indent, so it
+/// wrote the block six columns in, where CommonMark reads indented code. A
+/// move of a list with code of its own was refused while code values kept the
+/// containers' indentation, and was accepted once they didn't.)
+#[test]
+fn a_move_into_an_item_with_marker_line_code_is_indented_to_the_item() {
+    let cases = [
+        (
+            "+ b\n\n      c\n-     x\n\n  a\n",
+            "-     x\n\n  a\n\n  + b\n\n        c\n",
+        ),
+        ("+ b\n-     x\n  a\n", "-     x\n  a\n\n  + b\n"),
+    ];
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        for (source, moved) in cases {
+            let mut session = Session::open(Panache::new(flavor), source.to_owned());
+            let nodes = session.tree().preorder();
+            let of = |kind: Kind| {
+                nodes
+                    .iter()
+                    .copied()
+                    .filter(|&n| session.tree().node(n).kind == kind)
+                    .collect::<Vec<_>>()
+            };
+            let list = session.id(of(Kind::BulletList)[0]);
+            let item = *of(Kind::ListItem).last().unwrap();
+            let end = session.tree().node(item).children.len();
+            let item = session.id(item);
+            session.move_block(list, item, end).unwrap();
+            assert_eq!(session.flush(), moved, "{} {source:?}", flavor.name());
+        }
+    }
+}
+
+/// A heading or thematic break four or more columns in, after a block in a
+/// quoted list item, keeps its line's quote marker. (The line was buffered
+/// as the item's text, and the heading or break was built from the text
+/// alone, so the tree didn't print back.)
+#[test]
+fn a_break_after_a_block_in_a_quoted_item_prints_back() {
+    for source in [
+        "> - ```\n>   ```\n>     ***\n",
+        "> - ```\n>   ```\n>      # g\n",
+        "> -     x\n>      ***\n",
+        "> > - ```\n> >   ```\n> >     ***\n",
+    ] {
+        for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+            assert!(
+                panache_lossless(source, flavor),
+                "{} {source:?}",
+                flavor.name()
+            );
+        }
+    }
+}
+
 // Regression tests for Panache bugs fixed in the local fork
 // (`tasks/open/261013-panache-local-fixes.md`). Each was pinned as a known
 // deviation while `omega-md` built on upstream Panache.

@@ -181,59 +181,278 @@ pub(crate) fn inline_code_value(code: &SyntaxNode) -> String {
 /// A code block's value (every line ending in `\n`) and language.
 pub(crate) fn code_block_value(block: &SyntaxNode) -> (String, Option<String>) {
     let fenced = block.children().any(|c| c.kind() == Md::CODE_FENCE_OPEN);
-    // How far the opening fence is indented: content lines lose up to that
-    // many spaces. Indented code loses up to four columns.
-    let strip = if fenced {
-        block
-            .children_with_tokens()
-            .take_while(|e| e.as_node().is_none_or(|n| n.kind() != Md::CODE_FENCE_OPEN))
-            .filter_map(|e| e.into_token())
-            .filter(|t| t.kind() == Md::WHITESPACE)
-            .map(|t| t.text().len())
-            .sum()
-    } else {
-        4
-    };
     let language = block
         .descendants_with_tokens()
         .filter_map(|e| e.into_token())
         .find(|t| t.kind() == Md::CODE_LANGUAGE)
         .map(|t| t.text().to_owned());
+    let Some(content) = block.children().find(|c| c.kind() == Md::CODE_CONTENT) else {
+        return (String::new(), language);
+    };
+    let value = if fenced {
+        fenced_value(block, &content)
+    } else {
+        indented_value(block, &content)
+    };
+    (value, language)
+}
+
+/// A fenced block's content: each line without its container prefix, and
+/// without as many columns of white space as the opening fence is indented by.
+fn fenced_value(block: &SyntaxNode, content: &SyntaxNode) -> String {
+    let strip: usize = block
+        .children_with_tokens()
+        .take_while(|e| e.as_node().is_none_or(|n| n.kind() != Md::CODE_FENCE_OPEN))
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() == Md::WHITESPACE)
+        .map(|t| t.text().len())
+        .sum();
     let mut value = String::new();
-    if let Some(content) = block.children().find(|c| c.kind() == Md::CODE_CONTENT) {
-        let mut line = String::new();
-        let finish = |line: &mut String, value: &mut String| {
-            let drop = line
-                .char_indices()
-                .scan(0, |col, (i, c)| {
-                    if *col >= strip || !matches!(c, ' ' | '\t') {
-                        None
-                    } else {
-                        *col = if c == '\t' { strip } else { *col + 1 };
-                        Some(i + c.len_utf8())
-                    }
-                })
-                .last()
-                .unwrap_or(0);
-            value.push_str(&line[drop..]);
-            value.push('\n');
-            line.clear();
-        };
-        for token in content
-            .descendants_with_tokens()
-            .filter_map(|e| e.into_token())
-        {
-            match token.kind() {
-                kind if is_prefix(kind) => {}
-                Md::NEWLINE => finish(&mut line, &mut value),
-                _ => line.push_str(token.text()),
-            }
-        }
-        if !line.is_empty() {
-            finish(&mut line, &mut value);
+    let mut line = String::new();
+    let finish = |line: &mut String, value: &mut String| {
+        let drop = line
+            .char_indices()
+            .scan(0, |col, (i, c)| {
+                if *col >= strip || !matches!(c, ' ' | '\t') {
+                    None
+                } else {
+                    *col = if c == '\t' { strip } else { *col + 1 };
+                    Some(i + c.len_utf8())
+                }
+            })
+            .last()
+            .unwrap_or(0);
+        value.push_str(&line[drop..]);
+        value.push('\n');
+        line.clear();
+    };
+    for token in content
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+    {
+        match token.kind() {
+            kind if is_prefix(kind) => {}
+            Md::NEWLINE => finish(&mut line, &mut value),
+            _ => line.push_str(token.text()),
         }
     }
-    (value, language)
+    if !line.is_empty() {
+        finish(&mut line, &mut value);
+    }
+    value
+}
+
+/// A position in a source line: the bytes walked and the column they reach,
+/// with a tab stop every four columns.
+#[derive(Clone, Copy, Default)]
+struct LinePos {
+    at: usize,
+    column: usize,
+}
+
+impl LinePos {
+    fn advance(&mut self, byte: u8) {
+        self.column = if byte == b'\t' {
+            (self.column / 4 + 1) * 4
+        } else {
+            self.column + 1
+        };
+        self.at += 1;
+    }
+
+    /// This position after the spaces and tabs that follow it.
+    fn past_blanks(mut self, line: &[u8]) -> Self {
+        while let Some(&byte @ (b' ' | b'\t')) = line.get(self.at) {
+            self.advance(byte);
+        }
+        self
+    }
+}
+
+/// A container that takes columns or a marker off its lines.
+enum Indenting {
+    Quote,
+    /// A list item: where its marker is in the document, the marker's length,
+    /// and how many columns in its content starts, counted from the quote
+    /// around it (or the start of the line), as its marker's line shows.
+    Item {
+        marker: usize,
+        length: usize,
+        column: usize,
+    },
+}
+
+/// The block quotes and list items around `block`, outermost first, with each
+/// item's content column read from its marker line. (Other containers that indent their
+/// blocks, such as footnote definitions, are opaque, so no code block inside
+/// one is read.)
+fn indenting_containers(block: &SyntaxNode) -> Vec<Indenting> {
+    let mut nodes: Vec<SyntaxNode> = block.ancestors().skip(1).collect();
+    nodes.reverse();
+    let mut containers = Vec::new();
+    for node in nodes {
+        match node.kind() {
+            Md::BLOCK_QUOTE => containers.push(Indenting::Quote),
+            Md::LIST_ITEM => {
+                let Some(marker) = node
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == Md::LIST_MARKER)
+                else {
+                    continue;
+                };
+                let (before, line) = line_around(&marker);
+                let at = token_span(&marker).start;
+                let start = at - before;
+                let length = marker.text().len();
+                containers.push(Indenting::Item {
+                    marker: at,
+                    length,
+                    column: 0,
+                });
+                let last = containers.len() - 1;
+                let bytes = line.as_bytes();
+                let quote = walk_prefix(&containers[..last], bytes, start).quote;
+                // The content starts past the marker and the one to four
+                // columns after it. With more than that, or nothing, it
+                // starts one column on.
+                let mut end = LinePos::default();
+                while end.at < before + length {
+                    end.advance(bytes[end.at]);
+                }
+                let text = end.past_blanks(bytes);
+                let blank = matches!(bytes.get(text.at), None | Some(b'\n' | b'\r'));
+                let spaces = text.column - end.column;
+                let content = if blank || !(1..=4).contains(&spaces) {
+                    end.column + 1
+                } else {
+                    text.column
+                };
+                if let Indenting::Item { column, .. } = &mut containers[last] {
+                    *column = content.saturating_sub(quote);
+                }
+            }
+            _ => {}
+        }
+    }
+    containers
+}
+
+/// The bytes of `token`'s line that come before it, and the whole line.
+fn line_around(token: &Token) -> (usize, String) {
+    let mut before = Vec::new();
+    let mut previous = token.prev_token();
+    while let Some(t) = previous {
+        if let Some(newline) = t.text().rfind('\n') {
+            before.push(t.text()[newline + 1..].to_owned());
+            break;
+        }
+        before.push(t.text().to_owned());
+        previous = t.prev_token();
+    }
+    let mut line: String = before.into_iter().rev().collect();
+    let at = line.len();
+    let mut next = Some(token.clone());
+    while let Some(t) = next {
+        line.push_str(t.text());
+        if t.text().contains('\n') {
+            break;
+        }
+        next = t.next_token();
+    }
+    (at, line)
+}
+
+/// What the containers around a block take off one of its lines.
+struct LinePrefix {
+    /// The position after the last marker on the line.
+    walked: LinePos,
+    /// The column the content of the innermost quote on the line starts at,
+    /// or 0.
+    quote: usize,
+    /// The column the innermost container's content starts at, which can be
+    /// further along than `walked`, or fall inside a tab.
+    content: usize,
+}
+
+/// Walk the prefixes that `containers` put on the line starting at byte
+/// `start` of the document. A list item's column is counted from the quote
+/// around it and already includes the items in between, so each item replaces
+/// what the one outside it said.
+fn walk_prefix(containers: &[Indenting], line: &[u8], start: usize) -> LinePrefix {
+    let mut at = LinePrefix {
+        walked: LinePos::default(),
+        quote: 0,
+        content: 0,
+    };
+    for container in containers {
+        match *container {
+            Indenting::Quote => {
+                let mut next = at.walked.past_blanks(line);
+                if line.get(next.at) != Some(&b'>') {
+                    continue;
+                }
+                next.advance(b'>');
+                at.walked = next;
+                // One column of following white space belongs to the marker.
+                let space = matches!(line.get(next.at), Some(b' ' | b'\t'));
+                at.quote = next.column + usize::from(space);
+                at.content = at.quote;
+            }
+            Indenting::Item {
+                marker,
+                length,
+                column,
+            } => {
+                // On the marker's own line the walk goes past the marker.
+                if marker >= start && marker + length <= start + line.len() {
+                    while at.walked.at < marker + length - start {
+                        at.walked.advance(line[at.walked.at]);
+                    }
+                }
+                at.content = at.quote + column;
+            }
+        }
+    }
+    at
+}
+
+/// Indented code: each line without the prefixes and columns of the containers
+/// around the block and four columns more. A tab that crosses that column
+/// leaves spaces for the rest of its width. The lines are read from the
+/// source, since the columns depend on everything before them.
+fn indented_value(block: &SyntaxNode, content: &SyntaxNode) -> String {
+    let Some(first) = content.first_token() else {
+        return String::new();
+    };
+    let (before, mut text) = line_around(&first);
+    let mut start = token_span(&first).start - before;
+    text.truncate(before);
+    text.push_str(&content.text().to_string());
+
+    let containers = indenting_containers(block);
+    let mut value = String::new();
+    for line in text.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let body = body.strip_suffix('\r').unwrap_or(body);
+        let prefix = walk_prefix(&containers, body.as_bytes(), start);
+        let (mut walked, code) = (prefix.walked, prefix.content + 4);
+        while walked.column < code {
+            match body.as_bytes().get(walked.at) {
+                Some(&byte @ (b' ' | b'\t')) => walked.advance(byte),
+                _ => break,
+            }
+        }
+        // The list marker's line can leave the walk past the code's column
+        // only by a tab, whose remaining columns are the code's.
+        for _ in code..walked.column {
+            value.push(' ');
+        }
+        value.push_str(&body[walked.at..]);
+        value.push('\n');
+        start += line.len();
+    }
+    value
 }
 
 /// The LaTeX source of a fenced code block whose info string is exactly

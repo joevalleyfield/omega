@@ -5,29 +5,22 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-29 (after fixing review findings 5 and 6). The first item
-below dates from 2026-11-28 and is unchanged.*
+*PM cycle, 2026-11-29 (after fixing review findings 5 and 6), updated the same
+day when the user decided to land the marker-line fix.*
 
-1. **Decide on the parked marker-line fix** (`261126-lossy-markdown-parses`,
-   Decisions; waiting on the user). Nothing landed, so `omega` in the fork and
-   the default line still read marker-line indented code as two blocks. The fix is
-   on the local branch `parked/indented-code-on-marker-line` in both
-   repositories. Engineer's measurements: on 8,819 real documents, 12 parses
-   change in each of CommonMark and GFM, all to match both references, and the
-   damaging code-block deletes and moves measured on those 12 stop. On 288,770
-   generated inputs, 77 CommonMark and 393 GFM newly fail to print back, 15 GFM
-   newly panic and 12 in each flavor lose a right block structure. Some code
-   values that were right become wrong (in documents already misread), and some
-   moves are newly accepted whose result the references read differently. The
-   PM didn't rerun these. On the default line the PM ran `scripts/check.sh` in
-   the sandbox: 931 passed, 0 failed, 4 ignored, 128/128 round trips exact; the
-   page test didn't run because Chrome can't start there. The task's acceptance
-   criteria for this fix were written after the work, and three are not met: new
-   failures on generated inputs, `scripts/check.sh` on the parked tree (the page
-   test passed only when run separately, outside the sandbox) and seeing every
-   added test fail without its fix. The engineer's first report overstated the
-   last and claimed task text that hadn't been written; the PM's review caught
-   the missing criteria.
+1. **The marker-line indented code fix is landed** (`261126-lossy-markdown-parses`;
+   decided by the user, 2026-11-29). The fork's `omega` is at `8e291dcc` (old tip
+   `omega-pre-marker-code`). On landing, `scripts/check.sh` passed outside the
+   sandbox (949 passed, 0 failed, 4 ignored, 41 page tests), as did the fork's
+   tests (7213 passed, 0 failed, 10 ignored), check, Clippy and format. In
+   `md_parse_check.py run` no real document shows the misreading; 3 differ in
+   CommonMark structure and 6 in GFM, higher by one each than the day before's
+   comparison on an older snapshot (the PM reread every differing document with
+   the old and new code; the increases don't come from the fix). The cost measured the day before on 288,770
+   generated inputs stands and wasn't rerun: 77 CommonMark and 393 GFM newly fail
+   to print back, 15 GFM newly panic, 12 in each flavor lose a right block
+   structure, some right code values become wrong, and some newly accepted moves
+   are read differently by the references. The older defects it exposes are open.
 2. **The faults in review findings 5 and 6 are fixed** (`261126-toas-omega-review`,
    `1bff9170`; finding 6 on Unix). Send through a block now gives the start of
    the next line that has text, and ordinary termination of the server stops a
@@ -44,13 +37,12 @@ below dates from 2026-11-28 and is unchanged.*
 3. **Next** (PM's proposal): triage stage 1 styles into a task with testable
    requirements. The README specifies styles and the Status table lists them as
    not implemented, they have no task, and they block
-   `261015-operation-spelling-style`. This work does not depend on the parser
-   decision. Further parser fixes would stack on the undecided one, so the PM
-   still proposes holding them.
+   `261015-operation-spelling-style`. It was proposed while the parser decision
+   was open, and the proposal to hold further parser fixes lapses with it.
 
-**The parser fork is on upstream `v3.20.0`** (`3a2ae217`, pushed as `omega` to
-the public fork; the old tip is `omega-pre-320`), by the user's decision on 2026-11-28. All six local fixes are
-still needed. `scripts/check.sh` passes (931 passed, 0 failed, 4 ignored, 41 page
+**The parser fork is on upstream `v3.20.0`**, by the user's decision on
+2026-11-28 (tip then `3a2ae217`; the old tip is `omega-pre-320`). The six local
+fixes it carried over were all still needed. `scripts/check.sh` passes (931 passed, 0 failed, 4 ignored, 41 page
 tests), as do the fork's tests (7211 passed, 0 failed, 10 ignored). Documents
 differing in structure from both references fell from 17 to 14 in CommonMark and
 from 20 to 17 in GFM. Generated inputs weren't compared across the rebase, so
@@ -130,13 +122,8 @@ Markdown round trips).
 - **Send inside a list or quote** (`261126-toas-omega-review`, Open Fronts):
   where the result should go, with the related question for an rST paragraph
   ending in `::`.
-- **The parked marker-line fix:** land all of it, land only the quote-marker
-  commit (`a90a7247`), or keep it parked. The quote-marker commit alone added no
-  print-back failure or panic in the engineer's release comparisons, but of
-  1,911 CommonMark inputs it unlocks, only 900 read as both references do, so
-  some that refused writes would accept them while misread.
 - **Drafts 16 and 17** (`docs/upstream/panache/`) are the user's to post or
-  not. Their commits are only on the parked branch.
+  not. Their commits are on the fork's `omega` branch.
 - **Draft 15** (`docs/upstream/panache/`) is the user's to post or not. Its
   commit now sits on upstream `v3.20.0` in the local fork.
 - **Draft 14** (`docs/upstream/panache/`) is the user's to post or not. Its
