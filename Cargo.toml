@@ -5,6 +5,13 @@ exclude = ["third_party", ".workspaces"]
 # Spikes are throwaway: add each one here explicitly (e.g. "spikes/panache")
 # when it's created, and remove it when it's deleted or promoted into crates/.
 
+# Tests spend most of their time parsing, so they're built optimized
+# (`tasks/open/261129-test-run-time.md`). Set on `dev`, which `test` inherits,
+# so that `cargo build` and `cargo test` share one build. Debug assertions and
+# overflow checks stay on.
+[profile.dev]
+opt-level = 2
+
 [workspace.package]
 version = "0.0.0"
 edition = "2024"

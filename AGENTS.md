@@ -226,6 +226,10 @@ candidates into git-ignored `third_party/` at the pins in
 [docs/dependencies.md](docs/dependencies.md). It's for reading and spikes,
 not a build input; keep the script and the manifest in sync.
 
+Dev builds, tests included, use `opt-level = 2` (`Cargo.toml`): unoptimized,
+the test run took several times as long. Debug assertions stay on. For
+stepping through code in a debugger, set `CARGO_PROFILE_DEV_OPT_LEVEL=0`.
+
 There's no coverage gate during exploration (user decision, 2026-10-11).
 Coverage is reported so a gate can be added once there's real code.
 

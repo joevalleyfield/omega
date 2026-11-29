@@ -12,7 +12,7 @@ keywords: tooling, investigation, active, performance
 
 decided (user, 2026-11-29): profile the tests. If the time is plain volume, it can probably be left alone. If it shows a wasteful algorithm or plainly redundant tests, probably act on that.
 
-Status: profiled. Nothing is changed yet.
+Status: profiled, and dev builds are now optimized (decided, user, 2026-11-29). The other proposals are not started.
 
 ## How to read the numbers
 
@@ -57,14 +57,19 @@ The rebuild column used a touched file, so it may understate the cost of a real 
 - observed: coverage understates what these inputs do. They have found real bugs: a marker-line bug (`261013-panache-local-fixes`, 2026-10-13) and the skipped-heading-level section move (`261016-section-moves`, 2026-11-29).
 - inferred: the project's documents keep growing, so the tests over them will keep getting slower.
 
+## Done: optimized builds (decided, user, 2026-11-29)
+
+`opt-level = 2` is set on the `dev` profile in `Cargo.toml`, which `test` inherits. Setting it on `test` alone would make `scripts/check.sh` compile everything twice, so ordinary dev builds are optimized too. `CARGO_PROFILE_DEV_OPT_LEVEL=0` turns it off for a debugging session.
+
+observed: `scripts/check.sh` took 237 s up to the browser step, where the sandbox stops Chrome; the latest full run before, which stopped at the same step, took 673 s. The build directory wasn't emptied for either. 977 tests passed, none failed, 4 ignored; clippy, format, 133 of 133 round trips and the rST oracle's self-test passed. Run separately outside the sandbox, the 41 page tests passed.
+
 ## Proposals (proposed)
 
-In the order I'd take them. The first is an idea of the agent's: build tests with `opt-level = 2`. It is one setting, removes no checks, and gave the largest saving.
+In the order I'd take them.
 
-1. Optimize test builds. Level 1 saves a little build time for a slightly slower run.
-2. Copy the opened session in tests that try many writes on one document. This needs `Session` to be cloneable, a small public addition, or a test helper.
-3. Let `replace` skip the re-read when the text is unchanged. This changes product code, and the self-assignment test would then no longer check that reading the same text twice gives the same tree, so keep a separate check of that.
-4. Use sets in the law checks. The measured gain is small.
+1. Copy the opened session in tests that try many writes on one document. This needs `Session` to be cloneable, a small public addition, or a test helper.
+2. Let `replace` skip the re-read when the text is unchanged. This changes product code, and the self-assignment test would then no longer check that reading the same text twice gives the same tree, so keep a separate check of that.
+3. Use sets in the law checks. The measured gain is small.
 
 Keeping the project's own documents as test input is the other part of this: the time they cost is volume. Revisit if the run is still too slow after the changes above.
 
