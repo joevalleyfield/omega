@@ -10,7 +10,7 @@ reading of that, **proposed** unless labelled otherwise.
 
 ## Cadence
 
-Cycles since last maintenance: 2
+Cycles since last maintenance: 3
 
 - A cycle that starts with the count at 4 or more is a maintenance cycle: this
   procedure is its selected issue.

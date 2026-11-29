@@ -5,8 +5,8 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-29 (after fixing review findings 5 and 6), updated the same
-day when the user decided to land the marker-line fix.*
+*PM cycle, 2026-11-29 (stage 1 styles). Items 1 and 2 are from earlier the same
+day.*
 
 1. **The marker-line indented code fix is landed** (`261126-lossy-markdown-parses`;
    decided by the user, 2026-11-29). The fork's `omega` is at `8e291dcc` (old tip
@@ -34,11 +34,22 @@ day when the user decided to land the marker-line fix.*
    exact, then Chrome failed to start. The engineer ran the page test by itself
    outside the sandbox (41 passed). The PM also tried both fixes on a real
    server and saw the list case break up as documented.
-3. **Next** (PM's proposal): triage stage 1 styles into a task with testable
-   requirements. The README specifies styles and the Status table lists them as
-   not implemented, they have no task, and they block
-   `261015-operation-spelling-style`. It was proposed while the parser decision
-   was open, and the proposal to hold further parser fixes lapses with it.
+3. **Stage 1 styles have a task, and its first slice is built**
+   (`261129-stage-1-styles`). `omega spellings FILE` reports, without changing
+   anything, how a document spells its bullets, headings, emphasis and other
+   listed choices (the README section is proposed). This cycle chose it because
+   styles were specified with no task, and blocked
+   `261015-operation-spelling-style`. Observed in the block view: enclosing text
+   as a list in an all-`*` document writes `-`, and retyping to a heading in a
+   setext document writes `##`. Changing that is slice 2, which waits on
+   decision D1 in the task. Slice 3 (config and selector) needs its schema and
+   hash rule reviewed in the README before code. After the task's measurements
+   with the fork's formatter, line wrapping and blank lines look like the main
+   distance between hand-written Markdown and that formatter (inferred; whether
+   its output keeps meaning wasn't checked). The PM reran `scripts/check.sh` in
+   the sandbox, with the local pre-flight hook skipped: 961 passed, 0 failed, 4
+   ignored, then Chrome failed to start. The engineer ran the page test by
+   itself outside the sandbox (41 passed).
 
 **The parser fork is on upstream `v3.20.0`**, by the user's decision on
 2026-11-28 (tip then `3a2ae217`; the old tip is `omega-pre-320`). The six local
@@ -119,6 +130,11 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **What a write spells when no canon has been chosen** (`261129-stage-1-styles`,
+  D1). It blocks slice 2 and `261015-operation-spelling-style`. The choices are
+  the projector's default until a canon is recorded (Q5 as written), the style
+  `auto` infers, or the spelling the document uses consistently, with the
+  default otherwise (this amends Q5; the engineer recommends it).
 - **Send inside a list or quote** (`261126-toas-omega-review`, Open Fronts):
   where the result should go, with the related question for an rST paragraph
   ending in `::`.
@@ -159,8 +175,6 @@ Markdown round trips).
   conversations. It means reading more of the user's files, so it has not been
   done.
 - **README "Block view"** is still proposed (`261014-block-view-readme`).
-- **Stage 1 styles** have no task. They block `261015-operation-spelling-style`,
-  and the Status table lists styles and loss codes as not implemented.
 
 ## 0. Focus Queue
 
