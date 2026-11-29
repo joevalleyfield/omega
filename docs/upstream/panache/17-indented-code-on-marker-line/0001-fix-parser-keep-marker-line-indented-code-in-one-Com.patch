@@ -1,0 +1,904 @@
+From 8e291dcc053c61e097c2b59c4ff6e58f0ebb7d04 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 20:47:50 -0500
+Subject: [PATCH] fix(parser): keep marker-line indented code in one CommonMark
+ block
+
+When a list marker was followed by five or more columns of white space, the marker line became an indented code block by itself, and the indented lines after it opened a second one: `-     x\n      y\n` read as two blocks. cmark-gfm and markdown-it read one block holding both lines. The tree stayed lossless, so only a comparison with another reader showed it.
+
+In the CommonMark dialect the block opened on the marker line now takes the indented lines that follow, with the blank lines between them. A line belongs to it when it has every quote marker of the containers around the block, reaches each list item's content column, and is indented four more columns, counted with tab stops over the whole line. The lines are emitted by the same loop as any other indented code block. Pandoc-markdown is unchanged.
+
+Known cost: over generated inputs, some that printed back before no longer do, some GFM ones newly panic, and some are newly misread, through older defects in the lines that now follow a block instead of continuing the item's text.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../src/parser/blocks/container_prefix.rs     |  72 +++
+ .../src/parser/blocks/indented_code.rs        |  32 +-
+ crates/panache-parser/src/parser/core.rs      |   4 +-
+ .../src/parser/core/list_items.rs             |  78 +++-
+ .../input.md                                  |  95 ++++
+ .../parser-options.toml                       |   1 +
+ .../tests/golden_parser_cases.rs              |   1 +
+ ...dented_code_on_marker_line_commonmark.snap | 419 ++++++++++++++++++
+ 8 files changed, 674 insertions(+), 28 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/indented_code_on_marker_line_commonmark/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/indented_code_on_marker_line_commonmark/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_indented_code_on_marker_line_commonmark.snap
+
+diff --git a/crates/panache-parser/src/parser/blocks/container_prefix.rs b/crates/panache-parser/src/parser/blocks/container_prefix.rs
+index 3dce1b25..9f165cf2 100644
+--- a/crates/panache-parser/src/parser/blocks/container_prefix.rs
++++ b/crates/panache-parser/src/parser/blocks/container_prefix.rs
+@@ -1752,6 +1752,78 @@ pub(crate) fn leaves_list_item(prefix: &ContainerPrefix, line: &str) -> bool {
+     false
+ }
+ 
++/// What a line is to an indented code block open in `prefix`.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum IndentedCodeLine {
++    /// It reaches every container and is indented four more columns.
++    Code,
++    /// A blank line with every quote marker `prefix` needs. It is in the
++    /// block only if a code line follows.
++    Blank,
++    /// It isn't in the block: it leaves a container, or its text starts
++    /// less than four columns into the innermost one.
++    End,
++}
++
++/// Classify a continuation line the way CommonMark reads it, for an
++/// indented code block in the containers of `prefix`. Columns are measured
++/// as in [`leaves_list_item`]. Indented code never continues lazily, so each
++/// container must really be reached.
++pub(crate) fn indented_code_line(prefix: &ContainerPrefix, line: &str) -> IndentedCodeLine {
++    let bytes = line.as_bytes();
++    let (mut at, mut column, mut base) = (0usize, 0usize, 0usize);
++    let skip_blanks = |at: &mut usize, column: &mut usize| {
++        while let Some(&byte @ (b' ' | b'\t')) = bytes.get(*at) {
++            *column = if byte == b'\t' {
++                (*column / 4 + 1) * 4
++            } else {
++                *column + 1
++            };
++            *at += 1;
++        }
++        matches!(bytes.get(*at), None | Some(b'\n' | b'\r'))
++    };
++    let ops = prefix.ops();
++    for (index, op) in ops.iter().enumerate() {
++        if skip_blanks(&mut at, &mut column) {
++            let quoted = ops[index..].contains(&StripOp::BlockQuoteMarker);
++            return if quoted {
++                IndentedCodeLine::End
++            } else {
++                IndentedCodeLine::Blank
++            };
++        }
++        let indent = column.saturating_sub(base);
++        match *op {
++            StripOp::ListAdvance(n) | StripOp::ContentIndent(n) => {
++                if indent < n as usize {
++                    return IndentedCodeLine::End;
++                }
++                base += n as usize;
++            }
++            StripOp::BlockQuoteMarker => {
++                if bytes[at] != b'>' || indent > 3 {
++                    return IndentedCodeLine::End;
++                }
++                at += 1;
++                column += 1;
++                base = column;
++                // One column of following white space belongs to the marker.
++                if matches!(bytes.get(at), Some(b' ' | b'\t')) {
++                    base += 1;
++                }
++            }
++        }
++    }
++    if skip_blanks(&mut at, &mut column) {
++        IndentedCodeLine::Blank
++    } else if column.saturating_sub(base) >= 4 {
++        IndentedCodeLine::Code
++    } else {
++        IndentedCodeLine::End
++    }
++}
++
+ /// Advance past `target` columns of `line`, counting **any** character
+ /// as a column. Tabs round up to the next 4-column stop; a tab that
+ /// would overshoot the target is left intact (mirrors
+diff --git a/crates/panache-parser/src/parser/blocks/indented_code.rs b/crates/panache-parser/src/parser/blocks/indented_code.rs
+index da9c4901..2336f673 100644
+--- a/crates/panache-parser/src/parser/blocks/indented_code.rs
++++ b/crates/panache-parser/src/parser/blocks/indented_code.rs
+@@ -98,16 +98,37 @@ pub(crate) fn parse_indented_code_block(
+     start_pos: usize,
+     bq_depth: usize,
+     base_indent: usize,
++) -> usize {
++    builder.start_node(SyntaxKind::CODE_BLOCK.into());
++    builder.start_node(SyntaxKind::CODE_CONTENT.into());
++
++    let end = emit_indented_code_lines(builder, lines, start_pos, start_pos, bq_depth, base_indent);
++
++    builder.finish_node(); // CodeContent
++    builder.finish_node(); // CodeBlock
++
++    end
++}
++
++/// Emit the lines of an indented code block into an open `CODE_CONTENT`,
++/// from `from_pos` to the first line that doesn't belong to it, and return
++/// that line's position. `start_pos` is the block's first line, whose quote
++/// markers the caller has already emitted; it is before `from_pos` when the
++/// caller has emitted that line too (a block on a list marker's line).
++pub(crate) fn emit_indented_code_lines(
++    builder: &mut GreenNodeBuilder<'static>,
++    lines: &[&str],
++    start_pos: usize,
++    from_pos: usize,
++    bq_depth: usize,
++    base_indent: usize,
+ ) -> usize {
+     use super::blockquotes::{
+         count_blockquote_markers, emit_one_line_prefix_marker, strip_n_blockquote_markers,
+     };
+     use crate::parser::utils::marker_utils::parse_blockquote_marker_info;
+ 
+-    builder.start_node(SyntaxKind::CODE_BLOCK.into());
+-    builder.start_node(SyntaxKind::CODE_CONTENT.into());
+-
+-    let mut current_pos = start_pos;
++    let mut current_pos = from_pos;
+     let code_indent = base_indent + 4;
+ 
+     while current_pos < lines.len() {
+@@ -212,9 +233,6 @@ pub(crate) fn parse_indented_code_block(
+         current_pos += 1;
+     }
+ 
+-    builder.finish_node(); // CodeContent
+-    builder.finish_node(); // CodeBlock
+-
+     current_pos
+ }
+ 
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 72827be0..c75cd8e6 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -1587,11 +1587,11 @@ impl<'a> Parser<'a> {
+                     } else if let Some(extras) = self.maybe_open_line_block_in_new_list_item() {
+                         extras
+                     } else {
+-                        self.maybe_open_indented_code_in_new_list_item();
++                        let code_extras = self.maybe_open_indented_code_in_new_list_item();
+                         if let Some(extras) = self.maybe_open_definition_term_in_new_list_item() {
+                             extras
+                         } else {
+-                            self.dispatch_bq_after_list_item(finish)
++                            code_extras + self.dispatch_bq_after_list_item(finish)
+                         }
+                     };
+                     return LineDispatch::consumed(1 + extras);
+diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
+index e0efd1eb..309a5730 100644
+--- a/crates/panache-parser/src/parser/core/list_items.rs
++++ b/crates/panache-parser/src/parser/core/list_items.rs
+@@ -1,4 +1,6 @@
+ use super::*;
++use crate::parser::blocks::container_prefix::{IndentedCodeLine, indented_code_line};
++use crate::parser::blocks::indented_code;
+ 
+ impl<'a> Parser<'a> {
+     pub(super) fn close_non_lazy_list_items(&mut self, line: &str) {
+@@ -600,13 +602,15 @@ impl<'a> Parser<'a> {
+     /// of whitespace and non-empty content, the content begins as an indented
+     /// code block on the marker line. The marker parser collapses the post-
+     /// marker whitespace to "marker + 1 (possibly virtual) space" and leaves
+-    /// the surplus in the post-marker text. This helper detects such a single-
+-    /// line indented-code first-line and converts the buffered text into a
++    /// the surplus in the post-marker text. This helper detects such an
++    /// indented-code first line and converts the buffered text into a
+     /// CODE_BLOCK > CODE_CONTENT inside the LIST_ITEM.
+     ///
+-    /// Multi-line accumulation (subsequent indented-code lines on continuation
+-    /// lines) is handled by the regular block-detection path.
+-    pub(super) fn maybe_open_indented_code_in_new_list_item(&mut self) {
++    /// In the CommonMark dialect the block also takes the indented lines that
++    /// follow, with any blank lines between them. Returns the number of those
++    /// extra lines. In Pandoc-markdown the block holds the marker line alone
++    /// and the lines after it go through the regular block-detection path.
++    pub(super) fn maybe_open_indented_code_in_new_list_item(&mut self) -> usize {
+         let Some(Container::ListItem {
+             content_col,
+             buffer,
+@@ -614,13 +618,13 @@ impl<'a> Parser<'a> {
+             virtual_marker_space,
+         }) = self.containers.stack.last()
+         else {
+-            return;
++            return 0;
+         };
+         if *marker_only {
+-            return;
++            return 0;
+         }
+         let Some(text) = buffer.sole_text_segment() else {
+-            return;
++            return 0;
+         };
+         let content_col = *content_col;
+         let virtual_marker_space = *virtual_marker_space;
+@@ -629,7 +633,7 @@ impl<'a> Parser<'a> {
+         let mut iter = text_owned.split_inclusive('\n');
+         let line_with_nl = iter.next().unwrap_or("").to_string();
+         if iter.next().is_some() {
+-            return;
++            return 0;
+         }
+ 
+         let line_no_nl = line_with_nl
+@@ -651,10 +655,10 @@ impl<'a> Parser<'a> {
+         );
+ 
+         if buffer_start_col + cols_walked < target {
+-            return;
++            return 0;
+         }
+         if ws_bytes >= line_no_nl.len() {
+-            return;
++            return 0;
+         }
+ 
+         if let Some(Container::ListItem { buffer, .. }) = self.containers.stack.last_mut() {
+@@ -674,8 +678,44 @@ impl<'a> Parser<'a> {
+         if !nl_suffix.is_empty() {
+             self.builder.token(SyntaxKind::NEWLINE.into(), nl_suffix);
+         }
++        let extras = self.emit_indented_code_after_marker_line(content_col);
+         self.builder.finish_node();
+         self.builder.finish_node();
++        extras
++    }
++
++    /// Add the lines that continue an indented code block begun on the marker
++    /// line of the list item on top of the stack.
++    fn emit_indented_code_after_marker_line(&mut self, content_col: usize) -> usize {
++        if self.config.dialect != crate::options::Dialect::CommonMark {
++            return 0;
++        }
++        let bounds = ContainerPrefix::from_stack(&self.containers.stack, false, self.config);
++        let first = self.pos + 1;
++        let mut end = first;
++        for (index, line) in self.lines.iter().enumerate().skip(first) {
++            match indented_code_line(&bounds, line) {
++                IndentedCodeLine::Code => end = index + 1,
++                IndentedCodeLine::Blank => {}
++                IndentedCodeLine::End => break,
++            }
++        }
++        if end == first {
++            return 0;
++        }
++        // The emitter reads quote markers and indentation as it does for any
++        // indented code block, and can stop before `end`.
++        let bq_depth = self.current_blockquote_depth();
++        let base_indent = self.content_container_indent_to_strip() + content_col;
++        let stopped = indented_code::emit_indented_code_lines(
++            &mut self.builder,
++            &self.lines[..end],
++            self.pos,
++            first,
++            bq_depth,
++            base_indent,
++        );
++        stopped - first
+     }
+ 
+     pub(super) fn has_matching_fence_closer(
+@@ -1489,11 +1529,11 @@ impl<'a> Parser<'a> {
+                     if let Some(extras) = self.maybe_open_line_block_in_new_list_item() {
+                         return extras;
+                     }
+-                    self.maybe_open_indented_code_in_new_list_item();
++                    let code_extras = self.maybe_open_indented_code_in_new_list_item();
+                     if let Some(extras) = self.maybe_open_definition_term_in_new_list_item() {
+                         return extras;
+                     }
+-                    return self.dispatch_bq_after_list_item(finish);
++                    return code_extras + self.dispatch_bq_after_list_item(finish);
+                 }
+             }
+ 
+@@ -1525,11 +1565,11 @@ impl<'a> Parser<'a> {
+             if let Some(extras) = self.maybe_open_line_block_in_new_list_item() {
+                 return extras;
+             }
+-            self.maybe_open_indented_code_in_new_list_item();
++            let code_extras = self.maybe_open_indented_code_in_new_list_item();
+             if let Some(extras) = self.maybe_open_definition_term_in_new_list_item() {
+                 return extras;
+             }
+-            return self.dispatch_bq_after_list_item(finish);
++            return code_extras + self.dispatch_bq_after_list_item(finish);
+         }
+ 
+         if let Some(level) = matched_level {
+@@ -1582,11 +1622,11 @@ impl<'a> Parser<'a> {
+             if let Some(extras) = self.maybe_open_line_block_in_new_list_item() {
+                 return extras;
+             }
+-            self.maybe_open_indented_code_in_new_list_item();
++            let code_extras = self.maybe_open_indented_code_in_new_list_item();
+             if let Some(extras) = self.maybe_open_definition_term_in_new_list_item() {
+                 return extras;
+             }
+-            return self.dispatch_bq_after_list_item(finish);
++            return code_extras + self.dispatch_bq_after_list_item(finish);
+         }
+ 
+         if matches!(self.containers.last(), Some(Container::Paragraph { .. })) {
+@@ -1649,11 +1689,11 @@ impl<'a> Parser<'a> {
+         if let Some(extras) = self.maybe_open_line_block_in_new_list_item() {
+             return extras;
+         }
+-        self.maybe_open_indented_code_in_new_list_item();
++        let code_extras = self.maybe_open_indented_code_in_new_list_item();
+         if let Some(extras) = self.maybe_open_definition_term_in_new_list_item() {
+             return extras;
+         }
+-        self.dispatch_bq_after_list_item(finish)
++        code_extras + self.dispatch_bq_after_list_item(finish)
+     }
+ }
+ 
+diff --git a/crates/panache-parser/tests/fixtures/cases/indented_code_on_marker_line_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/indented_code_on_marker_line_commonmark/input.md
+new file mode 100644
+index 00000000..07d32bc4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/indented_code_on_marker_line_commonmark/input.md
+@@ -0,0 +1,95 @@
++-     x
++      y
++
++<!-- -->
++
++-     x
++
++      y
++
++
++      z
++after
++
++<!-- -->
++
++-      x
++          
++      y
++
++<!-- -->
++
++1.     x
++       y
++
++<!-- -->
++
++10.     x
++         y
++
++<!-- -->
++
++  -     x
++        y
++- b
++
++<!-- -->
++
++- -     x
++        y
++
++<!-- -->
++
++- a
++
++  -     x
++        y
++
++<!-- -->
++
++> -     x
++>       y
++>
++>       z
++
++<!-- -->
++
++- > -     x
++  >       y
++
++<!-- -->
++
++-     > x
++      - y
++
++<!-- -->
++
++-     ```
++      y
++
++<!-- -->
++
++-		x
++		y
++
++<!-- -->
++
++-     x
++     y
++
++<!-- -->
++
++-     x
++
++  y
++
++<!-- -->
++
++> -     x
++
++>       y
++
++<!-- -->
++
++- > -     x
++>       y
+diff --git a/crates/panache-parser/tests/fixtures/cases/indented_code_on_marker_line_commonmark/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/indented_code_on_marker_line_commonmark/parser-options.toml
+new file mode 100644
+index 00000000..e385d9f4
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/indented_code_on_marker_line_commonmark/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "commonmark"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 5465cf9f..4ed76a51 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -1486,6 +1486,7 @@ golden_test_cases!(
+     spaced_reference_links,
+     unclosed_fence_ends_with_list_item_commonmark,
+     quote_marker_short_of_list_item_commonmark,
++    indented_code_on_marker_line_commonmark,
+     quoted_item_break_after_block_keeps_marker_commonmark,
+     unresolved_collapsed_reference_pandoc,
+     unresolved_full_reference_pandoc,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_indented_code_on_marker_line_commonmark.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_indented_code_on_marker_line_commonmark.snap
+new file mode 100644
+index 00000000..82461dc6
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_indented_code_on_marker_line_commonmark.snap
+@@ -0,0 +1,419 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..535
++  LIST@0..16
++    LIST_ITEM@0..16
++      LIST_MARKER@0..1 "-"
++      WHITESPACE@1..2 " "
++      CODE_BLOCK@2..16
++        CODE_CONTENT@2..16
++          WHITESPACE@2..6 "    "
++          TEXT@6..7 "x"
++          NEWLINE@7..8 "\n"
++          WHITESPACE@8..14 "      "
++          TEXT@14..15 "y"
++          NEWLINE@15..16 "\n"
++  BLANK_LINE@16..17
++    BLANK_LINE@16..17 "\n"
++  HTML_BLOCK@17..26
++    HTML_BLOCK_TAG@17..26
++      TEXT@17..25 "<!-- -->"
++      NEWLINE@25..26 "\n"
++  BLANK_LINE@26..27
++    BLANK_LINE@26..27 "\n"
++  LIST@27..54
++    LIST_ITEM@27..54
++      LIST_MARKER@27..28 "-"
++      WHITESPACE@28..29 " "
++      CODE_BLOCK@29..54
++        CODE_CONTENT@29..54
++          WHITESPACE@29..33 "    "
++          TEXT@33..34 "x"
++          NEWLINE@34..35 "\n"
++          TEXT@35..35 ""
++          NEWLINE@35..36 "\n"
++          WHITESPACE@36..42 "      "
++          TEXT@42..43 "y"
++          NEWLINE@43..44 "\n"
++          TEXT@44..44 ""
++          NEWLINE@44..45 "\n"
++          TEXT@45..45 ""
++          NEWLINE@45..46 "\n"
++          WHITESPACE@46..52 "      "
++          TEXT@52..53 "z"
++          NEWLINE@53..54 "\n"
++  PARAGRAPH@54..60
++    TEXT@54..59 "after"
++    NEWLINE@59..60 "\n"
++  BLANK_LINE@60..61
++    BLANK_LINE@60..61 "\n"
++  HTML_BLOCK@61..70
++    HTML_BLOCK_TAG@61..70
++      TEXT@61..69 "<!-- -->"
++      NEWLINE@69..70 "\n"
++  BLANK_LINE@70..71
++    BLANK_LINE@70..71 "\n"
++  LIST@71..99
++    LIST_ITEM@71..99
++      LIST_MARKER@71..72 "-"
++      WHITESPACE@72..73 " "
++      CODE_BLOCK@73..99
++        CODE_CONTENT@73..99
++          WHITESPACE@73..78 "     "
++          TEXT@78..79 "x"
++          NEWLINE@79..80 "\n"
++          WHITESPACE@80..90 "          "
++          TEXT@90..90 ""
++          NEWLINE@90..91 "\n"
++          WHITESPACE@91..97 "      "
++          TEXT@97..98 "y"
++          NEWLINE@98..99 "\n"
++  BLANK_LINE@99..100
++    BLANK_LINE@99..100 "\n"
++  HTML_BLOCK@100..109
++    HTML_BLOCK_TAG@100..109
++      TEXT@100..108 "<!-- -->"
++      NEWLINE@108..109 "\n"
++  BLANK_LINE@109..110
++    BLANK_LINE@109..110 "\n"
++  LIST@110..128
++    LIST_ITEM@110..128
++      LIST_MARKER@110..112 "1."
++      WHITESPACE@112..113 " "
++      CODE_BLOCK@113..128
++        CODE_CONTENT@113..128
++          WHITESPACE@113..117 "    "
++          TEXT@117..118 "x"
++          NEWLINE@118..119 "\n"
++          WHITESPACE@119..126 "       "
++          TEXT@126..127 "y"
++          NEWLINE@127..128 "\n"
++  BLANK_LINE@128..129
++    BLANK_LINE@128..129 "\n"
++  HTML_BLOCK@129..138
++    HTML_BLOCK_TAG@129..138
++      TEXT@129..137 "<!-- -->"
++      NEWLINE@137..138 "\n"
++  BLANK_LINE@138..139
++    BLANK_LINE@138..139 "\n"
++  LIST@139..160
++    LIST_ITEM@139..160
++      LIST_MARKER@139..142 "10."
++      WHITESPACE@142..143 " "
++      CODE_BLOCK@143..160
++        CODE_CONTENT@143..160
++          WHITESPACE@143..147 "    "
++          TEXT@147..148 "x"
++          NEWLINE@148..149 "\n"
++          WHITESPACE@149..158 "         "
++          TEXT@158..159 "y"
++          NEWLINE@159..160 "\n"
++  BLANK_LINE@160..161
++    BLANK_LINE@160..161 "\n"
++  HTML_BLOCK@161..170
++    HTML_BLOCK_TAG@161..170
++      TEXT@161..169 "<!-- -->"
++      NEWLINE@169..170 "\n"
++  BLANK_LINE@170..171
++    BLANK_LINE@170..171 "\n"
++  LIST@171..195
++    LIST_ITEM@171..191
++      WHITESPACE@171..173 "  "
++      LIST_MARKER@173..174 "-"
++      WHITESPACE@174..175 " "
++      CODE_BLOCK@175..191
++        CODE_CONTENT@175..191
++          WHITESPACE@175..179 "    "
++          TEXT@179..180 "x"
++          NEWLINE@180..181 "\n"
++          WHITESPACE@181..189 "        "
++          TEXT@189..190 "y"
++          NEWLINE@190..191 "\n"
++    LIST_ITEM@191..195
++      LIST_MARKER@191..192 "-"
++      WHITESPACE@192..193 " "
++      PLAIN@193..195
++        TEXT@193..194 "b"
++        NEWLINE@194..195 "\n"
++  BLANK_LINE@195..196
++    BLANK_LINE@195..196 "\n"
++  HTML_BLOCK@196..205
++    HTML_BLOCK_TAG@196..205
++      TEXT@196..204 "<!-- -->"
++      NEWLINE@204..205 "\n"
++  BLANK_LINE@205..206
++    BLANK_LINE@205..206 "\n"
++  LIST@206..226
++    LIST_ITEM@206..226
++      LIST_MARKER@206..207 "-"
++      WHITESPACE@207..208 " "
++      LIST@208..226
++        LIST_ITEM@208..226
++          LIST_MARKER@208..209 "-"
++          WHITESPACE@209..210 " "
++          CODE_BLOCK@210..226
++            CODE_CONTENT@210..226
++              WHITESPACE@210..214 "    "
++              TEXT@214..215 "x"
++              NEWLINE@215..216 "\n"
++              WHITESPACE@216..224 "        "
++              TEXT@224..225 "y"
++              NEWLINE@225..226 "\n"
++  BLANK_LINE@226..227
++    BLANK_LINE@226..227 "\n"
++  HTML_BLOCK@227..236
++    HTML_BLOCK_TAG@227..236
++      TEXT@227..235 "<!-- -->"
++      NEWLINE@235..236 "\n"
++  BLANK_LINE@236..237
++    BLANK_LINE@236..237 "\n"
++  LIST@237..262
++    LIST_ITEM@237..262
++      LIST_MARKER@237..238 "-"
++      WHITESPACE@238..239 " "
++      PLAIN@239..241
++        TEXT@239..240 "a"
++        NEWLINE@240..241 "\n"
++      BLANK_LINE@241..242
++        BLANK_LINE@241..242 "\n"
++      LIST@242..262
++        LIST_ITEM@242..262
++          WHITESPACE@242..244 "  "
++          LIST_MARKER@244..245 "-"
++          WHITESPACE@245..246 " "
++          CODE_BLOCK@246..262
++            CODE_CONTENT@246..262
++              WHITESPACE@246..250 "    "
++              TEXT@250..251 "x"
++              NEWLINE@251..252 "\n"
++              WHITESPACE@252..260 "        "
++              TEXT@260..261 "y"
++              NEWLINE@261..262 "\n"
++  BLANK_LINE@262..263
++    BLANK_LINE@262..263 "\n"
++  HTML_BLOCK@263..272
++    HTML_BLOCK_TAG@263..272
++      TEXT@263..271 "<!-- -->"
++      NEWLINE@271..272 "\n"
++  BLANK_LINE@272..273
++    BLANK_LINE@272..273 "\n"
++  BLOCK_QUOTE@273..305
++    BLOCK_QUOTE_MARKER@273..274 ">"
++    WHITESPACE@274..275 " "
++    LIST@275..305
++      LIST_ITEM@275..305
++        LIST_MARKER@275..276 "-"
++        WHITESPACE@276..277 " "
++        CODE_BLOCK@277..305
++          CODE_CONTENT@277..305
++            WHITESPACE@277..281 "    "
++            TEXT@281..282 "x"
++            NEWLINE@282..283 "\n"
++            LINE_PREFIX@283..284 ">"
++            LINE_PREFIX@284..285 " "
++            WHITESPACE@285..291 "      "
++            TEXT@291..292 "y"
++            NEWLINE@292..293 "\n"
++            LINE_PREFIX@293..294 ">"
++            TEXT@294..294 ""
++            NEWLINE@294..295 "\n"
++            LINE_PREFIX@295..296 ">"
++            LINE_PREFIX@296..297 " "
++            WHITESPACE@297..303 "      "
++            TEXT@303..304 "z"
++            NEWLINE@304..305 "\n"
++  BLANK_LINE@305..306
++    BLANK_LINE@305..306 "\n"
++  HTML_BLOCK@306..315
++    HTML_BLOCK_TAG@306..315
++      TEXT@306..314 "<!-- -->"
++      NEWLINE@314..315 "\n"
++  BLANK_LINE@315..316
++    BLANK_LINE@315..316 "\n"
++  LIST@316..340
++    LIST_ITEM@316..340
++      LIST_MARKER@316..317 "-"
++      WHITESPACE@317..318 " "
++      BLOCK_QUOTE@318..340
++        BLOCK_QUOTE_MARKER@318..319 ">"
++        WHITESPACE@319..320 " "
++        LIST@320..340
++          LIST_ITEM@320..340
++            LIST_MARKER@320..321 "-"
++            WHITESPACE@321..322 " "
++            CODE_BLOCK@322..340
++              CODE_CONTENT@322..340
++                WHITESPACE@322..326 "    "
++                TEXT@326..327 "x"
++                NEWLINE@327..328 "\n"
++                LINE_PREFIX@328..330 "  "
++                LINE_PREFIX@330..331 ">"
++                LINE_PREFIX@331..332 " "
++                WHITESPACE@332..338 "      "
++                TEXT@338..339 "y"
++                NEWLINE@339..340 "\n"
++  BLANK_LINE@340..341
++    BLANK_LINE@340..341 "\n"
++  HTML_BLOCK@341..350
++    HTML_BLOCK_TAG@341..350
++      TEXT@341..349 "<!-- -->"
++      NEWLINE@349..350 "\n"
++  BLANK_LINE@350..351
++    BLANK_LINE@350..351 "\n"
++  LIST@351..371
++    LIST_ITEM@351..371
++      LIST_MARKER@351..352 "-"
++      WHITESPACE@352..353 " "
++      CODE_BLOCK@353..371
++        CODE_CONTENT@353..371
++          WHITESPACE@353..357 "    "
++          TEXT@357..360 "> x"
++          NEWLINE@360..361 "\n"
++          WHITESPACE@361..367 "      "
++          TEXT@367..370 "- y"
++          NEWLINE@370..371 "\n"
++  BLANK_LINE@371..372
++    BLANK_LINE@371..372 "\n"
++  HTML_BLOCK@372..381
++    HTML_BLOCK_TAG@372..381
++      TEXT@372..380 "<!-- -->"
++      NEWLINE@380..381 "\n"
++  BLANK_LINE@381..382
++    BLANK_LINE@381..382 "\n"
++  LIST@382..400
++    LIST_ITEM@382..400
++      LIST_MARKER@382..383 "-"
++      WHITESPACE@383..384 " "
++      CODE_BLOCK@384..400
++        CODE_CONTENT@384..400
++          WHITESPACE@384..388 "    "
++          TEXT@388..391 "```"
++          NEWLINE@391..392 "\n"
++          WHITESPACE@392..398 "      "
++          TEXT@398..399 "y"
++          NEWLINE@399..400 "\n"
++  BLANK_LINE@400..401
++    BLANK_LINE@400..401 "\n"
++  HTML_BLOCK@401..410
++    HTML_BLOCK_TAG@401..410
++      TEXT@401..409 "<!-- -->"
++      NEWLINE@409..410 "\n"
++  BLANK_LINE@410..411
++    BLANK_LINE@410..411 "\n"
++  LIST@411..420
++    LIST_ITEM@411..420
++      LIST_MARKER@411..412 "-"
++      CODE_BLOCK@412..420
++        CODE_CONTENT@412..420
++          WHITESPACE@412..414 "\t\t"
++          TEXT@414..415 "x"
++          NEWLINE@415..416 "\n"
++          WHITESPACE@416..418 "\t\t"
++          TEXT@418..419 "y"
++          NEWLINE@419..420 "\n"
++  BLANK_LINE@420..421
++    BLANK_LINE@420..421 "\n"
++  HTML_BLOCK@421..430
++    HTML_BLOCK_TAG@421..430
++      TEXT@421..429 "<!-- -->"
++      NEWLINE@429..430 "\n"
++  BLANK_LINE@430..431
++    BLANK_LINE@430..431 "\n"
++  LIST@431..446
++    LIST_ITEM@431..446
++      LIST_MARKER@431..432 "-"
++      WHITESPACE@432..433 " "
++      CODE_BLOCK@433..439
++        CODE_CONTENT@433..439
++          WHITESPACE@433..437 "    "
++          TEXT@437..438 "x"
++          NEWLINE@438..439 "\n"
++      PLAIN@439..446
++        TEXT@439..445 "     y"
++        NEWLINE@445..446 "\n"
++  BLANK_LINE@446..447
++    BLANK_LINE@446..447 "\n"
++  HTML_BLOCK@447..456
++    HTML_BLOCK_TAG@447..456
++      TEXT@447..455 "<!-- -->"
++      NEWLINE@455..456 "\n"
++  BLANK_LINE@456..457
++    BLANK_LINE@456..457 "\n"
++  LIST@457..470
++    LIST_ITEM@457..470
++      LIST_MARKER@457..458 "-"
++      WHITESPACE@458..459 " "
++      CODE_BLOCK@459..465
++        CODE_CONTENT@459..465
++          WHITESPACE@459..463 "    "
++          TEXT@463..464 "x"
++          NEWLINE@464..465 "\n"
++      BLANK_LINE@465..466
++        BLANK_LINE@465..466 "\n"
++      PLAIN@466..470
++        TEXT@466..469 "  y"
++        NEWLINE@469..470 "\n"
++  BLANK_LINE@470..471
++    BLANK_LINE@470..471 "\n"
++  HTML_BLOCK@471..480
++    HTML_BLOCK_TAG@471..480
++      TEXT@471..479 "<!-- -->"
++      NEWLINE@479..480 "\n"
++  BLANK_LINE@480..481
++    BLANK_LINE@480..481 "\n"
++  BLOCK_QUOTE@481..491
++    BLOCK_QUOTE_MARKER@481..482 ">"
++    WHITESPACE@482..483 " "
++    LIST@483..491
++      LIST_ITEM@483..491
++        LIST_MARKER@483..484 "-"
++        WHITESPACE@484..485 " "
++        CODE_BLOCK@485..491
++          CODE_CONTENT@485..491
++            WHITESPACE@485..489 "    "
++            TEXT@489..490 "x"
++            NEWLINE@490..491 "\n"
++  BLANK_LINE@491..492
++    BLANK_LINE@491..492 "\n"
++  BLOCK_QUOTE@492..502
++    BLOCK_QUOTE_MARKER@492..493 ">"
++    WHITESPACE@493..494 " "
++    CODE_BLOCK@494..502
++      CODE_CONTENT@494..502
++        WHITESPACE@494..500 "      "
++        TEXT@500..501 "y"
++        NEWLINE@501..502 "\n"
++  BLANK_LINE@502..503
++    BLANK_LINE@502..503 "\n"
++  HTML_BLOCK@503..512
++    HTML_BLOCK_TAG@503..512
++      TEXT@503..511 "<!-- -->"
++      NEWLINE@511..512 "\n"
++  BLANK_LINE@512..513
++    BLANK_LINE@512..513 "\n"
++  LIST@513..525
++    LIST_ITEM@513..525
++      LIST_MARKER@513..514 "-"
++      WHITESPACE@514..515 " "
++      BLOCK_QUOTE@515..525
++        BLOCK_QUOTE_MARKER@515..516 ">"
++        WHITESPACE@516..517 " "
++        LIST@517..525
++          LIST_ITEM@517..525
++            LIST_MARKER@517..518 "-"
++            WHITESPACE@518..519 " "
++            CODE_BLOCK@519..525
++              CODE_CONTENT@519..525
++                WHITESPACE@519..523 "    "
++                TEXT@523..524 "x"
++                NEWLINE@524..525 "\n"
++  BLOCK_QUOTE@525..535
++    BLOCK_QUOTE_MARKER@525..526 ">"
++    WHITESPACE@526..527 " "
++    CODE_BLOCK@527..535
++      CODE_CONTENT@527..535
++        WHITESPACE@527..533 "      "
++        TEXT@533..534 "y"
++        NEWLINE@534..535 "\n"
+-- 
+2.54.0
+
