@@ -5,7 +5,8 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-28 (after parking the marker-line indented code fix).*
+*PM cycle, 2026-11-29 (after fixing review findings 5 and 6). The first item
+below dates from 2026-11-28 and is unchanged.*
 
 1. **Decide on the parked marker-line fix** (`261126-lossy-markdown-parses`,
    Decisions; waiting on the user). Nothing landed, so `omega` in the fork and
@@ -27,11 +28,25 @@
    added test fail without its fix. The engineer's first report overstated the
    last and claimed task text that hadn't been written; the PM's review caught
    the missing criteria.
-2. **Meanwhile**, the open work that doesn't depend on that decision is the two
-   remaining review findings (`261126-toas-omega-review`, 5 and 6), which an
-   operator using Send can meet. Taking them next is the PM's proposal. Further
-   parser fixes would stack on the undecided one, so the PM proposes holding
-   them.
+2. **The faults in review findings 5 and 6 are fixed** (`261126-toas-omega-review`,
+   `1bff9170`; finding 6 on Unix). Send through a block now gives the start of
+   the next line that has text, and ordinary termination of the server stops a
+   run that is still going (that behaviour is proposed). Inside a list or quote,
+   a result inserted at the offset can still change the blocks around it; where
+   it should go there is not decided, and the task lists the options. The task
+   stays open for that, for the proposed behaviour and for the hand test in a
+   browser. The PM reran `scripts/check.sh` in the sandbox, with the local
+   pre-flight hook skipped because it puts cargo's target directory where the
+   sandbox can't write: 941 passed, 0 failed, 4 ignored, 128/128 round trips
+   exact, then Chrome failed to start. The engineer ran the page test by itself
+   outside the sandbox (41 passed). The PM also tried both fixes on a real
+   server and saw the list case break up as documented.
+3. **Next** (PM's proposal): triage stage 1 styles into a task with testable
+   requirements. The README specifies styles and the Status table lists them as
+   not implemented, they have no task, and they block
+   `261015-operation-spelling-style`. This work does not depend on the parser
+   decision. Further parser fixes would stack on the undecided one, so the PM
+   still proposes holding them.
 
 **The parser fork is on upstream `v3.20.0`** (`3a2ae217`, pushed as `omega` to
 the public fork; the old tip is `omega-pre-320`), by the user's decision on 2026-11-28. All six local fixes are
@@ -112,6 +127,9 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **Send inside a list or quote** (`261126-toas-omega-review`, Open Fronts):
+  where the result should go, with the related question for an rST paragraph
+  ending in `::`.
 - **The parked marker-line fix:** land all of it, land only the quote-marker
   commit (`a90a7247`), or keep it parked. The quote-marker commit alone added no
   print-back failure or panic in the engineer's release comparisons, but of
