@@ -5,15 +5,33 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-28 (after landing the quote-line fix).*
+*PM cycle, 2026-11-28 (after parking the marker-line indented code fix).*
 
-1. **Fix indented code on a list marker's line**
-   (`261126-lossy-markdown-parses`). It accounts for 12 real documents in
-   CommonMark and GFM, all Codex "user" messages. In 18 split pairs written to,
-   no delete removed text outside the selected block. Deleting a first half
-   respelled an unselected code line in 9, and all 54 moves were refused. Text
-   edits weren't tested. It has two parts, in the parser and in `omega-md`.
-   Taking it next is the PM's proposal.
+1. **Decide on the parked marker-line fix** (`261126-lossy-markdown-parses`,
+   Decisions; waiting on the user). Nothing landed, so `omega` in the fork and
+   the default line still read marker-line indented code as two blocks. The fix is
+   on the local branch `parked/indented-code-on-marker-line` in both
+   repositories. Engineer's measurements: on 8,819 real documents, 12 parses
+   change in each of CommonMark and GFM, all to match both references, and the
+   damaging code-block deletes and moves measured on those 12 stop. On 288,770
+   generated inputs, 77 CommonMark and 393 GFM newly fail to print back, 15 GFM
+   newly panic and 12 in each flavor lose a right block structure. Some code
+   values that were right become wrong (in documents already misread), and some
+   moves are newly accepted whose result the references read differently. The
+   PM didn't rerun these. On the default line the PM ran `scripts/check.sh` in
+   the sandbox: 931 passed, 0 failed, 4 ignored, 128/128 round trips exact; the
+   page test didn't run because Chrome can't start there. The task's acceptance
+   criteria for this fix were written after the work, and three are not met: new
+   failures on generated inputs, `scripts/check.sh` on the parked tree (the page
+   test passed only when run separately, outside the sandbox) and seeing every
+   added test fail without its fix. The engineer's first report overstated the
+   last and claimed task text that hadn't been written; the PM's review caught
+   the missing criteria.
+2. **Meanwhile**, the open work that doesn't depend on that decision is the two
+   remaining review findings (`261126-toas-omega-review`, 5 and 6), which an
+   operator using Send can meet. Taking them next is the PM's proposal. Further
+   parser fixes would stack on the undecided one, so the PM proposes holding
+   them.
 
 **The parser fork is on upstream `v3.20.0`** (`3a2ae217`, pushed as `omega` to
 the public fork; the old tip is `omega-pre-320`), by the user's decision on 2026-11-28. All six local fixes are
@@ -25,8 +43,8 @@ the generated-input figures below describe the `v3.18.0` stack. Fork maintenance
 now recurs about every fifth scheduled cycle
 (`tasks/recurring/templates/panache-fork-maintenance.md`, which keeps the count).
 
-**The quote-line misreading is fixed for most shapes** (`c878492f` in the local
-fork, not pushed; the old tip is `omega-pre-quote-item`). The user decided on
+**The quote-line misreading is fixed for most shapes** (`3a2ae217` since the
+rebase, first `c878492f`; the old tip then was `omega-pre-quote-item`). The user decided on
 2026-11-28 to land it. In CommonMark and GFM, a `>` line short of a list item's
 content column had stayed in a quote inside the item, so deleting that quote
 also removed the later text. On the engineer's 366,848 generated inputs, those
@@ -40,8 +58,8 @@ format, and `md_parse_check.py run` in release and debug (CommonMark 17, GFM 20,
 Pandoc 38 differing, as before the fix). The PM did not rerun the generated
 comparison.
 
-**The unclosed fence in a list item is fixed** in the local fork (`6946a5a4`,
-not pushed; the old tip is `omega-pre-list-fence`). On one set of 8,367 real
+**The unclosed fence in a list item is fixed** in the local fork (`418a80d5` since
+the rebase, first `6946a5a4`; the old tip then was `omega-pre-list-fence`). On one set of 8,367 real
 documents, the engineer measured those differing in structure from both
 references falling from 30 to 13 in CommonMark and from 33 to 16 in GFM, with
 no document newly differing, failing to print back, locking or panicking, and no
@@ -94,6 +112,13 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **The parked marker-line fix:** land all of it, land only the quote-marker
+  commit (`a90a7247`), or keep it parked. The quote-marker commit alone added no
+  print-back failure or panic in the engineer's release comparisons, but of
+  1,911 CommonMark inputs it unlocks, only 900 read as both references do, so
+  some that refused writes would accept them while misread.
+- **Drafts 16 and 17** (`docs/upstream/panache/`) are the user's to post or
+  not. Their commits are only on the parked branch.
 - **Draft 15** (`docs/upstream/panache/`) is the user's to post or not. Its
   commit now sits on upstream `v3.20.0` in the local fork.
 - **Draft 14** (`docs/upstream/panache/`) is the user's to post or not. Its
