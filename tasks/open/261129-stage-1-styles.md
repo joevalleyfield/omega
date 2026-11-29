@@ -1,0 +1,166 @@
+Filed as: 261129-stage-1-styles
+FKA:
+AKA: selector plus residual; style config; minimal-residual inference; spelling inventory; stage 1 trivia
+Legacy index:
+
+keywords: model, trivia, decomp, active, fidelity, contract, canonical
+
+Parent: `261011-omega-requirements`
+Depends on: `261012-omega-core-stage-0` (closed)
+Blocks: `261015-operation-spelling-style`
+Blocked by:
+Related: `261011-style-scope-policy` (parked; v0 keeps one selector per document); `261011-evaluate-panache-markdown-front-end` (closed)
+
+# Stage 1 styles: selector plus residual
+
+Replace "the whole CST is the trivia" with a named, pinned style plus the choices it doesn't predict, in slices that can each be checked. The README specifies this ("Trivia and styles", "Document choices", laws L4 to L6); none of it was built when this task was filed.
+
+## Current Reality
+
+Observed on 2026-11-29, at `f1368616`.
+
+- Trivia is the source text itself (stage 0). No code names a style, reads a config or holds a residual.
+- Text that operations spell takes a fixed form, whatever the document does. Checked through a running block view on throwaway files:
+  - "enclose as list" in a Markdown document and in an rST document whose bullets are all `*` wrote `- make me a list`;
+  - `retype` to level 2 in a Markdown document whose level-2 headings are all setext wrote `## make me a heading`.
+- Where the fixed forms are (read in `crates/omega-core/src/session.rs` and the two `embed.rs`): `enclose` writes `- ` and `> ` itself; Markdown `heading_spellings` offers ATX first. Two writes already follow the document: an item joining a list copies that list's marker, and rST `heading_spellings` reuses the document's underline for a level it already has.
+- `Session::insert_node`, which spells a described block with a projector, has no caller outside tests and `laws.rs`. The CLI's `insert` and the block view write the text they are given (`insert_source`), a placeholder, or a section heading.
+
+## Measurements
+
+All observed on 2026-11-29. Both measurements used throwaway scripts that were not kept; slice 1 makes the first repeatable.
+
+### Which choices vary within a document
+
+Method: node kinds and spans from `omega sem` (GFM for Markdown), with each marker read from the source at the span. Opaque constructs (tables, directives, headings inside a quote or list item) have no nodes inside, so nothing in them is counted. "Project Markdown" is the 89 files in the repository root, `docs/` and `tasks/`.
+
+| Set | Files | What varies |
+|---|---|---|
+| project Markdown | 89 | Bullet: 82 files use bullets and none mixes them (81 `-`, 1 `*`). Heading form per level, closing hashes, ordered delimiter, strong marker and fence character: no file mixes. Emphasis marker: 1 of 27 mixes. Fence length: 1 of 25 mixes. |
+| `corpus/md/toas` | 4 | nothing mixed |
+| `corpus/md/harvested` | 7 | nothing mixed; of 5 files with bullets, 4 use `-` and 1 `*` |
+| `corpus/md/adversarial` and `dogfood-dirty` | 4 | built to vary: bullets, ordered delimiter, fence form, hard break and emphasis markers are each mixed in at least one file |
+| `corpus/rst` | 17 | Bullet: 3 of 8 files with bullets mix them; the other 5 all use `*`. Ordered delimiter: both files with ordered lists mix. Section adornment differs from file to file at every level. |
+
+- In two of the three mixed rST bullet files the mix follows nesting depth in whole or part: `sphinx/basics.rst` uses `*` at depth 1 (37 items) and `-` at depth 2 (20 items), with no exception. `docutils/standard.rst` uses one bullet at depths 1 and 3 and two at depth 2. So "the document's bullet" as a single value would record 20 deviations in `basics.rst` where a per-depth choice records none.
+- So in the tidy sets, a choice a document uses at all is almost always used one way, per level or per depth where those apply.
+- Ω's fixed `- ` differs from the uniform bullet in 1 of 82 project files, 1 of 5 harvested files, and all 5 uniform rST files that have bullets. ATX differs from the uniform level-2 form in 1 of 69 project files that have that level.
+
+### What an external formatter fixes and leaves free
+
+Method: `panache format` built from a copy of `../panache-omega` at `8e291dcc` (panache 3.20.0, `panache-formatter` 0.31.0; Ω's fork, so not an upstream release), with a config containing only `flavor`, on a hand-written probe and on the files above. Output on the probe was idempotent in all three flavors.
+
+- Fixed in CommonMark and GFM: ATX headings without closing hashes; `*` emphasis and `**` strong; backtick fences in place of `~` fences and indented code, shortened to what the content allows; `---` and `***` breaks rewritten as 80 dashes; backslash hard breaks; one space after a list marker; nested list indentation; blank lines around blocks; prose reflowed to 80 columns; GFM tables realigned (GFM only: the CommonMark run joined the table's lines into one line of text).
+- Left free in CommonMark and GFM: the bullet character; the ordered delimiter (`1)` stays) and the item numbers; tight or loose lists. Pandoc also rewrites `*` and `+` bullets to `-`, and kept `1)`.
+- Documents the formatter left byte-identical, and changed lines (the larger side of each differing hunk):
+
+| Set | CommonMark, default wrap | CommonMark, `wrap=preserve` | GFM, default wrap | GFM, `wrap=preserve` |
+|---|---|---|---|---|
+| project Markdown (8,977 lines) | 13/89; 10,119 | 35/89; 615 | 13/89; 9,873 | 32/89; 979 |
+| `toas` (492 lines) | 0/4; 228 | 2/4; 20 | 0/4; 222 | 1/4; 33 |
+| `harvested` (338 lines) | 0/7; 231 | 0/7; 37 | 0/7; 221 | 0/7; 60 |
+
+- With CommonMark and `wrap=preserve`, 586 hunks in the project files were inserted blank lines only, mostly between a heading and a list (269), a paragraph and a list (141), and a heading and a paragraph (98).
+- inferred: line wrapping dominates the distance between hand-written text and this formatter. A Panache style is identified by its settings as well as its flavor, and a residual would have to record line breaks and blank lines as well as markers.
+- Not checked: whether the formatter's output keeps each document's meaning. Some files under `docs/upstream/panache/` are bug reproductions and changed structure.
+
+## Desired Reality
+
+A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivia, and text that Ω spells follows the document's effective style.
+
+## Requirements already decided
+
+From README; this task doesn't reopen them.
+
+- **decided:** trivia is a selector plus a residual; any proven style can be selected; ingest picks the nameable style with the smallest residual; a style is nameable only once it has passed L5 against its real formatter; a style fixes some choices and leaves others free; running a stylizer is a release; v0 has one selector per document.
+- **decided (Q2, Q3):** a style config is a small content-addressed TOML file; a selector is a readable name resolving to a hash; the store is searched project, user, built-in; the default is `auto` and only a deliberately chosen canon is written down; a proof is a record of style hash, corpus hash, formatter version and result.
+- **decided (Q5):** content written through a view takes the file's chosen style; if no canon has been chosen it takes the projector's default, recorded as residual.
+- **decided (user, 2026-10-12):** a cheap command re-runs inference on a document and shows what it would choose and why.
+
+Not specified yet: the TOML schema, how content is normalized before hashing, the names of the choices, how a residual entry names the node and choice it belongs to, and how a residual's size is measured.
+
+## Slices and acceptance criteria
+
+The slicing and criteria are **proposed** (engineer, 2026-11-29).
+
+### Slice 1: spelling inventory (read-only)
+
+Report how a document spells each of a declared list of choices. It is the evidence inference needs and the "why" of the re-derive command. It stores nothing, names no style, and no write consults it.
+
+- A1. For each format, README lists the choices counted and what the inventory can't see.
+- A2. Over every corpus and dogfood document, each node of a counted kind is either counted under exactly one spelling or listed as unread, with its line. The test counts the nodes independently of the inventory.
+- A3. Nothing inside a locked or opaque block is counted.
+- A4. Choices that depend on a level or a nesting depth are reported separately for each.
+- A5. A choice with more than one spelling gives a count and a line for each.
+- A6. `omega spellings FILE` prints it, and the output is read on a real document of each format.
+- A7. Reading it changes nothing: no write, session or projection behaves differently.
+
+### Slice 2: writes follow the effective style
+
+`261015-operation-spelling-style`. **Needs the user's decision D1 below.**
+
+- B1. For each fixed form named in Current Reality, a test fixes what is written in a document that uses another spelling, for the cases D1 settles: uniform, mixed, and a document that doesn't use the choice.
+- B2. A spelling that doesn't read back correctly is refused or falls back as D1 says; the existing checks stay.
+- B3. Bytes outside the written text don't change (L4).
+
+### Slice 3: style config and selector
+
+Not ready. It fixes a file format and a hash identity, which are expensive to change once documents or project configs refer to them, so the schema and normalization rule go into README for review before code. Depends on slice 1 for the list of choices.
+
+- C1. Editing a config's meaning changes its hash; changing only what normalization removes doesn't (L6).
+- C2. A config declares which choices it fixes; every other choice is free.
+- C3. A selector resolves in the order project, user, built-in, and an unknown one is reported.
+
+### Slice 4: proof of a first style
+
+Depends on slice 3. The candidate style, formatter version and wrap setting are open.
+
+- D-1. On a pinned proof corpus, the formatter is idempotent.
+- D-2. For each `x` in the formatter's output, projecting `embed(x)` under the style with an empty residual in the fixed choices gives `x` (L5).
+- D-3. The proof record holds the four fields Q3 names, and a command reproduces it.
+- D-4. A choice the formatter turns out to leave free is declared free.
+
+### Slice 5: residual in place of the CST
+
+Depends on slices 3 and 4. Likely several tasks.
+
+- E1. For every corpus document, the semantic tree, selector and residual reconstruct the source byte for byte, without the original text (L2).
+- E2. Canonical text under its selector has no per-node entry for a fixed choice.
+- E3. An operation keeps every residual entry on content it didn't edit (L4).
+
+### Slice 6: inference and re-derive
+
+Depends on slice 5, or on a residual size that can be computed without it.
+
+- F1. No nameable style gives a smaller residual than the selected one, and ties break the same way on every run.
+- F2. Adding a style never changes a file's bytes.
+- F3. The command shows the selected style and the reason.
+
+Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-scope-policy`), and loss codes are outside this task.
+
+## Decisions needed from the user
+
+- **D1. What does a write spell when no canon has been chosen?** Q5 as decided says the projector's default, recorded as residual. README also says an unrecorded selector is `auto`, inferred on each load. It doesn't say whether a style or spelling inferred under `auto` counts as the file's chosen style when Ω writes. The answers:
+  1. Only a deliberately recorded canon counts (Q5 read literally). Today's fixed forms stay until the user chooses a canon.
+  2. The style `auto` infers counts. Nothing changes until some nameable style exists.
+  3. Where the document spells a choice one way throughout, writes copy it, with or without any nameable style; otherwise the default. This amends Q5.
+  - An idea of mine: 3, because it gives the observed `*` and setext cases the unsurprising result without waiting for slices 3 to 6, and the inventory shows exactly when "one way throughout" holds. It is a change to a decided rule, so it isn't taken here.
+- **Later, before slice 3:** whether a choice such as the bullet can have a value per nesting depth (see the measurement above). It shapes the config schema.
+
+## Gap Analysis
+
+Everything in slices 1 to 6 was missing when the task was filed. Slice 1 needs no decision and fixes no stored format. Slice 2 waits on D1.
+
+## Models / Forecasts / Risks
+
+- risk: with only a reflowing formatter style nameable, inference on hand-written text would pick a style with a large residual, mostly line breaks. A style that preserves wrapping leaves far less (see the measurement).
+- risk: the inventory's choice names get read as the config schema. README labels them as a report and not as a format.
+
+## Evidence
+
+Each slice's criteria above, with `scripts/check.sh`.
+
+## Next Actions
+
+1. Slice 1.
+2. Ask the user D1, then slice 2.

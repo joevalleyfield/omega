@@ -3,12 +3,12 @@ FKA:
 AKA: spelling for operations; residual for written nodes; operation named limits
 Legacy index:
 
-keywords: model, trivia, encoding, follow-on, parked, fidelity
+keywords: model, trivia, encoding, follow-on, blocked, fidelity
 
 Parent: `261011-omega-requirements`
-Depends on: `261014-structured-operations` (closed); stage 1 styles (selector plus residual; not yet a task)
+Depends on: `261014-structured-operations` (closed); `261129-stage-1-styles`
 Blocks:
-Blocked by: stage 1 styles
+Blocked by: `261129-stage-1-styles` (decision D1 there; this task is its slice 2)
 Related: `261011-style-scope-policy`; `261014-block-view-readme`
 
 # How operations write new text, once styles exist
@@ -17,6 +17,7 @@ Some operations write text that Ω has to choose the form of: a described node, 
 
 ## Current Reality
 - observed (2026-10-15): `Session::insert_node` spells a described block with the document's own projector, and `Session::retype` with `Embed::heading_spellings`. Both use a default spelling (Markdown `-` bullets and `#` headings; rST's own adornment for a level). Each result is checked, so a spelling either reads back correctly or is refused.
+- observed (2026-11-29), correcting the first line above for what reaches an operator: `insert_node` has no caller outside tests and `laws.rs`. The CLI's `insert` and the block view write the text they are given, a placeholder, or a section heading. The fixed forms that reach an operator are `enclose`'s `- ` and `> ` and ATX headings from Markdown `heading_spellings`. Through a running block view, "enclose as list" in an all-`*` Markdown or rST document wrote a `-` item, and `retype` to level 2 in an all-setext document wrote `##`. An item joining a list already takes that list's marker, and rST already reuses the document's underline for a level it has.
 - observed: styles (README, "Trivia and styles") are specified, not implemented. Stage 0 holds trivia as the source text itself, so a written node carries no residual record; the text it was written as is the record.
 - observed (2026-11-26): in a CRLF document, `omega move` can write bare LF line endings among the CRLF ones, so the result has mixed endings. Seen on a plain file too, so it is not specific to any parser bug: `- one\r\n- two\r\n\r\nmid\r\n\r\nafter\r\n`, moving the first list to child 1 of the document, prints `mid\r\n\r\n- one\r\n- two\r\n\nafter\r\n`. The write is accepted. Line endings are trivia, so a written separator should follow the document's. Cause not investigated.
 - observed: the writes refuse in some cases for want of a spelling, named in `261014-structured-operations` (Progress) and listed below.
@@ -50,4 +51,4 @@ Some operations write text that Ω has to choose the form of: a described node, 
 - The corpus insert and retype tests still pass; written nodes in a document with a chosen style round-trip under that style (a new law: written text is canonical under the selector).
 
 ## Next Actions
-- Parked until stage 1 styles have an owner. Limit 1 can be taken at any time.
+- Following the document's spelling waits on decision D1 in `261129-stage-1-styles` (what a write spells when no canon has been chosen). That task's criteria B1 to B3 apply here. Limit 1 can be taken at any time.
