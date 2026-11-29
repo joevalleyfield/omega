@@ -826,7 +826,8 @@ config format and may change.
 | thematic break (rST: transition) | the line as written | the line as written |
 | hard break | `backslash`, `spaces` | |
 
-In the ordered delimiter, `1` stands for any number, letter or numeral. A
+In the ordered delimiter, `1` stands for any number, letter or numeral, and for
+rST's auto-numbering `#`. A
 nesting depth of 1 is a bullet list inside no other bullet list; ordered lists
 around it don't count.
 
