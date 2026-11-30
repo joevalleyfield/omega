@@ -5,8 +5,34 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-29 (stage 1 styles), updated the same day when the user
-decided what writes spell. Items 1 and 2 are from earlier that day.*
+*PM cycle, 2026-11-29 (writes through a foreign view).*
+
+**Next cycle is parser fork maintenance** (the count is now 4).
+
+**Writes through a foreign view have a first slice**
+(`261129-foreign-view-writes`; its choices are **proposed**). Blocks of a
+Markdown file can be replaced or inserted with rST, and the reverse, by session
+ID (`omega get`, `put`, `put-insert`; they print the result and change no
+file). It was chosen because PutGet is a v0 law that had no task, while the
+code for stage 1 styles waits on a review. PutGet holds by meaning for the
+accepted writes the tests check. It holds byte for byte only for content
+already in the view's own spelling, which is less than the decided law says;
+the law is unchanged and marked questioned. A rewritten block also loses its
+old spelling, apart from the bullet, list tightness and `::`. Sections,
+headings, list items and saving a whole edited view are not covered. In the
+PM's review, mistyped rST was being stored in the Markdown file as carrier
+links; it is now refused (`d3c4ac6d`), for the errors `omega-rst` detects.
+The task lists input docutils warns about that is still accepted. The PM reran
+`scripts/check.sh` in the sandbox before that fix (993 passed, 0 failed, 4
+ignored; it stopped when Chrome didn't start), and after it the 16 `putget`
+tests and the refusal on a throwaway file. For the fix, the engineer reports
+995 passed, 0 failed, 4 ignored and, outside the sandbox, 41 page tests.
+
+Also open, and not taken this cycle: reordering sibling sections can rewrite a
+skipped heading level (`261016-section-moves`, Current Reality).
+
+**Earlier on 2026-11-29** (the stage 1 styles cycle and the decision that
+followed):
 
 1. **The marker-line indented code fix is landed** (`261126-lossy-markdown-parses`;
    decided by the user, 2026-11-29). The fork's `omega` is at `8e291dcc` (old tip
@@ -127,6 +153,11 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **What PutGet promises** (`261129-foreign-view-writes`, Open Fronts): exact
+  bytes only for the view's own spellings, or keeping the caller's spelling
+  somewhere. The same list asks whether line endings inside carried text (11
+  CRLF refusals) and list tightness count as meaning. The slice's other rules,
+  including how an existing mistake may be kept, are unreviewed.
 - **Send inside a list or quote** (`261126-toas-omega-review`, Open Fronts):
   where the result should go, with the related question for an rST paragraph
   ending in `::`.
