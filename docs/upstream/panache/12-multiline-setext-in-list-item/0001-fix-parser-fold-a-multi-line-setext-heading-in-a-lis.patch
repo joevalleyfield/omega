@@ -1,4 +1,4 @@
-From 190eff6280e6b9f6f375ac78da48a270cf8df74c Mon Sep 17 00:00:00 2001
+From 3589188a754ea305ec9a94caf89d2bafddaf6ba8 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 26 Nov 2026 12:21:30 -0500
 Subject: [PATCH] fix(parser): fold a multi-line setext heading in a list item
@@ -14,12 +14,12 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  crates/panache-parser/src/parser/core.rs      |  13 ++
  .../src/parser/core/blockquotes.rs            |   1 +
  .../src/parser/core/list_items.rs             |  86 +++++++++++--
- .../src/parser/utils/list_item_buffer.rs      |  32 ++++-
+ .../src/parser/utils/list_item_buffer.rs      |  40 +++++-
  .../input.md                                  |  26 ++++
  .../parser-options.toml                       |   1 +
  .../tests/golden_parser_cases.rs              |   1 +
  ...ext_multiline_in_list_item_commonmark.snap | 121 ++++++++++++++++++
- 10 files changed, 288 insertions(+), 12 deletions(-)
+ 10 files changed, 293 insertions(+), 15 deletions(-)
  create mode 100644 crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/input.md
  create mode 100644 crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/parser-options.toml
  create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_setext_multiline_in_list_item_commonmark.snap
@@ -167,7 +167,7 @@ index f47d32a3..594207c3 100644
                          !self.is_paragraph_open() && !self.is_list_item_content_open(),
                          "block parser `{parser_name}` returned `Yes` while a paragraph or \
 diff --git a/crates/panache-parser/src/parser/core/blockquotes.rs b/crates/panache-parser/src/parser/core/blockquotes.rs
-index 8c1ec77b..ad12b466 100644
+index b4f40f2f..5e73119b 100644
 --- a/crates/panache-parser/src/parser/core/blockquotes.rs
 +++ b/crates/panache-parser/src/parser/core/blockquotes.rs
 @@ -339,6 +339,7 @@ impl<'a> Parser<'a> {
@@ -314,7 +314,7 @@ index 1c71b651..7682966e 100644
          Some(LineDispatch::consumed(1))
      }
 diff --git a/crates/panache-parser/src/parser/utils/list_item_buffer.rs b/crates/panache-parser/src/parser/utils/list_item_buffer.rs
-index e5a14779..b5ff93c5 100644
+index 797a42ae..ca396065 100644
 --- a/crates/panache-parser/src/parser/utils/list_item_buffer.rs
 +++ b/crates/panache-parser/src/parser/utils/list_item_buffer.rs
 @@ -220,6 +220,16 @@ impl ListItemBuffer {
@@ -334,13 +334,15 @@ index e5a14779..b5ff93c5 100644
      pub(crate) fn sole_text_segment(&self) -> Option<&str> {
          let text = self.first_text()?;
          self.segments[1..]
-@@ -462,8 +472,28 @@ impl ListItemBuffer {
+@@ -462,12 +472,33 @@ impl ListItemBuffer {
      /// column: the buffered lines are raw source, so an enclosing footnote
      /// definition's or outer item's share has not been taken off them yet.
      pub(crate) fn to_paragraph_buffer(&self, gobble: &[usize]) -> ParagraphBuffer {
-+        self.paragraph_buffer_from(gobble, false)
-+    }
-+
+-        self.paragraph_buffer(gobble, false)
++        self.paragraph_buffer(gobble, false, false)
+     }
+ 
+-    fn paragraph_buffer(&self, gobble: &[usize], strip_quoted_indent: bool) -> ParagraphBuffer {
 +    /// For an item whose marker line is blank, that line and the buffer of
 +    /// the paragraph that starts on the next one.
 +    pub(crate) fn split_blank_marker_line(
@@ -355,15 +357,30 @@ index e5a14779..b5ff93c5 100644
 +        }
 +        let mut rest = self.clone();
 +        rest.segments.remove(0);
-+        Some((first, rest.paragraph_buffer_from(gobble, true)))
++        Some((first, rest.paragraph_buffer(gobble, true, false)))
 +    }
 +
-+    fn paragraph_buffer_from(&self, gobble: &[usize], mut at_line_start: bool) -> ParagraphBuffer {
++    fn paragraph_buffer(
++        &self,
++        gobble: &[usize],
++        mut at_line_start: bool,
++        strip_quoted_indent: bool,
++    ) -> ParagraphBuffer {
          let mut paragraph_buffer = ParagraphBuffer::new();
 -        let mut at_line_start = false;
          for segment in &self.segments {
              match segment {
                  ListItemContent::Text(text) => {
+@@ -686,7 +717,8 @@ impl ListItemBuffer {
+ 
+         builder.start_node(block_kind.into());
+ 
+-        let paragraph_buffer = self.paragraph_buffer(gobble, config.dialect == Dialect::Pandoc);
++        let paragraph_buffer =
++            self.paragraph_buffer(gobble, false, config.dialect == Dialect::Pandoc);
+         if !paragraph_buffer.is_empty() {
+             paragraph_buffer.emit_with_inlines(builder, config, suppress_footnote_refs);
+         } else if !text.is_empty() {
 diff --git a/crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/setext_multiline_in_list_item_commonmark/input.md
 new file mode 100644
 index 00000000..0d5ba9b6
@@ -404,10 +421,10 @@ index 00000000..e385d9f4
 @@ -0,0 +1 @@
 +flavor = "commonmark"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index 76eef575..dec8feb9 100644
+index 25110951..6764ae66 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -943,6 +943,7 @@ golden_test_cases!(
+@@ -945,6 +945,7 @@ golden_test_cases!(
      setext_headings,
      setext_after_setext_multiline_paragraph_pandoc,
      setext_heading_in_list_item_commonmark,
@@ -542,3 +559,6 @@ index 00000000..f2948947
 +        SETEXT_HEADING_UNDERLINE@105..108
 +          SETEXT_HEADING_UNDERLINE@105..108 "==="
 +        NEWLINE@108..109 "\n"
+-- 
+2.54.0
+

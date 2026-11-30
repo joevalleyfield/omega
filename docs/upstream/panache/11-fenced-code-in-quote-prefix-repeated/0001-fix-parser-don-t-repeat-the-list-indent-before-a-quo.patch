@@ -1,6 +1,6 @@
-From 2fe61b28dd70cb06aec943e5cdc5565924bad82b Mon Sep 17 00:00:00 2001
+From a1c5ab6f64fea6f6c69c029a565660c1bd2df3c2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 26 Nov 2026 11:06:42 -0500
+Date: Thu, 26 Nov 2026 10:54:57 -0500
 Subject: [PATCH 1/2] fix(parser): don't repeat the list indent before a quoted
  fence
 
@@ -19,7 +19,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_fenced_code_in_list_item_blockquote_commonmark.snap
 
 diff --git a/crates/panache-parser/src/parser/blocks/code_blocks.rs b/crates/panache-parser/src/parser/blocks/code_blocks.rs
-index 2df5f540..c24f43e5 100644
+index 9b2a8d58..421ddf8d 100644
 --- a/crates/panache-parser/src/parser/blocks/code_blocks.rs
 +++ b/crates/panache-parser/src/parser/blocks/code_blocks.rs
 @@ -563,22 +563,22 @@ fn prepare_fence_open_line<'a>(

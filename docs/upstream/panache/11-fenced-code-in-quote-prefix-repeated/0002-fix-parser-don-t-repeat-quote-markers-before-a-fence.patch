@@ -1,6 +1,6 @@
-From 77de5ff292dbd865e0c6ea82a24f01e94cd42518 Mon Sep 17 00:00:00 2001
+From f15e8b6592906419d656d4d06f327fa8b3ea421a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 26 Nov 2026 11:06:43 -0500
+Date: Thu, 26 Nov 2026 10:55:54 -0500
 Subject: [PATCH 2/2] fix(parser): don't repeat quote markers before a fence on
  a marker line
 
@@ -8,18 +8,18 @@ A fenced code block on a list marker's line inside a blockquote printed the quot
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 ---
- .../src/parser/blocks/code_blocks.rs          | 41 +++++---
+ .../src/parser/blocks/code_blocks.rs          | 35 ++++---
  .../input.md                                  | 13 +++
  .../parser-options.toml                       |  1 +
  .../tests/golden_parser_cases.rs              |  1 +
  ...on_quoted_list_marker_line_commonmark.snap | 93 +++++++++++++++++++
- 5 files changed, 136 insertions(+), 13 deletions(-)
+ 5 files changed, 130 insertions(+), 13 deletions(-)
  create mode 100644 crates/panache-parser/tests/fixtures/cases/fenced_code_on_quoted_list_marker_line_commonmark/input.md
  create mode 100644 crates/panache-parser/tests/fixtures/cases/fenced_code_on_quoted_list_marker_line_commonmark/parser-options.toml
  create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_fenced_code_on_quoted_list_marker_line_commonmark.snap
 
 diff --git a/crates/panache-parser/src/parser/blocks/code_blocks.rs b/crates/panache-parser/src/parser/blocks/code_blocks.rs
-index c24f43e5..3fb2cba7 100644
+index 421ddf8d..a758e3e3 100644
 --- a/crates/panache-parser/src/parser/blocks/code_blocks.rs
 +++ b/crates/panache-parser/src/parser/blocks/code_blocks.rs
 @@ -8,7 +8,7 @@ use rowan::{GreenNodeBuilder, TextRange};
@@ -79,29 +79,23 @@ index c24f43e5..3fb2cba7 100644
          let first_trimmed = strip_leading_spaces(first_line);
          let leading_ws_len = first_line.len().saturating_sub(first_trimmed.len());
          if leading_ws_len > 0 {
-@@ -1066,7 +1073,11 @@ pub(crate) fn parse_fenced_code_block(
+@@ -1083,7 +1090,8 @@ pub(crate) fn parse_fenced_code_block(
          }
          trimmed
      } else {
 -        prepare_fence_open_line(builder, window, first_line_override)
-+        prepare_fence_open_line(
-+            builder,
-+            window,
-+            first_line_override.or_else(|| interleaved_open_line(window)),
-+        )
++        let first_line = first_line_override.or_else(|| interleaved_open_line(window));
++        prepare_fence_open_line(builder, window, first_line)
      };
  
      builder.start_node(SyntaxKind::CODE_FENCE_OPEN.into());
-@@ -1271,7 +1282,11 @@ pub(crate) fn parse_fenced_math_block(
+@@ -1288,7 +1296,8 @@ pub(crate) fn parse_fenced_math_block(
  
      builder.start_node(SyntaxKind::DISPLAY_MATH.into());
  
 -    let first_trimmed = prepare_fence_open_line(builder, window, first_line_override);
-+    let first_trimmed = prepare_fence_open_line(
-+        builder,
-+        window,
-+        first_line_override.or_else(|| interleaved_open_line(window)),
-+    );
++    let first_line = first_line_override.or_else(|| interleaved_open_line(window));
++    let first_trimmed = prepare_fence_open_line(builder, window, first_line);
      let (opening_without_newline, opening_newline) = strip_newline(first_trimmed);
      builder.token(
          SyntaxKind::DISPLAY_MATH_MARKER.into(),

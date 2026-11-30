@@ -5,7 +5,8 @@ hit while building `omega-md` on `panache-parser`. Each fix is shaped as an
 upstream pull request: one behavior, test first, the full validation command
 passing. Task: `tasks/open/261013-panache-local-fixes.md`.
 
-**Status (observed 2026-11-28):** upstream has merged the PRs for 01, 02, 03,
+**Status (observed 2026-11-28; PR and issue states read again, unchanged, on
+2026-11-30):** upstream has merged the PRs for 01, 02, 03,
 05, 06, 07 and 08 (#564, #565, #573, #566, #574, #567, #575, on 2026-10-14 and
 10-15). No PR for 04 is among those; the maintainer's own `598fd82d`, "start
 HTML blocks after list markers" (2026-10-15), appears to cover it (inferred from
@@ -88,13 +89,21 @@ Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 **16** and **17** (2026-11-28) landed on Ω's `omega` branch by the user's decision on 2026-11-29. Each is one commit on top of the `v3.20.0` stack (the tip before them is `omega-pre-marker-code`): `16-quote-marker-before-buffered-break/` holds `a90a7247`, and `17-indented-code-on-marker-line/` holds `8e291dcc`, which sits on 16. Both are on the public fork's `omega` branch; neither is offered upstream, filed or tried on upstream `main`. 17 adds failures on generated inputs, and the user decided to use it regardless (`tasks/open/261126-lossy-markdown-parses.md`, Decisions). Neither has a `demo.md`: its input would join the Markdown that Ω's round-trip checks read, and draft 16's doesn't print back on the parser Ω builds on.
 
+**Saved patches, regenerated 2026-11-30.** The `*.patch` files in folders 11
+to 17 are now `git format-patch` output of the eight commits as rebased onto
+upstream `248a132d`, on the local branch `omega-rebase-248a132d`. They are one
+stack: apply them in folder order (`git am --keep-cr
+docs/upstream/panache/1[1-7]-*/*.patch`), since each is relative to those before
+it. observed: on a fresh checkout of `248a132d` that reproduces the branch's
+tree. None has been tried alone on upstream `main`. The branch is parked, so the
+`omega` branch, here and on the public fork, still holds the `v3.20.0` commits
+(`tasks/recurring/runs/261130-panache-fork-maintenance.md`). Where the notes
+above describe an earlier patch file (its base, or that it wasn't ported), the
+file has since been replaced. The `pr.md` texts weren't revised.
+
 **On `v3.20.0`** (2026-11-28): the commits behind 11 to 15 were rebased onto
 `70aa767c`, and Ω's `omega` branch, also pushed to the public fork on 2026-11-28, now holds them there (hashes in
-[docs/dependencies.md](../../dependencies.md)). The notes above that say a draft
-wasn't ported to `main` describe its patch file. The patch files weren't
-regenerated, so those for 13 to 15 are still relative to `v3.18.0`. For a patch
-against `main`, run `git format-patch` on the rebased commit; it sits on top of
-the earlier ones in the stack.
+[docs/dependencies.md](../../dependencies.md)).
 
 ## Reproducing a demo
 

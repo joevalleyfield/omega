@@ -1,4 +1,4 @@
-From c878492fd1f0e2547e5b1556d6b7d61eed236b61 Mon Sep 17 00:00:00 2001
+From e002bee39dd8d6629a5d4d2376fe08b4b536c016 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Sat, 28 Nov 2026 10:33:44 -0500
 Subject: [PATCH] fix(parser): end a CommonMark list item at a quote marker
@@ -8,7 +8,7 @@ In the CommonMark dialect, a `>` line that didn't reach the content column of a 
 
 Such a line now ends the item, its list and everything open in them before the line is read. Pandoc-markdown, which keeps the line in the item's quote, is unchanged.
 
-Parked: over generated inputs, some that printed back before no longer do, and one newly panics in each CommonMark flavor, through older defects that the line now reaches. Not for the omega branch until that trade-off is decided.
+Known cost: over generated inputs, some that printed back before no longer do, one newly panics in each CommonMark flavor, and one is newly misread, through older defects that the line now reaches. Measured on a v3.18.0 base.
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 ---
@@ -24,19 +24,19 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_quote_marker_short_of_list_item_commonmark.snap
 
 diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
-index 42fa5f23..232bc3c6 100644
+index 36517e5b..72827be0 100644
 --- a/crates/panache-parser/src/parser/core.rs
 +++ b/crates/panache-parser/src/parser/core.rs
-@@ -730,6 +730,7 @@ impl<'a> Parser<'a> {
-     }
- 
-     fn parse_line(&mut self, line: &'a str) -> LineDispatch {
+@@ -779,6 +779,7 @@ impl<'a> Parser<'a> {
+         if let Some(dispatch) = self.try_append_jupyter_math_continuation(line) {
+             return dispatch;
+         }
 +        self.close_list_items_left_by_quote_marker(line);
          self.close_non_lazy_list_items(line);
          let (mut bq_depth, mut inner_content) = count_blockquote_markers(line);
          let mut bq_marker_line = line;
 diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
-index ed21daee..fb2031ab 100644
+index cc1be14c..e0efd1eb 100644
 --- a/crates/panache-parser/src/parser/core/list_items.rs
 +++ b/crates/panache-parser/src/parser/core/list_items.rs
 @@ -34,6 +34,26 @@ impl<'a> Parser<'a> {
@@ -66,7 +66,7 @@ index ed21daee..fb2031ab 100644
      /// Close enclosing list items (and their containing list) whose
      /// `content_col` exceeds the given indent. Under CommonMark this covers
      /// every interrupting block (HR, ATX heading, fenced code, ...): per §5.2
-@@ -1526,6 +1546,71 @@ impl<'a> Parser<'a> {
+@@ -1637,6 +1657,71 @@ impl<'a> Parser<'a> {
      }
  }
  
@@ -232,10 +232,10 @@ index 00000000..e385d9f4
 @@ -0,0 +1 @@
 +flavor = "commonmark"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index 7405dec5..0f73c43d 100644
+index aa73ab32..09fefe36 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -1308,6 +1308,7 @@ golden_test_cases!(
+@@ -1485,6 +1485,7 @@ golden_test_cases!(
      reference_links,
      spaced_reference_links,
      unclosed_fence_ends_with_list_item_commonmark,

@@ -1,4 +1,4 @@
-From 8e291dcc053c61e097c2b59c4ff6e58f0ebb7d04 Mon Sep 17 00:00:00 2001
+From 729abd7b5d3363d0cf44301fc2385ff31c94b3b6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 20:47:50 -0500
 Subject: [PATCH] fix(parser): keep marker-line indented code in one CommonMark

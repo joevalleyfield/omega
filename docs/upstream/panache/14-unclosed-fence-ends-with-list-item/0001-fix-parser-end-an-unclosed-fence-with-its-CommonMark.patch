@@ -1,4 +1,4 @@
-From 6946a5a4c11823ca3c10328e548b8cb629f3bc59 Mon Sep 17 00:00:00 2001
+From 8056609580a63032eb6f57abc3b8c1af381cdde2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 01:09:51 -0500
 Subject: [PATCH] fix(parser): end an unclosed fence with its CommonMark list
@@ -26,7 +26,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_unclosed_fence_ends_with_list_item_commonmark.snap
 
 diff --git a/crates/panache-parser/src/parser/blocks/code_blocks.rs b/crates/panache-parser/src/parser/blocks/code_blocks.rs
-index 39d18801..9cc80700 100644
+index a758e3e3..3720b442 100644
 --- a/crates/panache-parser/src/parser/blocks/code_blocks.rs
 +++ b/crates/panache-parser/src/parser/blocks/code_blocks.rs
 @@ -8,7 +8,8 @@ use rowan::{GreenNodeBuilder, TextRange};
@@ -37,9 +37,9 @@ index 39d18801..9cc80700 100644
 +    ContainerPrefix, StripOp, StrippedLines, advance_emitted_marker_columns,
 +    content_line_prefix_tail, leaves_list_item,
  };
+ use super::myst_directives::DirectiveCloser;
  use crate::options::{Dialect, Flavor};
- use crate::parser::utils::container_stack::{byte_index_at_column, leading_indent};
-@@ -1036,6 +1037,34 @@ fn emit_code_info_node(
+@@ -1050,6 +1051,34 @@ fn emit_code_info_node(
      builder.finish_node(); // CodeInfo
  }
  
@@ -74,7 +74,7 @@ index 39d18801..9cc80700 100644
  /// Parse a fenced code block, consuming lines from the parser.
  /// Parse a fenced code block, consuming lines from the parser.
  /// Returns the new position after the code block.
-@@ -1098,6 +1127,7 @@ pub(crate) fn parse_fenced_code_block(
+@@ -1116,6 +1145,7 @@ pub(crate) fn parse_fenced_code_block(
      }
      builder.finish_node(); // CodeFenceOpen
  
@@ -82,7 +82,7 @@ index 39d18801..9cc80700 100644
      let mut current_pos = start_pos + 1;
      let mut content_lines: Vec<&str> = Vec::new(); // Store original lines for lossless parsing
      let mut found_closing = false;
-@@ -1105,6 +1135,10 @@ pub(crate) fn parse_fenced_code_block(
+@@ -1123,6 +1153,10 @@ pub(crate) fn parse_fenced_code_block(
      while current_pos < lines.len() {
          let line = lines[current_pos];
  
@@ -93,7 +93,7 @@ index 39d18801..9cc80700 100644
          let probe = if bq_outer {
              line
          } else {
-@@ -1293,6 +1327,7 @@ pub(crate) fn parse_fenced_math_block(
+@@ -1307,6 +1341,7 @@ pub(crate) fn parse_fenced_math_block(
          builder.token(SyntaxKind::NEWLINE.into(), opening_newline);
      }
  
@@ -101,7 +101,7 @@ index 39d18801..9cc80700 100644
      let mut current_pos = start_pos + 1;
      let mut content_lines: Vec<&str> = Vec::new();
      let mut found_closing = false;
-@@ -1300,6 +1335,10 @@ pub(crate) fn parse_fenced_math_block(
+@@ -1314,6 +1349,10 @@ pub(crate) fn parse_fenced_math_block(
      while current_pos < lines.len() {
          let line = lines[current_pos];
  
@@ -113,31 +113,32 @@ index 39d18801..9cc80700 100644
              line
          } else {
 diff --git a/crates/panache-parser/src/parser/blocks/container_prefix.rs b/crates/panache-parser/src/parser/blocks/container_prefix.rs
-index efa2380d..b7377314 100644
+index 36932c43..3dce1b25 100644
 --- a/crates/panache-parser/src/parser/blocks/container_prefix.rs
 +++ b/crates/panache-parser/src/parser/blocks/container_prefix.rs
-@@ -1231,6 +1231,7 @@ pub(crate) struct StrippedLines<'a, 'p> {
+@@ -1232,6 +1232,7 @@ pub(crate) struct StrippedLines<'a, 'p> {
      /// `line_pos`).
      dispatch: usize,
      prefix: &'p ContainerPrefix,
 +    item_bounds: Option<&'p ContainerPrefix>,
      hugo_lookahead: Option<&'p std::cell::RefCell<super::hugo::LookaheadCache>>,
+     jupyter_lookahead: Option<&'p std::cell::RefCell<super::jupyter::LookaheadCache>>,
  }
- 
-@@ -1242,6 +1243,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
+@@ -1244,6 +1245,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
              base,
              dispatch: base,
              prefix,
 +            item_bounds: None,
              hugo_lookahead: None,
+             jupyter_lookahead: None,
          }
-     }
-@@ -1260,10 +1262,27 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
+@@ -1263,11 +1265,28 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
              base,
              dispatch,
              prefix,
 +            item_bounds: None,
              hugo_lookahead: None,
+             jupyter_lookahead: None,
          }
      }
  
@@ -160,7 +161,7 @@ index efa2380d..b7377314 100644
      /// Number of lines available from `base` onward (line 0 plus lookahead).
      pub fn remaining(&self) -> usize {
          self.raw.len().saturating_sub(self.base)
-@@ -1640,6 +1659,60 @@ fn walk_content_line_prefix<'a>(
+@@ -1679,6 +1698,60 @@ fn walk_content_line_prefix<'a>(
      tail
  }
  
@@ -222,10 +223,10 @@ index efa2380d..b7377314 100644
  /// as a column. Tabs round up to the next 4-column stop; a tab that
  /// would overshoot the target is left intact (mirrors
 diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
-index 6cdb1e0c..42fa5f23 100644
+index 43bcc807..36517e5b 100644
 --- a/crates/panache-parser/src/parser/core.rs
 +++ b/crates/panache-parser/src/parser/core.rs
-@@ -2342,7 +2342,12 @@ impl<'a> Parser<'a> {
+@@ -2411,7 +2411,12 @@ impl<'a> Parser<'a> {
                  self.note_block_in_list_item();
  
                  let lines_consumed = {
@@ -235,10 +236,10 @@ index 6cdb1e0c..42fa5f23 100644
 +                        ContainerPrefix::from_stack(&self.containers.stack, false, self.config);
                      let stripped = StrippedLines::new(&self.lines, self.pos, &dispatcher_prefix)
 +                        .with_item_bounds(&item_bounds)
-                         .with_hugo_lookahead(&self.hugo_lookahead);
+                         .with_hugo_lookahead(&self.hugo_lookahead)
+                         .with_jupyter_lookahead(&self.jupyter_lookahead);
                      self.block_registry.parse_prepared(
-                         block_match,
-@@ -2588,7 +2593,12 @@ impl<'a> Parser<'a> {
+@@ -2672,7 +2677,12 @@ impl<'a> Parser<'a> {
                  self.note_block_in_list_item();
  
                  let lines_consumed = {
@@ -248,14 +249,14 @@ index 6cdb1e0c..42fa5f23 100644
 +                        ContainerPrefix::from_stack(&self.containers.stack, false, self.config);
                      let stripped = StrippedLines::new(&self.lines, self.pos, &dispatcher_prefix)
 +                        .with_item_bounds(&item_bounds)
-                         .with_hugo_lookahead(&self.hugo_lookahead);
+                         .with_hugo_lookahead(&self.hugo_lookahead)
+                         .with_jupyter_lookahead(&self.jupyter_lookahead);
                      self.block_registry.parse_prepared(
-                         block_match,
 diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
-index c51293dd..ed21daee 100644
+index 7682966e..cc1be14c 100644
 --- a/crates/panache-parser/src/parser/core/list_items.rs
 +++ b/crates/panache-parser/src/parser/core/list_items.rs
-@@ -255,7 +255,10 @@ impl<'a> Parser<'a> {
+@@ -320,7 +320,10 @@ impl<'a> Parser<'a> {
              true,
              self.config.dialect,
          );
@@ -264,9 +265,9 @@ index c51293dd..ed21daee 100644
 +        let item_bounds = ContainerPrefix::from_stack(&self.containers.stack, true, self.config);
 +        let window =
 +            StrippedLines::new(&self.lines, self.pos, &prefix).with_item_bounds(&item_bounds);
+         let myst_directive_closer = self.innermost_myst_directive_closer();
          let new_pos = code_blocks::parse_fenced_code_block(
              &mut self.builder,
-             &window,
 diff --git a/crates/panache-parser/tests/fixtures/cases/unclosed_fence_ends_with_list_item_commonmark/input.md b/crates/panache-parser/tests/fixtures/cases/unclosed_fence_ends_with_list_item_commonmark/input.md
 new file mode 100644
 index 00000000..c1fe2740
@@ -343,10 +344,10 @@ index 00000000..e385d9f4
 @@ -0,0 +1 @@
 +flavor = "commonmark"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index 6fef047c..7405dec5 100644
+index 72d895b1..aa73ab32 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -1307,6 +1307,7 @@ golden_test_cases!(
+@@ -1484,6 +1484,7 @@ golden_test_cases!(
      reference_link_code_span_precedence,
      reference_links,
      spaced_reference_links,
