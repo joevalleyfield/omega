@@ -5,6 +5,39 @@
 
 ## Current Focus (manual triage)
 
+*PM cycle, 2026-11-30 (carried text in containers).*
+
+**Silent changes across formats come first.** `F → Ω → G → Ω → F = id` is the
+decided law, and `omega view` doesn't check its output, so a failure there
+reaches an operator with nothing reported. This cycle fixed one
+(`261130-carried-text-in-containers`, `444c402b`): in a block quote, a
+construct carried across formats lost its own indentation, which could move a
+directive's options or body out of the directive. No corpus or project
+document had the shape. Two failures are known and open, and the README now
+names them. Both are candidates for the next cycles:
+
+1. **A Markdown code block whose lines are all indented** loses the shared
+   indentation through rST, at top level too
+   (`261130-rst-literal-shared-indent`, new). An idea of mine: take this next,
+   since it changes code text in the simplest place. Its first step is to
+   measure what docutils reads for each candidate spelling; if all of them need
+   new carrier syntax, the design may need the user (Q12).
+2. **A block quote two or more lists deep** is misread by the parser fork, so a
+   carrier there doesn't come back. The task stays open for it. The fix is in
+   `../panache-omega`, which was outside this cycle's write scope; if a fix
+   brings new failures, landing it is the user's call.
+
+The engineer's report and the task list further smaller defects; they have no
+tasks of their own. The PM reproduced the two original inputs fixed and both
+open failures, and reran `scripts/check.sh` in the sandbox (local pre-flight
+hook skipped): 999 passed, 0 failed, 4 ignored and 136/136 round trips exact,
+with the rST oracle self-test passing, then it stopped when Chrome didn't
+start. The engineer's page test outside the sandbox passed 41. The PM didn't
+rerun the before-fix test failures or the engineer's throwaway surveys.
+`omega` in the fork didn't move, so nothing was pushed. Maintenance count: 1.
+
+*Earlier on 2026-11-30 (parser fork maintenance).*
+
 *PM cycle, 2026-11-30 (parser fork maintenance).*
 
 **The rebase onto upstream `248a132d` is parked, waiting on the user**
@@ -31,7 +64,7 @@ hook skipped) gave 995 passed, 0 failed, 4 ignored and 135/135 round trips
 exact, with the rST oracle self-test passing, then stopped when Chrome didn't
 start; the engineer's page test outside the sandbox passed 41.
 
-The maintenance count is 0, so the next cycles are ordinary ones.
+The maintenance run set the count to 0.
 
 *PM cycle, 2026-11-29 (writes through a foreign view).*
 
