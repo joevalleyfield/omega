@@ -183,6 +183,7 @@ Markdown round trips).
 - **[`261108-harvest-conversation-examples`]** A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),...
 - **[`261126-lossy-markdown-parses`]** No Markdown input loses or reorders bytes, and none that does can reach a write.
 - **[`261126-toas-omega-review`]** The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ...
+- **[`261129-foreign-view-writes`]** A caller can replace a block, named by session ID, with new content spelled   in the other format, and insert such content. The write is accepted only...
 - **[`261129-stage-1-styles`]** A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi...
 - **[`261129-test-run-time`]** Test run time
 <!-- WORKBOARD:NOW:END -->
@@ -205,6 +206,7 @@ Markdown round trips).
   - `261108-harvest-conversation-examples`: A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),... (related `261101-math-expressions`)
   - `261126-lossy-markdown-parses`: No Markdown input loses or reorders bytes, and none that does can reach a write. (related `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `261018-block-view-skeleton`, `261108-harvest-conversation-examples`)
   - `261126-toas-omega-review`: The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ... (related `261018-block-view-skeleton`, `261126-locked-blocks`)
+  - `261129-foreign-view-writes`: A caller can replace a block, named by session ID, with new content spelled   in the other format, and insert such content. The write is accepted only... (depends on `261012-cross-format-projection`, `261014-structured-operations`; related `261129-stage-1-styles`, `261015-operation-spelling-style`)
   - `261129-stage-1-styles`: A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi... (depends on `261012-omega-core-stage-0`; blocks `261015-operation-spelling-style`; related `261011-style-scope-policy`, `261011-evaluate-panache-markdown-front-end`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
