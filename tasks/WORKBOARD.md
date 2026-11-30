@@ -42,8 +42,8 @@ ID (`omega get`, `put`, `put-insert`; they print the result and change no
 file). It was chosen because PutGet is a v0 law that had no task, while the
 code for stage 1 styles waits on a review. PutGet holds by meaning for the
 accepted writes the tests check. It holds byte for byte only for content
-already in the view's own spelling, which is less than the decided law says;
-the law is unchanged and marked questioned. A rewritten block also loses its
+already in the view's own spelling. The user decided on 2026-11-30 that meaning
+is enough for other content, and the README's law now says so. A rewritten block also loses its
 old spelling, apart from the bullet, list tightness and `::`. Sections,
 headings, list items and saving a whole edited view are not covered. In the
 PM's review, mistyped rST was being stored in the Markdown file as carrier
@@ -181,9 +181,9 @@ Markdown round trips).
 
 - **Whether to land the parser rebase** (`omega-rebase-248a132d`; see the top of
   this section). The run record lists the choices and the steps for landing.
-- **What PutGet promises** (`261129-foreign-view-writes`, Open Fronts): exact
-  bytes only for the view's own spellings, or keeping the caller's spelling
-  somewhere. The same list asks whether line endings inside carried text (11
+- **Foreign-view writes** (`261129-foreign-view-writes`, Open Fronts; what
+  PutGet promises was decided on 2026-11-30: meaning is enough for content not
+  in the view's own spelling): whether line endings inside carried text (11
   CRLF refusals) and list tightness count as meaning. The slice's other rules,
   including how an existing mistake may be kept, are unreviewed.
 - **Send inside a list or quote** (`261126-toas-omega-review`, Open Fronts):

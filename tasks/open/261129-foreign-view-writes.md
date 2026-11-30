@@ -213,6 +213,14 @@ through a view beyond the existing lock rules.
 
 ## Decisions
 
+- **decided (user, 2026-11-30): "Meaning is enough"**, answering what PutGet
+  should promise for content not in the view's own spelling. For such content,
+  reading back the meaning satisfies the law; for the view's own spelling the
+  bytes come back, as built. The alternatives offered were keeping the caller's
+  spelling in a stored residual (no format exists) or in the session (to be
+  reconciled with L9). Neither is required; the README's L3 statement is
+  amended. The rest of this section was not part of the question.
+
 Routine engineering choices, made in this task. All are **proposed**, and the
 user has reviewed none.
 - The write unit is a block, addressed by ID; sections, headings and list items
@@ -239,16 +247,7 @@ user has reviewed none.
 ## Open Fronts
 
 **For the user:**
-1. **What PutGet promises.** The decided law reads
-   `project_G(put_G(ω, g)) = g`. This slice meets it for `g` in the view's own
-   spelling, and by meaning otherwise (README, "PutGet"). Choices:
-   (a) state the law over the view's own spellings, with meaning for the rest;
-   (b) keep the view's spelling of new content in a residual, which needs a
-   residual format (stage 1, Q12);
-   (c) keep it in the session while it lasts, which has to be reconciled with
-   L9 (no view keeps state Ω doesn't record) and is lost at the session's end.
-   *An idea of the engineer's:* (a) for v0. It costs nothing to reverse, and (b)
-   can strengthen it once a residual exists.
+1. ~~What PutGet promises.~~ Decided on 2026-11-30 (Decisions).
 2. **CRLF and carried text** (the 11 refusals above): whether line endings
    inside opaque text count as meaning (Q7), or a CRLF document should carry
    such text in base64 (a carrier choice, Q12).
@@ -279,4 +278,6 @@ user has reviewed none.
 - Saving a whole edited view (Q6).
 
 ## Next Actions
-- The user's decision on PutGet (open front 1), then close or extend this task.
+- The user's review of the proposed rules (Decisions, and the README section),
+  then close this task, moving open fronts 2 and 3 and the engineering list to
+  where they will be worked on, or extend it.

@@ -96,7 +96,7 @@ when the server ends is stopped (proposed;
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (122 files in all). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
-| Writes through a foreign view | A first slice: replace or insert blocks spelled in the other format, both directions. PutGet holds by meaning; it holds byte for byte only for content in the view's own spelling (see [Writes through a foreign view](#writes-through-a-foreign-view-proposed)). Saving a whole edited view is not built. |
+| Writes through a foreign view | A first slice: replace or insert blocks spelled in the other format, both directions. PutGet holds byte for byte for content in the view's own spelling and by meaning otherwise, which is what it promises (see [Writes through a foreign view](#writes-through-a-foreign-view-proposed)). Saving a whole edited view is not built. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
@@ -625,7 +625,7 @@ document, `=` is byte equality on texts and structural equality on Ω.
 |---|---|---|---|---|
 | L1 | Lossless embedding | `embed_F` is injective. Nothing in a source is discarded: whitespace, markers, delimiters, escapes and line endings included. | adopted as an invariant (proposed in the founding session; in AGENTS.md) | follows from L2 |
 | L2 | Retraction | `project_F(embed_F(x)) = x` for every `x ∈ F`. | adopted as an invariant (as L1) | `omega roundtrip` over the corpus, plus property tests on arbitrary strings. Holds today at the CST level for both front ends. |
-| L3 | Cross-format round trip | `F → Ω → G → Ω → F = id` for every supported pair `F, G`, read as GetPut and PutGet (see below). Constructs `G` can't express travel through `G`'s escape hatches and are never dropped. | decided (the law, 2026-10-11; its stateful reading, 2026-10-12) | all-pairs matrix over the corpus, byte-exact |
+| L3 | Cross-format round trip | `F → Ω → G → Ω → F = id` for every supported pair `F, G`, read as GetPut and PutGet (see below). Constructs `G` can't express travel through `G`'s escape hatches and are never dropped. | decided (the law, 2026-10-11; its stateful reading, 2026-10-12; what PutGet promises for new content, 2026-11-30) | all-pairs matrix over the corpus, byte-exact |
 | L4 | Trivia retained until released | Ω never normalizes as a side effect. Trivia is dropped only when the user releases it, by running a stylizer (a lint-fix brings text into canonical form) or by an explicit release. | decided | an Ω operation that isn't a release preserves every trivia item it didn't edit |
 | L5 | Canonical fixed point | For every proven style `s` and every `x` canonical under `s`: `project_F^s(embed_F(x)) = x` with no per-node residual, and `s`'s formatter is idempotent. | inferred and adopted as an invariant: proposed for the house style, generalized to any named style; the decision that a style is nameable only once proven rests on it | per style, the style's proof corpus (see [Trivia and styles](#trivia-and-styles)) |
 | L6 | Pinned styles | A selector names an immutable, versioned style config. Changing a document's style means a new selector, never an edited config. | inferred, adopted as an invariant | a config's identity is its content; editing it yields a new selector |
@@ -646,8 +646,11 @@ it updates the document it refers to.
   `embed_G(g) = put_G(∅, g)`.
 - L3 is the lens law **GetPut**: `put_G(ω, project_G(ω)) = ω`. Self-assignment
   through any view is a no-op (`rst(f) = rst(f)` changes nothing). It is paired
-  with **PutGet**: `project_G(put_G(ω, g)) = g`, so after `rst(f) = g`, reading
-  `rst(f)` gives `g`.
+  with **PutGet**: after `rst(f) = g`, reading `rst(f)` gives what was written.
+  **Decided (user, 2026-11-30), replacing the earlier unconditional
+  `project_G(put_G(ω, g)) = g`:** the equality is byte for byte when `g` is the
+  view's own spelling, and otherwise meaning is enough: what is read back means
+  what `g` means.
 - A view can be partial: it can't see everything the document holds, namely
   another format's spelling, and constructs it can't express. A write through it changes only
   what it can see and keeps the rest from the referent, the way writing a
@@ -672,8 +675,9 @@ be offered later as an opt-in view.
 
 *Proposed* (engineer, 2026-11-29, `tasks/open/261129-foreign-view-writes.md`).
 That L3 is GetPut and PutGet, and that a write keeps what the view can't see,
-are decided (above). Everything else here is how a first slice applies that,
-and the user has not reviewed it. The counts are *observed*.
+are decided (above), as is what PutGet promises. Everything else here is how a
+first slice applies them, and the user has not reviewed it. The counts are
+*observed*.
 
 **What can be written.** A session reads, replaces and inserts blocks through a
 view in the other format `G`; the document stays in its own format `F`.
@@ -779,11 +783,10 @@ inside it are retired, changed or not. Every node outside it keeps its ID.
 A write that changes nothing leaves the view showing what it showed before,
 which is `g` only if `g` was that.
 
-*Questioned:* the decided law is written `project_G(put_G(ω, g)) = g`, which
-this slice meets only for the view's own spellings. The task lists the choices:
-state the law over those spellings, or keep the view's spelling somewhere (a
-residual, which needs a format that isn't designed, or state in the session,
-which would have to be reconciled with L9). Nothing here decides it.
+This is what L3's PutGet promises (**decided**, user, 2026-11-30; see
+[Reading L3](#reading-l3-views-are-references)). Keeping the caller's spelling
+is not required. The decision doesn't rule out keeping it later, once there is
+a place for it such as a residual.
 
 **Operations that carry no text** (`delete`, `move_block`, `enclose`,
 `dissolve`, `nest_item`, `unnest_item`, `merge`, `retype`, `shift_heading`,
