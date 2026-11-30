@@ -53,7 +53,13 @@ writes.
 
 - `sem FILE` and `tree FILE` show a `.md` or `.rst` file's semantic tree and
   lossless syntax tree;
-- `view --as md|rst FILE` prints it as viewed in the other format;
+- `view --as md|rst FILE` prints it as viewed in the other format. It doesn't
+  check its output, and two cases are known where viewing that output back
+  changes the document with nothing reported (observed 2026-11-30): a Markdown
+  code block whose lines are all indented loses the shared indentation
+  (`tasks/open/261130-rst-literal-shared-indent.md`), and an rST construct
+  carried in a block quote two or more lists deep is misread
+  (`tasks/open/261130-carried-text-in-containers.md`);
 - `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
   checked write and print the resulting document;
 - `get`, `put` and `put-insert` read a block, replace one or add one through the
