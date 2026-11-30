@@ -42,6 +42,10 @@ pub enum PutError {
     Target(Id),
     /// The view's front end can't read the content faithfully.
     Unreadable,
+    /// The content holds markup that a front end reports it couldn't parse,
+    /// the first such text given here, and the block's own view doesn't hold
+    /// it already.
+    Unparsed(String),
     /// The content holds no block. [`Session::delete`] removes one.
     Empty,
     /// The content holds a heading, which would change the sections around
@@ -72,7 +76,15 @@ impl From<WriteError> for PutError {
 
 impl fmt::Display for PutError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Self::Unparsed(found) = self {
+            return write!(
+                f,
+                "the content holds markup that couldn't be parsed, so it isn't stored as it \
+                 stands: {found:?}"
+            );
+        }
         let text = match self {
+            Self::Unparsed(_) => unreachable!("written above"),
             Self::Write(WriteError::UnknownId(_)) => "no such node",
             Self::Write(WriteError::NotABlock(_)) => "that node is not a block",
             Self::Write(WriteError::NotContiguous(_)) => "that block is not one run of text",
@@ -174,11 +186,14 @@ impl<E: Embed> Session<E> {
         }
         // What the view says the block is. If that isn't what the block is,
         // the content was written without sight of the difference.
-        let faithful =
-            lock::strict(via.reader, &shown).is_some_and(|tree| meaning_of(&tree, &shown) == held);
-        if !faithful {
+        let Some(seen) =
+            lock::strict(via.reader, &shown).filter(|tree| meaning_of(tree, &shown) == held)
+        else {
             return Err(PutError::Hidden(id));
-        }
+        };
+        // The block may go on holding what couldn't be parsed in it before,
+        // as its view shows it; nothing more of it may arrive.
+        self.no_new_unparsed(&alone, content, via, self.unparsed_in(&seen, &shown, via))?;
         let new = self.translate(&alone, content, meaning, native)?;
 
         let rows = self.rows();
@@ -244,6 +259,7 @@ impl<E: Embed> Session<E> {
             return Err(WriteError::BadIndex(parent).into());
         }
         let alone = read_content(content, via)?;
+        self.no_new_unparsed(&alone, content, via, Vec::new())?;
         let meaning = meaning_of(&alone, content);
         let new = self.translate(&alone, content, meaning, native)?;
         let rows = self.rows();
@@ -335,6 +351,54 @@ impl<E: Embed> Session<E> {
             declarations: declarations.into_iter().map(str::to_owned).collect(),
             body: self.in_document_endings(body.to_owned()),
         })
+    }
+
+    /// What couldn't be parsed in `text`, which the view's front end read as
+    /// `tree`: what that front end reports in it, and what the document's
+    /// format reports in the constructs of its own that `text` carries (a
+    /// carrier is written into the document as the raw text it holds). Line
+    /// endings and trailing blank space don't count.
+    fn unparsed_in(&self, tree: &Tree, text: &str, via: Via<'_>) -> Vec<String> {
+        let mut found = via.reader.unparsed(text);
+        for node in tree.preorder() {
+            let Kind::Opaque { format, kind } = &tree.node(node).kind else {
+                continue;
+            };
+            if *format != self.embedder.format() {
+                continue;
+            }
+            let raw = tree.raw(node, text);
+            if self.embedder.reports_error(kind) {
+                found.push(raw.into_owned());
+            } else {
+                found.extend(self.embedder.unparsed(&raw));
+            }
+        }
+        found
+            .iter()
+            .map(|text| text.replace("\r\n", "\n").trim_end().to_owned())
+            .collect()
+    }
+
+    /// Refuse `content` if it holds something unparsed that `allowed` doesn't
+    /// account for, each entry of which accounts for one occurrence of the
+    /// same text.
+    fn no_new_unparsed(
+        &self,
+        tree: &Tree,
+        content: &str,
+        via: Via<'_>,
+        mut allowed: Vec<String>,
+    ) -> Result<(), PutError> {
+        for found in self.unparsed_in(tree, content, via) {
+            match allowed.iter().position(|a| *a == found) {
+                Some(i) => {
+                    allowed.swap_remove(i);
+                }
+                None => return Err(PutError::Unparsed(found)),
+            }
+        }
+        Ok(())
     }
 
     /// How many bullet lists `from` and its ancestors are.

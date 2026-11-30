@@ -91,7 +91,23 @@ fn kind_mark(kind: u16) -> char {
     char::from_u32(0xF_0000 + u32::from(kind)).expect("a private-use character")
 }
 
+/// What the parser makes of markup docutils reports an error for: an inline
+/// start-string with no end (or a role clash), and lines it drops.
+const ERRORS: [SyntaxKind; 2] = [SyntaxKind::PROBLEMATIC, SyntaxKind::ERROR];
+
 impl Embed for Rst {
+    fn unparsed(&self, source: &str) -> Vec<String> {
+        crate::parse(source)
+            .descendants()
+            .filter(|node| ERRORS.contains(&node.kind()))
+            .map(|node| node.text().to_string())
+            .collect()
+    }
+
+    fn reports_error(&self, kind: &str) -> bool {
+        ERRORS.iter().any(|error| format!("{error:?}") == kind)
+    }
+
     fn format(&self) -> &'static str {
         "rst"
     }

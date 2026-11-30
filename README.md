@@ -691,7 +691,8 @@ list item or quote can.
    wrote `g` without sight of that part, and the write is refused. This way a
    write doesn't drop meaning that the view can't show. Merging the hidden part back from the
    old block is not attempted.
-3. `G`'s front end reads `g`, through the same checks as a document.
+3. `G`'s front end reads `g`, through the same checks as a document. Markup
+   it reports it couldn't parse is refused ([below](#markup-that-couldnt-be-parsed-proposed)).
 4. `F`'s projector spells what it read, carriers included, and that text read
    on its own must mean the same.
 5. The text is put in the block's place. It is kept only if the checked re-read
@@ -700,6 +701,37 @@ list item or quote can.
 
 "Means" is v0 semantic equality (`Tree::semantic`), as for every other checked
 write. Its rules are still open (Q7).
+
+#### Markup that couldn't be parsed (proposed)
+
+*Proposed* (engineer, 2026-11-29, on the project manager's review): the
+conservative choice. Without it, `**unclosed` typed through an rST view was
+stored in a Markdown file as a carried construct, which reads there as a link.
+A mistake in new content is refused, not guessed at.
+
+- **What counts** is what a front end already reports. `omega-rst` has two:
+  `PROBLEMATIC` (an inline start-string with no end, or two roles on one text)
+  and `ERROR` (lines docutils rejects and drops, such as a malformed table, an
+  incomplete section title or a substitution definition with no directive). It
+  looks wherever its parse tree does, so inside a field list that Ω holds as
+  opaque, but not where it doesn't parse. The Markdown front ends report
+  nothing: any text is Markdown.
+- **Both routes are covered:** rST content, and a carrier in Markdown content
+  that would write such text into an rST file.
+- **`put_insert`** refuses any.
+- **`put`** refuses what the block didn't already hold. Writing the block's own
+  view back, or anything with the same meaning, changes nothing as always. An
+  edit may keep what the block's own view reports, counted by its text: no text
+  may appear more often than it did. So an edit elsewhere in the block isn't
+  blocked by an old mistake, an edit can remove one, and a new one is refused.
+  The count doesn't follow positions: removing one `**` and mistyping another in
+  the same block passes.
+- **This is not a validator.** docutils reports errors that `omega-rst` doesn't
+  detect, and such content is still accepted. Seen on small samples: a block
+  that ends without a blank line; `::` with no literal block after it; an
+  unknown directive or role; a directive with missing content or a bad option;
+  unclosed inline markup inside a directive's body or a table cell; a malformed
+  hyperlink target, which is read as a comment.
 
 **What changes in the file.** Only the written block's bytes. Not its last line
 ending, the blank lines after it, or the prefix (`> `, a list marker or indent)
@@ -765,6 +797,7 @@ text), and the titles of `enclose_section` and `insert_section`.
 | `Empty` | `g` holds no block |
 | `Heading` | `g` holds a heading |
 | `LockedContent` | `g` restores locked text |
+| `Unparsed` | `g` holds markup that couldn't be parsed, and the block didn't hold it already |
 | `Untranslatable` | `F`'s projector can't say what `g` says (a code language or a hard line break into rST) |
 | `Inexpressible` | no way of putting the text there reads back as intended (a list in place of the paragraph that introduces a literal block) |
 | `Formats` | the view is not in the other format |
@@ -786,12 +819,12 @@ separately inserts it after that paragraph).
 | edit in the view: accepted | 379 of 379 | 1005 of 1037 |
 | ... view gives the bytes / the meaning | 376 / 3 | 1005 / 0 |
 | ... refused | none | 26 `Hidden`, 5 `Untranslatable`, 1 `Inexpressible` |
-| hand-written over a paragraph: accepted | 237 of 274 | 426 of 448 |
-| ... view gives the bytes / the meaning | 180 / 57 | 351 / 75 |
-| ... refused | 22 `Untranslatable`, 15 `Inexpressible` | 11 `Untranslatable`, 11 `Inexpressible` |
-| hand-written inserted: accepted | 211 of 274 | 426 of 448 |
-| ... view gives the bytes / the meaning | 158 / 53 | 351 / 75 |
-| ... refused | 22 `Untranslatable`, 41 `Inexpressible` | 11 `Untranslatable`, 11 `Inexpressible` |
+| hand-written over a paragraph: accepted | 237 of 274 | 425 of 448 |
+| ... view gives the bytes / the meaning | 180 / 57 | 351 / 74 |
+| ... refused | 22 `Untranslatable`, 15 `Inexpressible` | 11 `Untranslatable`, 11 `Inexpressible`, 1 `Unparsed` |
+| hand-written inserted: accepted | 211 of 274 | 425 of 448 |
+| ... view gives the bytes / the meaning | 158 / 53 | 351 / 74 |
+| ... refused | 22 `Untranslatable`, 41 `Inexpressible` | 11 `Untranslatable`, 11 `Inexpressible`, 1 `Unparsed` |
 
 These rates are about this corpus and these kinds of edit. The edits made in
 the view are small and already in the view's spelling, which favors both

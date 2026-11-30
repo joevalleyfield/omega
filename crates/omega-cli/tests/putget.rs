@@ -355,11 +355,19 @@ fn writing_rst_through_a_view_of_markdown_documents() {
     );
     assert_eq!(
         refusals(&tally, "3"),
-        pinned(&[("Inexpressible", 11), ("Untranslatable", 11)])
+        pinned(&[
+            ("Inexpressible", 11),
+            ("Unparsed", 1),
+            ("Untranslatable", 11)
+        ])
     );
     assert_eq!(
         refusals(&tally, "4"),
-        pinned(&[("Inexpressible", 11), ("Untranslatable", 11)])
+        pinned(&[
+            ("Inexpressible", 11),
+            ("Unparsed", 1),
+            ("Untranslatable", 11)
+        ])
     );
 }
 
@@ -682,4 +690,136 @@ fn a_displayed_equation_is_written_and_read_back() {
         EXACT
     );
     assert_eq!(doc.flush(), "```math\ny^2\n```\n\nBee.\n");
+}
+
+/// Insert `content` first in the document, which must refuse it unchanged.
+fn refused_insert<E: Embed>(
+    session: &mut Session<E>,
+    content: &str,
+    via: Via<'_>,
+    native: &dyn Project,
+) -> PutError {
+    let before = session.flush().to_owned();
+    let root = nth(session, &Kind::Document, 0);
+    let refused = session
+        .put_insert(root, 0, content, via, native)
+        .unwrap_err();
+    assert_eq!(session.flush(), before);
+    refused
+}
+
+fn unparsed<T>(found: &str) -> Result<T, PutError> {
+    Err(PutError::Unparsed(found.to_owned()))
+}
+
+#[test]
+fn markup_the_reader_could_not_parse_is_refused() {
+    // What the rST reader makes `PROBLEMATIC` or `ERROR`, with the text it
+    // names; the last is inside a field list, which Ω holds as opaque.
+    for (content, found) in [
+        ("**unclosed and `half\n", "**"),
+        ("a |sub\n", "|"),
+        (":a:`b`:c:\n", ":a:`b`:c:"),
+        ("- **bad\n", "**"),
+        (
+            "+----+----+\n| a  | b  |\n+----+---\n",
+            "+----+----+\n| a  | b  |\n+----+---",
+        ),
+        (".. |a| nothing here\n", ".. |a| nothing here"),
+        ("----\nx\n", "----\nx"),
+        (":field: **x\n", "**"),
+    ] {
+        let mut doc = md("Aaa.\n");
+        assert_eq!(
+            put_rst(&mut doc, &Kind::Paragraph, 0, content),
+            unparsed(found),
+            "{content:?}"
+        );
+        assert_eq!(doc.flush(), "Aaa.\n");
+        let refused = as_rst(|via| refused_insert(&mut doc, content, via, &CommonMark));
+        assert_eq!(Err::<(), _>(refused), unparsed(found), "{content:?}");
+    }
+    // A carrier typed through the Markdown view would put the same raw text
+    // into an rST file.
+    for (content, found) in [
+        ("[\\*\\*](omega:rst:PROBLEMATIC)bad\n", "**"),
+        (
+            "<!-- omega:rst ERROR\n.. |a| nothing here\n-->\n",
+            ".. |a| nothing here",
+        ),
+        ("<!-- omega:rst FIELD_LIST\n:field: **x\n-->\n", "**"),
+    ] {
+        let mut doc = rst("Aaa.\n");
+        assert_eq!(
+            put_md(&mut doc, &Kind::Paragraph, 0, content),
+            unparsed(found),
+            "{content:?}"
+        );
+        let refused = as_md(|via| refused_insert(&mut doc, content, via, &RstProjector));
+        assert_eq!(Err::<(), _>(refused), unparsed(found), "{content:?}");
+    }
+    // Typed as Markdown, the same characters are text, and rST gets them
+    // escaped.
+    let mut doc = rst("Aaa.\n");
+    assert_eq!(put_md(&mut doc, &Kind::Paragraph, 0, "\\*\\*bad\n"), EXACT);
+    assert_eq!(Rst.unparsed(doc.flush()), Vec::<String>::new());
+}
+
+#[test]
+fn unparsed_markup_a_block_already_holds_may_stay_but_not_grow() {
+    // A Markdown document that holds a mistake, carried.
+    let source = "[\\*\\*](omega:rst:PROBLEMATIC)bad word.\n";
+    let mut doc = md(source);
+    let id = nth(&doc, &Kind::Paragraph, 0);
+    let shown = as_rst(|via| doc.view_blocks(&[id], via)).unwrap();
+    assert_eq!(shown, "**\\ bad word.\n");
+    assert_eq!(
+        put_rst(&mut doc, &Kind::Paragraph, 0, &shown),
+        Ok(PutOutcome::Unchanged)
+    );
+    // Another one of the same text, or of another, is refused.
+    assert_eq!(
+        put_rst(&mut doc, &Kind::Paragraph, 0, "**bad and **worse.\n"),
+        unparsed("**")
+    );
+    assert_eq!(
+        put_rst(&mut doc, &Kind::Paragraph, 0, "**bad `word.\n"),
+        unparsed("`")
+    );
+    // Inserted content has no earlier block to have held it.
+    let refused = as_rst(|via| refused_insert(&mut doc, &shown, via, &CommonMark));
+    assert_eq!(Err::<(), _>(refused), unparsed("**"));
+    assert_eq!(doc.flush(), source);
+    // An edit that keeps it, then one that removes it.
+    assert_eq!(
+        put_rst(&mut doc, &Kind::Paragraph, 0, "**\\ bad term.\n"),
+        EXACT
+    );
+    assert_eq!(doc.flush(), "[\\*\\*](omega:rst:PROBLEMATIC)bad term.\n");
+    assert_eq!(put_rst(&mut doc, &Kind::Paragraph, 0, "Good.\n"), EXACT);
+    assert_eq!(doc.flush(), "Good.\n");
+    // Removed, it can't come back through the view.
+    assert_eq!(
+        put_rst(&mut doc, &Kind::Paragraph, 0, &shown),
+        unparsed("**")
+    );
+
+    // An rST document with a mistake of its own, through its Markdown view.
+    let mut doc = rst("Some **bad word.\n");
+    let id = nth(&doc, &Kind::Paragraph, 0);
+    let shown = as_md(|via| doc.view_blocks(&[id], via)).unwrap();
+    assert_eq!(
+        put_md(&mut doc, &Kind::Paragraph, 0, &shown),
+        Ok(PutOutcome::Unchanged)
+    );
+    assert_eq!(
+        put_md(
+            &mut doc,
+            &Kind::Paragraph,
+            0,
+            &shown.replace("word", "term")
+        ),
+        EXACT
+    );
+    assert_eq!(doc.flush(), "Some **\\ bad term.\n");
 }

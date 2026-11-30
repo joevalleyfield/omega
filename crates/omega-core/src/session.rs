@@ -35,6 +35,22 @@ pub trait Embed {
         starts_common_list_item(line)
     }
 
+    /// The text of each place in `source` that this format's reader reports
+    /// it couldn't parse (markup its reference reader would call an error),
+    /// wherever it sits, inside an opaque construct too if the front end looks
+    /// there. A write through a view asks, so that it doesn't store a mistake
+    /// (README, "Writes through a foreign view"). It is not a validator: the
+    /// default, and a format with no such errors, reports nothing.
+    fn unparsed(&self, _source: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Whether an opaque node of this format named `kind` is such a place.
+    /// It is asked about constructs that arrive in a carrier.
+    fn reports_error(&self, _kind: &str) -> bool {
+        false
+    }
+
     /// Read `source` through the checks: the front end's own tree if it reads
     /// the text faithfully, else a tree in which the text it can't read is in
     /// locked blocks (README, "Locked blocks"). A panic in [`Embed::read`]

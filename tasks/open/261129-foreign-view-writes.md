@@ -67,6 +67,9 @@ can promise before carriers, styles or a residual format are fixed.
 - [x] Every refusal has a named reason and changes nothing.
 - [x] A block whose view loses part of its meaning can't be changed through
   that view.
+- [x] Content holding markup that a front end reports it couldn't parse is
+  refused by name by both writes; a block's own unchanged view stays a no-op
+  (added after the project manager's review).
 - [x] Success and refusal counts over the corpus are recorded here by category.
 - [x] A CLI command runs the write, and its output on real documents, both
   directions, has been read.
@@ -99,19 +102,21 @@ can promise before carriers, styles or a residual format are fixed.
 - `omega-md`: a written list keeps the old text's tightness.
 - CLI: `omega get`, `put` and `put-insert`.
 - Tests: `crates/omega-cli/tests/putget.rs`.
+- After review: `Embed::unparsed` and `Embed::reports_error` (defaulted),
+  implemented by `omega-rst`, and `PutError::Unparsed`.
 
 ## Evidence
 
 All observed 2026-11-29.
 
 - `OMEGA_LOCAL_PRECHECK=/nonexistent scripts/check.sh` in the sandbox: build,
-  tests (993 passed, 0 failed, 4 ignored), Clippy, format, 134/134 identity
+  tests (995 passed, 0 failed, 4 ignored), Clippy, format, 134/134 identity
   round trips and the oracle self-test (17 files, 0 failures) passed; the script
   then stopped because Chrome doesn't start in the sandbox. `node
   tools/page_test.mjs target/debug/omega-block-view`, run by itself outside the
   sandbox: 41 page tests passed. So the script's steps have all passed, in two
   runs and not as one.
-- `cargo test -p omega-cli --test putget -- --nocapture`: 14 passed. It prints
+- `cargo test -p omega-cli --test putget -- --nocapture`: 16 passed. It prints
   the table in the README and pins the refusal counts by category. The
   documents are the corpus only, which is never reformatted.
 - **What the law checks** for each accepted replace: the meaning wanted is
@@ -132,8 +137,31 @@ block in a neutral three-paragraph document, and by reading the hosts):
 | Markdown into rST, `Untranslatable` | 22 | code with a language (most), a hard line break, a titled or reference link, a table read as a CommonMark paragraph |
 | Markdown into rST, `Inexpressible`, neutral host too | 2 | fenced code nested in a quote and a list item |
 | Markdown into rST, `Inexpressible`, from the host | 13 over, 39 inserted | the host is a paragraph ending in `::`; replacing it, or inserting after it, would leave the literal block unintroduced. Correct refusals. (The hosts of the 13 were read; the 39 are the difference from the neutral host and were not read one by one.) |
+| rST into Markdown, `Unparsed` | 1 over, 1 inserted | an indented section title cut out of its context; docutils reports "Unexpected section title or transition" and "Unexpected section title" on it. Both writes were accepted, by meaning only, before the rule |
 | rST into Markdown, `Untranslatable` | 11 | indented fragments, which cut out of their context read as quotes holding directives, comments or definition lists. See the carrier defect below |
 | rST into Markdown, `Inexpressible`, from the host | 11 | every host is in a CRLF document. The written text takes CRLF, so carried rST text of several lines (or ending in a line ending) is no longer byte for byte the same, which v0 equality counts as a change of meaning |
+
+**The review's gap** (2026-11-29). `**unclosed and `half` through the rST view
+of a Markdown file was accepted and stored as two carried constructs, which the
+file shows as links. Compared on 31 short rST inputs: `omega put` into a
+Markdown file, `omega sem` and `omega tree`, and docutils' messages. After the
+fix, on the binary: the ten inputs among them where `omega-rst` makes a
+`PROBLEMATIC` or `ERROR` node were refused by `put` and by `put-insert`,
+naming the text; carriers typed through the Markdown view of an rST file were
+refused; a Markdown file already holding a carried `**` kept it through an edit
+of the words, refused a second one and a stray backquote, and let it be removed;
+an rST file with `**bad` took an edit of the words through its Markdown view.
+Not caught, since `omega-rst` reports nothing (still accepted, while docutils
+warns or errors):
+
+| Input | docutils says |
+|---|---|
+| an unindented line right after a list, definition list, line block or explicit markup; a quote ending without a blank line | "... ends without a blank line" |
+| `Para::` or `::` with no indented block after it (`::` alone is refused as `Empty`) | "Literal block expected; none found." |
+| `.. nosuchdirective::`, ``:nosuchrole:`x` `` (opaque by design) | unknown directive or role |
+| `.. note::` with no content, `.. |a| replace::` with none, a bad option on `code-block` | directive errors |
+| unclosed `**` in a directive's body or a table cell, which `omega-rst`'s tree doesn't parse | "Inline strong start-string without end-string." |
+| `.. _bad target`, read as a comment | "malformed hyperlink target." |
 
 **Operator check** (`omega get` and `put` on real documents, output read):
 - `corpus/rst/sphinx/basics.rst` through its Markdown view: writing a list's
@@ -166,9 +194,9 @@ block in a neutral three-paragraph document, and by reading the hosts):
   5 have a message of level 2 or higher that the original lacks, all about a
   transition at the start of a section or beside another. `omega insert` also
   accepts `----` at the start of a document.
-- **cmark-gfm** (`md_parse_check.compare`, CommonMark, on the 1857 documents
+- **cmark-gfm** (`md_parse_check.compare`, CommonMark, on the 1855 documents
   accepted writes into Markdown gave; markdown-it-py isn't importable here, so
-  it is the one reference): block structure agrees in all. 408 differ in a line
+  it is the one reference): block structure agrees in all. 406 differ in a line
   range, all only in the last line of an HTML comment block, which cmark-gfm
   reports one short on a minimal file too. The comparison is of blocks; inline
   structure and list tightness were not compared.
@@ -199,6 +227,12 @@ user has reviewed none.
 - A missing role declaration goes at the start of the document, as the
   projector's own preamble does. It is the one addition away from the block.
 - The block keeps its ID when it stays one block of the same kind.
+- Markup a front end reports it couldn't parse is refused, as the conservative
+  choice (the project manager asked for it). A block may keep what its own view
+  already reports, counted by text, so an old mistake doesn't block other edits
+  and can be removed. The alternative, refusing every such write, would leave a
+  block that holds one editable through the view only by removing it. The count
+  ignores positions.
 - `PutError` is a type of its own, so that `WriteError` and the block view's
   handling of it don't change.
 
@@ -231,6 +265,10 @@ user has reviewed none.
   defect of the carrier's decoding (it also affects `omega view`), found here
   because the write refuses it. The cause hasn't been analyzed.
 - A transition where docutils won't have one (L10), for every write.
+- The errors docutils reports that `omega-rst` doesn't detect (the table under
+  Evidence). Catching them is front-end conformance (L10), not something the
+  write should check for itself. Writes in the document's own format
+  (`replace`, `insert_source`) don't ask about unparsed markup at all.
 - `is_block` leaves out a displayed equation, so `delete` and `move_block` don't
   act on one (read from the code, not tried).
 - Replacing a block that holds an rST role declaration or empty comment, or an
