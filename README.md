@@ -56,6 +56,12 @@ writes.
 - `view --as md|rst FILE` prints it as viewed in the other format;
 - `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
   checked write and print the resulting document;
+- `get`, `put` and `put-insert` read a block, replace one or add one through the
+  file's view in the other format. They print the result and change no file; the
+  rules are proposed and have limits ([writes through a foreign
+  view](#writes-through-a-foreign-view-proposed));
+- `spellings FILE` reports how a document spells some choices, such as its
+  bullets and heading forms ([spelling inventory](#spelling-inventory));
 - `roundtrip ADAPTER` measures byte-exact fidelity.
 
 `cargo run -q -p omega-block-view -- FILE` serves the experimental
