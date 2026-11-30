@@ -4,12 +4,12 @@ Filed as: 261130-carried-text-in-containers
 FKA:
 AKA: block quote carrier indentation; opaque text changed across formats
 
-keywords: markdown, implementation, blocked, correctness, roundtrip, escape-hatch, opaque
+keywords: markdown, implementation, active, correctness, roundtrip, escape-hatch, opaque
 
 Parent: `261011-omega-requirements`
 Depends on: `261012-cross-format-projection`
 Blocks:
-Blocked by: `261013-panache-local-fixes`
+Blocked by:
 Related: `261129-foreign-view-writes`, `261013-panache-local-fixes`, `261126-lossy-markdown-parses`
 
 ## Current Reality
@@ -175,7 +175,8 @@ containers; the block view's handling of such blocks beyond its tests.
 
 ## Open Fronts
 
-**Blocker: the parser fork** (out of this task's write scope).
+**Remaining case: the parser fork.** It was outside the write scope the PM gave
+this cycle. No decision of the user's is known to be needed to attempt a fix.
 - In a block quote two or more lists deep, Panache ends any HTML block after
   its first line, blank lines or not; the rest becomes paragraphs. cmark-gfm
   reads one HTML block. So `omega view --as md` writes a correct carrier that
@@ -226,9 +227,11 @@ containers; the block view's handling of such blocks beyond its tests.
   can read different spacing (Q7).
 
 ## Next Actions
-- Fix the two-deep quote reading in the parser fork (authority to change
-  `../panache-omega` needed; `261013-panache-local-fixes`). Then move that
+- Fix the two-deep quote reading in the parser fork
+  (`261013-panache-local-fixes`). As with earlier fork fixes, if it brings new
+  failures, whether to land it is the user's call. Then move that
   container into the matrices, remove
   `a_quote_two_lists_deep_is_still_misread_by_the_parser` and the README
   sentence, and close this task.
-- Triage the code block indentation loss as a task of its own.
+- The code block indentation loss has its own task,
+  `261130-rst-literal-shared-indent`.
