@@ -89,7 +89,8 @@ when the server ends is stopped (proposed;
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (122 files in all). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
-| Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. Edits through a foreign view (PutGet) are next. |
+| Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
+| Writes through a foreign view | A first slice: replace or insert blocks spelled in the other format, both directions. PutGet holds by meaning; it holds byte for byte only for content in the view's own spelling (see [Writes through a foreign view](#writes-through-a-foreign-view-proposed)). Saving a whole edited view is not built. |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
@@ -660,6 +661,153 @@ it updates the document it refers to.
 The stateless reading (the `G` text alone carries `F`'s trivia) is
 **rejected** as the meaning of L3. A fully self-contained export may still
 be offered later as an opt-in view.
+
+### Writes through a foreign view (proposed)
+
+*Proposed* (engineer, 2026-11-29, `tasks/open/261129-foreign-view-writes.md`).
+That L3 is GetPut and PutGet, and that a write keeps what the view can't see,
+are decided (above). Everything else here is how a first slice applies that,
+and the user has not reviewed it. The counts are *observed*.
+
+**What can be written.** A session reads, replaces and inserts blocks through a
+view in the other format `G`; the document stays in its own format `F`.
+- `get`: `view_blocks` is `G`'s projection of the named blocks alone, with any
+  declaration it relies on.
+- `put`: `put(id, g)` replaces one block with the blocks `g` spells.
+- `put_insert`: the same for new blocks at a place in the document, a section,
+  a quote or a list item.
+
+The block can be a paragraph, quote, list, code block, thematic break,
+displayed equation or opaque block, at any depth. Sections, headings and list
+items can't be written this way, and `g` can't hold a heading. A block inside a
+list item or quote can.
+
+**How a write is made.**
+1. If `g` is the block's own view (its final line ending aside), or means what
+   the block already means, nothing changes. This is GetPut for one block.
+2. Otherwise the view must be **faithful** for this block: reading its own view
+   gives back what the block means. If it doesn't, the view hides part of the
+   block (the rST view of a fenced code block drops its language), the caller
+   wrote `g` without sight of that part, and the write is refused. This way a
+   write doesn't drop meaning that the view can't show. Merging the hidden part back from the
+   old block is not attempted.
+3. `G`'s front end reads `g`, through the same checks as a document.
+4. `F`'s projector spells what it read, carriers included, and that text read
+   on its own must mean the same.
+5. The text is put in the block's place. It is kept only if the checked re-read
+   of the document means exactly the old tree with this block's subtree
+   replaced.
+
+"Means" is v0 semantic equality (`Tree::semantic`), as for every other checked
+write. Its rules are still open (Q7).
+
+**What changes in the file.** Only the written block's bytes. Not its last line
+ending, the blank lines after it, or the prefix (`> `, a list marker or indent)
+that its first line shares with a container. Two things may be added: a blank
+line on either side, where the new text would otherwise join a neighbor, and,
+in rST, the declaration of a role that an inline carrier uses
+(`.. role:: omega-md`), at the start of the document if it isn't already made
+above the block. A CRLF document is written in CRLF
+([Line endings](#line-endings)).
+
+**How the written block is spelled.** Ω stores only `F` text in stage 0, so the
+new block takes `F`'s projector's default spelling. **The old block's trivia is
+not kept, even in parts the edit didn't touch**: a fenced or literal block's
+indentation and fence, emphasis markers, escapes, link forms. (L4 is read as:
+a write edits the whole block it names. To keep more, name a smaller block, such
+as one paragraph in a list item.) Three things are taken from the old text or
+the document, each only if the re-read still passes:
+- the document's bullet ([Writes copy the document](#writes-copy-the-document));
+- a Markdown list's tightness: no blank lines where the old text had none, and
+  blank lines between items where a loose list is replaced. Ω's meaning doesn't
+  record tightness, and CommonMark renders it;
+- rST's `::`, which stands partly in a paragraph and partly in the literal block
+  after it: a paragraph that introduced one goes on doing so, and a rewritten
+  literal block leaves the `::` where it is.
+
+**IDs.** The block keeps its ID if `g` is one block of the same kind. The nodes
+inside it are retired, changed or not. Every node outside it keeps its ID.
+
+**PutGet.** For every accepted write that changes the document:
+- **By meaning, always.** Reading the written blocks through the view gives
+  text that means what `g` means.
+- **Byte for byte, exactly when `g` is the view's own spelling** of what it
+  says: `project_G(embed_G(g)) = g`, the final line ending aside, with the role
+  declarations `G`'s projector writes. Stage 0 has nowhere to keep how the
+  caller spelled new content: trivia never travels through the view, and the
+  file holds `F` text. So after writing `_b_` through a Markdown view, the view
+  shows `*b*`.
+
+A write that changes nothing leaves the view showing what it showed before,
+which is `g` only if `g` was that.
+
+*Questioned:* the decided law is written `project_G(put_G(ω, g)) = g`, which
+this slice meets only for the view's own spellings. The task lists the choices:
+state the law over those spellings, or keep the view's spelling somewhere (a
+residual, which needs a format that isn't designed, or state in the session,
+which would have to be reconciled with L9). Nothing here decides it.
+
+**Operations that carry no text** (`delete`, `move_block`, `enclose`,
+`dissolve`, `nest_item`, `unnest_item`, `merge`, `retype`, `shift_heading`,
+`section_in`, `section_out`) name nodes by ID. A caller reading any view uses
+them as they are. Three operations take text or positions in `F`, and this
+slice gives them no view form: `split` (a byte offset in the paragraph's own
+text), and the titles of `enclose_section` and `insert_section`.
+
+**Refusals** (`PutError`). Each changes nothing. These names are not
+[loss codes](#loss-codes), since nothing is degraded.
+
+| Name | When |
+|---|---|
+| `Target` | the block is a section or list item |
+| `Hidden` | the view doesn't show all of the block (step 2) |
+| `Unreadable` | `G`'s front end can't read `g` faithfully |
+| `Empty` | `g` holds no block |
+| `Heading` | `g` holds a heading |
+| `LockedContent` | `g` restores locked text |
+| `Untranslatable` | `F`'s projector can't say what `g` says (a code language or a hard line break into rST) |
+| `Inexpressible` | no way of putting the text there reads back as intended (a list in place of the paragraph that introduces a literal block) |
+| `Formats` | the view is not in the other format |
+| `Write` | as for any write: unknown ID, not a block, not one run of text, not a container, no such position, locked |
+
+A [locked block](#locked-blocks) keeps its rules: it is refused here, and its
+own text can still be replaced.
+
+**Observed over the corpus** (`crates/omega-cli/tests/putget.rs`; every write
+is checked by `omega_core::laws::put_through`). "Edit in the view" adds a word
+or a code line to the view of each block that has one. "Hand-written" takes each
+top-level block of the corpus documents in `G`, as its author spelled it, and
+writes it over a paragraph of a document in `F` whose view hides nothing (and
+separately inserts it after that paragraph).
+
+| Writes | `F` = rST, `G` = Markdown | `F` = Markdown, `G` = rST |
+|---|---|---|
+| each block's own view written back | 607 of 607 change nothing | 1077 of 1077 change nothing |
+| edit in the view: accepted | 379 of 379 | 1005 of 1037 |
+| ... view gives the bytes / the meaning | 376 / 3 | 1005 / 0 |
+| ... refused | none | 26 `Hidden`, 5 `Untranslatable`, 1 `Inexpressible` |
+| hand-written over a paragraph: accepted | 237 of 274 | 426 of 448 |
+| ... view gives the bytes / the meaning | 180 / 57 | 351 / 75 |
+| ... refused | 22 `Untranslatable`, 15 `Inexpressible` | 11 `Untranslatable`, 11 `Inexpressible` |
+| hand-written inserted: accepted | 211 of 274 | 426 of 448 |
+| ... view gives the bytes / the meaning | 158 / 53 | 351 / 75 |
+| ... refused | 22 `Untranslatable`, 41 `Inexpressible` | 11 `Untranslatable`, 11 `Inexpressible` |
+
+These rates are about this corpus and these kinds of edit. The edits made in
+the view are small and already in the view's spelling, which favors both
+success and byte-exact PutGet.
+
+**Known limits** (*observed*):
+- An edit can respell parts of its block that it didn't touch: 64 of 379
+  accepted view edits into rST and 159 of 1005 into Markdown changed more than
+  the word or line added.
+- docutils accepts less than `omega-rst` in one place met here: it reports a
+  transition (`----`) at the start of a section or beside another. 5 of 827
+  accepted writes into rST put one there. A write in the document's own format
+  can do the same.
+- A construct only the other format has arrives in a carrier, which a reader of
+  the file sees as `F` shows carriers: an rST directive written into Markdown is
+  an HTML comment, invisible when rendered.
 
 ### Sessions
 
@@ -2216,7 +2364,7 @@ unsettled; its own label says how far it is accepted.*
 | `omega-math` | math expressions: a lossless LaTeX syntax tree, the expression tree it means, and a canonical encoder (the front ends hold math as LaTeX text in a `Math` node and do not depend on it) |
 | `omega-rst` | rST front end: own lossless `rowan` parser; `table::structure`; `outline` / `inline_outline` for the oracle |
 | `omega-roundtrip` | round-trip harness and corpus discovery |
-| `omega-cli` | `omega roundtrip`, `tree`, `sem`, `view`, `spellings` (the [spelling inventory](#spelling-inventory)), the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`), and the oracle's `outline`, `tables`, `inlines` |
+| `omega-cli` | `omega roundtrip`, `tree`, `sem`, `view`, `spellings` (the [spelling inventory](#spelling-inventory)), the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`), `get`, `put` and `put-insert` through a [foreign view](#writes-through-a-foreign-view-proposed), and the oracle's `outline`, `tables`, `inlines` |
 | `omega-block-view` | the experimental [block view](#block-view): a local web server and page over a session |
 | `tools/rst_oracle.py` | compares `omega-rst` with docutils (blocks, tables, inlines), applying documented deviations as patches |
 | `corpus/` | round-trip corpus; never reformatted (see `corpus/SOURCES.md`) |

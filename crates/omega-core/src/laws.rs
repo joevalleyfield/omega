@@ -5,13 +5,13 @@
 //! write. They mutate the session they are given, so run them on a fresh
 //! session per document (or per write, for [`put_get`]).
 //!
-//! These cover the document's own format. A write through a *foreign* view
-//! is the next stage.
+//! Most cover writes in the document's own format. [`put_through`] covers a
+//! block written through a view in the other format.
 
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::session::{Embed, Enclose, Id, Retype, Session, WriteError};
+use crate::session::{Embed, Enclose, Id, Project, PutError, Retype, Session, Via, WriteError};
 use crate::tree::Kind;
 
 /// What a check needs to remember about a node before a write.
@@ -47,6 +47,20 @@ fn coherent<E: Embed>(session: &Session<E>, what: &str) -> Result<(), String> {
         .tree()
         .check(session.flush().len())
         .map_err(|e| format!("{what}: tree not well formed: {e}"))?;
+    named_once(session, what)
+}
+
+/// [`coherent`], for a text that may hold carriers: the nodes decoded from
+/// one rST nesting carrier share its bytes.
+fn coherent_with_carriers<E: Embed>(session: &Session<E>, what: &str) -> Result<(), String> {
+    session
+        .tree()
+        .check_reading(session.flush().len())
+        .map_err(|e| format!("{what}: tree not well formed: {e}"))?;
+    named_once(session, what)
+}
+
+fn named_once<E: Embed>(session: &Session<E>, what: &str) -> Result<(), String> {
     for n in session.tree().preorder() {
         if session.node(session.id(n)) != Some(n) {
             return Err(format!("{what}: ID table disagrees with the tree"));
@@ -149,6 +163,200 @@ pub fn put_get<E: Embed>(session: &mut Session<E>, id: Id, new: &str) -> Result<
         }
     }
     Ok(())
+}
+
+/// What an accepted [`put_through`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PutOutcome {
+    /// The content was the block's view, or meant what the block did, and
+    /// no byte changed.
+    Unchanged,
+    /// The block was rewritten. `exact` says whether reading the written
+    /// blocks through the view gives the content back byte for byte (its
+    /// final line ending aside), and `declared` whether a declaration was
+    /// added at the document's start.
+    Written { exact: bool, declared: bool },
+}
+
+/// **PutGet through a foreign view**, for writing `content` over the block
+/// `id` names. A refusal must change nothing, and is returned as it is. An
+/// accepted write must keep all of these:
+///
+/// - the document means the old tree with this block's subtree replaced by
+///   what the view's front end reads in `content`;
+/// - the tree is what a fresh embed of the new text gives;
+/// - **PutGet** by meaning: each written block, read through the view and
+///   back, means its part of `content`, or the write changed nothing;
+/// - **locality** (L4): the old bytes before the block's first line and after
+///   its last byte are there, in order, around what was written. The only
+///   other addition is declarations at the start;
+/// - a node outside the block keeps its ID and kind.
+pub fn put_through<E: Embed>(
+    session: &mut Session<E>,
+    id: Id,
+    content: &str,
+    via: Via<'_>,
+    native: &dyn Project,
+) -> Result<Result<PutOutcome, PutError>, String> {
+    let before = session.flush().to_owned();
+    let outline = session.tree().outline();
+    let seen = survey(session);
+    let Some(target) = session.node(id) else {
+        return Err("PutThrough: unknown ID".to_owned());
+    };
+    let kind = session.tree().node(target).kind.clone();
+    let extent = session.tree().node(target).extent();
+    let what = format!("PutThrough: {kind:?} at {extent:?} <- {content:?}");
+
+    // The meaning wanted, worked out here from the content alone.
+    let read = via.reader.read(content).tree;
+    let mut wanted = Vec::new();
+    let mut doomed = Vec::new();
+    for (row, node) in session
+        .tree()
+        .semantic(&before)
+        .into_iter()
+        .zip(session.tree().preorder())
+    {
+        if node == target {
+            for mut new in read.semantic(content).into_iter().skip(1) {
+                new.0 += row.0 - 1;
+                wanted.push(new);
+            }
+            let mut stack = vec![node];
+            while let Some(n) = stack.pop() {
+                doomed.push(session.id(n));
+                stack.extend(&session.tree().node(n).children);
+            }
+        }
+        if !doomed.contains(&session.id(node)) {
+            wanted.push(row);
+        }
+    }
+
+    let ids = match session.put(id, content, via, native) {
+        Err(refused) => {
+            if session.flush() != before || session.tree().outline() != outline {
+                return Err(format!("{what}: a refused write changed the document"));
+            }
+            return Ok(Err(refused));
+        }
+        Ok(ids) => ids,
+    };
+    coherent_with_carriers(session, &what)?;
+    if session.flush() == before {
+        if session.tree().outline() != outline || ids != [id] {
+            return Err(format!("{what}: the text is the same and the tree is not"));
+        }
+        return Ok(Ok(PutOutcome::Unchanged));
+    }
+    let after = session.flush().to_owned();
+    let fresh = session.embedder().embed(&after);
+    if session.tree().outline() != fresh.outline() {
+        return Err(format!("{what}: the tree is not what a fresh embed gives"));
+    }
+    if session.tree().semantic(&after) != wanted {
+        return Err(format!(
+            "{what}: the document does not mean the intended one\n{after}"
+        ));
+    }
+
+    // Locality.
+    let bytes = before.as_bytes();
+    let mut start = extent.start;
+    while start < extent.end && matches!(bytes[start], b' ' | b'\t') {
+        start += 1;
+    }
+    let line = before[..start].rfind('\n').map_or(0, |i| i + 1);
+    // The block's own bytes end before the blank lines its span may take in,
+    // and before its last line ending.
+    let mut last = extent.end;
+    while let Some(body) = before[start..last].strip_suffix('\n') {
+        match body.rfind('\n') {
+            Some(i) if body[i + 1..].trim().is_empty() => last = start + i + 1,
+            _ => break,
+        }
+    }
+    while last > start && matches!(bytes[last - 1], b'\n' | b'\r') {
+        last -= 1;
+    }
+    let tail = &before[last..];
+    let head = &before[..line];
+    let declarations = |text: &str| {
+        text.lines()
+            .take_while(|l| l.is_empty() || l.starts_with(".. role:: omega-"))
+            .filter(|l| !l.is_empty())
+            .count()
+    };
+    let declared = declarations(&after) > declarations(&before);
+    let body = if declared {
+        // The declarations are whole lines, then a blank one.
+        let (_, rest) = after
+            .split_once("\n\n")
+            .ok_or_else(|| format!("{what}: bytes before the block changed\n{after}"))?;
+        let added = &after[..after.len() - rest.len()];
+        if !added
+            .lines()
+            .all(|l| l.is_empty() || l.starts_with(".. role:: omega-"))
+        {
+            return Err(format!("{what}: bytes before the block changed\n{after}"));
+        }
+        rest
+    } else {
+        after.as_str()
+    };
+    if !body.starts_with(head) || !body.ends_with(tail) || body.len() < head.len() + tail.len() {
+        return Err(format!("{what}: bytes outside the block changed\n{after}"));
+    }
+    // What a container puts before the block's first line stays.
+    let prefix = &before[line..start];
+    if !prefix.trim().is_empty() {
+        let written = &body[head.len()..body.len() - tail.len()];
+        if !written.lines().take(2).any(|l| l.starts_with(prefix)) {
+            return Err(format!("{what}: the line's prefix changed\n{after}"));
+        }
+    }
+
+    // IDs.
+    for node in &seen {
+        if doomed.contains(&node.id) {
+            if node.id != id && session.node(node.id).is_some() {
+                return Err(format!("{what}: a replaced node kept its ID"));
+            }
+            continue;
+        }
+        match session.node(node.id) {
+            None => {
+                return Err(format!("{what}: an untouched {:?} lost its ID", node.kind));
+            }
+            Some(n) if session.tree().node(n).kind != node.kind => {
+                return Err(format!("{what}: an ID now names another kind"));
+            }
+            Some(_) => {}
+        }
+    }
+
+    // PutGet through the view.
+    let together = session
+        .view_blocks(&ids, via)
+        .map_err(|e| format!("{what}: a written block can't be viewed: {e:?}"))?;
+    let back = via.reader.read(&together).tree.semantic(&together);
+    if back[1..] != read.semantic(content)[1..] {
+        return Err(format!(
+            "{what}: PutGet: the view means something else: {together:?}"
+        ));
+    }
+    let exact = together.trim_end_matches('\n') == content.trim_end_matches('\n');
+    // Byte-exact PutGet holds exactly when the content is the view's own
+    // spelling of what it says.
+    let own = via.writer.project(&via.reader.read(content).tree, content);
+    if exact != (own.trim_end_matches('\n') == content.trim_end_matches('\n')) {
+        return Err(format!(
+            "{what}: byte-exact PutGet is {exact}, which the content's own view doesn't predict: \
+             {together:?}"
+        ));
+    }
+    Ok(Ok(PutOutcome::Written { exact, declared }))
 }
 
 /// **Delete**: removing the block `id` names either

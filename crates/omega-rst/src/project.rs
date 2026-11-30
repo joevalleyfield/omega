@@ -92,6 +92,41 @@ impl Project for RstProjector {
         }
         lines.join("\n") + "\n"
     }
+
+    fn declarations<'t>(&self, projected: &'t str) -> (Vec<&'t str>, &'t str) {
+        let mut found = Vec::new();
+        let mut rest = projected;
+        while let Some((line, after)) = rest.split_once('\n') {
+            if !carrier::is_role_declaration(line) || line != line.trim() {
+                break;
+            }
+            found.push(line);
+            rest = after;
+        }
+        if found.is_empty() {
+            return (found, projected);
+        }
+        (found, rest.strip_prefix('\n').unwrap_or(rest))
+    }
+
+    fn in_place(&self, blocks: &str, replaced: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        // A literal block whose `::` stays in the paragraph before it.
+        if let Some(indented) = blocks.strip_prefix("::\n\n") {
+            out.push(indented.to_owned());
+        }
+        // A paragraph that introduced a literal block goes on doing so: its
+        // own colon gains a second one, and any other ending gains ` ::`,
+        // which reads as nothing.
+        if replaced.trim_end().ends_with("::") {
+            let text = blocks.trim_end_matches(['\n', '\r']);
+            if text.ends_with(':') && !text.ends_with("::") {
+                out.push(format!("{text}:\n"));
+            }
+            out.push(format!("{text} ::\n"));
+        }
+        out
+    }
 }
 
 /// Another format's locked text: shown verbatim, or, when it is blank lines

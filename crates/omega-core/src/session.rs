@@ -14,6 +14,10 @@ use crate::spec::Spec;
 use crate::spelling::Inventory;
 use crate::tree::{Kind, NodeId, Tree};
 
+mod put;
+
+pub use put::{PutError, Via};
+
 /// A front end: turns source text into a semantic [`Tree`] whose spans
 /// index into that text. Implemented by `omega-md` and `omega-rst`.
 pub trait Embed {
@@ -89,6 +93,27 @@ pub trait Project {
     fn format(&self) -> &'static str;
 
     fn project(&self, tree: &Tree, source: &str) -> String;
+
+    /// Split `projected`, this projector's output, into the declaration
+    /// lines it opens with and the blocks that rely on them. A declaration
+    /// says nothing in the semantic tree and has to precede its uses (rST
+    /// declares the roles its inline carriers use). A write through a foreign
+    /// view puts the blocks in one place and any missing declaration at the
+    /// document's start. The default has none.
+    fn declarations<'t>(&self, projected: &'t str) -> (Vec<&'t str>, &'t str) {
+        (Vec::new(), projected)
+    }
+
+    /// Spellings of `blocks`, this projector's output without declarations,
+    /// that fit better where they replace the text `replaced`, best first:
+    /// for what the old text says in its own format and a view doesn't show.
+    /// rST's `::` introducing a literal block stands in the paragraph before
+    /// it, and a CommonMark list is tight or loose by its blank lines. A write
+    /// through a foreign view tries these before `blocks` itself, and checks
+    /// each the same way. The default has none.
+    fn in_place(&self, _blocks: &str, _replaced: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// What [`Session::retype`] turns a block into.

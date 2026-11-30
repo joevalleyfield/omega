@@ -52,25 +52,25 @@ can promise before carriers, styles or a residual format are fixed.
 - unknown: how often a write succeeds on real documents, and why it fails.
 
 ## Acceptance criteria
-- [ ] Over every corpus document, both directions: writing a block's own view
+- [x] Over every corpus document, both directions: writing a block's own view
   back through the view changes no byte (block-level GetPut).
-- [ ] Content that means what the block already means changes no byte.
-- [ ] Every accepted write: the document means the old tree with that block
+- [x] Content that means what the block already means changes no byte.
+- [x] Every accepted write: the document means the old tree with that block
   replaced by what the view format's front end reads in the content, and a fresh
   embed of the new text agrees with the session's tree.
-- [ ] Every accepted write: the source bytes outside the written block are
+- [x] Every accepted write: the source bytes outside the written block are
   unchanged and in order. What may be added is listed in the README contract and
   checked.
-- [ ] Byte-exact PutGet is stated as a condition on the content, and a test
+- [x] Byte-exact PutGet is stated as a condition on the content, and a test
   checks both that it holds where the condition holds and that it fails where it
   doesn't.
-- [ ] Every refusal has a named reason and changes nothing.
-- [ ] A block whose view loses part of its meaning can't be changed through
+- [x] Every refusal has a named reason and changes nothing.
+- [x] A block whose view loses part of its meaning can't be changed through
   that view.
-- [ ] Success and refusal counts over the corpus are recorded here by category.
-- [ ] A CLI command runs the write, and its output on real documents, both
+- [x] Success and refusal counts over the corpus are recorded here by category.
+- [x] A CLI command runs the write, and its output on real documents, both
   directions, has been read.
-- [ ] `scripts/check.sh` passes.
+- [x] `scripts/check.sh` passes.
 
 ## Out of scope
 - Saving a whole edited view (needs a diff and the Q6 threshold).
@@ -90,19 +90,155 @@ can promise before carriers, styles or a residual format are fixed.
   neighbor (an rST literal block and the `::` before it).
 
 ## Transformations
-- README contract, labelled proposed.
-- `omega-core`: the block-level view read and the foreign write.
-- Laws over the corpus.
-- CLI.
+- README, "Writes through a foreign view": the contract, *proposed*, with the
+  corpus counts.
+- `omega-core`: `session/put.rs` (`Via`, `PutError`, `Session::view_blocks`,
+  `put`, `put_insert`), `Tree::forest`, two defaulted `Project` methods
+  (`declarations`, `in_place`), and the law `laws::put_through`.
+- `omega-rst`: its role declarations, and `::` shared with a literal block.
+- `omega-md`: a written list keeps the old text's tightness.
+- CLI: `omega get`, `put` and `put-insert`.
+- Tests: `crates/omega-cli/tests/putget.rs`.
 
 ## Evidence
-(to be filled in)
+
+All observed 2026-11-29.
+
+- `OMEGA_LOCAL_PRECHECK=/nonexistent scripts/check.sh` in the sandbox: build,
+  tests (993 passed, 0 failed, 4 ignored), Clippy, format, 134/134 identity
+  round trips and the oracle self-test (17 files, 0 failures) passed; the script
+  then stopped because Chrome doesn't start in the sandbox. `node
+  tools/page_test.mjs target/debug/omega-block-view`, run by itself outside the
+  sandbox: 41 page tests passed. So the script's steps have all passed, in two
+  runs and not as one.
+- `cargo test -p omega-cli --test putget -- --nocapture`: 14 passed. It prints
+  the table in the README and pins the refusal counts by category. The
+  documents are the corpus only, which is never reformatted.
+- **What the law checks** for each accepted replace: the meaning wanted is
+  worked out from the content alone; a fresh embed agrees; the old bytes outside
+  the block are there around what was written; outside nodes keep their IDs;
+  the view means what was written; and byte-exact PutGet holds exactly when the
+  content is the view's own spelling. The insert check in the test is weaker on
+  locality (every old line is still there, in order) and doesn't check IDs.
+
+**Refusals, by cause** (categories found by retrying each refused hand-written
+block in a neutral three-paragraph document, and by reading the hosts):
+
+| Writes | Count | Cause |
+|---|---|---|
+| view edits into Markdown, `Hidden` | 26 | the rST view drops part of the block: code languages, a hard break, a link title among the examples read |
+| view edits into Markdown, `Untranslatable` | 5 | the added word lands against nested markup (`**`x`**added`), which the CommonMark projector can't spell so that it reads back |
+| view edits into Markdown, `Inexpressible` | 1 | an ordered list written `1)` |
+| Markdown into rST, `Untranslatable` | 22 | code with a language (most), a hard line break, a titled or reference link, a table read as a CommonMark paragraph |
+| Markdown into rST, `Inexpressible`, neutral host too | 2 | fenced code nested in a quote and a list item |
+| Markdown into rST, `Inexpressible`, from the host | 13 over, 39 inserted | the host is a paragraph ending in `::`; replacing it, or inserting after it, would leave the literal block unintroduced. Correct refusals. (The hosts of the 13 were read; the 39 are the difference from the neutral host and were not read one by one.) |
+| rST into Markdown, `Untranslatable` | 11 | indented fragments, which cut out of their context read as quotes holding directives, comments or definition lists. See the carrier defect below |
+| rST into Markdown, `Inexpressible`, from the host | 11 | every host is in a CRLF document. The written text takes CRLF, so carried rST text of several lines (or ending in a line ending) is no longer byte for byte the same, which v0 equality counts as a change of meaning |
+
+**Operator check** (`omega get` and `put` on real documents, output read):
+- `corpus/rst/sphinx/basics.rst` through its Markdown view: writing a list's
+  view back changed nothing; an edit and a new item kept the document's `*`; a
+  paragraph ending in `::` kept introducing its literal block; a role crossed
+  byte for byte; a code language was refused by name; inserted Markdown with
+  inline HTML got the role declaration at the top.
+- `corpus/md/toas/terminology.md` and `AGENTS.md` through the rST view: a one
+  word edit in a wrapped list item changed one line; hand-written rST with
+  `.. note::`, a role and a substitution arrived as the documented carriers.
+- Found by reading, not by a check:
+  - a one-word edit in a literal block re-indented the whole block from three
+    spaces to the projector's four;
+  - a nested list gained blank lines. That led to the tightness rule: view
+    edits of Markdown lists that gained blank lines fell from 53 to 11 of 215.
+    The `terminology.md` list was already loose, so its added lines don't change
+    how it renders;
+  - the carried `.. note::` is an HTML comment, invisible in rendered Markdown;
+  - a later paragraph of a list item inside a quote has a span that starts at
+    the line's start, prefix included, so every write there was refused. Fixed
+    for writes through a view;
+  - a displayed equation could be written and then not read back, since
+    `is_block` doesn't count `Math`. Fixed for writes through a view.
+- **Edits beside the edit:** 64 of 379 accepted view edits into rST and 159 of
+  1005 into Markdown changed more than the word or line added. Measured with a
+  temporary print in the test (old and new document equal but for one insertion
+  of at most 16 bytes holding the added word), not kept in the repository.
+- **docutils** (`publish_doctree` through `tools/rst_check.py`'s `messages`, on
+  the 827 documents accepted writes into rST gave, each against its original):
+  5 have a message of level 2 or higher that the original lacks, all about a
+  transition at the start of a section or beside another. `omega insert` also
+  accepts `----` at the start of a document.
+- **cmark-gfm** (`md_parse_check.compare`, CommonMark, on the 1857 documents
+  accepted writes into Markdown gave; markdown-it-py isn't importable here, so
+  it is the one reference): block structure agrees in all. 408 differ in a line
+  range, all only in the last line of an HTML comment block, which cmark-gfm
+  reports one short on a minimal file too. The comparison is of blocks; inline
+  structure and list tightness were not compared.
+
+The docutils and cmark-gfm comparisons used scripts outside the repository, on
+files the test saves when `OMEGA_PUTGET_DUMP` is set (it saves writes into rST;
+for Markdown the condition was inverted for one run). They are not part of
+`scripts/check.sh`.
+
+**Not verified:** the GFM and Pandoc flavors through a view (only CommonMark is
+measured; the CLI was tried once with `--flavor gfm`); `put_insert` positions
+other than after a paragraph over the corpus; writes into locked documents
+through a view beyond the existing lock rules.
 
 ## Decisions
-(to be filled in)
+
+Routine engineering choices, made in this task. All are **proposed**, and the
+user has reviewed none.
+- The write unit is a block, addressed by ID; sections, headings and list items
+  are refused.
+- Content that means what the block means changes nothing.
+- A block whose view isn't faithful can't be changed through the view. The
+  alternative, merging the hidden attributes back from the old block, needs a
+  rule for which new node each belongs to.
+- The old block's trivia isn't kept, apart from the document's bullet, list
+  tightness and `::`. The bullet follows the decided rule that writes copy the
+  document (user, 2026-11-29); applying it here is proposed.
+- A missing role declaration goes at the start of the document, as the
+  projector's own preamble does. It is the one addition away from the block.
+- The block keeps its ID when it stays one block of the same kind.
+- `PutError` is a type of its own, so that `WriteError` and the block view's
+  handling of it don't change.
 
 ## Open Fronts
-(to be filled in)
+
+**For the user:**
+1. **What PutGet promises.** The decided law reads
+   `project_G(put_G(ω, g)) = g`. This slice meets it for `g` in the view's own
+   spelling, and by meaning otherwise (README, "PutGet"). Choices:
+   (a) state the law over the view's own spellings, with meaning for the rest;
+   (b) keep the view's spelling of new content in a residual, which needs a
+   residual format (stage 1, Q12);
+   (c) keep it in the session while it lasts, which has to be reconciled with
+   L9 (no view keeps state Ω doesn't record) and is lost at the session's end.
+   *An idea of the engineer's:* (a) for v0. It costs nothing to reverse, and (b)
+   can strengthen it once a residual exists.
+2. **CRLF and carried text** (the 11 refusals above): whether line endings
+   inside opaque text count as meaning (Q7), or a CRLF document should carry
+   such text in base64 (a carrier choice, Q12).
+3. **List tightness** isn't in v0 meaning, so no check protects it (Q7). The
+   projector hook keeps it in the cases above.
+
+**Engineering, not started:**
+- The old block's trivia inside a rewritten block: styles
+  (`261129-stage-1-styles`, `261015-operation-spelling-style`) or alignment of
+  old and new nodes.
+- The CommonMark carrier of an rST opaque inside a block quote drops
+  indentation: `   .. image:: gnu.png` with an indented option line, viewed as
+  Markdown and read back, gives `(options)` one space in where it had three. A
+  defect of the carrier's decoding (it also affects `omega view`), found here
+  because the write refuses it. The cause hasn't been analyzed.
+- A transition where docutils won't have one (L10), for every write.
+- `is_block` leaves out a displayed equation, so `delete` and `move_block` don't
+  act on one (read from the code, not tried).
+- Replacing a block that holds an rST role declaration or empty comment, or an
+  ordered list under an `omega:enumtype` annotation: the declaration or comment
+  inside the block would go with it, and the annotation outside it would make
+  the check refuse most replacements (read from the code, not tried).
+- Writes through a view of headings, sections, list items, `split` and titles.
+- Saving a whole edited view (Q6).
 
 ## Next Actions
-- Spike the write over corpus documents, then settle the contract.
+- The user's decision on PutGet (open front 1), then close or extend this task.

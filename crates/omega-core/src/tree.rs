@@ -228,6 +228,25 @@ impl Tree {
         out
     }
 
+    /// A document holding only copies of the subtrees rooted at `ids`, in
+    /// that order, with the same spans into the same source: what a
+    /// projector is given to show those blocks alone.
+    pub fn forest(&self, ids: &[NodeId]) -> Tree {
+        let len = self.node(self.root()).extent().end;
+        let mut out = Tree::new(len);
+        let root = out.root();
+        let mut stack: Vec<_> = ids.iter().rev().map(|&id| (id, root)).collect();
+        while let Some((from, parent)) = stack.pop() {
+            let node = self.node(from);
+            let new = out.push(parent, node.kind.clone(), node.spans.clone());
+            for (key, value) in &node.attrs {
+                out.set_attr(new, key, value.clone());
+            }
+            stack.extend(node.children.iter().rev().map(|&c| (c, new)));
+        }
+        out
+    }
+
     /// The node whose children include `id`, or `None` for the root.
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.preorder()

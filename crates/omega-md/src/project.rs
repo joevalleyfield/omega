@@ -97,6 +97,10 @@ impl Project for CommonMark {
         "md"
     }
 
+    fn in_place(&self, blocks: &str, replaced: &str) -> Vec<String> {
+        fitted_list(blocks, replaced)
+    }
+
     fn project(&self, tree: &Tree, source: &str) -> String {
         write(tree, source, false, false)
     }
@@ -105,6 +109,10 @@ impl Project for CommonMark {
 impl Project for Pandoc {
     fn format(&self) -> &'static str {
         "md"
+    }
+
+    fn in_place(&self, blocks: &str, replaced: &str) -> Vec<String> {
+        fitted_list(blocks, replaced)
     }
 
     fn project(&self, tree: &Tree, source: &str) -> String {
@@ -122,8 +130,62 @@ impl Project for Gfm {
         "md"
     }
 
+    fn in_place(&self, blocks: &str, replaced: &str) -> Vec<String> {
+        fitted_list(blocks, replaced)
+    }
+
     fn project(&self, tree: &Tree, source: &str) -> String {
         write(tree, source, true, true)
+    }
+}
+
+/// `blocks` with the old list's tightness, which Ω's meaning doesn't record
+/// and CommonMark renders: without blank lines where the replaced text has
+/// none, so that the blank lines a default spelling puts around a nested list
+/// don't make it loose, and with a blank line between its items where a loose
+/// list is replaced by a tight one. Where a blank line carries meaning (two
+/// paragraphs, a line of code), the checked re-read refuses the first. Items
+/// of a list inside a quote are not looked at.
+fn fitted_list(blocks: &str, replaced: &str) -> Vec<String> {
+    let blank = |line: &str| line.trim().is_empty();
+    let inner = |text: &str| text.trim_end().lines().any(blank);
+    let item = |line: &str| {
+        let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let after = if digits.len() < line.len() {
+            digits.strip_prefix(['.', ')'])
+        } else {
+            line.strip_prefix(['-', '*', '+'])
+        };
+        after.is_some_and(|rest| rest.starts_with([' ', '\t']))
+    };
+    // Whether a blank line stands between two items of the outer list.
+    let loose = |text: &str| {
+        let mut after_blank = false;
+        for line in text.trim_end().lines() {
+            if after_blank && item(line) {
+                return true;
+            }
+            after_blank = blank(line);
+        }
+        false
+    };
+    // Only a list that replaces a list has a tightness to take over.
+    if !item(replaced.trim_start()) || !item(blocks) {
+        Vec::new()
+    } else if !inner(replaced) && inner(blocks) {
+        let tight = blocks.split_inclusive('\n').filter(|line| !blank(line));
+        vec![tight.collect()]
+    } else if loose(replaced) && !loose(blocks) {
+        let mut out = String::new();
+        for line in blocks.split_inclusive('\n') {
+            if !out.is_empty() && item(line) && !out.ends_with("\n\n") {
+                out.push('\n');
+            }
+            out.push_str(line);
+        }
+        vec![out]
+    } else {
+        Vec::new()
     }
 }
 

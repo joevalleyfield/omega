@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use omega_core::Via;
 use omega_md::{Flavor, Panache};
 use omega_roundtrip::Format;
 use omega_roundtrip::adapters::{Exec, Identity, Lossy};
@@ -22,6 +23,9 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega shift [--flavor FLAVOR] FILE ROW BY
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega spellings [--flavor FLAVOR] FILE.md|FILE.rst
+       omega get [--flavor FLAVOR] FILE ROW
+       omega put [--flavor FLAVOR] FILE ROW CONTENT_FILE|-
+       omega put-insert [--flavor FLAVOR] FILE PARENT_ROW INDEX CONTENT_FILE|-
        omega outline FILE.rst
        omega tables FILE.rst
        omega inlines FILE.rst
@@ -68,6 +72,17 @@ forms and so on): each spelling used, how often, and the first line that has
 it, with `mixed` where a choice has more than one. In an ordered delimiter,
 `1` stands for any number. It changes nothing, and no write follows it.
 README, \"Spelling inventory\", lists the choices and what it doesn't see.
+get, put and put-insert read and write one document through a view in the
+other format: rST for a .md file, Markdown for an .rst file (FLAVOR picks the
+Markdown front end and projector, for either). get prints the block at ROW as
+that view shows it. put replaces that block with what CONTENT_FILE (`-` for
+standard input), spelled in the view's format, says; put-insert adds it as
+child INDEX of the container at PARENT_ROW. Both print the resulting document
+in its own format, and say on standard error whether the view now shows the
+written blocks byte for byte as given or only with the same meaning. A refused
+write prints its reason and exits 1. Sections, headings and list items can't
+be written this way. No file is changed. README, \"Writes through a foreign
+view\".
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
 tables prints the cell structure of each table in an .rst file, one JSON
@@ -87,6 +102,9 @@ fn main() -> ExitCode {
         Some("sem") => sem(&args[1..]),
         Some("view") => view(&args[1..]),
         Some("spellings") => spellings(&args[1..]),
+        Some("get") => through_view("get", &args[1..]),
+        Some("put") => through_view("put", &args[1..]),
+        Some("put-insert") => through_view("put-insert", &args[1..]),
         Some("delete") => delete(&args[1..]),
         Some("insert") => edit("insert", &args[1..]),
         Some("move") => edit("move", &args[1..]),
@@ -499,6 +517,148 @@ fn view(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `get`, `put` and `put-insert`: one block of a document, through a view in
+/// the other format.
+fn through_view(op: &str, args: &[String]) -> ExitCode {
+    let mut flavor = Flavor::default();
+    let mut rest = args;
+    while let [flag, name, tail @ ..] = rest {
+        if flag != "--flavor" {
+            break;
+        }
+        match Flavor::from_name(name) {
+            Some(f) => flavor = f,
+            None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+        }
+        rest = tail;
+    }
+    let (path, row, index, content) = match (op, rest) {
+        ("get", [path, row]) => (path, row, None, None),
+        ("put", [path, row, content]) => (path, row, None, Some(content)),
+        ("put-insert", [path, row, index, content]) => (path, row, Some(index), Some(content)),
+        _ => return usage_error(Some(&format!("{op} has the wrong number of arguments"))),
+    };
+    let Ok(row) = row.parse::<usize>() else {
+        return usage_error(Some(&format!("{op} needs a row number from `omega sem`")));
+    };
+    let Ok(index) = index.map(|i| i.parse::<usize>()).transpose() else {
+        return usage_error(Some("put-insert needs a child position"));
+    };
+    let Some(format) = Format::from_path(std::path::Path::new(path)) else {
+        return usage_error(Some(&format!("{op} needs a .md or .rst file")));
+    };
+    let read = |from: &str| {
+        if from == "-" {
+            std::io::read_to_string(std::io::stdin())
+        } else {
+            std::fs::read_to_string(from)
+        }
+        .map_err(|error| format!("omega: {from}: {error}"))
+    };
+    let texts = std::fs::read_to_string(path)
+        .map_err(|error| format!("omega: {path}: {error}"))
+        .and_then(|source| Ok((source, content.map(|c| read(c)).transpose()?)));
+    let (source, content) = match texts {
+        Ok(texts) => texts,
+        Err(problem) => {
+            eprintln!("{problem}");
+            return ExitCode::from(2);
+        }
+    };
+    let panache = Panache::new(flavor);
+    let markdown: &dyn omega_core::Project = match flavor {
+        Flavor::CommonMark => &omega_md::CommonMark,
+        Flavor::Gfm => &omega_md::Gfm,
+        Flavor::Pandoc => &omega_md::Pandoc,
+    };
+    let at = ViewWrite {
+        row,
+        index,
+        content,
+    };
+    let result = match format {
+        Format::Markdown => {
+            let via = Via {
+                reader: &Rst,
+                writer: &omega_rst::RstProjector,
+            };
+            view_write(panache, source, &at, via, markdown)
+        }
+        Format::Rst => {
+            let via = Via {
+                reader: &panache,
+                writer: markdown,
+            };
+            view_write(Rst, source, &at, via, &omega_rst::RstProjector)
+        }
+    };
+    match result {
+        Ok((text, note)) => {
+            print!("{text}");
+            if let Some(note) = note {
+                eprintln!("omega: {note}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            eprintln!("omega: {path}: {problem}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Where a command writes through a view: nothing, for `get`.
+struct ViewWrite {
+    row: usize,
+    index: Option<usize>,
+    content: Option<String>,
+}
+
+/// The text to print, and what to say about it.
+fn view_write<E: omega_core::Embed>(
+    embedder: E,
+    source: String,
+    at: &ViewWrite,
+    via: Via<'_>,
+    native: &dyn omega_core::Project,
+) -> Result<(String, Option<String>), String> {
+    let mut session = omega_core::Session::open(embedder, source);
+    let row = at.row;
+    let Some(&node) = session.tree().preorder().get(row) else {
+        return Err(format!("no row {row}"));
+    };
+    let id = session.id(node);
+    let Some(content) = &at.content else {
+        let shown = session
+            .view_blocks(&[id], via)
+            .map_err(|e| format!("row {row} can't be shown: {e}"))?;
+        return Ok((shown, None));
+    };
+    let before = session.flush().to_owned();
+    let written = match at.index {
+        None => session.put(id, content, via, native),
+        Some(index) => session.put_insert(id, index, content, via, native),
+    }
+    .map_err(|e| format!("not written: {e}"))?;
+    let text = session.flush().to_owned();
+    if text == before {
+        let note = "nothing changed: the content says what the block already says";
+        return Ok((text, Some(note.to_owned())));
+    }
+    let shown = session
+        .view_blocks(&written, via)
+        .map_err(|e| format!("written, but the blocks can't be shown: {e}"))?;
+    let note = if shown.trim_end_matches(['\n', '\r']) == content.trim_end_matches(['\n', '\r']) {
+        "written; the view shows the new blocks exactly as given".to_owned()
+    } else {
+        format!(
+            "written with the same meaning; the view spells it its own way:\n{}",
+            shown.trim_end_matches(['\n', '\r'])
+        )
+    };
+    Ok((text, Some(note)))
 }
 
 fn spellings(args: &[String]) -> ExitCode {
