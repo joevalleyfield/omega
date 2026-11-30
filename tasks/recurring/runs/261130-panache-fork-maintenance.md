@@ -17,6 +17,13 @@ Whether to land it waits on the user (Decision).
   without changing its checked out branch. The cycle's engineer didn't push.
   At the time of writing, the fork's `main` on GitHub was `70aa767c` and its
   `omega` was `8e291dcc`, the same as the local `omega`.
+- After reviewing the engineer's result, the PM fast-forwarded the fork's
+  `main` from `70aa767c` to `248a132d`, without force or tags. `omega` didn't
+  move, so it wasn't pushed. `Lint` and `Build and Test` started on the fork and
+  both passed; the publishing jobs were skipped. Afterwards the fork listed no
+  release or pull request, its branches were `main`, `omega` and the 13 `fix/*`
+  ones, no tag pointed at the new tip, and it had no tag that upstream lacks.
+  Actions secrets weren't checked.
 - Our PRs, read with `gh`: #564 to #567 and #573 to #575 are merged; issues
   #559 to #563 and #611 to #613 are closed. No open upstream PR or listed
   recent issue is about what our patches fix.

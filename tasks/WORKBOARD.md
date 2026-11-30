@@ -5,9 +5,35 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-29 (writes through a foreign view).*
+*PM cycle, 2026-11-30 (parser fork maintenance).*
 
-**Next cycle is parser fork maintenance** (the count is now 4).
+**The rebase onto upstream `248a132d` is parked, waiting on the user**
+(`261013-panache-local-fixes`;
+`tasks/recurring/runs/261130-panache-fork-maintenance.md`). Upstream is one
+Pandoc fix past `v3.20.0`, and all eight local patches are still needed. The
+rebase (local branch `omega-rebase-248a132d`) passes the engineer's checks, and
+none of 9,889 real documents changes in any probe result or syntax tree. Of
+788,387 generated inputs, CommonMark and GFM trees don't change; in Pandoc, 27
+stop printing back (upstream alone does the same to them), 54 are newly read
+differently from `pandoc`, and 730 newly match it. Under the maintenance rule
+that trade-off is the user's, so `omega` stays at `8e291dcc` and Ω builds what
+it built before. **proposed** (the engineer's idea, and the PM agrees): wait
+for the next maintenance cycle, because no measured real document gains from
+landing, while the commonest new failure locks a whole document in Pandoc.
+
+The PM checked that the branch tips match the report and that the regenerated
+patches of drafts 11 to 17, applied to `248a132d`, rebuild the trial's tree. The
+PM didn't rerun the fork's tests, the document comparison or the generated
+inputs. The fork's `main` was fast-forwarded to `248a132d` on GitHub; `omega`
+had nothing to push. Both workflows that push started on the fork passed. On
+the final records, the PM's `scripts/check.sh` in the sandbox (local pre-flight
+hook skipped) gave 995 passed, 0 failed, 4 ignored and 135/135 round trips
+exact, with the rST oracle self-test passing, then stopped when Chrome didn't
+start; the engineer's page test outside the sandbox passed 41.
+
+The maintenance count is 0, so the next cycles are ordinary ones.
+
+*PM cycle, 2026-11-29 (writes through a foreign view).*
 
 **Writes through a foreign view have a first slice**
 (`261129-foreign-view-writes`; its choices are **proposed**). Blocks of a
@@ -153,6 +179,8 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **Whether to land the parser rebase** (`omega-rebase-248a132d`; see the top of
+  this section). The run record lists the choices and the steps for landing.
 - **What PutGet promises** (`261129-foreign-view-writes`, Open Fronts): exact
   bytes only for the view's own spellings, or keeping the caller's spelling
   somewhere. The same list asks whether line endings inside carried text (11
