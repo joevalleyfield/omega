@@ -246,6 +246,7 @@ Markdown round trips).
 - **[`261129-stage-1-styles`]** A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi...
 - **[`261129-test-run-time`]** Test run time
 - **[`261130-carried-text-in-containers`]** The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th...
+- **[`261130-rst-literal-shared-indent`]** The code's text survives the round trip byte for byte, or the view refuses or names the loss.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -268,7 +269,8 @@ Markdown round trips).
   - `261126-toas-omega-review`: The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ... (related `261018-block-view-skeleton`, `261126-locked-blocks`)
   - `261129-foreign-view-writes`: A caller can replace a block, named by session ID, with new content spelled   in the other format, and insert such content. The write is accepted only... (depends on `261012-cross-format-projection`, `261014-structured-operations`; related `261129-stage-1-styles`, `261015-operation-spelling-style`)
   - `261129-stage-1-styles`: A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi... (depends on `261012-omega-core-stage-0`; blocks `261015-operation-spelling-style`; related `261011-style-scope-policy`, `261011-evaluate-panache-markdown-front-end`)
-  - `261130-carried-text-in-containers`: The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th... (depends on `261012-cross-format-projection`; blocked by `261013-panache-local-fixes`; related `261129-foreign-view-writes`, `261013-panache-local-fixes`, `261126-lossy-markdown-parses`)
+  - `261130-carried-text-in-containers`: The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th... (depends on `261012-cross-format-projection`; related `261129-foreign-view-writes`, `261013-panache-local-fixes`, `261126-lossy-markdown-parses`)
+  - `261130-rst-literal-shared-indent`: The code's text survives the round trip byte for byte, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-carried-text-in-containers`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
