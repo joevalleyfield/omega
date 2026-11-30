@@ -828,12 +828,12 @@ separately inserts it after that paragraph).
 | edit in the view: accepted | 379 of 379 | 1005 of 1037 |
 | ... view gives the bytes / the meaning | 376 / 3 | 1005 / 0 |
 | ... refused | none | 26 `Hidden`, 5 `Untranslatable`, 1 `Inexpressible` |
-| hand-written over a paragraph: accepted | 237 of 274 | 425 of 448 |
-| ... view gives the bytes / the meaning | 180 / 57 | 351 / 74 |
-| ... refused | 22 `Untranslatable`, 15 `Inexpressible` | 11 `Untranslatable`, 11 `Inexpressible`, 1 `Unparsed` |
-| hand-written inserted: accepted | 211 of 274 | 425 of 448 |
-| ... view gives the bytes / the meaning | 158 / 53 | 351 / 74 |
-| ... refused | 22 `Untranslatable`, 41 `Inexpressible` | 11 `Untranslatable`, 11 `Inexpressible`, 1 `Unparsed` |
+| hand-written over a paragraph: accepted | 237 of 274 | 436 of 448 |
+| ... view gives the bytes / the meaning | 180 / 57 | 354 / 82 |
+| ... refused | 22 `Untranslatable`, 15 `Inexpressible` | 11 `Inexpressible`, 1 `Unparsed` |
+| hand-written inserted: accepted | 211 of 274 | 436 of 448 |
+| ... view gives the bytes / the meaning | 158 / 53 | 354 / 82 |
+| ... refused | 22 `Untranslatable`, 41 `Inexpressible` | 11 `Inexpressible`, 1 `Unparsed` |
 
 These rates are about this corpus and these kinds of edit. The edits made in
 the view are small and already in the view's spelling, which favors both
@@ -1284,7 +1284,17 @@ carrier choices, written so later styles can offer others.*
   kind; the body is the raw text; then `-->` on its own line. The line break
   before `-->` belongs to the carrier, so the body encodes the raw text
   exactly, with or without a final newline. Inside a container every line
-  carries the container's indentation or `> ` prefix, which decoding removes.
+  carries the container's indentation or `> ` prefix, which decoding removes,
+  and nothing else: whatever indentation a line of the raw text has beyond the
+  container stays, as it would at the top level. (*Observed*, 2026-11-30,
+  `261130-carried-text-in-containers`: until then, decoding in a block quote
+  also took up to the width of the `> ` off the raw text's own indentation,
+  which could move a directive's options or body out of the directive. Checked
+  over generated documents by `crates/omega-cli/tests/containers.rs`. Still
+  failing: in a block quote two or more lists deep, the Markdown parser ends
+  an HTML block after its first line, so a carrier there isn't read, and
+  `omega view` back to rST changes the document without saying so. cmark-gfm
+  reads the carrier whole.)
 
   ```text
   <!-- omega:rst DIRECTIVE

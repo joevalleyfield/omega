@@ -355,19 +355,11 @@ fn writing_rst_through_a_view_of_markdown_documents() {
     );
     assert_eq!(
         refusals(&tally, "3"),
-        pinned(&[
-            ("Inexpressible", 11),
-            ("Unparsed", 1),
-            ("Untranslatable", 11)
-        ])
+        pinned(&[("Inexpressible", 11), ("Unparsed", 1)])
     );
     assert_eq!(
         refusals(&tally, "4"),
-        pinned(&[
-            ("Inexpressible", 11),
-            ("Unparsed", 1),
-            ("Untranslatable", 11)
-        ])
+        pinned(&[("Inexpressible", 11), ("Unparsed", 1)])
     );
 }
 

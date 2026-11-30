@@ -258,11 +258,12 @@ user has reviewed none.
 - The old block's trivia inside a rewritten block: styles
   (`261129-stage-1-styles`, `261015-operation-spelling-style`) or alignment of
   old and new nodes.
-- The CommonMark carrier of an rST opaque inside a block quote drops
-  indentation: `   .. image:: gnu.png` with an indented option line, viewed as
-  Markdown and read back, gives `(options)` one space in where it had three. A
-  defect of the carrier's decoding (it also affects `omega view`), found here
-  because the write refuses it. The cause hasn't been analyzed.
+- ~~The CommonMark carrier of an rST opaque inside a block quote drops
+  indentation.~~ Fixed 2026-11-30 in `261130-carried-text-in-containers`: the
+  decoder took the `> ` columns off the carried text a second time. It caused
+  all 11 `Untranslatable` refusals of hand-written rST above, which are now
+  accepted; the README table has the current counts, and the counts under
+  Evidence here are those of 2026-11-29.
 - A transition where docutils won't have one (L10), for every write.
 - The errors docutils reports that `omega-rst` doesn't detect (the table under
   Evidence). Catching them is front-end conformance (L10), not something the

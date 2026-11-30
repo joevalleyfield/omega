@@ -93,4 +93,6 @@ Everything in Desired Reality is still to be written. The decisions that gate it
 - Proposals still awaiting the user: detached views with back-references; what a CRDT view holds; validity repair after merge; Ω flavors staying valid base-flavor documents; the matrix's individual carriers.
 
 ## Next Actions
+- `261130-carried-text-in-containers` (opened 2026-11-30): carried text keeps
+  its indentation inside containers; blocked on one parser misreading.
 - `261012-omega-core-stage-0` (opened 2026-10-12): semantic tree over both CSTs with span-list origins and session-scoped IDs; L2 through Ω; GetPut for a structured write. Single format; cross-format projection is the next stage.

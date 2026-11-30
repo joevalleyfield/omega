@@ -471,13 +471,8 @@ fn opaque(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
     let raw = decode::raw_text(node, inline);
     // The Pandoc flavor calls an HTML comment block `HTML_BLOCK_RAW`.
     if matches!(node.kind(), Md::HTML_BLOCK | Md::HTML_BLOCK_RAW) {
-        let unprefixed: String = node
-            .descendants_with_tokens()
-            .filter_map(|e| e.into_token())
-            .filter(|t| !decode::is_prefix(t.kind()))
-            .map(|t| t.text().to_owned())
-            .collect();
-        if let Some(carried) = decode::decode_carrier(&unprefixed, decode::column(node)) {
+        let unprefixed = decode::unprefixed_text(node);
+        if let Some(carried) = decode::decode_carrier(&unprefixed, &decode::line_starts(node)) {
             push_carried(tree, parent, carried, span(node));
             return;
         }

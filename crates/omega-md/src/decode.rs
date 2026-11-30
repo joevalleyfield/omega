@@ -535,50 +535,55 @@ pub(crate) fn unprefixed_text(node: &SyntaxNode) -> String {
         .collect()
 }
 
+/// For each line of [`unprefixed_text`], the source column at which what is
+/// left of the line starts, in bytes: the bytes of the container prefixes
+/// taken off it, and on the first line the node's own [`column`] too.
+///
+/// A line's indentation is counted from here. A block quote's `> ` is already
+/// off the text, so its columns mustn't be taken off the text again; a list
+/// item's indentation mostly stays in the text.
+pub(crate) fn line_starts(node: &SyntaxNode) -> Vec<usize> {
+    let mut starts = vec![column(node)];
+    for token in node
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+    {
+        let at = starts.len() - 1;
+        if is_prefix(token.kind()) {
+            starts[at] += token.text().len();
+        } else {
+            starts.extend(token.text().matches('\n').map(|_| 0));
+        }
+    }
+    starts
+}
+
 /// The exact text of a construct without its container prefixes: what an
 /// opaque node's `raw` attribute holds when that differs from its spans.
 /// A block's lines also lose their common indentation (a list item's
-/// indentation stays in some blocks' text). The first line counts from the
-/// column the block starts at, which on a list marker's line is past the
-/// marker. An inline construct's continuation lines lose their
+/// indentation stays in some blocks' text), measured in source columns
+/// ([`line_starts`]). An inline construct's continuation lines lose their
 /// indentation, as `Text` lines do.
 pub(crate) fn raw_text(node: &SyntaxNode, inline: bool) -> String {
-    let text: String = node
-        .descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-        .filter(|t| !is_prefix(t.kind()))
-        .map(|t| t.text().to_owned())
-        .collect();
+    let text = unprefixed_text(node);
     let indent = |l: &str| l.len() - l.trim_start_matches([' ', '\t']).len();
     if inline {
         let mut lines = text.split('\n');
         let first = lines.next().unwrap_or("").to_owned();
         return lines.fold(first, |acc, l| format!("{acc}\n{}", &l[indent(l)..]));
     }
-    let column = column(node);
+    let starts = line_starts(node);
+    let start = |i: usize| starts.get(i).copied().unwrap_or(0);
     let common = text
         .split('\n')
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty())
-        .map(|(i, l)| {
-            if i == 0 {
-                column + indent(l)
-            } else {
-                indent(l)
-            }
-        })
+        .map(|(i, l)| start(i) + indent(l))
         .min()
         .unwrap_or(0);
     text.split('\n')
         .enumerate()
-        .map(|(i, l)| {
-            let strip = if i == 0 {
-                common.saturating_sub(column)
-            } else {
-                common
-            };
-            &l[indent(l).min(strip)..]
-        })
+        .map(|(i, l)| &l[indent(l).min(common.saturating_sub(start(i)))..])
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -603,24 +608,25 @@ fn known_format(name: &str) -> Option<&'static str> {
 }
 
 /// Decode a block carrier from an HTML block's text (container prefixes
-/// already removed; see `project.rs` for the syntax). `column` is where the
-/// block starts on its first line. A list item's indentation stays in an
-/// HTML block's text, so the header's column (`column` plus the header
-/// line's own indentation) is the container's, and every later line loses
-/// up to that much first. On a list marker's line (`- <!-- omega:...`), the
-/// block starts after the marker, at the item's content column.
-pub(crate) fn decode_carrier(text: &str, column: usize) -> Option<Carried> {
+/// already removed; see `project.rs` for the syntax). `starts` is the
+/// block's [`line_starts`]. A list item's indentation stays in an HTML
+/// block's text, so every later line loses its spaces up to the source column
+/// of the header's `<!--`, which is the container's. A block quote's `> ` is
+/// already gone, and counts toward that column. On a list marker's line
+/// (`- <!-- omega:...`), the block starts after the marker, at the item's
+/// content column.
+pub(crate) fn decode_carrier(text: &str, starts: &[usize]) -> Option<Carried> {
     let text = text.strip_suffix('\n').unwrap_or(text);
     let text = text.strip_suffix('\r').unwrap_or(text);
+    let start = |i: usize| starts.get(i).copied().unwrap_or(0);
     let header_indent = text.len() - text.trim_start_matches(' ').len();
-    let indent = column + header_indent;
+    let indent = start(0) + header_indent;
     let lines: Vec<&str> = text
         .split('\n')
         .enumerate()
         .map(|(i, l)| {
             let spaces = l.len() - l.trim_start_matches(' ').len();
-            let strip = if i == 0 { header_indent } else { indent };
-            &l[spaces.min(strip)..]
+            &l[spaces.min(indent.saturating_sub(start(i)))..]
         })
         .collect();
     let (header, rest) = lines.split_first()?;
@@ -730,7 +736,7 @@ mod tests {
     #[test]
     fn carriers() {
         assert_eq!(
-            decode_carrier("<!-- omega:rst DIRECTIVE\n.. note:: x\n-->", 0),
+            decode_carrier("<!-- omega:rst DIRECTIVE\n.. note:: x\n-->", &[0]),
             Some(Carried {
                 format: "rst",
                 kind: "DIRECTIVE".into(),
@@ -739,16 +745,16 @@ mod tests {
         );
         // Indented by a list item; base64 wrapped across lines.
         assert_eq!(
-            decode_carrier("  <!-- omega:rst X\n    a\n\n  b\n\n  -->\n", 0).map(|c| c.raw),
+            decode_carrier("  <!-- omega:rst X\n    a\n\n  b\n\n  -->\n", &[0]).map(|c| c.raw),
             Some("  a\n\nb\n".into())
         );
         // On a list marker's line: the block starts at the content column.
         assert_eq!(
-            decode_carrier("<!-- omega:rst X\n  | a\n    b\n  -->\n", 2).map(|c| c.raw),
+            decode_carrier("<!-- omega:rst X\n  | a\n    b\n  -->\n", &[2]).map(|c| c.raw),
             Some("| a\n  b".into())
         );
         assert_eq!(
-            decode_carrier("<!-- omega64:rst X\nYW\nJj\n-->", 0).map(|c| c.raw),
+            decode_carrier("<!-- omega64:rst X\nYW\nJj\n-->", &[0]).map(|c| c.raw),
             Some("abc".into())
         );
         assert_eq!(
@@ -761,8 +767,8 @@ mod tests {
         );
         assert_eq!(decode_link_carrier("omega:rst:bad kind", "x"), None);
         assert_eq!(decode_link_carrier("http://x", "x"), None);
-        assert_eq!(decode_carrier("<!-- just a comment -->", 0), None);
-        assert_eq!(decode_carrier("<!-- omega:tex X y -->", 0), None);
+        assert_eq!(decode_carrier("<!-- just a comment -->", &[0]), None);
+        assert_eq!(decode_carrier("<!-- omega:tex X y -->", &[0]), None);
         assert_eq!(
             decode_annotation("<!-- omega:level 7 -->\n"),
             Some(Annotation::Level(7))
