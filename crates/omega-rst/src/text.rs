@@ -71,10 +71,42 @@ pub(crate) fn unescape(text: &str) -> String {
     out
 }
 
+/// Whether a tab in `line`'s indentation begins before `column` and reaches
+/// past it. docutils expands tabs before it parses, so it removes only the
+/// tab's columns up to `column`. A blank line never counts: docutils strips
+/// it.
+pub(crate) fn tab_reaches_past(line: &str, column: usize) -> bool {
+    if line.chars().all(is_blank_char) {
+        return false;
+    }
+    let mut width = 0;
+    for c in line.chars() {
+        if width >= column || (c != ' ' && c != '\t') {
+            return false;
+        }
+        if c == '\t' {
+            width = (width / 8 + 1) * 8;
+            if width > column {
+                return true;
+            }
+        } else {
+            width += 1;
+        }
+    }
+    false
+}
+
 /// The text of a node, positioned in its source: its first non-blank
 /// character on, with line endings as `\n`, each later line stripped of up
 /// to `strip` columns of leading whitespace, and the final line ending
 /// dropped. This is the position-independent "raw" of an opaque node.
+///
+/// Columns are docutils': a tab reaches the next multiple of 8, counted from
+/// the start of the line. A line where a tab [reaches past](tab_reaches_past)
+/// the column being stripped has all its tabs written as spaces. Other
+/// tabs stay as they are, so a tab kept here is sure to be as wide as in the
+/// source only where the text is put back at a column that differs from the
+/// node's by a multiple of 8.
 pub(crate) fn dedented(source: &str, start: usize, end: usize, strip: Option<usize>) -> String {
     let lead = source[start..end]
         .find(|c| c != ' ' && c != '\t')
@@ -92,17 +124,20 @@ pub(crate) fn dedented(source: &str, start: usize, end: usize, strip: Option<usi
             out.push_str(line);
             continue;
         }
+        if tab_reaches_past(line, column) {
+            // docutils keeps some of that tab's columns, so the line is
+            // taken as docutils reads it, with every tab as spaces: a later
+            // tab would be measured from another column in this text.
+            out.push_str(&expand(line, 0)[column..]);
+            continue;
+        }
         let mut width = 0;
         let mut cut = 0;
         for (at, c) in line.char_indices() {
             if width >= column || (c != ' ' && c != '\t') {
                 break;
             }
-            width = if c == '\t' {
-                (width / 8 + 1) * 8
-            } else {
-                width + 1
-            };
+            width = advance(width, &line[at..at + c.len_utf8()]);
             cut = at + c.len_utf8();
         }
         out.push_str(&line[cut..]);
@@ -141,5 +176,25 @@ mod tests {
         );
         let source = "  .. a\n     b\n";
         assert_eq!(dedented(source, 0, source.len(), None), ".. a\n   b");
+    }
+
+    #[test]
+    fn dedent_keeps_the_columns_a_tab_reaches_past_the_nodes_column() {
+        let dedent = |source: &str| dedented(source, 2, source.len(), None);
+        // The tab reaches column 8, 6 past the node's.
+        assert_eq!(dedent("- a\n\t  b\n"), "a\n        b");
+        assert_eq!(dedent("- a\n \tb\n"), "a\n      b");
+        // A further tab reaches column 16, so it can't stay a tab.
+        assert_eq!(dedent("- a\n\t\tb\n"), "a\n              b");
+        // A tab inside such a line is spaces too, as docutils reads it.
+        assert_eq!(dedent("- a\n\tb\tc\n"), "a\n      b       c");
+        // A tab inside any other line stays.
+        assert_eq!(dedent("- a\n  b\tc\n"), "a\nb\tc");
+        // A tab that begins at or past the column stays.
+        assert_eq!(dedent("- a\n  \tb\n"), "a\n\tb");
+        // docutils strips blank lines, so theirs add nothing.
+        assert_eq!(dedent("- a\n\t\n  b\n"), "a\n\nb");
+        // Inline text loses all indentation.
+        assert_eq!(dedented("- a\n\t  b", 2, 8, Some(usize::MAX)), "a\nb");
     }
 }

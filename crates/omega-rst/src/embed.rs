@@ -39,7 +39,8 @@
 //! - Every opaque rST node gets a `raw` attribute holding its text
 //!   independent of position: dedented, with `\n` line endings and no final
 //!   line ending. The same construct then has the same meaning wherever it
-//!   sits.
+//!   sits, except that a tab it keeps may be of another width at another
+//!   column (see [`dedented`]).
 
 // Span lists (`vec![start..end]`) are lists of ranges by design.
 #![allow(clippy::single_range_in_vec_init)]
@@ -52,7 +53,7 @@ use rowan::NodeOrToken;
 
 use crate::block::list::describe_enumerator;
 use crate::carrier;
-use crate::text::{column_at, dedented, expand, is_blank_char, unescape};
+use crate::text::{column_at, dedented, expand, is_blank_char, tab_reaches_past, unescape};
 use crate::{Rst, SyntaxKind, SyntaxNode, SyntaxToken};
 
 type Element = NodeOrToken<SyntaxNode, SyntaxToken>;
@@ -344,6 +345,9 @@ impl Embedder<'_> {
     /// between. `None` leaves each to be read as what it is.
     fn verbatim(&self, comment: &SyntaxNode) -> Option<(carrier::Carried, usize)> {
         use SyntaxKind::*;
+        if self.tab_past_column(&range(comment)) {
+            return None;
+        }
         let marker = carrier::decode_marker(&self.raw_block(comment))?;
         let mut colons = false;
         let mut next = comment.next_sibling_or_token();
@@ -408,11 +412,12 @@ impl Embedder<'_> {
         false
     }
 
-    /// Whether a line after the first of the block at `r` has a tab in the
-    /// indentation that its container accounts for. Dedenting removes such a
-    /// tab whole, even where it reaches further than the container, so the
-    /// block's raw text can't be trusted to show what docutils reads.
-    fn tab_in_container_indent(&self, r: &Range<usize>) -> bool {
+    /// Whether, on a line after the first of the block at `r`, a tab in the
+    /// indentation reaches past the block's column. Ω writes its own
+    /// spellings with spaces there, so such a block isn't read as one: it
+    /// stays rST's, with the raw text docutils would read (see
+    /// [`dedented`]).
+    fn tab_past_column(&self, r: &Range<usize>) -> bool {
         let lead = self.source[r.clone()]
             .find(|c| c != ' ' && c != '\t')
             .unwrap_or(0);
@@ -420,10 +425,7 @@ impl Embedder<'_> {
         self.source[r.clone()]
             .split(['\n', '\r'])
             .skip(1)
-            .any(|line| {
-                let spaces = line.len() - line.trim_start_matches(' ').len();
-                spaces < column && line[spaces..].starts_with('\t')
-            })
+            .any(|line| tab_reaches_past(line, column))
     }
 
     fn opaque(&mut self, parent: NodeId, node: &SyntaxNode, inline: bool) -> NodeId {
@@ -505,7 +507,9 @@ impl Embedder<'_> {
                 }
                 if let Some((carried, end)) = self.verbatim(node) {
                     self.carried(parent, carried, r.start..end);
-                } else if let Some(carried) = carrier::decode_block(&text) {
+                } else if !self.tab_past_column(&r)
+                    && let Some(carried) = carrier::decode_block(&text)
+                {
                     self.carried(parent, carried, r);
                 } else {
                     self.opaque(parent, node, false);
@@ -517,7 +521,7 @@ impl Embedder<'_> {
                     return;
                 }
                 if let Some(value) = carrier::decode_code_directive(&raw)
-                    && !self.tab_in_container_indent(&r)
+                    && !self.tab_past_column(&r)
                 {
                     let id = self.tree.push(parent, Kind::CodeBlock, vec![r]);
                     self.tree.set_attr(id, "value", value);

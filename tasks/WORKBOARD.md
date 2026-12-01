@@ -365,7 +365,6 @@ Markdown round trips).
 - **[`261130-carried-text-in-containers`]** The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th...
 - **[`261130-rst-code-text-lost`]** The code's text survives the round trip byte for byte, or the view refuses or names the loss.
 - **[`261201-move-tab-indented-block-refused`]** In rST, a write that moves a block takes the container's columns off a tab-indented line as docutils would, so it succeeds wherever the spaced spellin...
-- **[`261201-rst-tab-indent-in-containers`]** The block keeps its meaning across the trip, or the view refuses or names the loss.
 - **[`261201-rst-tab-width-after-respelling`]** Such a block keeps its meaning across the trip, or the view refuses or names the loss, and documents that come back byte for byte today still do.
 <!-- WORKBOARD:NOW:END -->
 
@@ -392,7 +391,6 @@ Markdown round trips).
   - `261130-carried-text-in-containers`: The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th... (depends on `261012-cross-format-projection`; related `261129-foreign-view-writes`, `261013-panache-local-fixes`, `261126-lossy-markdown-parses`)
   - `261130-rst-code-text-lost`: The code's text survives the round trip byte for byte, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-rst-literal-shared-indent`, `261201-rst-tab-indent-in-containers`)
   - `261201-move-tab-indented-block-refused`: In rST, a write that moves a block takes the container's columns off a tab-indented line as docutils would, so it succeeds wherever the spaced spellin... (depends on `261201-rst-tab-indent-in-containers`; related `261014-structured-operations`, `261201-rst-tab-width-after-respelling`)
-  - `261201-rst-tab-indent-in-containers`: The block keeps its meaning across the trip, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-carried-text-in-containers`, `261130-rst-code-text-lost`)
   - `261201-rst-tab-width-after-respelling`: Such a block keeps its meaning across the trip, or the view refuses or names the loss, and documents that come back byte for byte today still do. (depends on `261201-rst-tab-indent-in-containers`; related `261129-stage-1-styles`, `261130-rst-code-text-lost`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
@@ -405,6 +403,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261201-rst-tab-indent-in-containers`]** - [x] The reported document comes back with the meaning docutils gave it
 - **[`261130-rst-literal-shared-indent`]** Closed 2026-11-30: code whose lines all begin with a space keeps its text through rST. All observed that day.
 - **[`261127-text-pane-crlf`]** Closed 2026-11-27: text typed in the Text pane or in a block keeps the file's line endings, in the session and in the sa
 - **[`261127-crlf-structural-writes`]** Closed 2026-11-27: structured writes on an all-CRLF document add no bare LF, and do what they do on the same document wi
@@ -414,5 +413,4 @@ Markdown round trips).
 - **[`261012-rst-tabs-inside-lines`]** - `tab_after_bar` un-ignored and passing; `tests/tabs.rs` has a case per marker (bullet, enumerator, field, option, `..`
 - **[`261012-rst-tables`]** - Oracle 14/14 (or every remaining divergence documented); tests pass; `scripts/check.sh`; operator check of `omega tree
 - **[`261012-rst-line-and-doctest-blocks`]** - Tests pass; oracle before and after; `omega roundtrip rst` 14/14; `scripts/check.sh`; operator check of `omega tree` o
-- **[`261012-rst-inline-markup`]** - Tests from docutils for each rule; oracle inline comparison on the corpus; `scripts/check.sh`; operator check of `omeg
 <!-- WORKBOARD:CLOSED:END -->

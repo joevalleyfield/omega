@@ -58,9 +58,13 @@ writes.
   changes the document with nothing reported (observed 2026-11-30 and
   2026-12-01): in a Markdown code block, whitespace at the end of a line is
   lost through rST, and so is a code block with nothing but whitespace
-  (`tasks/open/261130-rst-code-text-lost.md`), and an rST
+  (`tasks/open/261130-rst-code-text-lost.md`), an rST
   construct carried in a block quote two or more lists deep is misread
-  (`tasks/open/261130-carried-text-in-containers.md`);
+  (`tasks/open/261130-carried-text-in-containers.md`), and an rST block that
+  holds a tab character can change where the rST view puts it at another
+  column than it had, as after a list marker or quote indented more widely
+  than the view writes them
+  (`tasks/open/261201-rst-tab-width-after-respelling.md`);
 - `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
   checked write and print the resulting document;
 - `get`, `put` and `put-insert` read a block, replace one or add one through the
@@ -1360,6 +1364,46 @@ literal block, so that a reader sees it.
   - It's interpreted text with the declared role, so docutils accepts any
     content. The projector separates it from adjacent text with `\ ` where
     rST's inline rules require.
+
+**Tabs in the indentation of an rST block** (*proposed*, engineer,
+2026-12-01, `tasks/closed/261201-rst-tab-indent-in-containers.md`). A block
+that Ω keeps as rST text, such as a directive, a comment or a table, is kept
+without the indentation of whatever holds it. docutils expands each tab to the
+next multiple of 8 columns of the file's line before it parses, so a tab can
+begin in that indentation and reach past it, as the tab on the third line
+does here (`\t` stands for a tab character):
+
+```text
+- .. parsed-literal::
+
+\t  deeper
+     base
+```
+
+The list item's content begins at column 2, and the tab reaches column 8, so
+the line is 6 columns further in than the item. The text Ω keeps has every tab
+of such a line written as spaces, as docutils reads it, and so does what a
+view writes from it. A Markdown view of this example, viewed as rST again,
+has 10 spaces before `deeper`, and docutils shows the same block as before.
+(*Observed*: until then the tab was removed whole, and the block came back
+meaning something else with nothing reported.)
+
+- **Ω's own spellings:** a comment or directive with such a tab isn't read as
+  a carrier, as the marker of [locked text](#locked-blocks-in-rst-proposed)
+  or as the [code directive](#carriers-implemented-v0) below, since Ω writes
+  spaces there. It stays an rST block. (A carrier comment typed with such tabs
+  returns from Markdown with spaces, and Ω then reads those as the carrier,
+  as it reads the same comment typed with spaces.)
+- **Other tabs** stay as tab characters, so a document whose tabs end at or
+  before the block's column, or begin after it, can come back byte for byte.
+  Such a tab is sure to keep its width only where the block is put back at a
+  column that differs from its old one by a multiple of 8. Elsewhere the
+  block can change with nothing reported
+  (`tasks/open/261201-rst-tab-width-after-respelling.md`).
+- **Structured writes** don't yet re-indent a line with such a tab, so a
+  move that would put its block at another column can be refused, though the
+  same move of the text written with spaces succeeds
+  (`tasks/open/261201-move-tab-indented-block-refused.md`).
 
 **Code with shared indentation in rST** (*proposed*, engineer, 2026-11-30,
 `tasks/closed/261130-rst-literal-shared-indent.md`). A literal block can't

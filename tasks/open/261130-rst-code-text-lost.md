@@ -149,6 +149,9 @@ How many columns a leading tab is shown as depends on where the block is:
   the directive opaque. Ω's dedent removes such a tab whole, so it would
   otherwise read code that docutils reads differently
   (`261201-rst-tab-indent-in-containers`, the same fault for opaque blocks).
+  Since 2026-12-01 the dedent keeps the columns such a tab reaches, and the
+  directive stays opaque only where a tab reaches past its column (that
+  task's Decisions).
 
 ## What remains: options and recommendation
 Not built.
