@@ -5,7 +5,47 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-30 (code with shared indentation).*
+*PM cycle, 2026-12-01 (tabs and blank end lines in code).*
+
+**Silent changes across formats still come first.** This cycle fixed part of
+`261130-rst-code-text-lost` (`c5a9d63e`; the task stays open). Tabs, and blank
+lines at either end of a code block, now survive Markdown → rST → Markdown. The
+rST view keeps tab characters inside `.. code::` and counts them in a class
+name. The spelling is **proposed** (README, "Tabs and blank lines at the ends
+of code in rST"). Its costs: an rST author who adds or removes a tab has to
+change the count; a tool that converts the tabs leaves a directive that Ω no
+longer reads as code, with nothing reporting it (a Markdown view then carries
+the directive in a comment); and in some containers docutils shows a first tab
+narrower than four spaces, as it can for any rST at that column.
+
+Three silent failures are known and open. The README's status list names the
+first two:
+
+1. **Trailing whitespace in code, and code blocks of whitespace alone**
+   (`261130-rst-code-text-lost`). Both wait on the user (below).
+2. **A block quote two or more lists deep** is misread by the parser fork
+   (`261130-carried-text-in-containers`).
+3. **A tab-indented opaque rST block in a list item** can change meaning
+   through Markdown (`261201-rst-tab-indent-in-containers`, new; found with the
+   older build too). An idea of mine: take this next, since it needs no new
+   spelling and no product choice.
+
+The task also records that U+0085 and U+2028 in code are read differently by
+docutils.
+
+The PM reran `scripts/check.sh` in the sandbox (local pre-flight hook skipped):
+1012 passed, 0 failed, 4 ignored and 139/139 round trips exact, with the rST
+oracle self-test passing, then it stopped when Chrome didn't start. The
+engineer's page test outside the sandbox passed 41. In the PM's own generated
+inputs, the 4,792 whose code the Markdown parser read as written (of 7,500,
+without trailing whitespace) came back from rST with the same semantic tree,
+source positions aside. On a made-up guide, docutils showed the code with tabs
+expanded and no messages. Hand-edited near-misses came back exactly. The PM
+didn't rerun the before-fix test failures, the engineer's docutils comparisons
+or the block view checks. `omega` in the fork didn't move, so nothing was
+pushed. Maintenance count: 3.
+
+*Earlier, PM cycle, 2026-11-30 (code with shared indentation).*
 
 **Silent changes across formats still come first.** This cycle fixed the
 failure the last one recommended (`261130-rst-literal-shared-indent`, closed;
@@ -251,6 +291,11 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **Code text still lost through rST** (`261130-rst-code-text-lost`, "What
+  remains"). For trailing whitespace: may the spelling be one that an ordinary
+  strip-on-save turns into an opaque directive? For a block of whitespace
+  alone: may a Markdown carrier hold a construct that both formats have (Q12)?
+  The new tab spelling is also unreviewed.
 - **Whether to land the parser rebase** (`omega-rebase-248a132d`; see the top of
   this section). The run record lists the choices and the steps for landing.
 - **Foreign-view writes** (`261129-foreign-view-writes`, Open Fronts; what
