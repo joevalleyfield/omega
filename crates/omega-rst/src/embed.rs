@@ -24,8 +24,8 @@
 //! - `InlineCode.value` is the literal's text as written (docutils keeps
 //!   backslashes there). `CodeBlock.value` is the literal block dedented,
 //!   every line ending in `\n`. One shape of the `code` directive is a code
-//!   block too, its value keeping indentation that the lines share (see
-//!   [`carrier::decode_code_directive`]).
+//!   block too, its value keeping indentation that the lines share, tabs and
+//!   blank lines at the ends (see [`carrier::decode_code_directive`]).
 //! - `Link` only exists for links whose target is written inline: an
 //!   embedded URI (`` `text <uri>`_ ``), or a standalone URI or email
 //!   address. Other references need document-wide resolution and are opaque.
@@ -408,6 +408,24 @@ impl Embedder<'_> {
         false
     }
 
+    /// Whether a line after the first of the block at `r` has a tab in the
+    /// indentation that its container accounts for. Dedenting removes such a
+    /// tab whole, even where it reaches further than the container, so the
+    /// block's raw text can't be trusted to show what docutils reads.
+    fn tab_in_container_indent(&self, r: &Range<usize>) -> bool {
+        let lead = self.source[r.clone()]
+            .find(|c| c != ' ' && c != '\t')
+            .unwrap_or(0);
+        let column = column_at(self.source, r.start + lead);
+        self.source[r.clone()]
+            .split(['\n', '\r'])
+            .skip(1)
+            .any(|line| {
+                let spaces = line.len() - line.trim_start_matches(' ').len();
+                spaces < column && line[spaces..].starts_with('\t')
+            })
+    }
+
     fn opaque(&mut self, parent: NodeId, node: &SyntaxNode, inline: bool) -> NodeId {
         let r = range(node);
         let raw = if inline {
@@ -498,7 +516,9 @@ impl Embedder<'_> {
                 if carrier::is_role_declaration(&raw) {
                     return;
                 }
-                if let Some(value) = carrier::decode_code_directive(&raw) {
+                if let Some(value) = carrier::decode_code_directive(&raw)
+                    && !self.tab_in_container_indent(&r)
+                {
                     let id = self.tree.push(parent, Kind::CodeBlock, vec![r]);
                     self.tree.set_attr(id, "value", value);
                     return;

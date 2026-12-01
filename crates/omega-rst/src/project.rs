@@ -15,8 +15,9 @@
 //! - **Code blocks** are literal blocks: `::` ends the preceding paragraph
 //!   (`text::`, or `text ::` when the text doesn't end in a colon) or stands
 //!   alone; the content is indented 4 spaces. A literal block can't hold
-//!   indentation that all its lines share, so such code is a `.. code::`
-//!   directive instead (see [`crate::carrier`]).
+//!   indentation that all its lines share, tabs, or blank lines at the ends,
+//!   so such code is a `.. code::` directive instead (see
+//!   [`crate::carrier`]).
 //! - **Lists** use `- ` and `1.` (honoring `start` and `enumtype`); items
 //!   are separated by blank lines only if some item has several blocks.
 //! - **Block quotes** are indented 4 spaces.
@@ -39,9 +40,9 @@
 //! is flattened to the outer construct's plain text.
 //!
 //! Known mismatches (valid rST, different meaning when read back): hard
-//! breaks become soft ones; code block languages are dropped; a code block
-//! whose every line is indented loses the common indentation; trailing
-//! whitespace on lines can't be written.
+//! breaks become soft ones; code block languages are dropped; trailing
+//! whitespace on lines of code can't be written, and a code block of nothing
+//! but whitespace is left out.
 
 use omega_core::{Kind, NodeId, Project, Tree};
 use unicode_width::UnicodeWidthStr;
@@ -264,12 +265,13 @@ impl Projector<'_> {
                     continue;
                 }
                 // A literal block's reader removes the indentation its
-                // lines share, so code that has some takes a directive.
-                if carrier::shares_indentation(&value) {
+                // lines share, expands tabs and drops blank lines at the
+                // ends, so code with any of those takes a directive.
+                if let Some(lines) = carrier::code_directive(&value) {
                     if !out.is_empty() {
                         out.push(String::new());
                     }
-                    out.extend(carrier::code_directive(&value));
+                    out.extend(lines);
                     prev = Some(Prev::Other);
                     continue;
                 }

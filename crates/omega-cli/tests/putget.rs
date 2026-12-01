@@ -329,11 +329,11 @@ fn writing_markdown_through_a_view_of_rst_documents() {
     assert_eq!(refusals(&tally, "2"), pinned(&[]));
     assert_eq!(
         refusals(&tally, "3"),
-        pinned(&[("Inexpressible", 15), ("Untranslatable", 22)])
+        pinned(&[("Inexpressible", 15), ("Untranslatable", 21)])
     );
     assert_eq!(
         refusals(&tally, "4"),
-        pinned(&[("Inexpressible", 41), ("Untranslatable", 22)])
+        pinned(&[("Inexpressible", 41), ("Untranslatable", 21)])
     );
 }
 
@@ -351,7 +351,7 @@ fn writing_rst_through_a_view_of_markdown_documents() {
     tally.print("rST written into Markdown documents");
     assert_eq!(
         refusals(&tally, "2"),
-        pinned(&[("Hidden", 26), ("Inexpressible", 1), ("Untranslatable", 5)])
+        pinned(&[("Hidden", 25), ("Inexpressible", 1), ("Untranslatable", 5)])
     );
     assert_eq!(
         refusals(&tally, "3"),
@@ -570,6 +570,46 @@ fn each_refusal_has_its_name() {
     let id = nth(&doc, &Kind::Paragraph, 0);
     assert_eq!(
         put_md(&mut doc, &Kind::Paragraph, 0, "- a\n"),
+        Err(PutError::Inexpressible(id))
+    );
+}
+
+#[test]
+fn code_with_tabs_is_written_through_either_view() {
+    // The rST view of such a block hides nothing, so it can be edited there.
+    let mut doc = md("```\nall:\n\tcc\n\n```\n");
+    let id = nth(&doc, &Kind::CodeBlock, 0);
+    let shown = as_rst(|via| doc.view_blocks(&[id], via)).unwrap();
+    assert_eq!(
+        put_rst(&mut doc, &Kind::CodeBlock, 0, &shown.replace("cc", "gcc")),
+        EXACT
+    );
+    assert_eq!(doc.flush(), "```\nall:\n\tgcc\n\n```\n");
+    // If an editor turned the tab into spaces, what is written is the rST
+    // directive, carried whole: never the code with spaces for its tab.
+    let expanded = shown.replace('\t', "        ");
+    assert!(put_rst(&mut doc, &Kind::CodeBlock, 0, &expanded).is_ok());
+    assert!(
+        doc.flush().starts_with("<!-- omega:rst DIRECTIVE\n"),
+        "{}",
+        doc.flush()
+    );
+
+    // And Markdown code written into an rST file takes the same spelling.
+    let mut doc = rst("Old.\n");
+    assert_eq!(
+        put_md(&mut doc, &Kind::Paragraph, 0, "```\n\tnew\n```\n"),
+        EXACT
+    );
+    assert_eq!(
+        doc.flush(),
+        ".. code::\n        :class: omega-code omega-tabs-1\n\n        \tnew\n"
+    );
+    // Not over a literal block, whose `::` would stay before the directive.
+    let mut doc = rst("::\n\n    old\n");
+    let id = nth(&doc, &Kind::CodeBlock, 0);
+    assert_eq!(
+        put_md(&mut doc, &Kind::CodeBlock, 0, "```\n\tnew\n```\n"),
         Err(PutError::Inexpressible(id))
     );
 }

@@ -1,9 +1,9 @@
-//! A code block's shared indentation through rST (task
-//! `261130-rst-literal-shared-indent`): README, "Code with shared
-//! indentation in rST".
+//! Code text that an rST literal block can't hold, through rST: shared
+//! indentation (task `261130-rst-literal-shared-indent`), tabs and blank
+//! lines at the ends (task `261130-rst-code-text-lost`). README, "Code with
+//! shared indentation in rST" and what follows it.
 //!
-//! An rST literal block can't spell indentation that all its lines share, so
-//! documents are generated here: each such code text, spelled each way
+//! Documents are generated here: each such code text, spelled each way
 //! Markdown can, in each container, with LF and CRLF line endings, through
 //! `md → rst → md`. Each code block's text is compared with the text it was
 //! written from, so that a loss at any reading shows, the first included.
@@ -23,6 +23,27 @@ const CODE: &[(&str, &str)] = &[
     ("rst-like", "  .. note::\n  :a: b\n    ::"),
     ("markdown-like", "  - a\n  > b\n  -->"),
     ("diff-context", " unchanged\n    unchanged too"),
+];
+
+/// Code texts with tabs, none of them at the end of a line.
+const TABS: &[(&str, &str)] = &[
+    ("makefile", "all: app\n\tcc -o app main.o\n\t@echo done"),
+    ("go", "func f() {\n\tif x {\n\n\t\treturn\n\t}\n}"),
+    ("every-line", "\ta\n\t\tb"),
+    ("inside", "a\tb\t\tc"),
+    ("spaces-then-tab", "  \ta\n    b"),
+    ("shared-and-inside", "  a\tb\n    c"),
+    ("tab-then-spaces", "x\n\t    y\n        z"),
+    ("rst-like", "..\tnote::\n\t::\n\t:class: omega-code"),
+];
+
+/// Code texts with blank lines at an end: only a fence can write them.
+const BLANK_ENDS: &[(&str, &str)] = &[
+    ("after", "a\n"),
+    ("before", "\na"),
+    ("both", "\n\na\nb\n\n\n"),
+    ("shared", "\n  a\n    b\n"),
+    ("tabs", "\n\ta\n"),
 ];
 
 /// `text` with `pad` before each line that isn't empty, and `first` before
@@ -145,18 +166,22 @@ fn lost(source: &str, code: &str, md: &Panache) -> Option<String> {
     None
 }
 
-#[test]
-fn shared_indentation_survives_rst() {
+/// Runs each code text, spelled each way Markdown can, in each container,
+/// through `md → rst → md`. `fenced` leaves out the indented code block,
+/// which can't begin or end with a blank line. `skip` names cases where the
+/// Markdown parser doesn't read the code before rST is involved.
+fn matrix(codes: &[(&str, &str)], fenced: bool, skip: &[(&str, &str, &str)]) {
     let mut problems = Vec::new();
     let mut count = 0;
     for flavor in [Flavor::CommonMark, Flavor::Gfm, Flavor::Pandoc] {
         let md = Panache::new(flavor);
-        for (name, code) in CODE {
+        for (name, code) in codes {
             for (spelling, block) in spellings(code) {
+                if fenced && spelling == "indented" {
+                    continue;
+                }
                 for (container, source) in documents(&block, spelling == "indented") {
-                    // The Markdown parser reads this one as a nested list, not
-                    // as code, before rST is involved.
-                    if (*name, spelling, container) == ("markdown-like", "indented", "item-later") {
+                    if skip.contains(&(*name, spelling, container)) {
                         continue;
                     }
                     for eol in ["\n", "\r\n"] {
@@ -185,6 +210,23 @@ fn shared_indentation_survives_rst() {
     );
 }
 
+#[test]
+fn shared_indentation_survives_rst() {
+    // The Markdown parser reads this one as a nested list, not as code,
+    // before rST is involved.
+    matrix(CODE, false, &[("markdown-like", "indented", "item-later")]);
+}
+
+#[test]
+fn tabs_survive_rst() {
+    matrix(TABS, false, &[]);
+}
+
+#[test]
+fn blank_lines_at_the_ends_survive_rst() {
+    matrix(BLANK_ENDS, true, &[]);
+}
+
 fn view_rst(markdown: &str) -> String {
     let md = Panache::default();
     RstProjector.project(&md.embed(markdown), markdown)
@@ -200,6 +242,19 @@ fn the_rst_spelling_is_a_code_directive_only_where_a_literal_block_loses_text() 
     assert_eq!(
         view_rst("See:\n\n```\n  a\nb\n```\n"),
         "See::\n\n      a\n    b\n"
+    );
+}
+
+#[test]
+fn the_rst_spelling_of_tabs_and_blank_ends() {
+    assert_eq!(
+        view_rst("```\nall:\n\tcc x.c\n\n```\n"),
+        ".. code::\n        :class: omega-code omega-tabs-1 omega-blank-after-1\n\n        \
+         all:\n        \tcc x.c\n"
+    );
+    assert_eq!(
+        view_rst("See:\n\n```\n\n\na\n```\n"),
+        "See:\n\n.. code::\n   :class: omega-code omega-blank-before-2\n\n   a\n"
     );
 }
 
@@ -236,6 +291,87 @@ fn a_hand_written_directive_the_view_would_write_is_code() {
     }
     let item = "\u{2022} .. code::\n     :class: omega-code\n\n       a\n";
     assert_eq!(code_texts(item, &Rst), ["  a\n"]);
+}
+
+const TAB_HEAD: &str = ".. code::\n        :class: omega-code omega-tabs-1";
+
+#[test]
+fn hand_written_tab_and_blank_end_directives_the_view_would_write_are_code() {
+    let cases = [
+        (
+            format!("{TAB_HEAD}\n\n        a\n        \tb\n"),
+            "a\n\tb\n",
+        ),
+        (
+            format!("{TAB_HEAD} omega-blank-before-1\n\n        \ta\n"),
+            "\n\ta\n",
+        ),
+        (
+            format!("{HEAD}   a\n").replace("omega-code", "omega-code omega-blank-after-2"),
+            "a\n\n\n",
+        ),
+    ];
+    for (directive, code) in cases {
+        let source = format!("Intro.\n\n{directive}\nAfter.\n");
+        assert_eq!(code_texts(&source, &Rst), [code], "{source:?}");
+        assert_eq!(through_markdown(&source), source, "{source:?}");
+    }
+}
+
+/// Near misses of those forms, among them what an editor makes of the view
+/// when it converts tabs to spaces or indentation to tabs: Ω reads none of
+/// them as code with other text than the view wrote.
+#[test]
+fn near_misses_of_tab_and_blank_end_directives_stay_opaque() {
+    let h = ".. code::\n        :class: omega-code";
+    let t = TAB_HEAD;
+    let cases = [
+        // Tabs converted to spaces, and one more tab than the count.
+        format!("{t}\n\n        a\n                b"),
+        format!("{h} omega-tabs-2\n\n        a\n        \tb"),
+        format!("{t}\n\n        \ta\n        \tb"),
+        // The indentation converted to tabs.
+        format!("{t}\n\n\ta\n\t\tb"),
+        ".. code::\n\t:class: omega-code omega-tabs-1\n\n        \tb".to_owned(),
+        ".. code::\n        :class: omega-code omega-tabs-1\n\n\t\tb".to_owned(),
+        // No count, a count of none, and other ways to write one.
+        format!("{h}\n\n        \tb"),
+        format!("{h} omega-tabs-0\n\n        b"),
+        format!("{h} omega-tabs-01\n\n        \tb"),
+        format!("{h} omega-tabs\n\n        \tb"),
+        // Other indentation, with tabs and without.
+        ".. code::\n   :class: omega-code omega-tabs-1\n\n   \tb".to_owned(),
+        ".. code::\n        :class: omega-code omega-blank-after-1\n\n        a".to_owned(),
+        // A tab at the end of a line.
+        format!("{t}\n\n        a\t"),
+        // Other counts and orders of blank lines.
+        ".. code::\n   :class: omega-code omega-blank-after-0\n\n   a".to_owned(),
+        ".. code::\n   :class: omega-code omega-blank-after-1001\n\n   a".to_owned(),
+        ".. code::\n   :class: omega-code omega-blank-after-99999999999999999999\n\n   a"
+            .to_owned(),
+        ".. code::\n   :class: omega-code omega-blank-after-+1\n\n   a".to_owned(),
+        ".. code::\n   :class: omega-code omega-blank-after-1 omega-blank-before-1\n\n   a"
+            .to_owned(),
+        ".. code::\n   :class: omega-code omega-blank-before-1 omega-blank-before-1\n\n   a"
+            .to_owned(),
+        // Blank lines written as well as counted.
+        ".. code::\n   :class: omega-code omega-blank-before-1\n\n\n   a".to_owned(),
+        // Nothing but blank lines, which docutils refuses.
+        ".. code::\n   :class: omega-code omega-blank-after-1".to_owned(),
+    ];
+    for directive in cases {
+        let source = format!("Intro.\n\n{directive}\n\nAfter.\n");
+        assert!(code_texts(&source, &Rst).is_empty(), "{source:?}");
+        assert_eq!(through_markdown(&source), source, "{directive:?}");
+    }
+    // A tab that reaches past the indentation of the list item holding the
+    // directive: removing it whole would lose columns that docutils keeps.
+    let item = "- x\n\n\t        \ta\n";
+    let item = format!(
+        "- x\n\n  .. code::\n          :class: omega-code omega-tabs-1\n\n{}",
+        &item[5..]
+    );
+    assert!(code_texts(&item, &Rst).is_empty(), "{item:?}");
 }
 
 /// A directive the view would not write stays opaque, so Markdown carries it
@@ -277,16 +413,15 @@ fn any_other_code_directive_stays_opaque_and_comes_back_exactly() {
 
 /// Code with shared indentation that also holds something rST doesn't keep
 /// (task `261130-rst-code-text-lost`) is still written as a directive Ω reads
-/// as code: the indentation stays, and the rest is changed as docutils would
-/// change it, tabs counted from the code's own column.
+/// as code: the indentation and any tabs inside lines stay, and the rest is
+/// changed as docutils would change it.
 #[test]
 fn indented_code_with_text_rst_loses_stays_code() {
     for (name, code, held) in [
-        ("tab inside", "  a\tb\n", "  a     b\n"),
-        ("tab after the spaces", "  \ta\n", "        a\n"),
+        ("trailing tab", "  a\t\n", "  a\n"),
+        ("tab inside, trailing space", "  a\tb \n", "  a\tb\n"),
         ("trailing space", "  a  \n    b\n", "  a\n    b\n"),
         ("line of spaces", "  a\n  \n  b\n", "  a\n\n  b\n"),
-        ("blank ends", "\n  a\n\n", "  a\n"),
     ] {
         let source = format!("```\n{code}```\n");
         let rst = view_rst(&source);
@@ -339,12 +474,10 @@ fn carried_math_and_locked_text_keep_shared_indentation() {
 fn code_text_that_rst_still_loses() {
     let md = Panache::default();
     for (name, code) in [
-        ("tab", "a\tb\n"),
-        ("indented by tabs", "\ta\n\t\tb\n"),
+        ("tab at the end of a line", "a\t\n"),
+        ("line of a tab", "a\n\t\nb\n"),
         ("trailing space", "a  \n"),
         ("line of spaces", "a\n  \nb\n"),
-        ("blank first line", "\na\n"),
-        ("blank last line", "a\n\n"),
         ("nothing but a blank line", "\n"),
         ("empty", ""),
     ] {

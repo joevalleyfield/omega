@@ -33,7 +33,7 @@
 //! comment's first line is `omega:...` with single colons (not a directive),
 //! and the role is declared once at the top of the document.
 
-use crate::text::{expand, is_blank_char, is_line_special};
+use crate::text::{is_blank_char, is_line_special};
 
 /// Formats whose opaque constructs have carriers, as the name Ω uses.
 ///
@@ -338,71 +338,111 @@ impl Marker {
     }
 }
 
-/// The head of the directive that holds code whose lines share indentation
-/// (README, "Code with shared indentation in rST"). docutils removes the
-/// indentation that a directive's option lines and content share, so the
-/// option keeps the content's own. The class says the spelling is Ω's.
+/// The head of the directive that holds code which a literal block can't
+/// (README, "Code with shared indentation in rST" and "Tabs and blank lines
+/// at the ends of code in rST"). docutils removes the indentation that a
+/// directive's option lines and content share, so the option keeps the
+/// content's own. The class says the spelling is Ω's.
 const CODE_HEAD: &str = ".. code::";
-const CODE_OPTION: &str = ":class: omega-code";
+const CODE_CLASS: &str = "omega-code";
+/// The classes that record how many tab characters the content holds, and
+/// how many blank lines the code has at each end, which docutils drops.
+const TABS_CLASS: &str = "omega-tabs-";
+const BEFORE_CLASS: &str = "omega-blank-before-";
+const AFTER_CLASS: &str = "omega-blank-after-";
+/// The most blank lines at one end that a class records, so that a count
+/// typed by hand can't ask for unbounded text.
+const MAX_BLANK_ENDS: usize = 1000;
+/// How far in the directive's options and content are. With tabs it is a
+/// whole tab stop, so that at the top level docutils shows them as tab stops
+/// counted from the code's first column do.
+const CODE_INDENT: usize = 3;
+const TABBED_INDENT: usize = 8;
 
-/// Whether every line of `code` that isn't blank begins with a space: code
-/// that a literal block can't hold, and the only code the directive is for.
-/// Indentation that begins with a tab isn't counted, because rST readers
-/// expand tabs, so no native spelling holds it.
-pub(crate) fn shares_indentation(code: &str) -> bool {
+/// Whether every line of `code` that isn't blank begins with a space.
+/// Indentation that begins with a tab isn't counted: the tab itself is what
+/// the directive then has to keep.
+fn shares_indentation(code: &str) -> bool {
     code.split('\n')
         .all(|l| l.trim().is_empty() || l.starts_with(' '))
 }
 
-/// The lines (unindented) of the directive that holds `code`. They are
-/// written as docutils will read them: tabs expanded, counted from the
-/// code's own first column, lines stripped on the right, and no blank lines
-/// at either end.
-pub(crate) fn code_directive(code: &str) -> Vec<String> {
-    let mut content: Vec<String> = code
+/// The lines (unindented) of the directive that holds `code`, or `None` if
+/// the rST view writes it as a literal block (or, with nothing but
+/// whitespace, not at all). It takes the directive where a literal block
+/// would lose shared indentation, tabs or blank lines at an end. Each line is
+/// stripped on the right, as docutils reads it, with form feeds and vertical
+/// tabs as spaces; tabs stay.
+pub(crate) fn code_directive(code: &str) -> Option<Vec<String>> {
+    let body = code.strip_suffix('\n').unwrap_or(code);
+    let content: Vec<String> = body
         .split('\n')
-        .map(|line| expand(line, 0).trim_end_matches(is_blank_char).to_owned())
+        .map(|line| {
+            line.replace(['\u{0b}', '\u{0c}'], " ")
+                .trim_end_matches(is_blank_char)
+                .to_owned()
+        })
         .collect();
-    while content.last().is_some_and(String::is_empty) {
-        content.pop();
+    let before = content.iter().position(|l| !l.is_empty())?;
+    let end = content.iter().rposition(|l| !l.is_empty())? + 1;
+    let after = content.len() - end;
+    let content = &content[before..end];
+    let tabs: usize = content.iter().map(|l| l.matches('\t').count()).sum();
+    let ends: Vec<(&str, usize)> = [(BEFORE_CLASS, before), (AFTER_CLASS, after)]
+        .into_iter()
+        .filter(|&(_, n)| (1..=MAX_BLANK_ENDS).contains(&n))
+        .collect();
+    if tabs == 0 && ends.is_empty() && !shares_indentation(code) {
+        return None;
     }
-    let mut lines = vec![
-        CODE_HEAD.to_owned(),
-        format!("   {CODE_OPTION}"),
-        String::new(),
-    ];
-    lines.extend(
-        content
-            .into_iter()
-            .skip_while(String::is_empty)
-            .map(|line| {
-                if line.is_empty() {
-                    line
-                } else {
-                    format!("   {line}")
-                }
-            }),
-    );
-    lines
+    let pad = " ".repeat(if tabs > 0 { TABBED_INDENT } else { CODE_INDENT });
+    let mut option = format!("{pad}:class: {CODE_CLASS}");
+    for (class, n) in [(TABS_CLASS, tabs)].into_iter().chain(ends) {
+        if n > 0 {
+            option.push_str(&format!(" {class}{n}"));
+        }
+    }
+    let mut lines = vec![CODE_HEAD.to_owned(), option, String::new()];
+    lines.extend(content.iter().map(|line| {
+        if line.is_empty() {
+            String::new()
+        } else {
+            format!("{pad}{line}")
+        }
+    }));
+    Some(lines)
 }
 
 /// The code, every line ending in `\n`, in `raw`: a directive's text as an
 /// opaque node would keep it. `None`, so that the directive stays opaque,
-/// unless [`code_directive`] would write exactly this text for that code, and
-/// the rST view would use it. So a directive read as code comes back from
-/// another format as it was written.
+/// unless [`code_directive`] would write exactly this text for that code. So a
+/// directive read as code comes back from another format as it was written.
 pub(crate) fn decode_code_directive(raw: &str) -> Option<String> {
     let lines: Vec<&str> = raw.split('\n').collect();
-    let mut code = String::new();
+    if lines.first() != Some(&CODE_HEAD) {
+        return None;
+    }
+    let option = lines.get(1)?;
+    let pad = &option[..option.len() - option.trim_start_matches(' ').len()];
+    // The blank lines at an end that a class counts; other faults in the
+    // option line show when the code is written again.
+    let ends = |class: &str| {
+        option
+            .split(' ')
+            .find_map(|word| word.strip_prefix(class))
+            .and_then(|n| n.parse().ok())
+            .filter(|&n| n <= MAX_BLANK_ENDS)
+            .unwrap_or(0)
+    };
+    let mut code = "\n".repeat(ends(BEFORE_CLASS));
     for line in lines.get(3..)? {
         if !line.is_empty() {
-            code.push_str(line.strip_prefix("   ")?);
+            code.push_str(line.strip_prefix(pad)?);
         }
         code.push('\n');
     }
-    let written =
-        !code.trim().is_empty() && shares_indentation(&code) && code_directive(&code) == lines;
-    written.then_some(code)
+    code.push_str(&"\n".repeat(ends(AFTER_CLASS)));
+    (code_directive(&code)? == lines).then_some(code)
 }
 
 /// The comment that gives the title after it section level `level`, where

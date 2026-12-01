@@ -2,13 +2,13 @@ Filed as: 261130-rst-code-text-lost
 FKA:
 AKA: tabs in code through rST; trailing whitespace in code; empty code block dropped
 
-keywords: rst, encoding, investigation, inception, correctness, roundtrip, escape-hatch
+keywords: rst, encoding, investigation, follow-on, correctness, roundtrip, escape-hatch
 
 Parent: `261011-omega-requirements`
 Depends on: `261012-cross-format-projection`
 Blocks:
 Blocked by:
-Related: `261130-rst-literal-shared-indent`
+Related: `261130-rst-literal-shared-indent`, `261201-rst-tab-indent-in-containers`
 
 # Keep the rest of a code block's text through rST
 
@@ -16,6 +16,13 @@ Some code text still changes on a trip from Markdown through rST, with nothing
 reported.
 
 ## Current Reality
+Since 2026-12-01 (second slice, below) tabs inside lines and blank lines at
+the ends are kept. **Still lost, with nothing reported:** whitespace at the end
+of a line (a tab there included), so also lines of whitespace alone; and a code
+block with nothing but whitespace, which is left out. The line-boundary
+characters below are unchanged.
+
+As found:
 observed (2026-11-30, engineer, while working on
 `261130-rst-literal-shared-indent`). `omega view --as rst` of a fenced block,
 read back by Ω:
@@ -56,6 +63,193 @@ names the loss.
   choice is the block carrier, which keeps the bytes but hides the code from
   an rST reader. Choosing may need the user (Q7, Q12).
 
+## Current slice
+Claimed 2026-12-01 (engineer, unattended cycle): tabs, and blank lines at the
+ends of code that has other lines. Trailing whitespace, lines of spaces,
+empty code and the line-boundary characters are measured and recorded here,
+not built.
+
+## Acceptance criteria (current slice)
+- [x] The docutils reading of each candidate spelling is recorded.
+- [x] README defines each spelling and what Ω reads from it, labelled
+  proposed, with its cost, what an editor can do to it, and how to remove it.
+- [x] A test runs code with tabs (leading, interior, alone among spaces, with
+  shared indentation) and with blank lines at its ends, in every Markdown
+  spelling and container of `code_indent.rs`, under CommonMark, GFM and
+  Pandoc, with LF and CRLF, through Markdown → rST → Markdown, comparing code
+  text and meaning at each stage. Seen failing before the fix.
+- [x] Hand-written rST: a directive is read as code only when it is,
+  character for character, what the view would write. Near misses, among them
+  what an editor makes by converting tabs to spaces or indentation to tabs,
+  stay opaque and survive rST → Markdown → rST exactly (those with a tab in a
+  container's indentation don't, as before this slice:
+  `261201-rst-tab-indent-in-containers`). The test of accepted forms was seen
+  failing first; the near-miss test passed before the fix, and its container
+  case fails without the new check.
+- [x] docutils reads the generated views with no message, and shows the code
+  with each tab expanded and the end blank lines gone, and nothing else
+  changed. Checked over generated input, as is Ω's reading of generated
+  hand-written near misses against docutils'.
+- [x] `omega put` and the block view are checked on the new spellings.
+- [x] What remains lost is pinned by a test, and this task records the
+  measured options for it.
+- [x] `omega view` output is read in both directions on a realistic document.
+- [x] `scripts/check.sh` and `tools/rst_oracle.py` pass.
+
+## Measurements (2026-12-01)
+observed: docutils 0.23 without Pygments, `publish_doctree`, throwaway
+scripts. docutils preprocesses the whole file (`string2lines`): it splits
+lines, expands tabs to multiples of 8 counted from the start of the file's
+line, and strips each line on the right. This happens before any construct is
+parsed, so no native spelling shows a tab or trailing whitespace as such.
+
+| Spelling | docutils reads |
+|---|---|
+| `::` literal block with tab characters | expanded, shared indentation removed |
+| `.. code::` with `:class:`, tab characters | expanded from the file column, shared indentation kept, no message |
+| `.. code::` with `:tab-width: 4` | error: no such option; the directive is shown as source |
+| trailing space, or a line of spaces, in a directive | stripped |
+| blank lines at the ends of directive content | dropped, no message |
+| directive with no content, or blank lines alone | error "Content block expected"; the directive is shown as source |
+| `::` with nothing after it | warning "Literal block expected"; no block |
+| class names `omega-tabs-3`, `omega-blank-after-1`, also on a continuation line | accepted, no message |
+| U+2028 inside a directive line | read as a line end; a warning follows |
+
+How many columns a leading tab is shown as depends on where the block is:
+
+| Where the block is | `::` block | directive, 3 in | directive, 8 in |
+|---|---|---|---|
+| top level | 4 | 5 | 8 |
+| bullet item | 2 | 3 | 6 |
+| `10.` item, quote, nested bullet | 8 | 1 | 4 |
+| item in a quote | 6 | 7 | 2 |
+
+## Decisions
+- proposed (engineer, 2026-12-01): README, "Tabs and blank lines at the ends
+  of code in rST". Tab characters stay in the content of `.. code::`. docutils
+  doesn't show the difference between a tab and its expansion, so the code
+  itself is the inert place. A class counts the tabs, and classes count the
+  blank lines at each end, which aren't written. The cost and how to remove it
+  are in the README.
+- The tab form is indented 8, so that top-level code is shown as 8-column tab
+  stops show it. In a container a first tab is shown as another width, and in
+  an item in a quote it is 2, shallower than four spaces. Native rST at those
+  columns does the same. A spelling that doesn't depend on its position can't
+  avoid it.
+- The tab count is there for editor damage. Without it, an editor that expands
+  some tabs would leave a form read as code with spaces. With it, any change in
+  the number of tabs, or the 8-space indentation turned into a tab, leaves an
+  opaque directive. A change that keeps the number is read as the file says.
+- Passed over: raw tabs in a `::` block, read literally (changes the meaning of
+  existing hand-written rST); a comment recording tab positions over expanded
+  spaces (an edit to the code, such as deleting a line, can leave the record
+  pointing at other lines; guarding it with a digest would make any edit in rST
+  turn the block into a directive).
+- A tab in the indentation that belongs to the container of a directive leaves
+  the directive opaque. Ω's dedent removes such a tab whole, so it would
+  otherwise read code that docutils reads differently
+  (`261201-rst-tab-indent-in-containers`, the same fault for opaque blocks).
+
+## What remains: options and recommendation
+Not built.
+
+**Whitespace at the end of a line** (and lines of whitespace alone). docutils
+strips it in every form.
+1. Keep the characters in the directive and count them in a class, as for
+   tabs. The code stays visible, shown stripped. An editor that strips
+   trailing whitespace on save, a common setting, would turn the block into an
+   opaque directive in Ω's reading. That can be detected, but a routine save
+   would do it, with nothing visible changed in the file. Not measured:
+   whether `omega-rst`'s raw text keeps trailing whitespace on a directive's
+   last line.
+2. Record line numbers and characters in class names or a comment, over
+   stripped lines. It doesn't depend on invisible characters, but an edit that
+   moves lines can apply the record to the wrong line unless a digest guards
+   it, and then any edit in rST turns the block into a directive.
+3. The block carrier. Exact, and safe from editors if it escapes or counts the
+   whitespace, but an rST reader sees no code.
+4. Leave it, and name the loss once there are loss codes.
+
+Recommendation (engineer's idea): option 1, because a change that can be
+detected is better than the present silent one, and it reuses one mechanism.
+**Blocker:** the user's say on whether a spelling that an ordinary save can
+turn into a directive is acceptable.
+
+**A code block with nothing but whitespace.** docutils has no native empty code
+block (measured above), so any spelling is a comment of some kind: the block
+carrier, or a marker comment. An rST reader would see nothing, and there is no
+code to see. Recommendation (engineer's idea): the block carrier holding the
+Markdown fence. **Blocker:** a Markdown carrier for a construct that both
+formats have is a choice about the Ω flavor (Q12).
+
+**U+0085, U+2028 (and U+3000 indentation).** docutils reads other lines than
+the code has in a native spelling, so it can't show the code as written. The
+choices are a carrier (hidden from the rST reader) or a named loss. No
+recommendation; how common they are isn't measured.
+
+## Transformations (second slice)
+- `omega-rst` `carrier.rs`: `code_directive` returns the directive for code
+  with shared indentation, tabs or blank ends, and nothing otherwise;
+  `decode_code_directive` accepts what it writes.
+- `omega-rst` `project.rs`: uses it. `embed.rs`: leaves opaque a directive with
+  a tab in its container's indentation.
+- Tests: `code_indent.rs` (tab and blank-end matrices, spelling, hand-written
+  and editor-damaged forms, remaining losses); `putget.rs` (one new case; three
+  pinned refusal counts each fell by one, all from the code block in
+  `corpus/md/harvested/antigravity-04.md` that begins with a blank line).
+- README: the two spellings, the mismatch matrix row, the list of known silent
+  changes.
+
+## Evidence (second slice)
+All observed 2026-12-01.
+
+- Before the fix, five tests in `code_indent.rs` failed; the tab matrix in
+  3168 of 3168 documents and the blank-end matrix in 1620 of 1620. The
+  near-miss test passed then, as a guard; with the container-tab check
+  disabled it fails. With the fix all 12 tests in the file pass.
+- Generated Markdown (random code lines with tabs and blank ends, ten
+  containers, three flavors), three seeds of 1500: 4492 documents checked (8
+  skipped where the Markdown parser doesn't read the code as generated), no
+  failure. Ω reads the code at each stage, and docutils shows it with each tab
+  expanded and the end blank lines gone, with no message at level 2 or above.
+  A further seed with trailing whitespace added: 1483 checked, no failure
+  against the code with its lines stripped (code with both keeps its tabs).
+- Generated hand-written directives of near shapes, three seeds of 2500: 534
+  read as code, each agreeing with docutils, with no message at level 2 or
+  above, and returned exactly by rST → Markdown → rST. 296 others didn't
+  return exactly; each also fails with the parent build
+  (`261201-rst-tab-indent-in-containers`). The rest returned exactly.
+- `omega put`, compared with the parent build: an edit to a tab block in its
+  rST view is now written (it was refused as hidden); Markdown code with tabs
+  can be written into an rST file over a paragraph. Over a block that `::`
+  introduces, a bare `::` included, it is refused, as before. If the view's
+  tabs are expanded first, `put` stores the whole directive, carried, in place
+  of the code block.
+- Block view on an rST file with the spelling (server driven over HTTP): the
+  block is `code`, and its text is the directive's source. Editing a tab line
+  kept it code; adding a tab line without changing the count, or expanding the
+  tabs, made it a directive, with no message. Move up, move down and delete
+  kept the bytes. Wrapping it in a quote or list worked between two
+  paragraphs (the same wrap of a plain `::` block was refused); where the code
+  followed a list, wrapping was refused.
+- Operator check: a made-up guide (Makefile, Go, expected output ending in a
+  blank line in a numbered item, a quoted rule, output with trailing spaces)
+  viewed both ways and read. Markdown → rST → Markdown now differs from the
+  source only in the dropped languages and the trailing spaces (still lost).
+  The parent build also changed every tab and dropped the blank line. docutils
+  shows each block, a first tab as 8 columns at the top level and 4 in the
+  quote, with no message at level 1; its HTML writer keeps the class names on
+  `<pre>`.
+- `OMEGA_LOCAL_PRECHECK=/nonexistent scripts/check.sh` in the sandbox: build,
+  1012 tests passed (0 failed, 4 ignored), Clippy, format, 139/139 identity
+  round trips, oracle self-test (17 files, 0 failures); it stopped at the page
+  test because Chrome doesn't start in the sandbox. `node tools/page_test.mjs
+  target/debug/omega-block-view` outside the sandbox: 41 passed.
+  `python3 tools/rst_oracle.py`: 17/17 files match.
+
+**Not verified:** Sphinx, GitHub or other renderers; docutils with Pygments;
+rST linters on tab characters; a real editor's tab conversion (simulated by
+editing the text); the block view's page in a browser with the new spelling.
+
 ## Next Actions
-- Measure what docutils shows under each candidate, then triage. Tabs are
-  likely the most common case in real code (not measured).
+- The user or PM: decide on the remaining losses ("What remains", above).
