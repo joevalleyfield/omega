@@ -14,7 +14,9 @@
 //!   ` ``code`` `; soft line breaks stay line breaks.
 //! - **Code blocks** are literal blocks: `::` ends the preceding paragraph
 //!   (`text::`, or `text ::` when the text doesn't end in a colon) or stands
-//!   alone; the content is indented 4 spaces.
+//!   alone; the content is indented 4 spaces. A literal block can't hold
+//!   indentation that all its lines share, so such code is a `.. code::`
+//!   directive instead (see [`crate::carrier`]).
 //! - **Lists** use `- ` and `1.` (honoring `start` and `enumtype`); items
 //!   are separated by blank lines only if some item has several blocks.
 //! - **Block quotes** are indented 4 spaces.
@@ -262,6 +264,17 @@ impl Projector<'_> {
                     continue;
                 }
                 let code = code_lines(&value);
+                // A literal block's reader removes the indentation its
+                // lines share, so code that has some takes a directive.
+                if shares_indentation(&value) {
+                    if !out.is_empty() {
+                        out.push(String::new());
+                    }
+                    out.extend(carrier::code_directive(code));
+                    prev = Some(Prev::Other);
+                    continue;
+                }
+                let code = indent(code, 4);
                 let marker = match prev {
                     Some(Prev::Paragraph(Tail::Colon)) => Some(":"),
                     Some(Prev::Paragraph(Tail::Space)) => Some(" ::"),
@@ -784,7 +797,7 @@ impl Projector<'_> {
     }
 }
 
-/// Lines of a literal block, indented.
+/// The lines of a code block's content, those that are blank emptied.
 fn code_lines(value: &str) -> Vec<String> {
     let value = value.strip_suffix('\n').unwrap_or(value);
     value
@@ -793,10 +806,19 @@ fn code_lines(value: &str) -> Vec<String> {
             if l.trim().is_empty() {
                 String::new()
             } else {
-                format!("    {l}")
+                l.to_owned()
             }
         })
         .collect()
+}
+
+/// Whether every line of `value` that isn't blank begins with a space.
+/// Indentation with tabs in it isn't counted: rST readers expand tabs, so
+/// no native spelling holds it.
+fn shares_indentation(value: &str) -> bool {
+    value
+        .split('\n')
+        .all(|l| l.trim().is_empty() || l.starts_with(' '))
 }
 
 fn push_text(out: &mut Vec<Piece>, text: &str) {

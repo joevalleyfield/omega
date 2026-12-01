@@ -280,7 +280,6 @@ Markdown round trips).
 - **[`261129-test-run-time`]** Test run time
 - **[`261130-carried-text-in-containers`]** The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th...
 - **[`261130-rst-code-text-lost`]** The code's text survives the round trip byte for byte, or the view refuses or names the loss.
-- **[`261130-rst-literal-shared-indent`]** The code's text survives the round trip byte for byte, or the view refuses or names the loss.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -305,7 +304,6 @@ Markdown round trips).
   - `261129-stage-1-styles`: A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi... (depends on `261012-omega-core-stage-0`; blocks `261015-operation-spelling-style`; related `261011-style-scope-policy`, `261011-evaluate-panache-markdown-front-end`)
   - `261130-carried-text-in-containers`: The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th... (depends on `261012-cross-format-projection`; related `261129-foreign-view-writes`, `261013-panache-local-fixes`, `261126-lossy-markdown-parses`)
   - `261130-rst-code-text-lost`: The code's text survives the round trip byte for byte, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-rst-literal-shared-indent`)
-  - `261130-rst-literal-shared-indent`: The code's text survives the round trip byte for byte, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-carried-text-in-containers`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -317,6 +315,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261130-rst-literal-shared-indent`]** Closed 2026-11-30: code whose lines all begin with a space keeps its text through rST. All observed that day.
 - **[`261127-text-pane-crlf`]** Closed 2026-11-27: text typed in the Text pane or in a block keeps the file's line endings, in the session and in the sa
 - **[`261127-crlf-structural-writes`]** Closed 2026-11-27: structured writes on an all-CRLF document add no bare LF, and do what they do on the same document wi
 - **[`261126-locked-blocks`]** Closed 2026-11-27: all four slices are built and every acceptance box is ticked; the questions left for the user are und
@@ -326,5 +325,4 @@ Markdown round trips).
 - **[`261012-rst-tables`]** - Oracle 14/14 (or every remaining divergence documented); tests pass; `scripts/check.sh`; operator check of `omega tree
 - **[`261012-rst-line-and-doctest-blocks`]** - Tests pass; oracle before and after; `omega roundtrip rst` 14/14; `scripts/check.sh`; operator check of `omega tree` o
 - **[`261012-rst-inline-markup`]** - Tests from docutils for each rule; oracle inline comparison on the corpus; `scripts/check.sh`; operator check of `omeg
-- **[`261012-omega-core-stage-0`]** - **L2 through Ω:** `flush(embed(x)) = x` for every corpus and dogfood document, Markdown (all three flavors) and rST; p
 <!-- WORKBOARD:CLOSED:END -->

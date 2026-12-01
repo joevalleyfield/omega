@@ -54,11 +54,11 @@ writes.
 - `sem FILE` and `tree FILE` show a `.md` or `.rst` file's semantic tree and
   lossless syntax tree;
 - `view --as md|rst FILE` prints it as viewed in the other format. It doesn't
-  check its output, and two cases are known where viewing that output back
-  changes the document with nothing reported (observed 2026-11-30): a Markdown
-  code block whose lines are all indented loses the shared indentation
-  (`tasks/open/261130-rst-literal-shared-indent.md`), and an rST construct
-  carried in a block quote two or more lists deep is misread
+  check its output, and some cases are known where viewing that output back
+  changes the document with nothing reported (observed 2026-11-30): some text
+  in a Markdown code block, such as a tab or a space at the end of a line, is
+  lost through rST (`tasks/open/261130-rst-code-text-lost.md`), and an rST
+  construct carried in a block quote two or more lists deep is misread
   (`tasks/open/261130-carried-text-in-containers.md`);
 - `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
   checked write and print the resulting document;
@@ -517,9 +517,10 @@ the user has not reviewed them.
 ```
 
 The marker is a one-line rST comment, which docutils doesn't show. The block is
-rST's own literal block, which docutils shows as written and accepts without a
-warning (*observed*; `.. code:: markdown` warns where Pygments isn't
-installed).
+rST's own literal block, which docutils accepts without a warning and shows as
+written, except that it removes any indentation all the lines share
+(*observed*; `.. code:: markdown` warns where Pygments isn't installed). Ω
+reads the lines from the marker's column, so it gets that indentation back.
 
 **The block is the only copy of the text.** The marker holds no second one. It
 records only how to get the exact bytes back from the lines shown:
@@ -1359,6 +1360,56 @@ literal block, so that a reader sees it.
     content. The projector separates it from adjacent text with `\ ` where
     rST's inline rules require.
 
+**Code with shared indentation in rST** (*proposed*, engineer, 2026-11-30,
+`tasks/closed/261130-rst-literal-shared-indent.md`). A literal block can't
+hold indentation that all of a code block's non-blank lines have: its reader
+removes whatever they share. So when every non-blank line of a code block
+begins with a space, the rST view writes it as docutils' own `code` directive
+with one option, in place of `::` and a literal block:
+
+```rst
+.. code::
+   :class: omega-code
+
+     two columns the lines share
+       and two more
+```
+
+The option is what makes this work. docutils removes from a directive the
+indentation that its option lines and its content share, so the options'
+column marks where the content starts, and anything further in is kept.
+*Observed* (docutils 0.23, without Pygments): this form is accepted with no
+message, and the code is shown with its indentation, in a literal block that
+has the classes `code` and `omega-code`. A bare `.. code::`, a bare
+`.. math::`, `parsed-literal` and `::` all remove the shared indentation. A
+quoted literal block keeps it, but the quote characters become part of the
+code that is shown. An rST comment that records the width, over a `::` block,
+would give Ω the code back, but an rST reader would be shown it without the
+indentation. The class carries no styling of its own. It is there to be an
+option, and to say that this is Ω's spelling of a code block.
+
+- **What is read as a code block:** `.. code::` with no argument, exactly one
+  option line, `:class: omega-code`, a blank line, and at least one non-blank
+  content line, none indented less than the option line. The code is the
+  content from the option line's column, read as a literal block is (and as
+  docutils reads this one): tabs expanded, lines stripped on the right, blank
+  lines at either end dropped. Every other `code` directive stays opaque,
+  including one with a language or a further option.
+- **Where it isn't used:** a code block with a non-blank line that begins with
+  anything but a space keeps the literal block. A paragraph before the
+  directive isn't given `::`, which would make docutils read the directive's
+  lines as a quoted literal block. For the same reason, a checked write of such
+  code in place of a block that a `::` paragraph introduces is refused (as it
+  was before, when the indentation would have been lost).
+- **Editing:** the directive's content is the only copy of the code. If an rST
+  author changes the indentation, the code changes with it.
+- **Not held** by either spelling (*observed*,
+  `tasks/open/261130-rst-code-text-lost.md`): tabs, which docutils expands;
+  whitespace at the end of a line, and so lines of spaces alone; blank lines at
+  the start or end of the code; a code block with nothing but whitespace, which
+  the rST view leaves out. These still change the document across formats with
+  nothing reported.
+
 **Observed results:**
 - Every rST projection of every Markdown document is accepted by docutils with
   no errors (49/49).
@@ -1385,7 +1436,7 @@ mismatches.
 | Section heading | ATX or setext; explicit levels 1–6 | adornment style; level by order of first use | → rST: native, choosing adornment styles per level is trivia. → MD: depth > 6 has no heading; a raw HTML block (`<p role="heading" aria-level="7">`). Open: is that idiomatic enough? Observed (2026-11-08, harvested conversations): Markdown from chat starts at `###` or `##`, and rST has no absolute level, so Markdown → rST → Markdown returned such a section at level 1. Built (2026-11-08): an rST comment `.. omega:level N` before a title whose level is not its depth plus one; the reader applies it to the title after it and consumes it, and a comment that precedes no title stays an opaque comment. |
 | Thematic break / transition | native, anywhere | native, but docutils' transitions transform reports one at the start or end of a document or section, or two without body between | → rST: an rST comment marker in disallowed positions |
 | Block quote | `>` | indentation | native. rST **attribution** → MD: a final paragraph, preceded by an HTML-comment marker |
-| Code block | fenced (info string) or indented | literal block (`::`, quoted or indented); `code` directive with a language | native for literal ↔ indented/fenced. Language: MD info string ↔ docutils `.. code:: lang` |
+| Code block | fenced (info string) or indented | literal block (`::`, quoted or indented); `code` directive with a language | native for literal ↔ indented/fenced. Language: MD info string ↔ docutils `.. code:: lang`. Indentation shared by all lines: proposed above, [Code with shared indentation](#carriers-implemented-v0) |
 | Bullet list | `-` `+` `*` | `-` `+` `*` `•` `‣` `⁃` | native; the bullet character is trivia (and outside a style's fixed choices) |
 | Enumerated list | arabic; `.` or `)`; start number | arabic, alpha, roman; `.` `)` `()`; `#` auto | → MD: alpha/roman and `(1)` have no syntax; arabic list plus an HTML-comment marker naming the enumerator kind |
 | Definition list | none (Pandoc/MyST extension) | native, with classifiers | → MD: open. A raw HTML `<dl>` hides inner Markdown; a structured comment marker plus paragraphs is the leading candidate |

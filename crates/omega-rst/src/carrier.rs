@@ -26,6 +26,9 @@
 //! - **Inline:** `` :omega-FORMAT:`KIND RAW` `` on one line, RAW escaped with
 //!   `\\`, `` \` ``, `\n`, `\r`, `\s` (a space) and `\u{HEX}`.
 //!
+//! rST's own `code` directive also has a use here, for code that a literal
+//! block can't hold (see [`code_directive`]).
+//!
 //! Neither form can be confused with anything else docutils parses: the
 //! comment's first line is `omega:...` with single colons (not a directive),
 //! and the role is declared once at the top of the document.
@@ -333,6 +336,58 @@ impl Marker {
             raw,
         })
     }
+}
+
+/// The head of the directive that holds code whose lines share indentation
+/// (README, "Code with shared indentation in rST"). docutils removes the
+/// indentation that a directive's option lines and content share, so the
+/// option keeps the content's own. The class says the spelling is Ω's.
+const CODE_HEAD: &str = ".. code::";
+const CODE_OPTION: &str = ":class: omega-code";
+
+/// The lines (unindented) of the directive that holds `code`, whose blank
+/// lines are empty.
+pub(crate) fn code_directive(code: Vec<String>) -> Vec<String> {
+    let mut lines = vec![
+        CODE_HEAD.to_owned(),
+        format!("   {CODE_OPTION}"),
+        String::new(),
+    ];
+    lines.extend(code.into_iter().map(|line| {
+        if line.is_empty() {
+            line
+        } else {
+            format!("   {line}")
+        }
+    }));
+    lines
+}
+
+/// The code a [`code_directive`] holds, every line ending in `\n`, from the
+/// directive's lines as docutils sees them: tabs expanded, stripped on the
+/// right, and without the columns up to the `..`. Any other directive is
+/// `None`: one with an argument or another option, or a line indented less
+/// than the option's.
+pub(crate) fn decode_code_directive(lines: &[&str]) -> Option<String> {
+    let [head, option, blank, content @ ..] = lines else {
+        return None;
+    };
+    let name = option.trim_start_matches(' ');
+    let column = option.len() - name.len();
+    if *head != CODE_HEAD || column == 0 || name != CODE_OPTION || !blank.is_empty() {
+        return None;
+    }
+    let first = content.iter().position(|l| !l.is_empty())?;
+    let last = content.iter().rposition(|l| !l.is_empty())?;
+    let under = &option[..column];
+    let mut code = String::new();
+    for line in &content[first..=last] {
+        if !line.is_empty() {
+            code.push_str(line.strip_prefix(under)?);
+        }
+        code.push('\n');
+    }
+    Some(code)
 }
 
 /// The comment that gives the title after it section level `level`, where
