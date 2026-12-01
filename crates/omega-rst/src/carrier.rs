@@ -33,7 +33,7 @@
 //! comment's first line is `omega:...` with single colons (not a directive),
 //! and the role is declared once at the top of the document.
 
-use crate::text::{is_blank_char, is_line_special};
+use crate::text::{expand, is_blank_char, is_line_special};
 
 /// Formats whose opaque constructs have carriers, as the name Ω uses.
 ///
@@ -345,49 +345,64 @@ impl Marker {
 const CODE_HEAD: &str = ".. code::";
 const CODE_OPTION: &str = ":class: omega-code";
 
-/// The lines (unindented) of the directive that holds `code`, whose blank
-/// lines are empty.
-pub(crate) fn code_directive(code: Vec<String>) -> Vec<String> {
+/// Whether every line of `code` that isn't blank begins with a space: code
+/// that a literal block can't hold, and the only code the directive is for.
+/// Indentation that begins with a tab isn't counted, because rST readers
+/// expand tabs, so no native spelling holds it.
+pub(crate) fn shares_indentation(code: &str) -> bool {
+    code.split('\n')
+        .all(|l| l.trim().is_empty() || l.starts_with(' '))
+}
+
+/// The lines (unindented) of the directive that holds `code`. They are
+/// written as docutils will read them: tabs expanded, counted from the
+/// code's own first column, lines stripped on the right, and no blank lines
+/// at either end.
+pub(crate) fn code_directive(code: &str) -> Vec<String> {
+    let mut content: Vec<String> = code
+        .split('\n')
+        .map(|line| expand(line, 0).trim_end_matches(is_blank_char).to_owned())
+        .collect();
+    while content.last().is_some_and(String::is_empty) {
+        content.pop();
+    }
     let mut lines = vec![
         CODE_HEAD.to_owned(),
         format!("   {CODE_OPTION}"),
         String::new(),
     ];
-    lines.extend(code.into_iter().map(|line| {
-        if line.is_empty() {
-            line
-        } else {
-            format!("   {line}")
-        }
-    }));
+    lines.extend(
+        content
+            .into_iter()
+            .skip_while(String::is_empty)
+            .map(|line| {
+                if line.is_empty() {
+                    line
+                } else {
+                    format!("   {line}")
+                }
+            }),
+    );
     lines
 }
 
-/// The code a [`code_directive`] holds, every line ending in `\n`, from the
-/// directive's lines as docutils sees them: tabs expanded, stripped on the
-/// right, and without the columns up to the `..`. Any other directive is
-/// `None`: one with an argument or another option, or a line indented less
-/// than the option's.
-pub(crate) fn decode_code_directive(lines: &[&str]) -> Option<String> {
-    let [head, option, blank, content @ ..] = lines else {
-        return None;
-    };
-    let name = option.trim_start_matches(' ');
-    let column = option.len() - name.len();
-    if *head != CODE_HEAD || column == 0 || name != CODE_OPTION || !blank.is_empty() {
-        return None;
-    }
-    let first = content.iter().position(|l| !l.is_empty())?;
-    let last = content.iter().rposition(|l| !l.is_empty())?;
-    let under = &option[..column];
+/// The code, every line ending in `\n`, in `raw`: a directive's text as an
+/// opaque node would keep it. `None`, so that the directive stays opaque,
+/// unless [`code_directive`] would write exactly this text for that code, and
+/// the rST view would use it. So a directive read as code comes back from
+/// another format as it was written.
+pub(crate) fn decode_code_directive(raw: &str) -> Option<String> {
+    let lines: Vec<&str> = raw.split('\n').collect();
     let mut code = String::new();
-    for line in &content[first..=last] {
+    for line in lines.get(3..)? {
         if !line.is_empty() {
-            code.push_str(line.strip_prefix(under)?);
+            code.push_str(line.strip_prefix("   ")?);
         }
         code.push('\n');
     }
-    Some(code)
+    let written =
+        !code.trim().is_empty() && shares_indentation(&code) && code_directive(&code) == lines;
+    written.then_some(code)
 }
 
 /// The comment that gives the title after it section level `level`, where

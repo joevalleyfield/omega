@@ -1388,13 +1388,19 @@ would give Ω the code back, but an rST reader would be shown it without the
 indentation. The class carries no styling of its own. It is there to be an
 option, and to say that this is Ω's spelling of a code block.
 
-- **What is read as a code block:** `.. code::` with no argument, exactly one
-  option line, `:class: omega-code`, a blank line, and at least one non-blank
-  content line, none indented less than the option line. The code is the
-  content from the option line's column, read as a literal block is (and as
-  docutils reads this one): tabs expanded, lines stripped on the right, blank
-  lines at either end dropped. Every other `code` directive stays opaque,
-  including one with a language or a further option.
+- **How it is written:** the head and option lines as shown, a blank line,
+  then the code, three spaces in. The lines are written as docutils will read
+  them: tabs expanded, counted from the code's own first column, lines
+  stripped on the right, and no blank lines at either end.
+- **What is read as a code block:** a directive whose text is, character for
+  character, what the rST view would write for the code in it, which includes
+  that every non-blank line of that code begins with a space. The text is the
+  directive's own, without the indentation of whatever holds it, and with
+  `\n` for line endings, as for any opaque rST block. Every other directive
+  stays opaque, so it comes back from another format as it was: for example
+  one with a language, another option or another option indentation, with
+  code that shares no indentation (which a literal block would hold), or with
+  a tab, whitespace at the end of a line or an extra blank line.
 - **Where it isn't used:** a code block with a non-blank line that begins with
   anything but a space keeps the literal block. A paragraph before the
   directive isn't given `::`, which would make docutils read the directive's
@@ -1402,7 +1408,10 @@ option, and to say that this is Ω's spelling of a code block.
   code in place of a block that a `::` paragraph introduces is refused (as it
   was before, when the indentation would have been lost).
 - **Editing:** the directive's content is the only copy of the code. If an rST
-  author changes the indentation, the code changes with it.
+  author changes the indentation, the code changes with it. An edit that leaves
+  the directive in a form the view wouldn't write (such as removing the shared
+  indentation) makes it an opaque rST directive again, which a Markdown view
+  carries in a comment.
 - **Not held** by either spelling (*observed*,
   `tasks/open/261130-rst-code-text-lost.md`): tabs, which docutils expands;
   whitespace at the end of a line, and so lines of spaces alone; blank lines at

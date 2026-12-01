@@ -408,41 +408,6 @@ impl Embedder<'_> {
         false
     }
 
-    /// The code in `node`, a directive, if it is the one that holds code
-    /// whose lines share indentation (see [`carrier::decode_code_directive`]).
-    fn code_directive_value(&self, node: &SyntaxNode) -> Option<String> {
-        let r = range(node);
-        let dots = r.start + self.source[r.clone()].find("..")?;
-        let column = column_at(self.source, dots);
-        // Whole lines, so that tabs expand as docutils expands them.
-        let from = self.source[..dots].rfind(['\n', '\r']).map_or(0, |i| i + 1);
-        let text = self.source[from..r.end]
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
-        let lines: Vec<String> = text
-            .strip_suffix('\n')
-            .unwrap_or(&text)
-            .split('\n')
-            .enumerate()
-            .map(|(i, line)| {
-                let line = expand(line, 0);
-                let line = line.trim_end_matches(is_blank_char);
-                // The first line may have a list marker before the `..`;
-                // every other line has only spaces there, or is empty.
-                if i == 0 {
-                    return Some(line.chars().skip(column).collect());
-                }
-                if line.is_empty() {
-                    return Some(String::new());
-                }
-                let rest = line.strip_prefix(" ".repeat(column).as_str())?;
-                Some(rest.to_owned())
-            })
-            .collect::<Option<_>>()?;
-        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-        carrier::decode_code_directive(&lines)
-    }
-
     fn opaque(&mut self, parent: NodeId, node: &SyntaxNode, inline: bool) -> NodeId {
         let r = range(node);
         let raw = if inline {
@@ -533,7 +498,7 @@ impl Embedder<'_> {
                 if carrier::is_role_declaration(&raw) {
                     return;
                 }
-                if let Some(value) = self.code_directive_value(node) {
+                if let Some(value) = carrier::decode_code_directive(&raw) {
                     let id = self.tree.push(parent, Kind::CodeBlock, vec![r]);
                     self.tree.set_attr(id, "value", value);
                     return;

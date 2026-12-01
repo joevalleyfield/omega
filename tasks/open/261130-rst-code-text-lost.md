@@ -22,7 +22,7 @@ read back by Ω:
 
 | Code | Comes back as |
 |---|---|
-| a tab, anywhere (`a`, tab, `b`; Makefile or Go indentation) | spaces, as many as reach the next tab stop at the column the rST view put the line in |
+| a tab, anywhere (`a`, tab, `b`; Makefile or Go indentation) | spaces, as many as reach the next tab stop: counted from the column the rST view put the line in for a literal block, and from the code's own first column in the `code` directive used when every line begins with a space |
 | spaces at the end of a line | removed |
 | a line holding spaces alone | an empty line |
 | blank lines at the start or end of the code | removed |

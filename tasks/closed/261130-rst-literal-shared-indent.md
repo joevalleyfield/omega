@@ -44,8 +44,12 @@ names the loss.
   through Markdown → rST → Markdown, comparing each code block's text with the
   expected text and the document's meaning at both stages. Seen failing before
   the fix.
-- [x] Hand-written rST: the exact shape is read as code, and each near miss
-  stays opaque.
+- [x] Hand-written rST: a directive is read as code only when it is, character
+  for character, what the rST view would write for that code. Every other one
+  stays opaque, and rST → Markdown → rST returns it exactly. Seen failing
+  first.
+- [x] Code with shared indentation that also has tabs, trailing whitespace or
+  blank ends is still read as code from the view, with the indentation kept.
 - [x] docutils reads the generated rST views' code blocks with the text intact
   and reports nothing.
 - [x] What neither spelling holds is pinned by a test and has its own task.
@@ -108,12 +112,25 @@ and Pygments aren't installed.
   so an rST reader is shown the code as written, and no carrier or loss is
   needed. The `..` comment recording the width was passed over because an rST
   reader would be shown different code; the quoted block, because it adds
-  characters to the code. The cost: Ω now reads one shape of a directive that
-  was opaque, and a hand-written directive of that shape is taken as a code
-  block, so its class doesn't survive as spelling. To reverse it, remove
-  `shares_indentation`'s branch in `project.rs` and
-  `code_directive_value` in `embed.rs`; rST views already written would then
-  read as opaque directives.
+  characters to the code. The cost: Ω now reads one narrow form of a directive
+  that was opaque. A hand-written directive with exactly the text the view
+  would write is taken as a code block: in Markdown it is a fence, not a
+  carried directive, and it comes back to rST with the same text. To reverse
+  the design, remove the `shares_indentation` branch in `project.rs` and the
+  `decode_code_directive` call in `embed.rs`; rST views already written would
+  then read as opaque directives.
+- Corrected after PM review (2026-11-30). As first built (`c0bcbee7`), the
+  reader also took directives the view never writes, among them one whose code
+  shares no indentation. That one came back from Markdown as `::` and a
+  literal block, without the directive or its class: a new silent
+  rST → Markdown → rST change. Hand-written tabs, trailing whitespace, extra
+  blank lines and other option indentation were normalized in the same way.
+  The reader now accepts a directive only when writing the code it holds gives
+  back its text. For the view's own output to pass, the projector now writes
+  the lines as docutils reads them (tabs expanded, stripped, blank ends
+  dropped). The other choice, to use the literal block for code with such text,
+  would also have given up its indentation. Tab stops in the directive are
+  counted from the code's first column.
 - Code whose indentation has tabs in it keeps the old spelling. Tabs are lost
   through every native spelling, with or without shared indentation, so they
   went to `261130-rst-code-text-lost`. Code that begins every line with a
@@ -124,8 +141,8 @@ and Pygments aren't installed.
 - `omega-rst` `carrier.rs`: `code_directive`, `decode_code_directive`.
 - `omega-rst` `project.rs`: the directive where lines share indentation; no
   `::` on the paragraph before it.
-- `omega-rst` `embed.rs`: `code_directive_value` reads whole source lines, so
-  tabs expand as in docutils.
+- `omega-rst` `embed.rs`: a directive that `decode_code_directive` accepts,
+  from the same text an opaque node would keep, is a code block.
 - `crates/omega-cli/tests/code_indent.rs`; README (the spelling, the mismatch
   matrix row, the locked block's display, the list of known silent changes).
 
@@ -158,6 +175,25 @@ Closed 2026-11-30: code whose lines all begin with a space keeps its text throug
   test because Chrome doesn't start in the sandbox. `node tools/page_test.mjs
   target/debug/omega-block-view` outside the sandbox: 41 passed. `python3
   tools/rst_oracle.py`: 17/17 files match.
+
+After the PM review, same day:
+- The two new tests failed against `c0bcbee7`
+  (`any_other_code_directive_stays_opaque_and_comes_back_exactly`, and
+  `indented_code_with_text_rst_loses_stays_code`, where a tab was expanded from
+  the line's column in the view). With the correction, all 7 tests in the file
+  pass, the matrix over the same 3558 documents.
+- Throwaway scripts, not kept: the 1500-document docutils check above, rerun,
+  with no difference or message; 1500 generated hand-written directives of
+  near shapes, all returned exactly by rST → Markdown → rST, 297 of them read
+  as code, each with the text docutils reads and no message; 400 Markdown
+  blocks with tabs and trailing spaces under shared indentation, where Ω and
+  docutils read the same text from the view.
+- `check.sh` in the sandbox: 1006 passed, 0 failed, 4 ignored, 138/138
+  identity round trips, oracle self-test (17 files, 0 failures), stopping at
+  Chrome; the page test outside the sandbox passed 41; `tools/rst_oracle.py`
+  matches 17/17 files. `omega view` both ways on the made-up guide gives the
+  same output as before the correction, and a directive over unindented code
+  comes back as written.
 
 **Not verified:** Sphinx, GitHub or any renderer besides docutils; docutils
 with Pygments installed; the block view's editing of a directive-spelled code

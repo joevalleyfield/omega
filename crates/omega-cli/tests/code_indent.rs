@@ -205,9 +205,18 @@ fn the_rst_spelling_is_a_code_directive_only_where_a_literal_block_loses_text() 
 
 const HEAD: &str = ".. code::\n   :class: omega-code\n\n";
 
-/// Hand-written directives of the shape Ω writes, and what code they hold.
+/// `source`, an rST document, viewed as Markdown and read back as rST.
+fn through_markdown(source: &str) -> String {
+    let tree = Rst.embed(source);
+    let markdown = CommonMark.project(&tree, source);
+    let md = Panache::default();
+    RstProjector.project(&md.embed(&markdown), &markdown)
+}
+
+/// Hand-written directives spelled as the rST view spells them are code, and
+/// come back from Markdown as they were.
 #[test]
-fn a_hand_written_directive_of_that_shape_is_code() {
+fn a_hand_written_directive_the_view_would_write_is_code() {
     let cases = [
         (
             "as written",
@@ -215,50 +224,74 @@ fn a_hand_written_directive_of_that_shape_is_code() {
             "  a\n    b\n",
         ),
         (
-            "nothing shared",
-            format!("{HEAD}   a\n     b\n"),
-            "a\n  b\n",
-        ),
-        (
-            "wider option indent",
-            ".. code::\n      :class: omega-code\n\n        a\n".to_owned(),
-            "  a\n",
-        ),
-        (
-            "blank lines and trailing space",
-            format!("{HEAD}\n     a  \n \n     b\n\n\nAfter.\n"),
+            "blank line inside",
+            format!("{HEAD}     a\n\n     b\n"),
             "  a\n\n  b\n",
         ),
-        (
-            "in an item after a wide bullet character",
-            "\u{2022} .. code::\n     :class: omega-code\n\n       a\n".to_owned(),
-            "  a\n",
-        ),
-        // docutils expands tabs from the start of the source line.
-        ("a tab", format!("{HEAD}   \ta\n"), "     a\n"),
     ];
-    for (name, source, code) in cases {
+    for (name, directive, code) in cases {
+        let source = format!("Intro.\n\n{directive}\nAfter.\n");
         assert_eq!(code_texts(&source, &Rst), [code], "{name}: {source:?}");
+        assert_eq!(through_markdown(&source), source, "{name}");
+    }
+    let item = "\u{2022} .. code::\n     :class: omega-code\n\n       a\n";
+    assert_eq!(code_texts(item, &Rst), ["  a\n"]);
+}
+
+/// A directive the view would not write stays opaque, so Markdown carries it
+/// and it comes back from there exactly.
+#[test]
+fn any_other_code_directive_stays_opaque_and_comes_back_exactly() {
+    let cases = [
+        ".. code::\n\n     a",
+        ".. code:: python\n   :class: omega-code\n\n     a",
+        ".. code::\n   :class: other\n\n     a",
+        ".. code::\n   :class: omega-code other\n\n     a",
+        ".. code::\n   :class: omega-code\n   :name: x\n\n     a",
+        ".. code::\n   :name: x\n   :class: omega-code\n\n     a",
+        ".. code::\n   :class: omega-code\n     a",
+        ".. code::\n   :class: omega-code",
+        // docutils doesn't read the option here either.
+        ".. code::\n   :class: omega-code\n\n     a\n  b",
+        ".. code-block::\n   :class: omega-code\n\n     a",
+        // Content that a literal block holds, which the view would write.
+        ".. code::\n   :class: omega-code\n\n   plain",
+        ".. code::\n   :class: omega-code\n\n   a\n     b",
+        ".. code::\n   :class: omega-code\n\n     a\n   b",
+        // Spellings of indented code that the view doesn't use.
+        ".. code::\n      :class: omega-code\n\n        a",
+        ".. code::\n   :class: omega-code\n\n\n     a",
+        ".. code::\n   :class: omega-code\n\n     a  ",
+        ".. code::\n   :class: omega-code\n\n     a  \n     b",
+        ".. code::\n   :class: omega-code\n\n     a\n   \n     b",
+        ".. code::\n   :class: omega-code\n\n     a\tb",
+        ".. code::\n   :class: omega-code\n\n   \ta",
+        ".. code::  \n   :class: omega-code\n\n     a",
+    ];
+    for directive in cases {
+        let source = format!("Intro.\n\n{directive}\n\nAfter.\n");
+        assert!(code_texts(&source, &Rst).is_empty(), "{source:?}");
+        assert_eq!(through_markdown(&source), source, "{directive:?}");
     }
 }
 
+/// Code with shared indentation that also holds something rST doesn't keep
+/// (task `261130-rst-code-text-lost`) is still written as a directive Ω reads
+/// as code: the indentation stays, and the rest is changed as docutils would
+/// change it, tabs counted from the code's own column.
 #[test]
-fn any_other_code_directive_stays_opaque() {
-    let cases = [
-        ".. code::\n\n     a\n",
-        ".. code:: python\n   :class: omega-code\n\n     a\n",
-        ".. code::\n   :class: other\n\n     a\n",
-        ".. code::\n   :class: omega-code other\n\n     a\n",
-        ".. code::\n   :class: omega-code\n   :name: x\n\n     a\n",
-        ".. code::\n   :name: x\n   :class: omega-code\n\n     a\n",
-        ".. code::\n   :class: omega-code\n     a\n",
-        ".. code::\n   :class: omega-code\n\n",
-        // docutils doesn't read the option here either.
-        ".. code::\n   :class: omega-code\n\n     a\n  b\n",
-        ".. code-block::\n   :class: omega-code\n\n     a\n",
-    ];
-    for source in cases {
-        assert!(code_texts(source, &Rst).is_empty(), "{source:?}");
+fn indented_code_with_text_rst_loses_stays_code() {
+    for (name, code, held) in [
+        ("tab inside", "  a\tb\n", "  a     b\n"),
+        ("tab after the spaces", "  \ta\n", "        a\n"),
+        ("trailing space", "  a  \n    b\n", "  a\n    b\n"),
+        ("line of spaces", "  a\n  \n  b\n", "  a\n\n  b\n"),
+        ("blank ends", "\n  a\n\n", "  a\n"),
+    ] {
+        let source = format!("```\n{code}```\n");
+        let rst = view_rst(&source);
+        assert!(rst.starts_with(".. code::"), "{name}:\n{rst}");
+        assert_eq!(code_texts(&rst, &Rst), [held], "{name}:\n{rst}");
     }
 }
 
