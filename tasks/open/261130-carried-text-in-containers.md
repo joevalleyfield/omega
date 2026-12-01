@@ -197,6 +197,34 @@ this cycle. No decision of the user's is known to be needed to attempt a fix.
   several lines is affected. Refusing or reporting it in `omega view` would
   need the view to check its own output, which it doesn't do for anything yet.
 
+**A second shape, one list deep** (observed 2026-12-01, PM review of
+`261201-rst-tab-indent-in-containers`; found by generated input, and it needs
+no tab). Panache also ends this HTML block after its first line, in CommonMark
+and GFM, where `cmark-gfm` reads one HTML block:
+
+```markdown
+10. > <!-- x
+    > delta
+    >      alpha
+    > -->
+```
+
+The same lines under a `-` item, or in a quote outside any list, are read
+correctly. So is a `-` item's quote with no extra indentation inside the
+comment. With `10. x`, a blank line and then the quote, it fails as above.
+The cause is not analyzed, and which indentations and markers fail was not
+measured. It is reached from rST: `10. ..`, a blank line, `      delta` and
+`           alpha` (an empty comment, then a definition list in a block
+quote) gives such a carrier, and viewing it back as rST gives an
+`omega:md:HTML_BLOCK` directive holding the carrier, with both commands
+succeeding.
+
+Also observed that day: an ordinary rST quote that begins on the marker line
+of a list two deep (`- - ..`, a blank line, two lines of text indented 7) is
+written as `- - > delta` / `    > delta`, which Ω then locks, so the rST view
+of it shows a literal block. The Markdown shape is listed in
+`261126-lossy-markdown-parses`.
+
 **Other defects met, not fixed** (none is about the container's indentation):
 - **Native code block, silent:** a code block whose lines are all indented
   loses that indentation through rST at the top level (```` ``` ````, `  a`,

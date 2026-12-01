@@ -59,7 +59,8 @@ writes.
   2026-12-01): in a Markdown code block, whitespace at the end of a line is
   lost through rST, and so is a code block with nothing but whitespace
   (`tasks/open/261130-rst-code-text-lost.md`), an rST
-  construct carried in a block quote two or more lists deep is misread
+  construct carried in a block quote two or more lists deep is misread, as is
+  at least one carrier in a quote after a `10.` marker
   (`tasks/open/261130-carried-text-in-containers.md`), and an rST block that
   holds a tab character can change where the rST view puts it at another
   column than it had, as after a list marker or quote indented more widely
