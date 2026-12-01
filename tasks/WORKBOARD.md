@@ -5,7 +5,53 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-12-01 (tabs and blank end lines in code).*
+*PM cycle, 2026-12-01, second of that date (tab-indented rST blocks).*
+
+**The next cycle is fork maintenance** (count 4). After it, silent changes
+across formats still come first.
+
+This cycle fixed the failure the last one recommended
+(`261201-rst-tab-indent-in-containers`, closed; `e8421054`). A tab that began
+in a container's indentation and reached past an rST block's column was removed
+whole, so the block could come back from Markdown meaning something else. Such
+a line now keeps its columns, written as spaces (**proposed**; README, "Tabs
+in the indentation of an rST block"). The task is closed for that tab alone.
+Two things are open:
+
+- **Newly refused moves** (`261201-move-tab-indented-block-refused`). The write
+  check could not see these tab lines before. Now it refuses moves it used to
+  accept: 36 in the engineer's generated writes, of which 31 work on the spaced
+  text (in 14 of those 31 the old result had changed no block's text, by the
+  engineer's throwaway comparison). The refusal is reported to the caller.
+- **Kept tabs change width** where the rST view puts a block at another column,
+  silently, as before (`261201-rst-tab-width-after-respelling`; waits on a
+  choice, below).
+
+The engineer also reports one generated input in 12,000, a malformed `math`
+directive, that the old build kept and the new one doesn't; its new output
+matches the old build's for the spaced text.
+
+Silent failures known and open: trailing whitespace and whitespace-only blocks
+in code (`261130-rst-code-text-lost`, waiting on the user), kept tabs (above),
+and carriers or quotes that the parser fork misreads
+(`261130-carried-text-in-containers`). The PM found that the last reaches
+further than recorded: a carrier in a quote one list deep, after a `10.`
+marker, also fails to come back. An idea of mine: after maintenance, take the
+parser fix for that task, since it needs no spelling choice; landing it may
+need the user if it brings new parser failures.
+
+The PM reran `scripts/check.sh` in the sandbox (local pre-flight hook skipped):
+1017 passed, 0 failed, 4 ignored and 141/141 round trips exact, with the rST
+oracle self-test passing, then it stopped when Chrome didn't start. The
+engineer's page test outside the sandbox passed 41. The PM compared docutils'
+readings before and after a trip for the reported case and 3,000 generated
+documents (empty comments and system messages ignored): the reported case
+matches, and all 109 differences also occur with the tabs written as spaces.
+The PM reproduced one refused move. The PM didn't rerun the before-fix test
+failures, the engineer's old-and-new comparisons or write comparisons.
+`omega` in the fork didn't move, so nothing was pushed. Maintenance count: 4.
+
+*Earlier, PM cycle, 2026-12-01 (tabs and blank end lines in code).*
 
 **Silent changes across formats still come first.** This cycle fixed part of
 `261130-rst-code-text-lost` (`c5a9d63e`; the task stays open). Tabs, and blank
@@ -291,6 +337,11 @@ Markdown round trips).
 
 **Waiting on the user:**
 
+- **Tabs kept in rST blocks** (`261201-rst-tab-width-after-respelling`): always
+  write them as spaces (loses some byte-exact returns), keep them only where
+  the block's column agrees modulo 8 with the view's, or record the column,
+  which needs new syntax or stage 1 styles. The engineer's idea, not reviewed
+  further by the PM, is the second, after measuring its effect on writes.
 - **Code text still lost through rST** (`261130-rst-code-text-lost`, "What
   remains"). For trailing whitespace: may the spelling be one that an ordinary
   strip-on-save turns into an opaque directive? For a block of whitespace
