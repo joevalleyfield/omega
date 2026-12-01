@@ -5,7 +5,46 @@
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-11-30 (carried text in containers).*
+*PM cycle, 2026-11-30 (code with shared indentation).*
+
+**Silent changes across formats still come first.** This cycle fixed the
+failure the last one recommended (`261130-rst-literal-shared-indent`, closed;
+`c0bcbee7`, `77843efc`). A code block whose non-blank lines all begin with a
+space now keeps that indentation through rST. The rST view writes it as
+`.. code::` with `:class: omega-code`, which docutils shows with the
+indentation intact. The spelling is **proposed**. Its cost: a hand-written
+directive with exactly that text is now read as a code block. In the PM's
+review, the first version also read near-matches that way, so a hand-written
+one with no shared indentation came back as `::`; `77843efc` leaves such
+directives opaque. Two silent failures are known and open, and the README names
+them:
+
+1. **Other code text lost through rST** (`261130-rst-code-text-lost`, new):
+   tabs, trailing spaces, blank lines at the ends of code, and empty code
+   blocks, which disappear. An idea of mine: measure the candidate spellings
+   next, starting with tabs, because Makefile and Go code depends on them
+   (how often real documents have them is not measured). The choice may need
+   the user, since the known block carrier would hide the code from rST readers
+   (Q7, Q12).
+2. **A block quote two or more lists deep** is misread by the parser fork, so a
+   carrier there doesn't come back (`261130-carried-text-in-containers`). The
+   fix is in `../panache-omega`; if it brings new failures, landing it is the
+   user's call.
+
+The engineer also reports, with no task, an indented code block after a list
+item's paragraph that the parser reads as a nested list when its first line
+looks like a list marker (not checked against cmark by anyone). The PM
+reproduced the original input and the review's input round-tripping byte for
+byte, had docutils 0.23 read two nested blocks intact with no messages, and
+reran `scripts/check.sh` in the sandbox (local pre-flight hook skipped): 1006
+passed, 0 failed, 4 ignored and 138/138 round trips exact, with the rST oracle
+self-test passing, then it stopped when Chrome didn't start. The engineer's
+page test outside the sandbox passed 41. The PM didn't rerun the before-fix
+test failures or the engineer's generated-input checks. `omega` in the fork
+didn't move, so nothing was pushed. Maintenance count: 2.
+
+*Earlier on 2026-11-30 (carried text in containers; its first open failure is
+the one fixed above).*
 
 **Silent changes across formats come first.** `F → Ω → G → Ω → F = id` is the
 decided law, and `omega view` doesn't check its output, so a failure there
