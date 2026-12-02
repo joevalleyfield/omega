@@ -56,7 +56,13 @@ the loss, and documents that come back byte for byte today still do.
   the view writes at another column.
 
 ## Decisions
-None yet. Options (proposed, engineer, 2026-12-01):
+**Decided (user, 2026-12-01):** option 2, keep a tab only where the node's
+column agrees, modulo 8, with the column the rST view's default spelling gives
+it. The engineer's caution stands as an acceptance condition: measure the
+effect on structured writes and on exact returns before landing, and bring
+back any regression instead of landing it.
+
+Options as put to the user (proposed, engineer, 2026-12-01) (proposed, engineer, 2026-12-01):
 1. Write every tab of an opaque node as spaces. Loses the exact returns above.
 2. When embedding, keep tabs only where the node's column agrees, modulo 8,
    with the column the rST view's default spelling gives it, computed from the

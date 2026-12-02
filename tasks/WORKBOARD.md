@@ -337,11 +337,10 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **Tabs kept in rST blocks** (`261201-rst-tab-width-after-respelling`): always
-  write them as spaces (loses some byte-exact returns), keep them only where
-  the block's column agrees modulo 8 with the view's, or record the column,
-  which needs new syntax or stage 1 styles. The engineer's idea, not reviewed
-  further by the PM, is the second, after measuring its effect on writes.
+- ~~Tabs kept in rST blocks~~ (`261201-rst-tab-width-after-respelling`):
+  decided by the user on 2026-12-01: keep a tab only where the block's column
+  agrees modulo 8 with the one the rST view writes. Implementation is
+  claimed; it must be measured against structured writes before it lands.
 - **Code text still lost through rST** (`261130-rst-code-text-lost`, "What
   remains"). For trailing whitespace: may the spelling be one that an ordinary
   strip-on-save turns into an opaque directive? For a block of whitespace
