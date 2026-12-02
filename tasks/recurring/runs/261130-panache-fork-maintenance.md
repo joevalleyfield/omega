@@ -191,3 +191,5 @@ doesn't change), run `scripts/check.sh`, and push with
   shapes; the drafts one at a time on upstream `main` (only as a stack).
 - Cadence count reset to 0: synced, and the decision to land is recorded as
   waiting on the user.
+- 2026-12-01 (user): the rebase isn't landed now; the next maintenance cycle
+  rebases onto current upstream again.

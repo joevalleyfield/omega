@@ -156,6 +156,11 @@ How many columns a leading tab is shown as depends on where the block is:
 ## What remains: options and recommendation
 Not built.
 
+**Tentatively decided (user, 2026-12-01: "go for it"):** the recommendations
+below. Trailing whitespace uses option 1, and a block of whitespace alone uses
+the block carrier holding the Markdown fence. Work may build on them; revisit
+on evidence or cost. The README is updated as each lands.
+
 **Whitespace at the end of a line** (and lines of whitespace alone). docutils
 strips it in every form.
 1. Keep the characters in the directive and count them in a class, as for

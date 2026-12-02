@@ -5,6 +5,38 @@
 
 ## Current Focus (manual triage)
 
+*PM cycle, 2026-12-01, closing notes (the user's answers, and kept tabs).*
+
+The user answered the open questions on 2026-12-01:
+
+- **Kept tabs: decided.** A tab stays in a block's raw text only where the
+  block's column agrees, modulo 8, with the column the rST view writes. It is
+  built (`9d0e9b03`; `261201-rst-tab-width-after-respelling`, closed). Across
+  two sets of 12,000 generated documents, none that came back exactly or in
+  docutils' reading before fails now, and every document that still changes
+  also changes when written with spaces. The cost: a `move` of a block with a
+  tab to the top of a document is refused about 1% more often (84 of 43,783
+  writes), in 70 of those 84 where the old result read differently from the
+  spaced one. Inline nodes with tabs and blocks inside a larger kept block
+  weren't covered. The PM reran `scripts/check.sh` in the sandbox: 1021
+  passed, 0 failed, 4 ignored, 141/141 exact, then Chrome didn't start; the
+  engineer's page test outside the sandbox passed 41. The PM didn't rerun the
+  old-and-new comparisons.
+- **Code text lost through rST: go ahead (tentatively decided).** The user said
+  to go for it on the engineer's recommendations: trailing whitespace is kept in
+  the `.. code::` directive and counted in a class, as tabs are; a block of
+  whitespace alone uses the block carrier holding the Markdown fence (Q12). The
+  README is to be updated to match as each lands. Next work.
+- **Refusals are undesirable and transitional.** See the refusals backlog below.
+- **The parser rebase** answered itself on schedule: the next cycle is the
+  maintenance cycle, which rebases onto current upstream again.
+- **Line endings** are mostly spelling, not meaning, and may be local to a
+  section. `261201-line-ending-dialects` opens with an experiment first, and the
+  larger look comes with styles.
+- **Upstream drafts 11 to 17** stay unposted a while longer.
+- **README** is kept in step with policy and implementation, and truthful about
+  what holds today.
+
 *PM cycle, 2026-12-01, second of that date (tab-indented rST blocks).*
 
 **The next cycle is fork maintenance** (count 4). After it, silent changes
@@ -18,14 +50,15 @@ a line now keeps its columns, written as spaces (**proposed**; README, "Tabs
 in the indentation of an rST block"). The task is closed for that tab alone.
 Two things are open:
 
-- **Newly refused moves** (`261201-move-tab-indented-block-refused`). The write
+- **Newly refused moves** (`261201-move-tab-indented-block-refused`; see the
+  refusals backlog). The write
   check could not see these tab lines before. Now it refuses moves it used to
   accept: 36 in the engineer's generated writes, of which 31 work on the spaced
   text (in 14 of those 31 the old result had changed no block's text, by the
   engineer's throwaway comparison). The refusal is reported to the caller.
 - **Kept tabs change width** where the rST view puts a block at another column,
-  silently, as before (`261201-rst-tab-width-after-respelling`; waits on a
-  choice, below).
+  silently, as before (`261201-rst-tab-width-after-respelling`; fixed later
+  that day, see above).
 
 The engineer also reports one generated input in 12,000, a malformed `math`
 directive, that the old build kept and the new one doesn't; its new output
@@ -337,17 +370,23 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- ~~Tabs kept in rST blocks~~ (`261201-rst-tab-width-after-respelling`):
-  decided by the user on 2026-12-01: keep a tab only where the block's column
-  agrees modulo 8 with the one the rST view writes. Implementation is
-  claimed; it must be measured against structured writes before it lands.
-- **Code text still lost through rST** (`261130-rst-code-text-lost`, "What
-  remains"). For trailing whitespace: may the spelling be one that an ordinary
-  strip-on-save turns into an opaque directive? For a block of whitespace
-  alone: may a Markdown carrier hold a construct that both formats have (Q12)?
-  The new tab spelling is also unreviewed.
-- **Whether to land the parser rebase** (`omega-rebase-248a132d`; see the top of
-  this section). The run record lists the choices and the steps for landing.
+- Nothing is blocked on the user today. Answered on 2026-12-01 and no longer
+  waiting: kept tabs, code text still lost through rST (go ahead; the new tab
+  spelling and the remaining spellings are unreviewed but built on), and the
+  parser rebase (left to the maintenance cycle).
+- **Refusals backlog** (the user, 2026-12-01: refusals are undesirable, and
+  should be transitional; keep a backlog and work through it as things become
+  clear or unblocked). Entries:
+  - moves of tab-indented blocks refused by the write check
+    (`261201-move-tab-indented-block-refused`; the engineer suggests comparing
+    raw text with tabs read at the new column);
+  - the writes the foreign view refuses (`261129-foreign-view-writes`, Open
+    Fronts; 11 CRLF refusals await the line-ending work in
+    `261201-line-ending-dialects`);
+  - rST that `put` refuses, and accepted input docutils warns about (same
+    task);
+  - a whitespace-only code block and trailing whitespace, until the spellings
+    above land.
 - **Foreign-view writes** (`261129-foreign-view-writes`, Open Fronts; what
   PutGet promises was decided on 2026-11-30: meaning is enough for content not
   in the view's own spelling): whether line endings inside carried text (11
@@ -414,6 +453,7 @@ Markdown round trips).
 - **[`261129-test-run-time`]** Test run time
 - **[`261130-carried-text-in-containers`]** The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th...
 - **[`261130-rst-code-text-lost`]** The code's text survives the round trip byte for byte, or the view refuses or names the loss.
+- **[`261201-line-ending-dialects`]** A written line ending follows the surrounding spelling, within a section where that is local, and a style or config can say which. Whether a line endi...
 - **[`261201-move-tab-indented-block-refused`]** In rST, a write that moves a block takes the container's columns off a tab-indented line as docutils would, so it succeeds wherever the spaced spellin...
 <!-- WORKBOARD:NOW:END -->
 
@@ -439,6 +479,7 @@ Markdown round trips).
   - `261129-stage-1-styles`: A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi... (depends on `261012-omega-core-stage-0`; blocks `261015-operation-spelling-style`; related `261011-style-scope-policy`, `261011-evaluate-panache-markdown-front-end`)
   - `261130-carried-text-in-containers`: The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th... (depends on `261012-cross-format-projection`; related `261129-foreign-view-writes`, `261013-panache-local-fixes`, `261126-lossy-markdown-parses`)
   - `261130-rst-code-text-lost`: The code's text survives the round trip byte for byte, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-rst-literal-shared-indent`, `261201-rst-tab-indent-in-containers`)
+  - `261201-line-ending-dialects`: A written line ending follows the surrounding spelling, within a section where that is local, and a style or config can say which. Whether a line endi... (related `261129-stage-1-styles`, `261129-foreign-view-writes`, `261011-style-scope-policy`, `261127-crlf-structural-writes`)
   - `261201-move-tab-indented-block-refused`: In rST, a write that moves a block takes the container's columns off a tab-indented line as docutils would, so it succeeds wherever the spaced spellin... (depends on `261201-rst-tab-indent-in-containers`; related `261014-structured-operations`, `261201-rst-tab-width-after-respelling`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
