@@ -58,10 +58,7 @@ writes.
   changes the document with nothing reported (observed 2026-11-30 and
   2026-12-01 and 2026-12-02): in a Markdown code block, whitespace on a line
   of its own at the start or end of the code is lost through rST
-  (`tasks/open/261130-rst-code-text-lost.md`), an rST
-  construct carried in a block quote two or more lists deep is misread, as is
-  at least one carrier in a quote after a `10.` marker
-  (`tasks/open/261130-carried-text-in-containers.md`);
+  (`tasks/open/261130-rst-code-text-lost.md`);
 - `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
   checked write and print the resulting document;
 - `get`, `put` and `put-insert` read a block, replace one or add one through the
@@ -1299,11 +1296,10 @@ carrier choices, written so later styles can offer others.*
   `261130-carried-text-in-containers`: until then, decoding in a block quote
   also took up to the width of the `> ` off the raw text's own indentation,
   which could move a directive's options or body out of the directive. Checked
-  over generated documents by `crates/omega-cli/tests/containers.rs`. Still
-  failing: in a block quote two or more lists deep, the Markdown parser ends
-  an HTML block after its first line, so a carrier there isn't read, and
-  `omega view` back to rST changes the document without saying so. cmark-gfm
-  reads the carrier whole.)
+  over generated documents by `crates/omega-cli/tests/containers.rs`. A quote
+  two lists deep, or in a `10.` item, was misread until 2026-12-02: the parser
+  ended an HTML block after its first line when the list indent before the
+  quote marker was four columns or more; draft 19 of the parser fork fixes it.)
 
   ```text
   <!-- omega:rst DIRECTIVE

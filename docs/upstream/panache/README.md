@@ -91,6 +91,8 @@ Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 **18** (2026-12-01) is one commit, `64f9c376`, on top of 17 on the local branch `omega-rebase-248a132d`; its folder is `18-tab-before-quote-marker-in-list-item/`. It keeps a tab that precedes a quote marker at a list item's content column, which the tree used to write back as four spaces. That fault is older than upstream `248a132d`, whose Pandoc change sends one more document shape down the same path (the 27 inputs that stopped printing back in the 2026-11-30 trial). Not on `omega`, not on the public fork, not offered upstream or tried on `main` alone. Task: `tasks/open/261013-panache-local-fixes.md`.
 
+**19** (2026-12-02) is one commit, `c3c0ec32`, on top of 18 on `omega`; its folder is `19-html-block-in-indented-quote/`. It keeps a CommonMark HTML block whole inside a quote whose list indent is four columns or more (a `10.` item, or two lists deep), where the parser ended the block after its first line. Landed on `omega` under the user's 2026-12-02 decision to go forward; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/closed/261130-carried-text-in-containers.md`.
+
 **Saved patches, regenerated 2026-11-30.** The `*.patch` files in folders 11
 to 17 are now `git format-patch` output of the eight commits as rebased onto
 upstream `248a132d`, on the local branch `omega-rebase-248a132d`. They are one

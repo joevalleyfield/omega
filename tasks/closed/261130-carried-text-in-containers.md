@@ -4,7 +4,7 @@ Filed as: 261130-carried-text-in-containers
 FKA:
 AKA: block quote carrier indentation; opaque text changed across formats
 
-keywords: markdown, implementation, active, correctness, roundtrip, escape-hatch, opaque
+keywords: markdown, implementation, historical, correctness, roundtrip, escape-hatch, opaque
 
 Parent: `261011-omega-requirements`
 Depends on: `261012-cross-format-projection`
@@ -13,11 +13,9 @@ Blocked by:
 Related: `261129-foreign-view-writes`, `261013-panache-local-fixes`, `261126-lossy-markdown-parses`
 
 ## Current Reality
-- observed (2026-11-30, after the fix below): carried text keeps its
-  indentation in the containers tested, except a block quote two or more lists
-  deep, where the Markdown parser doesn't read the carrier (Open Fronts). That
-  case still changes the document with nothing reported, so the task stays
-  open.
+- observed (2026-12-02, after the parser fix below): carried text keeps its
+  indentation in every container tested, a block quote two lists deep and a
+  quote in a `10.` item included. Closed.
 
 As found:
 - observed (2026-11-30): an rST directive in an indented block, viewed as
@@ -61,7 +59,9 @@ decided law `F → Ω → G → Ω → F = id` holds for it, or the difference i
 
 ## Out of scope
 - New carrier syntax, styles, loss codes, semantic-equality rules (Q7, Q12).
-- Changes to the Markdown parser (`panache-omega`).
+- Changes to the Markdown parser (`panache-omega`), until 2026-12-02, when the
+  user's direction (forward, fix what Ω needs) made the one remaining fix
+  in scope.
 - Native (not carried) constructs that cross formats differently.
 
 ## Known Facts / Assumptions / Unknowns
@@ -122,11 +122,45 @@ Open Fronts (tabs).
   a paragraph and inserted, each go from 425 to 436 of 448 accepted (bytes 351
   to 354, meaning 74 to 82). The 11 `Untranslatable` refusals are gone. No
   other count changed.
+- 2026-12-02: `containers.rs` gained `quote-in-nested`, `quote-in-enumerated-10`
+  (both directions) and, for Markdown, `quote-on-enumerated-10-line`; the test
+  that pinned the two-deep misreading is removed. README: the sentence naming
+  the misreading is gone from the status list and from "Carriers implemented".
 - README, "Carriers implemented (v0)": the existing rule about container
   prefixes now says that nothing else is removed, with what was observed. No
   new rule.
 
 ## Evidence
+
+**2026-12-02 (parser fix, observed).** `containers.rs` against the parser
+before the fix (`omega-pre-html-in-indented-quote`, `64f9c376`): Markdown
+into rST fails 30 cases, rST into Markdown 84 cases (the new containers, LF
+and CRLF, over every construct). With the fix: rST 880 documents per flavor
+(CommonMark and GFM), Markdown 240, no mismatch beyond the 20 pinned CRLF
+inline-HTML ones; all three tests pass. The fork's `cargo test --workspace`:
+7224 passed, 0 failed, 10 ignored; clippy and fmt clean.
+`tools/md_parse_check.py run` over 10,780 real documents (release), before and
+after: identical summaries and identical failing-document lists in all three
+flavors; `omega tree` of the 127 repository Markdown files in three flavors
+(381 pairs) identical. Over 2,982 generated documents (quote and list
+containers to three deep, seven HTML block shapes), 588 read differently, 576
+now match cmark-gfm's counts of quotes, lists, items and paragraphs, none newly
+differ, 12 still differ (an indented line after a blank in a quote in a `10.`
+item, read as a paragraph where cmark-gfm reads code; one paragraph fewer than
+before). Nothing else about any real document changes.
+
+**Operator check, 2026-12-02.** `omega view` both ways on a made-up install
+guide (an image and a note in a quote two lists deep, a `code-block` in a quote
+in a `10.` item) and on release notes (comments in a quote two lists deep and
+in a quote on a `10.` marker's line). Before: the guide came back with all
+three directives replaced by `omega:md:HTML_BLOCK` directives holding the
+escaped carrier; the notes lost the blank lines' places and the indentation
+inside the comments, and `-->` came back backslash-escaped. After: the Markdown
+view is the documented carrier in a `>` quote, indented as a Markdown reader
+expects; the guide goes back to rST with its directives intact (carried text
+byte-identical, `omega sem --values` equal apart from offsets; the quote sits
+three columns further in, which is trivia), and the notes come back identical
+to the original, byte for byte.
 
 All observed 2026-11-30.
 - `containers.rs` against the old `decode.rs` and `embed.rs`: the three tests
@@ -175,32 +209,26 @@ containers; the block view's handling of such blocks beyond its tests.
 
 ## Open Fronts
 
-**Remaining case: the parser fork.** It was outside the write scope the PM gave
-this cycle. No decision of the user's is known to be needed to attempt a fix.
-- In a block quote two or more lists deep, Panache ends any HTML block after
-  its first line, blank lines or not; the rest becomes paragraphs. cmark-gfm
-  reads one HTML block. So `omega view --as md` writes a correct carrier that
-  omega misreads, and `view` back to rST gives a different document with
-  nothing reported. Reproduction (Markdown, no Ω syntax needed):
+**Resolved (2026-12-02): the parser fork.** In a block quote two or more lists
+deep, Panache ended any HTML block after its first line, blank lines or not;
+the rest became paragraphs, where cmark-gfm reads one HTML block. So `omega
+view --as md` wrote a correct carrier that omega misread, and `view` back to
+rST gave a different document with nothing reported. Reproduction (Markdown, no
+Ω syntax needed):
 
-  ```text
-  - a
+```text
+- a
 
-    - b
+  - b
 
-      > <!-- plain
-      > x
-      > -->
-  ```
+    > <!-- plain
+    > x
+    > -->
+```
 
-  A different comment-based carrier wouldn't help, since any HTML block of
-  several lines is affected. Refusing or reporting it in `omega view` would
-  need the view to check its own output, which it doesn't do for anything yet.
-
-**A second shape, one list deep** (observed 2026-12-01, PM review of
-`261201-rst-tab-indent-in-containers`; found by generated input, and it needs
-no tab). Panache also ends this HTML block after its first line, in CommonMark
-and GFM, where `cmark-gfm` reads one HTML block:
+**The second shape, one list deep** (observed 2026-12-01, PM review of
+`261201-rst-tab-indent-in-containers`; found by generated input, no tab needed)
+was the same fault:
 
 ```markdown
 10. > <!-- x
@@ -209,21 +237,27 @@ and GFM, where `cmark-gfm` reads one HTML block:
     > -->
 ```
 
-The same lines under a `-` item, or in a quote outside any list, are read
-correctly. So is a `-` item's quote with no extra indentation inside the
-comment. With `10. x`, a blank line and then the quote, it fails as above.
-The cause is not analyzed, and which indentations and markers fail was not
-measured. It is reached from rST: `10. ..`, a blank line, `      delta` and
-`           alpha` (an empty comment, then a definition list in a block
-quote) gives such a carrier, and viewing it back as rST gives an
-`omega:md:HTML_BLOCK` directive holding the carrier, with both commands
-succeeding.
-
-Also observed that day: an ordinary rST quote that begins on the marker line
-of a list two deep (`- - ..`, a blank line, two lines of text indented 7) is
-written as `- - > delta` / `    > delta`, which Ω then locks, so the rST view
-of it shows a literal block. The Markdown shape is listed in
-`261126-lossy-markdown-parses`.
+- **Cause** (observed 2026-12-02): `parse_commonmark_html_block` checked each
+  continuation line for quote markers on the raw line, with
+  `count_blockquote_markers`, which reads at most three columns of indentation
+  before a marker. A list item whose content column is four or more (`10.`, or
+  any item inside another item) puts the marker past that, so every line
+  looked unquoted, hence lazy, and raw HTML takes no lazy continuation. This
+  was never about the marker or the blank line.
+- **Measured before the fix** (CommonMark, a three-line comment in one quote,
+  six markers, quote on the marker line or on its own line, 0 to 2 columns
+  inside the quote, with and without an indented line; 1,008 inputs): one list
+  deep it failed only for `10.` and `10)` (24 of 24 each); two lists deep it
+  failed for every marker (all 432 own-line inputs).
+- **Fix:** draft 19 of the parser fork (`c3c0ec32`, `ContainerPrefix::
+  strip_through_quote_markers`), which reads the list indent before a marker
+  as real whitespace of any width. After it none of those fail. The fork's
+  `omega` is at `c3c0ec32` locally; the push waits for the PM.
+- A quote that begins **on the marker line of a list two deep** (`- - > x`)
+  is a different fault, still present: the tree drops bytes there, and an
+  ordinary rST quote written that way (`- - ..`, a blank line, text indented 7)
+  is written as `- - > delta` and then locked. It's listed in
+  `261126-lossy-markdown-parses`; the matrices here don't include it.
 
 **Other defects met, not fixed** (none is about the container's indentation):
 - **Native code block, silent:** a code block whose lines are all indented
@@ -255,11 +289,6 @@ of it shows a literal block. The Markdown shape is listed in
   can read different spacing (Q7).
 
 ## Next Actions
-- Fix the two-deep quote reading in the parser fork
-  (`261013-panache-local-fixes`). As with earlier fork fixes, if it brings new
-  failures, whether to land it is the user's call. Then move that
-  container into the matrices, remove
-  `a_quote_two_lists_deep_is_still_misread_by_the_parser` and the README
-  sentence, and close this task.
-- The code block indentation loss has its own task,
-  `261130-rst-literal-shared-indent`.
+- None for this task. The code block indentation loss has its own task,
+  `261130-rst-literal-shared-indent`; the two-deep marker-line quote is in
+  `261126-lossy-markdown-parses`.

@@ -488,7 +488,6 @@ Markdown round trips).
 - **[`261129-foreign-view-writes`]** A caller can replace a block, named by session ID, with new content spelled   in the other format, and insert such content. The write is accepted only...
 - **[`261129-stage-1-styles`]** A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi...
 - **[`261129-test-run-time`]** Test run time
-- **[`261130-carried-text-in-containers`]** The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th...
 - **[`261130-rst-code-text-lost`]** The code's text survives the round trip byte for byte, or the view refuses or names the loss.
 - **[`261201-line-ending-dialects`]** A written line ending follows the surrounding spelling, within a section where that is local, and a style or config can say which. Whether a line endi...
 - **[`261201-move-tab-indented-block-refused`]** In rST, a write that moves a block takes the container's columns off a tab-indented line as docutils would, so it succeeds wherever the spaced spellin...
@@ -514,7 +513,6 @@ Markdown round trips).
   - `261126-toas-omega-review`: The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ... (related `261018-block-view-skeleton`, `261126-locked-blocks`)
   - `261129-foreign-view-writes`: A caller can replace a block, named by session ID, with new content spelled   in the other format, and insert such content. The write is accepted only... (depends on `261012-cross-format-projection`, `261014-structured-operations`; related `261129-stage-1-styles`, `261015-operation-spelling-style`)
   - `261129-stage-1-styles`: A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi... (depends on `261012-omega-core-stage-0`; blocks `261015-operation-spelling-style`; related `261011-style-scope-policy`, `261011-evaluate-panache-markdown-front-end`)
-  - `261130-carried-text-in-containers`: The text a construct carries is the same wherever the carrier sits: at the top level, in a block quote, in a list item, or in any nesting of those. Th... (depends on `261012-cross-format-projection`; related `261129-foreign-view-writes`, `261013-panache-local-fixes`, `261126-lossy-markdown-parses`)
   - `261130-rst-code-text-lost`: The code's text survives the round trip byte for byte, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-rst-literal-shared-indent`, `261201-rst-tab-indent-in-containers`)
   - `261201-line-ending-dialects`: A written line ending follows the surrounding spelling, within a section where that is local, and a style or config can say which. Whether a line endi... (related `261129-stage-1-styles`, `261129-foreign-view-writes`, `261011-style-scope-policy`, `261127-crlf-structural-writes`)
   - `261201-move-tab-indented-block-refused`: In rST, a write that moves a block takes the container's columns off a tab-indented line as docutils would, so it succeeds wherever the spaced spellin... (depends on `261201-rst-tab-indent-in-containers`; related `261014-structured-operations`, `261201-rst-tab-width-after-respelling`)
@@ -532,11 +530,11 @@ Markdown round trips).
 - **[`261201-rst-tab-width-after-respelling`]** Closed 2026-12-01: a block keeps a tab in its raw text only where its source column agrees, modulo 8, with the column th
 - **[`261201-rst-tab-indent-in-containers`]** - [x] The reported document comes back with the meaning docutils gave it
 - **[`261130-rst-literal-shared-indent`]** Closed 2026-11-30: code whose lines all begin with a space keeps its text through rST. All observed that day.
+- **[`261130-carried-text-in-containers`]** **2026-12-02 (parser fix, observed).** `containers.rs` against the parser
 - **[`261127-text-pane-crlf`]** Closed 2026-11-27: text typed in the Text pane or in a block keeps the file's line endings, in the session and in the sa
 - **[`261127-crlf-structural-writes`]** Closed 2026-11-27: structured writes on an all-CRLF document add no bare LF, and do what they do on the same document wi
 - **[`261126-locked-blocks`]** Closed 2026-11-27: all four slices are built and every acceptance box is ticked; the questions left for the user are und
 - **[`261126-fence-in-quoted-list-item`]** Closed 2026-11-26: the fence opener is fixed in the fork (two local commits), the reported input and its variants print 
 - **[`261014-structured-operations`]** Closed 2026-10-15. Commits (jj), in order: `8bac0353` laws and delete; `c737693c` insert and move; `633aebc5` split and 
 - **[`261012-rst-tabs-inside-lines`]** - `tab_after_bar` un-ignored and passing; `tests/tabs.rs` has a case per marker (bullet, enumerator, field, option, `..`
-- **[`261012-rst-tables`]** - Oracle 14/14 (or every remaining divergence documented); tests pass; `scripts/check.sh`; operator check of `omega tree
 <!-- WORKBOARD:CLOSED:END -->

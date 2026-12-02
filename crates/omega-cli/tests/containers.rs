@@ -116,6 +116,14 @@ fn rst_containers(body: &str) -> Vec<(&'static str, String)> {
             indent(&after("- item\n\n  more", body, 2), 3, None),
         ),
         ("quote-in-item", after("- item", &indent(body, 3, None), 2)),
+        (
+            "quote-in-nested",
+            after("- a", &after("- b", &indent(body, 3, None), 2), 2),
+        ),
+        (
+            "quote-in-enumerated-10",
+            after("10. item", &indent(body, 3, None), 4),
+        ),
         ("quote-in-quote", indent(&after("Outer.", body, 3), 3, None)),
         ("later-in-quote", indent(&after("First.", body, 0), 3, None)),
         ("definition", format!("term\n{}", indent(body, 4, None))),
@@ -159,6 +167,15 @@ fn md_containers(body: &str) -> Vec<(&'static str, String)> {
         ),
         ("later-item-in-quote", q(&after("- item", body))),
         ("quote-in-item", after("- item", &q(body))),
+        ("quote-in-nested", after("- a", &after("- b", &q(body)))),
+        (
+            "quote-in-enumerated-10",
+            format!("10. item\n\n{}", indent(&q(body), 4, None)),
+        ),
+        (
+            "quote-on-enumerated-10-line",
+            indent(&q(body), 4, Some("10. ")),
+        ),
         ("quote-on-marker-line", item(&q(body))),
         ("quote-in-quote", q(&q(body))),
         ("later-in-quote", q(&format!("First.\n\n{body}"))),
@@ -314,17 +331,6 @@ fn markdown_constructs_in_containers_keep_their_text_through_rst() {
         MD,
         md_containers,
     );
-}
-
-/// Still wrong, and not ours to decode: in a block quote two lists deep, the
-/// parser ends an HTML block after its first line, so a block carrier there
-/// isn't read at all. cmark-gfm reads the same text as one HTML block holding
-/// the carrier whole. When the parser is fixed this fails, and the container
-/// belongs in the matrices above.
-#[test]
-fn a_quote_two_lists_deep_is_still_misread_by_the_parser() {
-    let source = "- a\n\n  - b\n\n    > <!-- omega:rst COMMENT\n    > .. x\n    > -->\n";
-    assert_ne!(carried_texts(source, &Panache::default()), [".. x"]);
 }
 
 /// Carriers a person or another tool might write, whose quote markers and

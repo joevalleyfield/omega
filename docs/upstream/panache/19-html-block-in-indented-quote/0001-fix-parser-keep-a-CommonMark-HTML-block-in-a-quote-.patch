@@ -1,0 +1,172 @@
+From c3c0ec322b09f9813c94e95dc573f7beb535d30b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 10:27:05 -0500
+Subject: [PATCH] fix(parser): keep a CommonMark HTML block in a quote whose
+ list indent is four columns or more
+
+An HTML block inside a block quote ended after its first line when the quote sat in a list item whose content column was four or more: a quote inside an item of an ordered list with a two-digit marker (`10. `), or a quote two lists deep. `10. > <!-- x`, `    > delta`, `    > -->` and `- a`, blank, `  - b`, blank, `    > <!-- x`, `    > y`, `    > -->` each read the first line as an HTML block and the rest as a paragraph, where cmark-gfm reads one block.
+
+The block's continuation lines were checked for quote markers on the raw line, which reads at most three columns of indentation before a marker, so the list's own indent made every marker look absent and the line look lazy. The check now walks the container prefix: each list column before a marker has to be real whitespace, and the markers found are counted from there. The list indent after the last marker still stays in the block's text, as before.
+
+Over 2,982 generated documents (quote and list containers up to three deep, seven HTML block shapes) 588 now read differently in CommonMark; in 576 the block, quote, list and paragraph counts now match cmark-gfm, and none newly differ. A quote on a list marker's line two lists deep still loses bytes in the tree, which this does not touch. Test inputs are synthetic.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../src/parser/blocks/container_prefix.rs     | 44 ++++++++++++
+ .../src/parser/blocks/html_blocks.rs          |  5 +-
+ .../tests/html_block_in_indented_quote.rs     | 70 +++++++++++++++++++
+ 3 files changed, 117 insertions(+), 2 deletions(-)
+ create mode 100644 crates/panache-parser/tests/html_block_in_indented_quote.rs
+
+diff --git a/crates/panache-parser/src/parser/blocks/container_prefix.rs b/crates/panache-parser/src/parser/blocks/container_prefix.rs
+index 9f165cf2..49242130 100644
+--- a/crates/panache-parser/src/parser/blocks/container_prefix.rs
++++ b/crates/panache-parser/src/parser/blocks/container_prefix.rs
+@@ -614,6 +614,50 @@ impl ContainerPrefix {
+             .count()
+     }
+ 
++    /// Strip through the last quote marker this prefix names, reading the
++    /// list indentation that precedes each marker as whitespace the line
++    /// really has. Returns the rest, which keeps any list indent inside the
++    /// innermost quote, and how many markers were found.
++    ///
++    /// A plain marker count on the raw line reads only three columns of
++    /// indentation before a marker, so a quote inside an item whose content
++    /// column is four or more (`10.`, or a list in a list) looked unquoted.
++    /// A line that falls short of a list column stops the walk with the
++    /// markers found so far, which the caller reads as a lazy line.
++    pub fn strip_through_quote_markers<'a>(&self, line: &'a str) -> (&'a str, usize) {
++        let want = self.bq_depth();
++        let ops = self.ops();
++        let mut s = line;
++        let mut rest = line;
++        let mut found = 0usize;
++        let mut i = 0;
++        while i < ops.len() && found < want {
++            match ops[i] {
++                StripOp::BlockQuoteMarker => {
++                    let run = blockquote_run_len(&ops[i..]);
++                    let (after, n) = strip_blockquote_markers_counted(s, run);
++                    s = after;
++                    found += n;
++                    if n > 0 {
++                        rest = after;
++                    }
++                    if n < run {
++                        break;
++                    }
++                    i += run;
++                }
++                StripOp::ListAdvance(n) | StripOp::ContentIndent(n) => {
++                    match advance_ws_columns(s, n) {
++                        ColumnAdvance::Reached(after) => s = after,
++                        _ => break,
++                    }
++                    i += 1;
++                }
++            }
++        }
++        (rest, found)
++    }
++
+     /// Innermost (last) `ListAdvance` op's column count, or 0 when
+     /// the prefix contains no list-advance op. Kept as a back-compat
+     /// accessor for callers that previously read
+diff --git a/crates/panache-parser/src/parser/blocks/html_blocks.rs b/crates/panache-parser/src/parser/blocks/html_blocks.rs
+index f6465406..4a606cad 100644
+--- a/crates/panache-parser/src/parser/blocks/html_blocks.rs
++++ b/crates/panache-parser/src/parser/blocks/html_blocks.rs
+@@ -2027,10 +2027,11 @@ fn parse_commonmark_html_block(
+     let mut close_start = None;
+     if !is_closing_marker(first, block_type) {
+         while let Some(&line) = lines.get(end_pos) {
+-            let (depth, _) = count_blockquote_markers(line);
+             // Only enclosing quote markers are structural here. Any further
+             // `>` belongs to the HTML, including a multiline tag's closer.
+-            let content = strip_n_blockquote_markers(line, prefix.bq_depth());
++            // A list's indentation before a marker counts as indentation,
++            // however many columns it spans.
++            let (content, depth) = prefix.strip_through_quote_markers(line);
+             // An outer directive fence also bounds opaque HTML in its body.
+             if myst_directive_closer.is_some_and(|closer| closer.matches(line)) {
+                 break;
+diff --git a/crates/panache-parser/tests/html_block_in_indented_quote.rs b/crates/panache-parser/tests/html_block_in_indented_quote.rs
+new file mode 100644
+index 00000000..56a5f6e2
+--- /dev/null
++++ b/crates/panache-parser/tests/html_block_in_indented_quote.rs
+@@ -0,0 +1,70 @@
++//! An HTML block inside a quote stays one block when the list indentation
++//! before the quote marker is four columns or more: an ordered marker such as
++//! `10.`, or a list inside a list. CommonMark and GFM both read the whole
++//! comment, tag or `<pre>` as one block.
++
++use panache_parser::syntax::SyntaxKind;
++use panache_parser::{Flavor, ParserOptions, parse};
++
++const FLAVORS: [Flavor; 2] = [Flavor::CommonMark, Flavor::Gfm];
++
++/// Parse under each flavor, check the tree prints the input back, and return
++/// the number of HTML blocks and paragraphs in it.
++fn html_blocks_and_paragraphs(input: &str) -> Vec<(usize, usize)> {
++    FLAVORS
++        .iter()
++        .map(|&flavor| {
++            let tree = parse(input, Some(ParserOptions::for_flavor(flavor)));
++            assert_eq!(tree.text().to_string(), input, "{flavor:?} prints back");
++            let count = |kind| tree.descendants().filter(|n| n.kind() == kind).count();
++            (count(SyntaxKind::HTML_BLOCK), count(SyntaxKind::PARAGRAPH))
++        })
++        .collect()
++}
++
++fn assert_one_html_block(input: &str) {
++    for counts in html_blocks_and_paragraphs(input) {
++        assert_eq!(
++            counts,
++            (1, 0),
++            "one HTML block and no paragraph in {input:?}"
++        );
++    }
++}
++
++#[test]
++fn a_comment_in_a_quote_in_a_ten_item() {
++    assert_one_html_block("10. > <!-- x\n    > delta\n    >      alpha\n    > -->\n");
++    assert_one_html_block("10. x\n\n    > <!-- x\n    > delta\n    > -->\n");
++    assert_one_html_block("10) x\n\n    > <!-- x\n    > delta\n    > -->\n");
++}
++
++#[test]
++fn a_comment_in_a_quote_two_lists_deep() {
++    assert_one_html_block("- a\n\n  - b\n\n    > <!-- x\n    > delta\n    > -->\n");
++    assert_one_html_block("1. a\n\n   1. b\n\n      > <!-- x\n      > delta\n      > -->\n");
++}
++
++#[test]
++fn a_pre_block_in_a_quote_two_lists_deep() {
++    assert_one_html_block("- a\n\n  - b\n\n    > <pre>\n    >   x\n    > </pre>\n");
++}
++
++#[test]
++fn a_blank_quoted_line_ends_a_type_6_block() {
++    // A type 6 block ends at a blank quoted line; what follows is a paragraph.
++    let input = "- a\n\n  - b\n\n    > <div>\n    > x\n    >\n    > y\n";
++    for counts in html_blocks_and_paragraphs(input) {
++        assert_eq!(counts, (1, 1), "{input:?}");
++    }
++}
++
++#[test]
++fn a_line_short_of_the_quote_ends_the_block() {
++    // The last line carries no marker, so it isn't part of the quote; as raw
++    // HTML cannot be continued lazily it opens a paragraph in the inner item.
++    let input = "- a\n\n  - b\n\n    > <!-- x\n    > y\n    z\n";
++    for counts in html_blocks_and_paragraphs(input) {
++        assert_eq!(counts.0, 1, "{input:?}");
++    }
++}
+-- 
+2.54.0
+
