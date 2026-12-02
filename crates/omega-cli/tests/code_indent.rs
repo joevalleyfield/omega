@@ -1,6 +1,7 @@
 //! Code text that an rST literal block can't hold, through rST: shared
-//! indentation (task `261130-rst-literal-shared-indent`), tabs and blank
-//! lines at the ends (task `261130-rst-code-text-lost`). README, "Code with
+//! indentation (task `261130-rst-literal-shared-indent`), tabs, whitespace at
+//! the end of a line, blank lines at the ends and code of whitespace alone
+//! (task `261130-rst-code-text-lost`). README, "Code with
 //! shared indentation in rST" and what follows it.
 //!
 //! Documents are generated here: each such code text, spelled each way
@@ -35,6 +36,34 @@ const TABS: &[(&str, &str)] = &[
     ("shared-and-inside", "  a\tb\n    c"),
     ("tab-then-spaces", "x\n\t    y\n        z"),
     ("rst-like", "..\tnote::\n\t::\n\t:class: omega-code"),
+];
+
+/// Code texts with whitespace at the end of a line, and lines of whitespace
+/// alone between two lines of code. None begins or ends in a line of
+/// whitespace alone, which is still lost (see the last test).
+const TRAILING: &[(&str, &str)] = &[
+    ("spaces", "a  \nb"),
+    ("last-line", "a\nb   "),
+    ("tab", "a\t\nb"),
+    ("tab-and-spaces", "a \t \nb\t"),
+    ("whitespace-line", "a\n   \nb"),
+    ("tab-line", "a\n\t\nb"),
+    ("shared", "  a  \n    b\t"),
+    ("tabs-inside", "\ta\tb  \n\t\tc"),
+    ("unicode", "a\u{a0}\nb\u{3000}"),
+    ("rst-like", ".. code::  \n:class: omega-code  "),
+    ("with-blank-ends", "\na  \n\n  \nb \n\n"),
+];
+
+/// Code made of whitespace alone, which only a fence can write.
+const WHITESPACE_ONLY: &[(&str, &str)] = &[
+    ("blank-line", "\n"),
+    ("spaces", "   "),
+    ("tab", "\t"),
+    ("lines", "  \n\t\n \n"),
+    ("blank-lines", "\n\n\n"),
+    ("mixed", " \t \n\n\t "),
+    ("unicode", "\u{a0}\n\u{3000}"),
 ];
 
 /// Code texts with blank lines at an end: only a fence can write them.
@@ -227,6 +256,16 @@ fn blank_lines_at_the_ends_survive_rst() {
     matrix(BLANK_ENDS, true, &[]);
 }
 
+#[test]
+fn whitespace_at_the_end_of_a_line_survives_rst() {
+    matrix(TRAILING, true, &[]);
+}
+
+#[test]
+fn code_made_of_whitespace_alone_survives_rst() {
+    matrix(WHITESPACE_ONLY, true, &[]);
+}
+
 fn view_rst(markdown: &str) -> String {
     let md = Panache::default();
     RstProjector.project(&md.embed(markdown), markdown)
@@ -411,17 +450,15 @@ fn any_other_code_directive_stays_opaque_and_comes_back_exactly() {
     }
 }
 
-/// Code with shared indentation that also holds something rST doesn't keep
-/// (task `261130-rst-code-text-lost`) is still written as a directive Ω reads
-/// as code: the indentation and any tabs inside lines stay, and the rest is
-/// changed as docutils would change it.
+/// Code with shared indentation that also holds tabs or whitespace at the
+/// end of a line is written as a directive Ω reads as code, with all of it.
 #[test]
-fn indented_code_with_text_rst_loses_stays_code() {
+fn indented_code_with_tabs_and_trailing_whitespace_stays_code() {
     for (name, code, held) in [
-        ("trailing tab", "  a\t\n", "  a\n"),
-        ("tab inside, trailing space", "  a\tb \n", "  a\tb\n"),
-        ("trailing space", "  a  \n    b\n", "  a\n    b\n"),
-        ("line of spaces", "  a\n  \n  b\n", "  a\n\n  b\n"),
+        ("trailing tab", "  a\t\n", "  a\t\n"),
+        ("tab inside, trailing space", "  a\tb \n", "  a\tb \n"),
+        ("trailing space", "  a  \n    b\n", "  a  \n    b\n"),
+        ("line of spaces", "  a\n  \n  b\n", "  a\n  \n  b\n"),
     ] {
         let source = format!("```\n{code}```\n");
         let rst = view_rst(&source);
@@ -467,23 +504,135 @@ fn carried_math_and_locked_text_keep_shared_indentation() {
     }
 }
 
-/// What neither rST spelling holds (task `261130-rst-code-text-lost`). Each
+/// What no rST spelling holds (task `261130-rst-code-text-lost`). Each
 /// still changes the code with nothing reported. When one is fixed this
 /// fails, and the case belongs above.
 #[test]
 fn code_text_that_rst_still_loses() {
     let md = Panache::default();
-    for (name, code) in [
-        ("tab at the end of a line", "a\t\n"),
-        ("line of a tab", "a\n\t\nb\n"),
-        ("trailing space", "a  \n"),
-        ("line of spaces", "a\n  \nb\n"),
-        ("nothing but a blank line", "\n"),
-        ("empty", ""),
+    for (name, code, held) in [
+        // The whitespace of a line of whitespace alone at an end of the
+        // code: the line stays, as a blank one.
+        ("line of spaces at the end", "a\n  \n", "a\n\n"),
+        ("line of a tab at the end", "a\n\t\n", "a\n\n"),
+        ("line of spaces at the start", "  \na\n", "\na\n"),
+        (
+            "lines of whitespace at both ends",
+            "\t\n\na\n \n",
+            "\n\na\n\n",
+        ),
+        // docutils ends a line at a form feed, so the view has a space.
+        ("form feed", "a\u{c}b\n", "a b\n"),
+        ("form feed at the end of a line", "a\u{c}\n", "a \n"),
+        // And at a next-line character, which is left out at a line's end.
+        ("next line at the end of a line", "a\u{85}\n", "a\n"),
     ] {
         let source = format!("```\n{code}```\n");
         assert_eq!(code_texts(&source, &md), [code], "{name}");
         let rst = view_rst(&source);
-        assert_ne!(code_texts(&rst, &Rst), [code], "{name}:\n{rst}");
+        assert_eq!(code_texts(&rst, &Rst), [held], "{name}:\n{rst}");
+    }
+}
+
+/// Code of whitespace alone is a carrier holding the Markdown fence, which an
+/// rST reader sees as a comment; one with anything else in the same kind of
+/// carrier stays an opaque node and comes back exactly.
+#[test]
+fn the_rst_spelling_of_code_made_of_whitespace_alone() {
+    assert_eq!(
+        view_rst("See:\n\n```\n \t\n\n```\n"),
+        "See:\n\n.. omega:md:CODE_BLOCK\n   ```\n    \t\n\n   ```\n"
+    );
+    assert_eq!(
+        view_rst("```py\n```\n\n~~~\n~~~\n"),
+        ".. omega:md:CODE_BLOCK\n   ```py\n   ```\n\n.. omega:md:CODE_BLOCK\n   ```\n   ```\n"
+    );
+    // A language that couldn't follow the backticks isn't written, as with
+    // any code in rST.
+    assert_eq!(
+        view_rst("~~~a`b\n\n~~~\n"),
+        ".. omega:md:CODE_BLOCK\n   ```\n\n   ```\n"
+    );
+    for (rst, code, language) in [
+        (".. omega:md:CODE_BLOCK\n   ```\n   ```\n", "", None),
+        (".. omega:md:CODE_BLOCK\n   ```\n\n   ```\n", "\n", None),
+        (
+            ".. omega:md:CODE_BLOCK\n   ```x\n     \t\n   ```\n",
+            "  \t\n",
+            Some("x"),
+        ),
+    ] {
+        let tree = Rst.embed(rst);
+        let blocks: Vec<_> = tree
+            .preorder()
+            .into_iter()
+            .filter(|&id| tree.node(id).kind == Kind::CodeBlock)
+            .collect();
+        assert_eq!(blocks.len(), 1, "{rst:?}");
+        let attrs = &tree.node(blocks[0]).attrs;
+        assert_eq!(attrs["value"], code, "{rst:?}");
+        assert_eq!(attrs.get("language").map(String::as_str), language);
+    }
+    // What the view wouldn't write: other text, other fences, other spacing.
+    for rst in [
+        ".. omega:md:CODE_BLOCK\n   ```\n   a\n   ```\n",
+        ".. omega:md:CODE_BLOCK\n   ~~~\n\n   ~~~\n",
+        ".. omega:md:CODE_BLOCK\n   ````\n\n   ````\n",
+        ".. omega:md:CODE_BLOCK\n   ``` x\n\n   ```\n",
+        ".. omega:md:CODE_BLOCK\n   ```\n\n   ``` \n",
+        ".. omega:md:CODE_BLOCK\n   ```\n",
+        ".. omega:md:CODE_BLOCK tail=-\n   ```\n\n   ```",
+        ".. omega:md:CODE_BLOCK\n   ```\n   a  \n   ```\n",
+    ] {
+        let source = format!("Intro.\n\n{rst}\nAfter.\n");
+        assert!(code_texts(&source, &Rst).is_empty(), "{source:?}");
+        // The carrier holds Markdown, so Markdown shows its text as it was
+        // written (and reads it as it likes).
+        let shown = CommonMark.project(&Rst.embed(&source), &source);
+        let lines: Vec<_> = rst
+            .lines()
+            .skip(1)
+            .map(|l| l.get(3..).unwrap_or("").to_owned())
+            .collect();
+        assert!(shown.contains(&lines.join("\n")), "{rst:?}\n{shown}");
+    }
+}
+
+/// A directive of the view's spelling with whitespace at the end of lines is
+/// code, and an editor's change to that whitespace leaves it opaque.
+#[test]
+fn hand_written_trailing_whitespace_directives() {
+    let head = ".. code::\n   :class: omega-code omega-trail-";
+    let code = [
+        (format!("{head}2\n\n   a  \n   b"), "a  \nb\n"),
+        (format!("{head}4\n\n   a  \n    \n   b "), "a  \n \nb \n"),
+        (
+            ".. code::\n        :class: omega-code omega-tabs-2 omega-trail-1\n\n        a\t\n        \tb"
+                .to_owned(),
+            "a\t\n\tb\n",
+        ),
+        (
+            format!("{head}1 omega-blank-before-1\n\n   a "),
+            "\na \n",
+        ),
+    ];
+    for (directive, held) in code {
+        let source = format!("Intro.\n\n{directive}\n\nAfter.\n");
+        assert_eq!(code_texts(&source, &Rst), [held], "{source:?}");
+        assert_eq!(through_markdown(&source), source, "{source:?}");
+    }
+    // Stripped by an editor, a wrong count, no count, another spelling.
+    for directive in [
+        format!("{head}2\n\n   a\n   b"),
+        format!("{head}1\n\n   a  \n   b"),
+        format!("{head}3\n\n   a  \n   b"),
+        ".. code::\n   :class: omega-code\n\n   a  \n   b".to_owned(),
+        format!("{head}0\n\n   a  \n   b"),
+        format!("{head}02\n\n   a  \n   b"),
+        format!("{head}1 omega-trail-1\n\n   a \n   b"),
+    ] {
+        let source = format!("Intro.\n\n{directive}\n\nAfter.\n");
+        assert!(code_texts(&source, &Rst).is_empty(), "{source:?}");
+        assert_eq!(through_markdown(&source), source, "{directive:?}");
     }
 }

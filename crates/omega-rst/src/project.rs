@@ -318,7 +318,15 @@ impl Projector<'_> {
                 i += 1;
                 let value = self.attr(id, "value").unwrap_or("").to_owned();
                 if value.trim().is_empty() {
-                    // A literal block can't be empty.
+                    // A literal block can't be empty, and docutils shows no
+                    // code in a directive that has none: the block carrier
+                    // holds the Markdown fence.
+                    let language = self.attr(id, "language").map(str::to_owned);
+                    if !out.is_empty() {
+                        out.push(String::new());
+                    }
+                    out.extend(carrier::blank_code(&value, language.as_deref()));
+                    prev = Some(Prev::Other);
                     continue;
                 }
                 // A literal block's reader removes the indentation its

@@ -16,11 +16,16 @@ Some code text still changes on a trip from Markdown through rST, with nothing
 reported.
 
 ## Current Reality
-Since 2026-12-01 (second slice, below) tabs inside lines and blank lines at
-the ends are kept. **Still lost, with nothing reported:** whitespace at the end
-of a line (a tab there included), so also lines of whitespace alone; and a code
-block with nothing but whitespace, which is left out. The line-boundary
-characters below are unchanged.
+Since 2026-12-02 (third slice, below) whitespace at the end of a line, lines of
+whitespace between lines of code, and code made of whitespace alone (an empty
+block included) are kept through rST. Since 2026-12-01 (second slice) tabs
+inside lines and blank lines at the ends are too. **Still lost, with nothing
+reported:** the whitespace of a line of whitespace alone at the very start or
+end of the code (the line is kept, as an empty one); form feeds and vertical
+tabs (written as spaces); the characters docutils ends a line at (U+0085,
+U+2028 and the like) at the end of a line (dropped; inside a line they are
+still read differently by docutils). The table below is the state as found on
+2026-11-30; the first four rows no longer hold, except as just said.
 
 As found:
 observed (2026-11-30, engineer, while working on
@@ -63,13 +68,13 @@ names the loss.
   choice is the block carrier, which keeps the bytes but hides the code from
   an rST reader. Choosing may need the user (Q7, Q12).
 
-## Current slice
+## Second slice
 Claimed 2026-12-01 (engineer, unattended cycle): tabs, and blank lines at the
 ends of code that has other lines. Trailing whitespace, lines of spaces,
 empty code and the line-boundary characters are measured and recorded here,
 not built.
 
-## Acceptance criteria (current slice)
+## Acceptance criteria (second slice)
 - [x] The docutils reading of each candidate spelling is recorded.
 - [x] README defines each spelling and what Ω reads from it, labelled
   proposed, with its cost, what an editor can do to it, and how to remove it.
@@ -154,7 +159,10 @@ How many columns a leading tab is shown as depends on where the block is:
   task's Decisions).
 
 ## What remains: options and recommendation
-Not built.
+Built 2026-12-02 (third slice, below): trailing whitespace by option 1, and
+whitespace-only blocks by the block carrier. What is still open is the
+line-boundary characters and whitespace-only lines at an end of the code.
+The text below is as written on 2026-12-01.
 
 **Tentatively decided (user, 2026-12-01: "go for it"):** the recommendations
 below. Trailing whitespace uses option 1, and a block of whitespace alone uses
@@ -259,5 +267,89 @@ All observed 2026-12-01.
 rST linters on tab characters; a real editor's tab conversion (simulated by
 editing the text); the block view's page in a browser with the new spelling.
 
+## Third slice (2026-12-02, engineer, unattended cycle)
+Claimed on the user's tentative decision of 2026-12-01 ("go for it" on the
+recommendations under "What remains"): trailing whitespace in the directive,
+counted in a class; a block of whitespace alone in the block carrier holding
+the Markdown fence.
+
+Acceptance criteria:
+- [x] README, "Tabs, whitespace at the end of a line and blank lines at the
+  ends of code in rST" and "Code made of whitespace alone in rST", define the
+  spellings and what Ω reads, labelled proposed, with cost, editing and removal.
+  (Written before the code.)
+- [x] A test runs code with trailing whitespace (spaces, tabs, Unicode
+  whitespace, lines of whitespace between code lines, with tabs, shared
+  indentation and blank ends) and code of whitespace alone, in every Markdown
+  fence spelling and container of `code_indent.rs`, under CommonMark, GFM and
+  Pandoc, LF and CRLF, `md → rst → md`. Seen failing before the fix: 2268 of
+  2268 and 3564 of 3564 documents.
+- [x] Hand-written directives with the class are read as code when exactly as
+  the view writes them; editor damage (stripped whitespace, wrong or absent
+  count) stays opaque and returns exactly. A hand-written carrier of the md
+  kind `CODE_BLOCK` is code only when it is exactly what the view writes.
+- [x] docutils reads the generated views with no message and shows the code
+  stripped, with tabs expanded (measured, below); the carrier shows no code.
+- [x] `omega put` writes both spellings into an rST file (`putget.rs`).
+- [x] What still isn't held is pinned by `code_text_that_rst_still_loses`.
+- [x] `omega view` read both ways on a realistic document.
+- [x] `scripts/check.sh` and `tools/rst_oracle.py` pass.
+
+Decisions made inside the slice (**proposed**, engineer):
+- `omega-trail-N`: N is the number of whitespace characters (Python's
+  `str.strip` set) ending the content lines, a line of whitespace alone
+  counting whole. A trailing tab counts here and in `omega-tabs-N`. The
+  directive's indentation is 8 where it holds a tab (as before), else 3.
+- Observed: `omega-rst` ends a directive's raw text at its last line with
+  text, so trailing whitespace on that line is kept, but a whitespace-only
+  last line is not. A whitespace-only line at either end of the code therefore
+  can't be written in the directive; it counts as a blank end line and its
+  whitespace is lost. Options (not built, for the user): (a) accept and name it
+  once there are loss codes; (b) send any code with such an end line to the
+  block carrier, which would hide that code from an rST reader; (c) record the
+  end lines' characters in the class names (more mechanism). An idea of mine:
+  (a), since such lines are rare, and (b) hides real code for a trailing blank.
+- Characters docutils ends a line at are dropped from the end of a line (as
+  before, when all trailing whitespace was), and form feeds and vertical tabs
+  are spaces, not kept.
+- The carrier's fence holds the code's language when it is a single word that
+  can follow backticks (it survives, which other code languages don't in rST);
+  otherwise it is not written, like every code language in rST.
+- The carrier's reader makes a `CODE_BLOCK` node (with `value`, `language`)
+  only from text exactly as written; any other carrier of that kind is opaque.
+  Markdown reads such a hand-written carrier as the Markdown it holds.
+
+Evidence (observed 2026-12-02):
+- `code_indent.rs`: 16 tests pass (were 12; six of them fail on the parent
+  build). Matrices: trailing 2268 documents, whitespace alone 3564, tabs 3168,
+  blank ends 1620, shared indentation 3558 (all pass).
+- Generated Markdown (random lines from nine whitespace-heavy pieces; four
+  containers; some blocks whitespace-only), three seeds of 1500, each through
+  `omega view --as rst` then `--as md`, read with `omega sem --values`: 4500
+  documents; per seed about 1050 directives, 390 carriers, 50 literal blocks.
+  Ω's code equals the expected text (end whitespace-only lines emptied) at
+  both stages in all 4500. docutils 0.23 gave no message at level 2 or above
+  in any. For the top-level documents (833 with text) docutils' literal block
+  matched the computed display in all but 3, each a plain literal block whose
+  first character is U+00A0 (an artifact of my expectation, unchanged code
+  path, not touched by this slice). The carrier shows docutils no literal
+  block (checked on its top-level cases).
+- Operator check on a made-up guide (Makefile with trailing spaces and tabs, an
+  empty block, a blank-line block in a numbered item, output with a trailing
+  space): the rST reads as intended, the carrier's comment shows the fence, and
+  Markdown → rST → Markdown returns the code unchanged (languages dropped as
+  before, except the carrier's).
+- `OMEGA_LOCAL_PRECHECK=/nonexistent scripts/check.sh` in the sandbox: build,
+  1026 tests passed (0 failed, 4 ignored), Clippy, format, 144/144 identity,
+  oracle self-test, then Chrome did not start in the sandbox. Outside it,
+  `node tools/page_test.mjs target/debug/omega-block-view`: 41 passed.
+
+**Not verified:** Sphinx or other renderers; rST linters on trailing
+whitespace; editors that strip whitespace on save (simulated by editing the
+text); the block view's page with the new spellings; docutils with Pygments.
+
 ## Next Actions
-- The user or PM: decide on the remaining losses ("What remains", above).
+- The user: decide the whitespace-only end lines (options above), and say
+  whether U+0085, U+2028, form feed and U+3000 indentation are worth a carrier
+  or a named loss (no recommendation; how common they are isn't measured).
+- Then close this task, or split those into follow-ons.

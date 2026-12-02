@@ -56,8 +56,8 @@ writes.
 - `view --as md|rst FILE` prints it as viewed in the other format. It doesn't
   check its output, and some cases are known where viewing that output back
   changes the document with nothing reported (observed 2026-11-30 and
-  2026-12-01): in a Markdown code block, whitespace at the end of a line is
-  lost through rST, and so is a code block with nothing but whitespace
+  2026-12-01 and 2026-12-02): in a Markdown code block, whitespace on a line
+  of its own at the start or end of the code is lost through rST
   (`tasks/open/261130-rst-code-text-lost.md`), an rST
   construct carried in a block quote two or more lists deep is misread, as is
   at least one carrier in a quote after a `10.` marker
@@ -1475,8 +1475,8 @@ option, and to say that this is Ω's spelling of a code block.
   with `\n` for line endings, as for any opaque rST block. Every other
   directive stays opaque, so it comes back from another format as it was: for
   example one with a language, another option or another option indentation,
-  with code that a literal block would hold, or with whitespace at the end of
-  a line or an extra blank line.
+  with code that a literal block would hold, with an extra blank line, or with
+  whitespace at the end of a line that no class counts.
 - **Where it isn't used:** other code keeps the literal block. A paragraph
   before the directive isn't given `::`, which would make docutils read the
   directive's lines as a quoted literal block. For the same reason, a checked
@@ -1493,23 +1493,27 @@ option, and to say that this is Ω's spelling of a code block.
   (`carrier::decode_code_directive`). rST views already written would then
   read as opaque directives.
 
-**Tabs and blank lines at the ends of code in rST** (*proposed*, engineer,
-2026-12-01, `tasks/open/261130-rst-code-text-lost.md`). docutils expands every
-tab, and drops the blank lines at both ends of a literal block or a
-directive's content, so a literal block can hold neither. Both use the
-directive above, with class names that say what docutils won't show. Here the
+**Tabs, whitespace at the end of a line and blank lines at the ends of code
+in rST** (*proposed*, engineer, 2026-12-01 and 2026-12-02,
+`tasks/open/261130-rst-code-text-lost.md`). docutils expands every tab,
+strips every line on the right, and drops the blank lines at both ends of a
+literal block or a directive's content, so a literal block can hold none of
+them. All use the directive above, with class names that say what docutils
+won't show. The user tentatively decided on 2026-12-01 that whitespace at the
+end of a line is kept in the directive and counted in a class, as tabs are. Here the
 code is a Makefile rule whose second line begins with a tab, followed by one
 blank line:
 
 ```rst
 .. code::
-        :class: omega-code omega-tabs-1 omega-blank-after-1
+        :class: omega-code omega-tabs-1 omega-trail-2 omega-blank-after-1
 
         hello: hello.c
-        \tcc -o hello hello.c
+        \tcc -o hello hello.c  
 ```
 
-(`\t` stands for a tab character in this example.)
+(`\t` stands for a tab character in this example. The last line ends in two
+spaces, which is why `omega-trail-2` is there.)
 
 - **Tabs** are written as tab characters, which docutils reads as it reads
   any tab in rST: up to the next multiple of 8 columns, counted from the
@@ -1521,16 +1525,31 @@ blank line:
   that column, and can look shallower than a line indented with spaces.
   *Observed* (docutils 0.23): at 3 spaces, a leading tab in a quote or a
   `10.` item was shown as one space.
+- **Whitespace at the end of a line** is written as it is, in the content.
+  docutils strips it before it reads anything, so it shows the code without
+  it. `omega-trail-N` is the number of whitespace characters (the ones Python's
+  `str.strip` takes) that end the lines of the content, a line of whitespace
+  alone between two lines of code counting whole. A tab at the end of a line
+  counts here and in `omega-tabs-N`. A line of whitespace alone is written as
+  the indentation followed by that whitespace. *Observed* (Ω's reader,
+  2026-12-02): the raw text of a directive keeps whitespace at the end of its
+  last line. Characters docutils ends a line at (U+0085, U+2028 and the
+  like), and form feeds and vertical tabs, are not kept at the end of a line:
+  form feeds and vertical tabs are written as spaces, the others are left out.
 - **Blank lines at the ends** aren't written. `omega-blank-before-N` and
   `omega-blank-after-N` are how many there are, so the record doesn't depend
-  on blank lines that a reader or an editor may add or remove. Counts over
-  1000 aren't recorded, and such blank lines are lost.
+  on blank lines that a reader or an editor may add or remove. A line of
+  whitespace alone at the start or the end of the code counts as a blank line,
+  and its whitespace is lost (Ω's reader ends a directive's text at its last
+  line with text, as docutils does). Counts over 1000 aren't recorded, and
+  such blank lines are lost.
 - **Class names** come in the order `omega-code`, `omega-tabs-N`,
-  `omega-blank-before-N`, `omega-blank-after-N`, each of the last three only
-  where its number isn't zero. docutils accepts them with no message. They
+  `omega-trail-N`, `omega-blank-before-N`, `omega-blank-after-N`, each of the
+  last four only where its number isn't zero. docutils accepts them with no message. They
   have no styling of their own and appear in HTML output as classes.
 - **If an editor converts the tabs,** or turns the 8 spaces of indentation
-  into a tab, the count or the indentation no longer matches. The directive is
+  into a tab, or strips the whitespace at the ends of lines (a common setting
+  on save), the count or the indentation no longer matches. The directive is
   then an opaque rST directive. Ω doesn't read it as code with other text, and
   a Markdown view carries the directive, whole, in a comment. Nothing reports
   this; the sign is the carried directive. `omega put` of such a view stores
@@ -1538,9 +1557,12 @@ blank line:
   an rST file's source, shows a directive where it showed a code block. The
   count detects any change in the number of tabs. An edit that keeps the
   number, such as moving a tab to another line, is read as written. An rST
-  author who adds or removes a tab has to change the number too.
-- **Cost:** an rST file with such code holds tab characters, which some rST
-  style checkers are reported to flag (not checked). A reader of the rST
+  author who adds or removes a tab, or a space at the end of a line, has to
+  change the number too. That a routine save can do this, with nothing
+  visible changed in the file, is the cost the user accepted.
+- **Cost:** an rST file with such code holds tab characters and whitespace at
+  the ends of lines, which some rST style checkers and editors are reported to
+  flag or strip (not checked). A reader of the rST
   source sees class names that mean something only to Ω. A hand-written
   directive that is exactly this form is read as code.
 - **Passed over:** a literal block with tab characters, read literally, which
@@ -1549,15 +1571,50 @@ blank line:
   to the code (such as deleting a line) can leave pointing at the wrong
   places, and which would show tools that copy from the source spaces where
   the code has tabs.
-- **To remove it:** drop the tab and blank-line cases from
-  `carrier::code_directive`.
+- **To remove it:** drop the tab, trailing-whitespace and blank-line cases
+  from `carrier::code_directive`.
 - **Not held** by any of these spellings (*observed*,
-  `tasks/open/261130-rst-code-text-lost.md`): whitespace at the end of a line,
-  and so lines of whitespace alone (a tab there is lost with them); a code
-  block with nothing but whitespace, which the rST view leaves out. These
-  still change the document across formats with nothing reported. docutils
-  ends a line at U+0085 and U+2028, so it shows code that holds one
-  differently from what Ω reads.
+  `tasks/open/261130-rst-code-text-lost.md`): the whitespace of a line of
+  whitespace alone at the start or the end of the code (the line is kept as a
+  blank line, its characters are not); form feeds and vertical tabs, which are
+  spaces in the view; characters docutils ends a line at, which are dropped
+  from the end of a line. These still change the document across formats with
+  nothing reported. docutils ends a line at U+0085 and U+2028, so it shows
+  code that holds one differently from what Ω reads.
+
+**Code made of whitespace alone in rST** (*proposed*, engineer, 2026-12-02,
+`tasks/open/261130-rst-code-text-lost.md`; the user tentatively decided on
+2026-12-01 that this uses the block carrier holding the Markdown fence).
+docutils has no empty code: a literal block and a directive with only blank
+lines are errors (*observed*, 0.23). So a code block of nothing but
+whitespace, which includes an empty one, goes to the
+[block carrier](#carriers-implemented-v0), as a Markdown fence:
+
+````rst
+.. omega:md:CODE_BLOCK
+   ```py
+     
+   ```
+````
+
+- **What is written:** the comment's raw text is the fence the Markdown view
+  writes for the code, with its language if that is a single word that
+  can follow the backticks (otherwise, as for other code in rST, it is not
+  written), and the lines as the code has them. The carrier's own rules apply
+  (README, Ω flavors): `esc` for line-special characters, a tail.
+- **What is read as code:** a carrier of kind `CODE_BLOCK` for Markdown whose
+  text is, character for character, what the view writes for whitespace-only
+  code. Any other carrier of that kind is an opaque node, kept as written.
+- **Cost:** an rST reader sees a comment and no code. That is the escape
+  ladder's third step (the carrier), taken because the first two have nothing
+  to work with: docutils can't show code with no visible text. The user's
+  Markdown, which holds a block that shows nothing, loses little in rST.
+- **Editing:** the comment holds the only copy of the code. Editing its lines
+  changes the code, as for any carrier. An editor that strips whitespace at
+  the ends of lines changes the code in it (the fence is still read, with
+  other lines), and nothing reports this.
+- **To remove it:** drop `carrier::blank_code` from the projector and
+  `carrier::decode_blank_code` from the reader.
 
 **Observed results:**
 - Every rST projection of every Markdown document is accepted by docutils with
@@ -1585,7 +1642,7 @@ mismatches.
 | Section heading | ATX or setext; explicit levels 1–6 | adornment style; level by order of first use | → rST: native, choosing adornment styles per level is trivia. → MD: depth > 6 has no heading; a raw HTML block (`<p role="heading" aria-level="7">`). Open: is that idiomatic enough? Observed (2026-11-08, harvested conversations): Markdown from chat starts at `###` or `##`, and rST has no absolute level, so Markdown → rST → Markdown returned such a section at level 1. Built (2026-11-08): an rST comment `.. omega:level N` before a title whose level is not its depth plus one; the reader applies it to the title after it and consumes it, and a comment that precedes no title stays an opaque comment. |
 | Thematic break / transition | native, anywhere | native, but docutils' transitions transform reports one at the start or end of a document or section, or two without body between | → rST: an rST comment marker in disallowed positions |
 | Block quote | `>` | indentation | native. rST **attribution** → MD: a final paragraph, preceded by an HTML-comment marker |
-| Code block | fenced (info string) or indented | literal block (`::`, quoted or indented); `code` directive with a language | native for literal ↔ indented/fenced. Language: MD info string ↔ docutils `.. code:: lang`. Indentation shared by all lines, tabs, and blank lines at the ends: proposed above, [Code in rST](#carriers-implemented-v0) |
+| Code block | fenced (info string) or indented | literal block (`::`, quoted or indented); `code` directive with a language | native for literal ↔ indented/fenced. Language: MD info string ↔ docutils `.. code:: lang`. Indentation shared by all lines, tabs, whitespace at the end of a line and blank lines at the ends: proposed above; code of whitespace alone goes to the md block carrier, [Code in rST](#carriers-implemented-v0) |
 | Bullet list | `-` `+` `*` | `-` `+` `*` `•` `‣` `⁃` | native; the bullet character is trivia (and outside a style's fixed choices) |
 | Enumerated list | arabic; `.` or `)`; start number | arabic, alpha, roman; `.` `)` `()`; `#` auto | → MD: alpha/roman and `(1)` have no syntax; arabic list plus an HTML-comment marker naming the enumerator kind |
 | Definition list | none (Pandoc/MyST extension) | native, with classifiers | → MD: open. A raw HTML `<dl>` hides inner Markdown; a structured comment marker plus paragraphs is the leading candidate |

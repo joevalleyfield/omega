@@ -615,6 +615,28 @@ fn code_with_tabs_is_written_through_either_view() {
 }
 
 #[test]
+fn code_with_trailing_whitespace_and_code_of_whitespace_alone_are_written_into_rst() {
+    let mut doc = rst("Old.\n\nAfter.\n");
+    assert_eq!(
+        put_md(&mut doc, &Kind::Paragraph, 0, "```\na  \n```\n"),
+        EXACT
+    );
+    assert_eq!(
+        doc.flush(),
+        ".. code::\n   :class: omega-code omega-trail-2\n\n   a  \n\nAfter.\n"
+    );
+    let mut doc = rst("Old.\n\nAfter.\n");
+    assert_eq!(
+        put_md(&mut doc, &Kind::Paragraph, 0, "```\n \t\n```\n"),
+        EXACT
+    );
+    assert_eq!(
+        doc.flush(),
+        ".. omega:md:CODE_BLOCK\n   ```\n    \t\n   ```\n\nAfter.\n"
+    );
+}
+
+#[test]
 fn rst_literal_blocks_keep_their_introduction() {
     let source = "See::\n\n    old\n\nAfter.\n";
     let mut doc = rst(source);

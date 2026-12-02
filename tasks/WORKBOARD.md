@@ -5,6 +5,21 @@
 
 ## Current Focus (manual triage)
 
+*Engineer cycle, 2026-12-02 (code text lost through rST, third slice).*
+
+Built on the user's tentative decision of 2026-12-01 (`261130-rst-code-text-lost`,
+stays open): whitespace at the end of a line is kept in the `.. code::`
+directive and counted in `omega-trail-N`; code of whitespace alone, an empty
+block included, travels in the md block carrier `CODE_BLOCK` holding the
+Markdown fence (language too, when it is one word). Across 4,500 generated
+documents Ω's code was exact at both stages and docutils gave no message. Still
+lost: the whitespace of a line of whitespace alone at the very start or end of
+the code (Ω's directive text ends at its last line with text), form feeds,
+and line-boundary characters. For the user: the options for those ends are in
+the task ("Third slice"). An idea of mine: leave the end lines as a named
+loss once loss codes exist, since a carrier would hide real code for a
+trailing blank.
+
 *PM cycle, 2026-12-01, third of that date (parser fork maintenance).*
 
 **Fork maintenance ran; the count is 0.** Upstream is unchanged at `248a132d`.

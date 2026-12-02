@@ -348,6 +348,7 @@ const CODE_CLASS: &str = "omega-code";
 /// The classes that record how many tab characters the content holds, and
 /// how many blank lines the code has at each end, which docutils drops.
 const TABS_CLASS: &str = "omega-tabs-";
+const TRAIL_CLASS: &str = "omega-trail-";
 const BEFORE_CLASS: &str = "omega-blank-before-";
 const AFTER_CLASS: &str = "omega-blank-after-";
 /// The most blank lines at one end that a class records, so that a count
@@ -369,35 +370,48 @@ fn shares_indentation(code: &str) -> bool {
 
 /// The lines (unindented) of the directive that holds `code`, or `None` if
 /// the rST view writes it as a literal block (or, with nothing but
-/// whitespace, not at all). It takes the directive where a literal block
-/// would lose shared indentation, tabs or blank lines at an end. Each line is
-/// stripped on the right, as docutils reads it, with form feeds and vertical
-/// tabs as spaces; tabs stay.
+/// whitespace, not as one at all: see [`blank_code`]). It takes the directive
+/// where a literal block would lose shared indentation, tabs, whitespace at
+/// the end of a line or blank lines at an end of the code. Each line keeps its
+/// whitespace, which docutils strips before it reads anything, so the classes
+/// count it. Form feeds and vertical tabs are written as spaces, and the other
+/// characters docutils ends a line at are dropped from the end of a line;
+/// they are lost.
 pub(crate) fn code_directive(code: &str) -> Option<Vec<String>> {
     let body = code.strip_suffix('\n').unwrap_or(code);
     let content: Vec<String> = body
         .split('\n')
         .map(|line| {
-            line.replace(['\u{0b}', '\u{0c}'], " ")
-                .trim_end_matches(is_blank_char)
-                .to_owned()
+            let line = line.replace(['\u{0b}', '\u{0c}'], " ");
+            let kept = line.trim_end_matches(is_blank_char).len();
+            let (head, tail) = line.split_at(kept);
+            let tail: String = tail.chars().filter(|&c| !is_line_special(c)).collect();
+            format!("{head}{tail}")
         })
         .collect();
-    let before = content.iter().position(|l| !l.is_empty())?;
-    let end = content.iter().rposition(|l| !l.is_empty())? + 1;
+    let blank = |l: &String| l.trim_matches(is_blank_char).is_empty();
+    let before = content.iter().position(|l| !blank(l))?;
+    let end = content.iter().rposition(|l| !blank(l))? + 1;
     let after = content.len() - end;
     let content = &content[before..end];
     let tabs: usize = content.iter().map(|l| l.matches('\t').count()).sum();
+    let trail: usize = content
+        .iter()
+        .map(|l| l.chars().rev().take_while(|&c| is_blank_char(c)).count())
+        .sum();
     let ends: Vec<(&str, usize)> = [(BEFORE_CLASS, before), (AFTER_CLASS, after)]
         .into_iter()
         .filter(|&(_, n)| (1..=MAX_BLANK_ENDS).contains(&n))
         .collect();
-    if tabs == 0 && ends.is_empty() && !shares_indentation(code) {
+    if tabs == 0 && trail == 0 && ends.is_empty() && !shares_indentation(code) {
         return None;
     }
     let pad = " ".repeat(if tabs > 0 { TABBED_INDENT } else { CODE_INDENT });
     let mut option = format!("{pad}:class: {CODE_CLASS}");
-    for (class, n) in [(TABS_CLASS, tabs)].into_iter().chain(ends) {
+    for (class, n) in [(TABS_CLASS, tabs), (TRAIL_CLASS, trail)]
+        .into_iter()
+        .chain(ends)
+    {
         if n > 0 {
             option.push_str(&format!(" {class}{n}"));
         }
@@ -443,6 +457,50 @@ pub(crate) fn decode_code_directive(raw: &str) -> Option<String> {
     }
     code.push_str(&"\n".repeat(ends(AFTER_CLASS)));
     (code_directive(&code)? == lines).then_some(code)
+}
+
+/// The kind of the block carrier that holds code made of whitespace alone.
+const BLANK_CODE_KIND: &str = "CODE_BLOCK";
+
+/// The Markdown fence for whitespace-only `code`, as the Markdown view writes
+/// it. A language that couldn't be an info string on a backtick fence isn't
+/// written, as for any code in rST (the languages are dropped).
+fn blank_code_fence(code: &str, language: Option<&str>) -> String {
+    let language = language
+        .filter(|l| !l.is_empty())
+        .filter(|l| {
+            l.chars()
+                .all(|c| !is_blank_char(c) && c != '`' && !is_line_special(c))
+        })
+        .unwrap_or("");
+    let mut out = format!("```{language}\n");
+    if !code.is_empty() {
+        out.push_str(code.strip_suffix('\n').unwrap_or(code));
+        out.push('\n');
+    }
+    out.push_str("```\n");
+    out
+}
+
+/// The lines (unindented) of the block carrier that holds `code`, which is
+/// whitespace alone (README, "Code made of whitespace alone in rST"). It
+/// holds the Markdown fence, since docutils can't show code that has no
+/// visible text and a directive or a literal block can't hold it.
+pub(crate) fn blank_code(code: &str, language: Option<&str>) -> Vec<String> {
+    encode_block("md", BLANK_CODE_KIND, &blank_code_fence(code, language))
+}
+
+/// The code and language that a carrier of the md kind `CODE_BLOCK` holds, if
+/// `raw` is, character for character, what [`blank_code`] writes for
+/// whitespace-only code. Any other text stays an opaque carried node.
+pub(crate) fn decode_blank_code(raw: &str) -> Option<(String, Option<String>)> {
+    let lines: Vec<&str> = raw.strip_suffix('\n')?.split('\n').collect();
+    let language = lines.first()?.strip_prefix("```")?;
+    let body = lines.get(1..lines.len().checked_sub(1)?)?;
+    let code = body.iter().map(|l| format!("{l}\n")).collect::<String>();
+    let language = (!language.is_empty()).then_some(language);
+    (code.trim_matches(is_blank_char).is_empty() && blank_code_fence(&code, language) == raw)
+        .then(|| (code, language.map(str::to_owned)))
 }
 
 /// The comment that gives the title after it section level `level`, where

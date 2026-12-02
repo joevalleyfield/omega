@@ -353,6 +353,17 @@ impl Embedder<'_> {
             }
             return;
         }
+        if carried.format == "md"
+            && carried.kind == "CODE_BLOCK"
+            && let Some((code, language)) = carrier::decode_blank_code(&carried.raw)
+        {
+            let id = self.tree.push(parent, Kind::CodeBlock, vec![at]);
+            self.tree.set_attr(id, "value", code);
+            if let Some(language) = language {
+                self.tree.set_attr(id, "language", language);
+            }
+            return;
+        }
         if carried.format == "nest"
             && let Some(frags) = carrier::decode_nest(&carried.raw)
         {
