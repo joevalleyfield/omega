@@ -1,0 +1,451 @@
+From 64f9c37613b6e8afabe072ba5288404268839ebd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 20:30:42 -0500
+Subject: [PATCH] fix(parser): keep a tab before a quote marker at a list
+ item's content column
+
+A quote marker that follows a tab at a list item's content column came out of the tree with the tab respelled as four spaces, so the tree no longer printed the source: `>- x\n\t>` printed back three bytes longer. The tab was folded into the marker's count of leading spaces, and every emitter wrote that count back as spaces. After the Pandoc change that stops a bare backtick line from closing a code span, `>- ```\n```\n\t>` reached the same path, and the document no longer printed back.
+
+The marker now carries the indentation text that holds the tab, apart from its own leading spaces, and each emitter writes it as it was: straight into the tree as whitespace, or ahead of the marker in a list item's, a paragraph's or a definition's buffer. Indentation without a tab is counted as before.
+
+Over generated inputs this makes about 5,000 inputs per flavor print back that did not, and none stop printing back. A small number of Pandoc inputs with a fenced div after a tab-indented quote line now open the div, which they did not before; some of those agree with pandoc and some do not.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../src/parser/block_dispatcher.rs            |  5 +-
+ .../src/parser/blocks/blockquotes.rs          | 13 ++++
+ .../src/parser/blocks/paragraphs.rs           |  6 +-
+ crates/panache-parser/src/parser/core.rs      | 65 ++++---------------
+ .../src/parser/core/blockquotes.rs            | 38 +++++------
+ .../src/parser/core/definition_lists.rs       |  6 +-
+ .../src/parser/utils/list_item_buffer.rs      |  9 +++
+ .../src/parser/utils/marker_utils.rs          |  5 ++
+ .../tests/quote_marker_tab_prefix.rs          | 47 ++++++++++++++
+ 9 files changed, 108 insertions(+), 86 deletions(-)
+ create mode 100644 crates/panache-parser/tests/quote_marker_tab_prefix.rs
+
+diff --git a/crates/panache-parser/src/parser/block_dispatcher.rs b/crates/panache-parser/src/parser/block_dispatcher.rs
+index 3e93ae14..f91bd07e 100644
+--- a/crates/panache-parser/src/parser/block_dispatcher.rs
++++ b/crates/panache-parser/src/parser/block_dispatcher.rs
+@@ -18,8 +18,7 @@ use super::diagnostics::Diagnostics;
+ 
+ use super::blocks::admonitions::{AdmonitionOpen, try_parse_admonition_open};
+ use super::blocks::blockquotes::{
+-    can_start_blockquote, count_blockquote_markers, emit_one_blockquote_marker,
+-    strip_n_blockquote_markers,
++    can_start_blockquote, count_blockquote_markers, emit_marker_info, strip_n_blockquote_markers,
+ };
+ use super::blocks::code_blocks::{
+     CodeBlockType, ContainerExitScan, FenceInfo, InfoString, is_closing_fence, is_gfm_math_fence,
+@@ -885,7 +884,7 @@ impl BlockParser for BlockQuoteParser {
+         for level in 0..prepared.depth {
+             builder.start_node(SyntaxKind::BLOCK_QUOTE.into());
+             if let Some(info) = marker_info.get(level) {
+-                emit_one_blockquote_marker(builder, info.leading_spaces, info.has_trailing_space);
++                emit_marker_info(builder, info);
+             }
+         }
+ 
+diff --git a/crates/panache-parser/src/parser/blocks/blockquotes.rs b/crates/panache-parser/src/parser/blocks/blockquotes.rs
+index 924cd4ac..438bcfd1 100644
+--- a/crates/panache-parser/src/parser/blocks/blockquotes.rs
++++ b/crates/panache-parser/src/parser/blocks/blockquotes.rs
+@@ -108,6 +108,19 @@ pub(in crate::parser) fn emit_one_blockquote_marker(
+     }
+ }
+ 
++/// Emit the marker `info` describes, keeping the source's own leading
++/// whitespace when it isn't plain spaces: a tab stays a tab, so the tree prints
++/// back.
++pub(in crate::parser) fn emit_marker_info(
++    builder: &mut GreenNodeBuilder<'static>,
++    info: &crate::parser::utils::marker_utils::BlockQuoteMarkerInfo,
++) {
++    if let Some(text) = &info.leading_text {
++        builder.token(SyntaxKind::WHITESPACE.into(), text);
++    }
++    emit_one_blockquote_marker(builder, info.leading_spaces, info.has_trailing_space);
++}
++
+ /// [`emit_one_blockquote_marker`]'s counterpart for a marker that lands
+ /// inside a content node: same token boundaries, every token
+ /// `LINE_PREFIX`.
+diff --git a/crates/panache-parser/src/parser/blocks/paragraphs.rs b/crates/panache-parser/src/parser/blocks/paragraphs.rs
+index e3a5f14e..5963f556 100644
+--- a/crates/panache-parser/src/parser/blocks/paragraphs.rs
++++ b/crates/panache-parser/src/parser/blocks/paragraphs.rs
+@@ -335,11 +335,11 @@ pub(in crate::parser) fn append_paragraph_line_gobbling(
+ /// position when the paragraph is closed.
+ pub(in crate::parser) fn append_paragraph_marker(
+     containers: &mut ContainerStack,
+-    leading_spaces: usize,
+-    has_trailing_space: bool,
++    info: &crate::parser::utils::marker_utils::BlockQuoteMarkerInfo,
+ ) {
+     if let Some(Container::Paragraph { buffer, .. }) = containers.stack.last_mut() {
+-        buffer.push_marker(leading_spaces, has_trailing_space);
++        buffer.push_indent(info.leading_text.as_deref().unwrap_or(""));
++        buffer.push_marker(info.leading_spaces, info.has_trailing_space);
+     }
+ }
+ 
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index c75cd8e6..4bd5b7d6 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -709,11 +709,7 @@ impl<'a> Parser<'a> {
+         for level in 0..prepared.depth {
+             self.builder.start_node(SyntaxKind::BLOCK_QUOTE.into());
+             if let Some(info) = prepared.marker_info.get(level) {
+-                blockquotes::emit_one_blockquote_marker(
+-                    &mut self.builder,
+-                    info.leading_spaces,
+-                    info.has_trailing_space,
+-                );
++                blockquotes::emit_marker_info(&mut self.builder, info);
+             }
+             self.containers.push(Container::BlockQuote {
+                 start_line: Some(self.pos),
+@@ -1118,10 +1114,7 @@ impl<'a> Parser<'a> {
+                 );
+                 for i in 0..current_bq_depth {
+                     if let Some(info) = marker_info.get(i) {
+-                        self.emit_or_buffer_blockquote_marker(
+-                            info.leading_spaces,
+-                            info.has_trailing_space,
+-                        );
++                        self.emit_or_buffer_blockquote_marker(info);
+                     }
+                 }
+ 
+@@ -1185,11 +1178,7 @@ impl<'a> Parser<'a> {
+             } else {
+                 for level in 0..current_bq_depth {
+                     if let Some(info) = marker_info.get(level) {
+-                        blockquotes::emit_one_blockquote_marker(
+-                            &mut self.builder,
+-                            info.leading_spaces,
+-                            info.has_trailing_space,
+-                        );
++                        blockquotes::emit_marker_info(&mut self.builder, info);
+                     }
+                 }
+ 
+@@ -1197,11 +1186,7 @@ impl<'a> Parser<'a> {
+                     self.builder.start_node(SyntaxKind::BLOCK_QUOTE.into());
+ 
+                     if let Some(info) = marker_info.get(level) {
+-                        blockquotes::emit_one_blockquote_marker(
+-                            &mut self.builder,
+-                            info.leading_spaces,
+-                            info.has_trailing_space,
+-                        );
++                        blockquotes::emit_marker_info(&mut self.builder, info);
+                     }
+ 
+                     self.containers.push(Container::BlockQuote {
+@@ -1235,11 +1220,7 @@ impl<'a> Parser<'a> {
+                         );
+                         for i in 0..bq_depth {
+                             if let Some(info) = marker_info.get(i) {
+-                                paragraphs::append_paragraph_marker(
+-                                    &mut self.containers,
+-                                    info.leading_spaces,
+-                                    info.has_trailing_space,
+-                                );
++                                paragraphs::append_paragraph_marker(&mut self.containers, info);
+                             }
+                         }
+                         paragraphs::append_paragraph_line(
+@@ -1284,10 +1265,7 @@ impl<'a> Parser<'a> {
+                     {
+                         for i in 0..bq_depth {
+                             if let Some(info) = marker_info.get(i) {
+-                                buffer.push_blockquote_marker(
+-                                    info.leading_spaces,
+-                                    info.has_trailing_space,
+-                                );
++                                buffer.push_info_marker(info);
+                             }
+                         }
+                         buffer.push_text(inner_content, self.config);
+@@ -1336,10 +1314,7 @@ impl<'a> Parser<'a> {
+                         {
+                             for i in 0..bq_depth {
+                                 if let Some(info) = marker_info.get(i) {
+-                                    buffer.push_blockquote_marker(
+-                                        info.leading_spaces,
+-                                        info.has_trailing_space,
+-                                    );
++                                    buffer.push_info_marker(info);
+                                 }
+                             }
+                             buffer.push_text(inner_content, self.config);
+@@ -1480,10 +1455,7 @@ impl<'a> Parser<'a> {
+                 );
+                 for i in 0..bq_depth {
+                     if let Some(info) = marker_info.get(i) {
+-                        self.emit_or_buffer_blockquote_marker(
+-                            info.leading_spaces,
+-                            info.has_trailing_space,
+-                        );
++                        self.emit_or_buffer_blockquote_marker(info);
+                     }
+                 }
+                 return self.parse_inner_content(inner_content, Some(inner_content));
+@@ -1549,10 +1521,7 @@ impl<'a> Parser<'a> {
+ 
+                     for i in 0..bq_depth {
+                         if let Some(info) = same_depth_marker_info.get(i) {
+-                            self.emit_or_buffer_blockquote_marker(
+-                                info.leading_spaces,
+-                                info.has_trailing_space,
+-                            );
++                            self.emit_or_buffer_blockquote_marker(info);
+                         }
+                     }
+ 
+@@ -1681,10 +1650,7 @@ impl<'a> Parser<'a> {
+                 if has_explicit_same_depth_marker {
+                     for i in 0..bq_depth {
+                         if let Some(info) = same_depth_marker_info.get(i) {
+-                            self.emit_or_buffer_blockquote_marker(
+-                                info.leading_spaces,
+-                                info.has_trailing_space,
+-                            );
++                            self.emit_or_buffer_blockquote_marker(info);
+                         }
+                     }
+                     true
+@@ -1703,10 +1669,7 @@ impl<'a> Parser<'a> {
+                 );
+                 for i in 0..bq_depth {
+                     if let Some(info) = marker_info.get(i) {
+-                        self.emit_or_buffer_blockquote_marker(
+-                            info.leading_spaces,
+-                            info.has_trailing_space,
+-                        );
++                        self.emit_or_buffer_blockquote_marker(info);
+                     }
+                 }
+             }
+@@ -2095,11 +2058,7 @@ impl<'a> Parser<'a> {
+                                 }
+ 
+                                 if let Some(info) = marker_info.get(level) {
+-                                    blockquotes::emit_one_blockquote_marker(
+-                                        &mut self.builder,
+-                                        info.leading_spaces,
+-                                        info.has_trailing_space,
+-                                    );
++                                    blockquotes::emit_marker_info(&mut self.builder, info);
+                                 }
+ 
+                                 self.containers.push(Container::BlockQuote {
+diff --git a/crates/panache-parser/src/parser/core/blockquotes.rs b/crates/panache-parser/src/parser/core/blockquotes.rs
+index 2fd8f4b5..cd55fb95 100644
+--- a/crates/panache-parser/src/parser/core/blockquotes.rs
++++ b/crates/panache-parser/src/parser/core/blockquotes.rs
+@@ -248,7 +248,12 @@ impl<'a> Parser<'a> {
+         if used_shifted && !shifted_prefix.is_empty() {
+             let (prefix_cols, _) = leading_indent(shifted_prefix);
+             if let Some(first) = marker_info.first_mut() {
+-                first.leading_spaces += prefix_cols;
++                if shifted_prefix.contains('\t') {
++                    // A tab can't be re-spelled as columns and still print back.
++                    first.leading_text = Some(shifted_prefix.to_owned());
++                } else {
++                    first.leading_spaces += prefix_cols;
++                }
+             }
+         }
+         marker_info
+@@ -459,11 +464,7 @@ impl<'a> Parser<'a> {
+     ) {
+         for i in 0..depth {
+             if let Some(info) = marker_info.get(i) {
+-                blockquotes::emit_one_blockquote_marker(
+-                    &mut self.builder,
+-                    info.leading_spaces,
+-                    info.has_trailing_space,
+-                );
++                blockquotes::emit_marker_info(&mut self.builder, info);
+             }
+         }
+     }
+@@ -720,10 +721,7 @@ impl<'a> Parser<'a> {
+             );
+             for i in 0..fold.bq_depth {
+                 if let Some(info) = marker_info.get(i) {
+-                    self.emit_or_buffer_blockquote_marker(
+-                        info.leading_spaces,
+-                        info.has_trailing_space,
+-                    );
++                    self.emit_or_buffer_blockquote_marker(info);
+                 }
+             }
+         }
+@@ -751,15 +749,18 @@ impl<'a> Parser<'a> {
+     /// Otherwise emit it directly to the builder.
+     pub(super) fn emit_or_buffer_blockquote_marker(
+         &mut self,
+-        leading_spaces: usize,
+-        has_trailing_space: bool,
++        info: &marker_utils::BlockQuoteMarkerInfo,
+     ) {
++        let leading_spaces = info.leading_spaces;
++        let has_trailing_space = info.has_trailing_space;
++        let prefix = info.leading_text.as_deref().unwrap_or("");
+         if let Some(Container::ListItem {
+             buffer,
+             marker_only,
+             ..
+         }) = self.containers.stack.last_mut()
+         {
++            buffer.push_prefix(prefix);
+             buffer.push_blockquote_marker(leading_spaces, has_trailing_space);
+             *marker_only = false;
+             return;
+@@ -771,22 +772,15 @@ impl<'a> Parser<'a> {
+             ..
+         }) = self.containers.stack.last_mut()
+         {
++            plain_buffer.push_indent(prefix);
+             plain_buffer.push_marker(leading_spaces, has_trailing_space);
+             return;
+         }
+ 
+         if matches!(self.containers.last(), Some(Container::Paragraph { .. })) {
+-            paragraphs::append_paragraph_marker(
+-                &mut self.containers,
+-                leading_spaces,
+-                has_trailing_space,
+-            );
++            paragraphs::append_paragraph_marker(&mut self.containers, info);
+         } else {
+-            blockquotes::emit_one_blockquote_marker(
+-                &mut self.builder,
+-                leading_spaces,
+-                has_trailing_space,
+-            );
++            blockquotes::emit_marker_info(&mut self.builder, info);
+         }
+     }
+ }
+diff --git a/crates/panache-parser/src/parser/core/definition_lists.rs b/crates/panache-parser/src/parser/core/definition_lists.rs
+index 79cda040..8fbc2fa6 100644
+--- a/crates/panache-parser/src/parser/core/definition_lists.rs
++++ b/crates/panache-parser/src/parser/core/definition_lists.rs
+@@ -314,11 +314,7 @@ impl<'a> Parser<'a> {
+                         for level in 0..blockquote_depth {
+                             self.builder.start_node(SyntaxKind::BLOCK_QUOTE.into());
+                             if let Some(info) = marker_info.get(level) {
+-                                blockquotes::emit_one_blockquote_marker(
+-                                    &mut self.builder,
+-                                    info.leading_spaces,
+-                                    info.has_trailing_space,
+-                                );
++                                blockquotes::emit_marker_info(&mut self.builder, info);
+                             }
+                             self.containers.push(Container::BlockQuote {
+                                 start_line: Some(self.pos),
+diff --git a/crates/panache-parser/src/parser/utils/list_item_buffer.rs b/crates/panache-parser/src/parser/utils/list_item_buffer.rs
+index 662b2319..36adc7bb 100644
+--- a/crates/panache-parser/src/parser/utils/list_item_buffer.rs
++++ b/crates/panache-parser/src/parser/utils/list_item_buffer.rs
+@@ -156,6 +156,15 @@ impl ListItemBuffer {
+         pending_code_span_openers(&text)
+     }
+ 
++    /// Push the marker `info` describes, with its tab-bearing indentation.
++    pub(crate) fn push_info_marker(
++        &mut self,
++        info: &crate::parser::utils::marker_utils::BlockQuoteMarkerInfo,
++    ) {
++        self.push_prefix(info.leading_text.as_deref().unwrap_or(""));
++        self.push_blockquote_marker(info.leading_spaces, info.has_trailing_space);
++    }
++
+     pub(crate) fn push_blockquote_marker(
+         &mut self,
+         leading_spaces: usize,
+diff --git a/crates/panache-parser/src/parser/utils/marker_utils.rs b/crates/panache-parser/src/parser/utils/marker_utils.rs
+index 7036f003..092fa418 100644
+--- a/crates/panache-parser/src/parser/utils/marker_utils.rs
++++ b/crates/panache-parser/src/parser/utils/marker_utils.rs
+@@ -8,6 +8,10 @@
+ pub(crate) struct BlockQuoteMarkerInfo {
+     pub leading_spaces: usize,
+     pub has_trailing_space: bool,
++    /// The source text of a container's indentation that precedes the marker
++    /// and holds a tab, which `leading_spaces` can't print back. When it is
++    /// set, `leading_spaces` counts only the spaces after it.
++    pub leading_text: Option<String>,
+ }
+ 
+ /// Check if line starts with a blockquote marker (up to 3 spaces + >).
+@@ -79,6 +83,7 @@ pub(crate) fn parse_blockquote_marker_info(line: &str) -> Vec<BlockQuoteMarkerIn
+         markers.push(BlockQuoteMarkerInfo {
+             leading_spaces: spaces,
+             has_trailing_space,
++            leading_text: None,
+         });
+         remaining = &remaining[i..];
+     }
+diff --git a/crates/panache-parser/tests/quote_marker_tab_prefix.rs b/crates/panache-parser/tests/quote_marker_tab_prefix.rs
+new file mode 100644
+index 00000000..17a005d6
+--- /dev/null
++++ b/crates/panache-parser/tests/quote_marker_tab_prefix.rs
+@@ -0,0 +1,47 @@
++//! A tab ahead of a quote marker that sits at a list item's content column must
++//! come back out as the tab, not as the four spaces it spans, in every flavor
++//! and wherever the marker lands: straight into the tree, or held in a list
++//! item's, a paragraph's or a definition's buffer first.
++
++use panache_parser::{Flavor, ParserOptions, parse};
++
++const FLAVORS: [Flavor; 3] = [Flavor::CommonMark, Flavor::Gfm, Flavor::Pandoc];
++
++fn assert_prints_back(input: &str) {
++    for flavor in FLAVORS {
++        let tree = parse(input, Some(ParserOptions::for_flavor(flavor)));
++        assert_eq!(
++            tree.text().to_string(),
++            input,
++            "{flavor:?} does not print back {input:?}"
++        );
++    }
++}
++
++#[test]
++fn tab_before_a_marker_after_a_quoted_list_item() {
++    assert_prints_back(">- x\n\t>");
++    assert_prints_back(">- x\n\t>\n");
++    assert_prints_back(">- x\n \t>");
++}
++
++#[test]
++fn tab_before_a_marker_after_a_quoted_fence() {
++    assert_prints_back(">- ```\n```\n\t>");
++}
++
++#[test]
++fn tab_before_a_marker_with_text_after_an_unclosed_fence() {
++    assert_prints_back("> - ```\n\t> x");
++}
++
++#[test]
++fn tab_before_a_marker_with_text_after_a_list_item() {
++    assert_prints_back(">- x\n\t> y");
++}
++
++#[test]
++fn tab_before_a_marker_in_a_paragraph_and_a_definition() {
++    assert_prints_back("1. > x\n\t> y\n");
++    assert_prints_back("Term\n: def\n\t> y\n");
++}
+-- 
+2.54.0
+
