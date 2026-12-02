@@ -352,7 +352,9 @@ text); the block view's page with the new spellings; docutils with Pygments.
 - tentatively decided (user, 2026-12-02): drop by default. The whitespace of a
   line of whitespace alone at the very start or end of code is not carried
   through rST; it becomes a named loss once loss codes exist (option 1). The
-  user doubted the utility of keeping such lines. Not yet built: nothing
+  user doubted the utility of keeping such lines, and confirmed it for mixed
+  code too (2026-12-02): unless a document is demonstrating contrasting styles,
+  normalization and then applying a style is usually right. Not yet built: nothing
   reports the loss today, and the README should say so when it is next touched.
 - observed (2026-12-02): stress fixtures pass through `md → rst → md` in all
   containers, flavors and line endings: a program in the language Whitespace
