@@ -53,6 +53,8 @@ const TRAILING: &[(&str, &str)] = &[
     ("unicode", "a\u{a0}\nb\u{3000}"),
     ("rst-like", ".. code::  \n:class: omega-code  "),
     ("with-blank-ends", "\na  \n\n  \nb \n\n"),
+    // Brainfuck with its comment text, whose spaces mean nothing to it.
+    ("brainfuck", "++[>+<-]  loop \n >.\t"),
 ];
 
 /// Code made of whitespace alone, which only a fence can write.
@@ -64,6 +66,8 @@ const WHITESPACE_ONLY: &[(&str, &str)] = &[
     ("blank-lines", "\n\n\n"),
     ("mixed", " \t \n\n\t "),
     ("unicode", "\u{a0}\n\u{3000}"),
+    // A program in the language Whitespace: push 1, print it, end.
+    ("whitespace-language", "   \t\n\t\n \t\n\n\n"),
 ];
 
 /// Code texts with blank lines at an end: only a fence can write them.

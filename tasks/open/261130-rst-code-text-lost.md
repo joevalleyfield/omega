@@ -354,6 +354,10 @@ text); the block view's page with the new spellings; docutils with Pygments.
   through rST; it becomes a named loss once loss codes exist (option 1). The
   user doubted the utility of keeping such lines. Not yet built: nothing
   reports the loss today, and the README should say so when it is next touched.
+- observed (2026-12-02): stress fixtures pass through `md → rst → md` in all
+  containers, flavors and line endings: a program in the language Whitespace
+  (all whitespace, so the block carrier) and a Brainfuck line with trailing
+  comment whitespace (the directive and `omega-trail-N`).
 - The user: say whether U+0085, U+2028, form feed and U+3000 indentation are
   worth a carrier or a named loss (no recommendation; how common they are isn't
   measured). The same default would apply unless the user says otherwise
