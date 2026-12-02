@@ -5,6 +5,26 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-02, second cycle of that date (HTML block in a quote in a deep list).*
+
+**`261130-carried-text-in-containers` is closed** (`beba1a3bd6e2`). The parser
+fork read an HTML block in a quote as one line when the enclosing list item's
+content column was four or more (`10.` markers, or two lists deep), so a
+correct carrier came back misread. The fix is fork commit `c3c0ec32`
+(draft 19, unposted); `omega` is now `c3c0ec32` and was pushed to the fork
+(fast-forward from `64f9c376`, old tip `omega-pre-html-in-indented-quote`).
+The entries below that call the two-deep quote an open failure are history.
+Engineer's numbers: fork tests 7224 passed; `scripts/check.sh` 1025 passed,
+145/145 exact; no real document changes in about 10,780 parsed in three
+flavors; of 2,982 generated documents 576 now match cmark-gfm's structure and
+none newly differ. The PM verified the commit message and tips, not the
+numbers. Still open and silent: a quote on the marker line of a two-deep list
+(`- - > x`) drops bytes in the parser tree (`261126-lossy-markdown-parses`), and
+12 generated inputs where an indented line after a blank in such a quote reads
+as a paragraph where cmark-gfm reads code. An idea of mine: take the
+`- - > x` loss next, since it is the last known silent container failure.
+Maintenance count: 2.
+
 *PM, 2026-12-02 (the parser fork trial landed).*
 
 The user decided the direction: forward, fixing regressions as they appear,
