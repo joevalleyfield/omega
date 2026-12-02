@@ -8,6 +8,15 @@ current upstream, seeing what's still needed, keeping omega current against our
 most up-to-date rebased patch-set)." The details below are the assistant's
 reading of that, **proposed** unless labelled otherwise.
 
+**Decided (user, 2026-12-02):** the direction is forward. When a rebase brings
+regressions we fix them and move on, and we don't hold `omega` back on an old
+upstream. We maintain a patch set that makes Panache what Ω needs, and push
+contributions upstream cautiously where that makes the most sense. Ideally we
+wouldn't maintain a fork forever, but we want to be in charge of our own
+destiny, and we want to be good stewards to the community. So in step 5, a
+trial whose checks pass lands even when it moves some readings; park only for
+a failure the cycle can't fix, and report the trade.
+
 ## Cadence
 
 Cycles since last maintenance: 1

@@ -5,6 +5,17 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-02 (the parser fork trial landed).*
+
+The user decided the direction: forward, fixing regressions as they appear,
+not holding `omega` on old upstream versions (recorded in the maintenance
+template and `261013-panache-local-fixes`). **`omega` is now `64f9c376`**, nine
+commits on upstream `248a132d` (old tip `omega-pre-248a132d`), pushed to the
+fork. The fork's tests (7219) and Ω's `scripts/check.sh` pass. The entry
+below that says landing waits on the user is answered. The user also decided
+that whitespace-only end lines of code are dropped by default through rST
+(`261130-rst-code-text-lost`).
+
 *Engineer cycle, 2026-12-02 (code text lost through rST, third slice).*
 
 Built on the user's tentative decision of 2026-12-01 (`261130-rst-code-text-lost`,
