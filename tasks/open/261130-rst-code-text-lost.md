@@ -349,7 +349,13 @@ whitespace; editors that strip whitespace on save (simulated by editing the
 text); the block view's page with the new spellings; docutils with Pygments.
 
 ## Next Actions
-- The user: decide the whitespace-only end lines (options above), and say
-  whether U+0085, U+2028, form feed and U+3000 indentation are worth a carrier
-  or a named loss (no recommendation; how common they are isn't measured).
+- tentatively decided (user, 2026-12-02): drop by default. The whitespace of a
+  line of whitespace alone at the very start or end of code is not carried
+  through rST; it becomes a named loss once loss codes exist (option 1). The
+  user doubted the utility of keeping such lines. Not yet built: nothing
+  reports the loss today, and the README should say so when it is next touched.
+- The user: say whether U+0085, U+2028, form feed and U+3000 indentation are
+  worth a carrier or a named loss (no recommendation; how common they are isn't
+  measured). The same default would apply unless the user says otherwise
+  (**proposed**).
 - Then close this task, or split those into follow-ons.
