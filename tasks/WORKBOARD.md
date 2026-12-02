@@ -1,11 +1,25 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes and cross-format views are built; styles and loss codes are not
-> **Last Sync:** 2026-12-01
+> **Last Sync:** 2026-12-02
 
 ## Current Focus (manual triage)
 
-*PM cycle, 2026-12-01, closing notes (the user's answers, and kept tabs).*
+*PM cycle, 2026-12-01, third of that date (parser fork maintenance).*
+
+**Fork maintenance ran; the count is 0.** Upstream is unchanged at `248a132d`.
+The engineer traced the 27 Pandoc print-back regressions to a tab before a
+quote marker past a list item's content column (older than upstream's commit),
+and fixed it on the trial branch (`omega-rebase-248a132d`, now `64f9c376`,
+local). `omega` did not move, nothing was pushed. Landing waits on the user
+(run record `tasks/recurring/runs/261201-panache-fork-maintenance.md`): 730
+Pandoc readings newly match `pandoc`, 54 newly differ, 13 fenced-div readings
+change, no real document changes. An idea of mine: land it, since the cost that
+locked a whole document is gone. After that, silent changes across formats
+still come first, starting with the parser fix for
+`261130-carried-text-in-containers`.
+
+*Earlier, PM cycle, 2026-12-01, closing notes (the user's answers, and kept tabs).*
 
 The user answered the open questions on 2026-12-01:
 
@@ -37,10 +51,7 @@ The user answered the open questions on 2026-12-01:
 - **README** is kept in step with policy and implementation, and truthful about
   what holds today.
 
-*PM cycle, 2026-12-01, second of that date (tab-indented rST blocks).*
-
-**The next cycle is fork maintenance** (count 4). After it, silent changes
-across formats still come first.
+*Earlier, PM cycle, 2026-12-01, second of that date (tab-indented rST blocks).*
 
 This cycle fixed the failure the last one recommended
 (`261201-rst-tab-indent-in-containers`, closed; `e8421054`). A tab that began
@@ -437,10 +448,10 @@ Markdown round trips).
 
 <!-- WORKBOARD:NOW:START -->
 - **[`261011-omega-requirements`]** `README.md` states the Ω contract well enough that follow-on tasks can each close one gap with a clear test story: the three layers (semantic union, c...
-- **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω...
-- **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document.
+- **[`261011-spatial-world-view`]** Capture the original idea that led to Ω: a Godot world that projects the user's working collection, where items can be progressed. It's parked until Ω... ⚠️ Stale
+- **[`261011-style-scope-policy`]** Work out how style selectors at different scopes combine into one effective style per document. It's parked: v0 uses one selector per document. ⚠️ Stale
 - **[`261013-panache-local-fixes`]** One local branch per bug, based on upstream `main`, each passing Panache's full validation command and containing: a golden parser fixture (and snapsh...
-- **[`261014-block-view-readme`]** A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown...
+- **[`261014-block-view-readme`]** A README section "Block view" (labelled *Proposed* until the user accepts it) that settles: **which nodes are blocks** and how inline content is shown... ⚠️ Stale
 - **[`261015-operation-spelling-style`]** A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ...
 - **[`261016-section-moves`]** A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w...
 - **[`261018-block-view-skeleton`]** A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as...
