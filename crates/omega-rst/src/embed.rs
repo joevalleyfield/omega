@@ -39,8 +39,12 @@
 //! - Every opaque rST node gets a `raw` attribute holding its text
 //!   independent of position: dedented, with `\n` line endings and no final
 //!   line ending. The same construct then has the same meaning wherever it
-//!   sits, except that a tab it keeps may be of another width at another
-//!   column (see [`dedented`]).
+//!   sits, except for a tab it keeps, which is as wide as in the source only
+//!   at a column that agrees, modulo 8, with the source's. So a block keeps
+//!   its tabs only where the column the rST view's default spelling gives it
+//!   agrees with the column it has in the source (see
+//!   [`Embedder::respell_tabs`]); elsewhere they are the spaces docutils
+//!   reads (see [`dedented`]).
 
 // Span lists (`vec![start..end]`) are lists of ranges by design.
 #![allow(clippy::single_range_in_vec_init)]
@@ -53,7 +57,10 @@ use rowan::NodeOrToken;
 
 use crate::block::list::describe_enumerator;
 use crate::carrier;
-use crate::text::{column_at, dedented, expand, is_blank_char, tab_reaches_past, unescape};
+use crate::project::{QUOTE_INDENT, item_columns};
+use crate::text::{
+    column_at, dedented, dedented_untabbed, expand, is_blank_char, tab_reaches_past, unescape,
+};
 use crate::{Rst, SyntaxKind, SyntaxNode, SyntaxToken};
 
 type Element = NodeOrToken<SyntaxNode, SyntaxToken>;
@@ -126,6 +133,7 @@ impl Embed for Rst {
             tree: Tree::new(source.len()),
         };
         embedder.document(&cst);
+        embedder.respell_tabs();
         // rST references resolve in Ω's semantic layer, not in the CST, so no
         // block's syntax depends on a definition elsewhere.
         Reading {
@@ -273,6 +281,54 @@ impl Embedder<'_> {
                 let parent = open.last().map_or(root, |&(id, _)| id);
                 self.block(parent, block);
             }
+        }
+    }
+
+    /// A tab kept in a block's raw text is as wide as in the source only
+    /// where the block is put at a column that agrees, modulo 8, with its
+    /// column in the source. The rST view writes lists and quotes in its own
+    /// spelling, so where the column that spelling gives a block disagrees
+    /// with the source's, the block's tabs are written as the spaces docutils
+    /// reads them as (see [`dedented_untabbed`]). Inline nodes sit wherever
+    /// the text puts them and are left as they are.
+    fn respell_tabs(&mut self) {
+        let mut stack = vec![(self.tree.root(), 0usize)];
+        let mut changes = Vec::new();
+        while let Some((id, column)) = stack.pop() {
+            let node = self.tree.node(id);
+            match &node.kind {
+                Kind::Document | Kind::Section { .. } => {
+                    stack.extend(node.children.iter().map(|&c| (c, column)));
+                }
+                Kind::BlockQuote => {
+                    stack.extend(node.children.iter().map(|&c| (c, column + QUOTE_INDENT)));
+                }
+                Kind::BulletList | Kind::OrderedList => {
+                    let columns = item_columns(&self.tree, id, column);
+                    for (&item, column) in node.children.iter().zip(columns) {
+                        stack.extend(self.tree.node(item).children.iter().map(|&c| (c, column)));
+                    }
+                }
+                Kind::Opaque { format: "rst", .. } => {
+                    let extent = node.extent();
+                    if node.attrs.get("raw").is_some_and(|raw| raw.contains('\t')) {
+                        let lead = self.source[extent.clone()]
+                            .find(|c| c != ' ' && c != '\t')
+                            .unwrap_or(0);
+                        let at = column_at(self.source, extent.start + lead);
+                        if at % 8 != column % 8 {
+                            changes.push((
+                                id,
+                                dedented_untabbed(self.source, extent.start, extent.end),
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (id, raw) in changes {
+            self.tree.set_attr(id, "raw", raw);
         }
     }
 

@@ -34,6 +34,14 @@ the top) gives `Inexpressible`. Written with spaces, the same move succeeds.
   by a throwaway comparison of such blocks. `delete` and `get`/`put` accepted and refused the
   same inputs as before.
 
+observed (2026-12-01, engineer, after `261201-rst-tab-width-after-respelling`):
+that task's rule makes a block's raw text depend on the containers around it,
+so a move of a tab-bearing block under other lists or quotes can also be
+refused where the tab would be another width there: 19 of 1,895 moves to the
+top of a document that the build before accepted (84 of 6,677 on a second
+generated set); the spaced spelling is accepted. A write that compares such
+raw text with its tabs read at the new column would accept them.
+
 inferred (from reading `Session::dedent_range` in
 `crates/omega-core/src/session.rs`): a later line that doesn't begin with the
 container's prefix, which is spaces, is treated as a lazy continuation line,

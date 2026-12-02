@@ -106,7 +106,9 @@ pub(crate) fn tab_reaches_past(line: &str, column: usize) -> bool {
 /// the column being stripped has all its tabs written as spaces. Other
 /// tabs stay as they are, so a tab kept here is sure to be as wide as in the
 /// source only where the text is put back at a column that differs from the
-/// node's by a multiple of 8.
+/// node's by a multiple of 8. The embedder checks that against the column
+/// the rST view's default spelling gives the node, and where they disagree
+/// takes [`dedented_untabbed`] instead.
 pub(crate) fn dedented(source: &str, start: usize, end: usize, strip: Option<usize>) -> String {
     let lead = source[start..end]
         .find(|c| c != ' ' && c != '\t')
@@ -141,6 +143,52 @@ pub(crate) fn dedented(source: &str, start: usize, end: usize, strip: Option<usi
             cut = at + c.len_utf8();
         }
         out.push_str(&line[cut..]);
+    }
+    out
+}
+
+/// Like [`dedented`], with every tab written as the spaces docutils expands it
+/// to: the first line's from the node's own column, later lines' from the
+/// start of their line, and then the node's column taken off their start.
+/// This is a text that means the same at any column.
+pub(crate) fn dedented_untabbed(source: &str, start: usize, end: usize) -> String {
+    let lead = source[start..end]
+        .find(|c| c != ' ' && c != '\t')
+        .unwrap_or(end - start);
+    let start = start + lead;
+    let column = column_at(source, start);
+    let normalized = source[start..end].replace("\r\n", "\n").replace('\r', "\n");
+    let text = normalized.strip_suffix('\n').unwrap_or(&normalized);
+    let mut out = String::with_capacity(text.len());
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let line = expand_tabs(line, if i == 0 { column } else { 0 });
+        if i == 0 {
+            out.push_str(&line);
+            continue;
+        }
+        let cut = line.chars().take(column).take_while(|&c| c == ' ').count();
+        out.push_str(&line[cut..]);
+    }
+    out
+}
+
+/// `text`, which starts at absolute column `col`, with each tab written as
+/// the spaces that reach the next multiple of 8.
+fn expand_tabs(text: &str, col: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut col = col;
+    for c in text.chars() {
+        if c == '\t' {
+            let next = (col / 8 + 1) * 8;
+            out.extend(std::iter::repeat_n(' ', next - col));
+            col = next;
+        } else {
+            out.push(c);
+            col += 1;
+        }
     }
     out
 }
@@ -196,5 +244,18 @@ mod tests {
         assert_eq!(dedent("- a\n\t\n  b\n"), "a\n\nb");
         // Inline text loses all indentation.
         assert_eq!(dedented("- a\n\t  b", 2, 8, Some(usize::MAX)), "a\nb");
+    }
+
+    #[test]
+    fn untabbed_text_has_no_tab_and_means_what_the_source_means() {
+        let untabbed = |source: &str| dedented_untabbed(source, 4, source.len());
+        // The first line's tab is measured from the node's column 4.
+        assert_eq!(untabbed("-   a\tb\n"), "a   b");
+        // A later line's tabs are measured from its start, and the node's
+        // column is taken off after.
+        assert_eq!(untabbed("-   a\n    \tb\n"), "a\n    b");
+        assert_eq!(untabbed("-   a\n  \tb\tc\n"), "a\n    b       c");
+        // A line less indented than the node's column loses what it has.
+        assert_eq!(untabbed("-   a\n  b\n"), "a\nb");
     }
 }

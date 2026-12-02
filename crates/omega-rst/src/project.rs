@@ -236,6 +236,63 @@ fn is_inline(kind: &Kind) -> bool {
     )
 }
 
+/// The marker of each item of the list `id`, as the default spelling writes
+/// it: `-`, or the enumerator with its point.
+pub(crate) fn list_markers(tree: &Tree, id: NodeId) -> Vec<String> {
+    let node = tree.node(id);
+    let ordered = node.kind == Kind::OrderedList;
+    let attr = |key: &str| node.attrs.get(key).map(String::as_str);
+    let start: u64 = attr("start").and_then(|s| s.parse().ok()).unwrap_or(1);
+    let mut enumtype = attr("enumtype").map(str::to_owned);
+    if ordered && !numbering_reads_back(start, enumtype.as_deref(), node.children.len()) {
+        // rST would read it as another kind of list; arabic always works.
+        enumtype = None;
+    }
+    (0..node.children.len())
+        .map(|n| {
+            if ordered {
+                let ordinal = start + n as u64;
+                let text = enumerator_text(enumtype.as_deref(), ordinal)
+                    .or_else(|| enumerator_text(None, ordinal))
+                    .unwrap_or_else(|| ordinal.to_string());
+                format!("{text}.")
+            } else {
+                "-".to_owned()
+            }
+        })
+        .collect()
+}
+
+/// The column of an item's content in the default spelling, from the column
+/// of its list: the marker, a space.
+pub(crate) fn item_columns(tree: &Tree, id: NodeId, list_column: usize) -> Vec<usize> {
+    list_markers(tree, id)
+        .iter()
+        .map(|marker| list_column + marker.chars().count() + 1)
+        .collect()
+}
+
+/// The indentation of a block quote's content in the default spelling.
+pub(crate) const QUOTE_INDENT: usize = 4;
+
+/// Whether a list of `count` items numbered from `start` in the kind
+/// `enumtype` names reads back as that kind: past `z` and past 4999
+/// there are no letters or numerals, and a first `c` or `x` is read as
+/// a letter, not a Roman numeral.
+fn numbering_reads_back(start: u64, enumtype: Option<&str>, count: usize) -> bool {
+    let Some(kind) = enumtype else {
+        return true;
+    };
+    let last = start + count.saturating_sub(1) as u64;
+    let (Some(first), Some(_)) = (
+        enumerator_text(enumtype, start),
+        enumerator_text(enumtype, last),
+    ) else {
+        return false;
+    };
+    describe_enumerator(&format!("{first}.")) == Some((Some(kind_name(kind)), start))
+}
+
 fn indent(lines: Vec<String>, by: usize) -> Vec<String> {
     let pad = " ".repeat(by);
     lines
@@ -354,10 +411,10 @@ impl Projector<'_> {
                 {
                     lines.splice(0..0, ["..".to_owned(), String::new()]);
                 }
-                (indent(lines, 4), Prev::Quote)
+                (indent(lines, QUOTE_INDENT), Prev::Quote)
             }
-            Kind::BulletList => (self.list(id, false), Prev::Bullet),
-            Kind::OrderedList => (self.list(id, true), Prev::Ordered),
+            Kind::BulletList => (self.list(id), Prev::Bullet),
+            Kind::OrderedList => (self.list(id), Prev::Ordered),
             // A transition is only valid between a document's or a section's
             // blocks; elsewhere it's written as a paragraph of dashes.
             Kind::ThematicBreak if ctx.titles => (vec!["----".to_owned()], Prev::Break),
@@ -469,28 +526,11 @@ impl Projector<'_> {
         (lines, Prev::Other)
     }
 
-    fn list(&mut self, id: NodeId, ordered: bool) -> Vec<String> {
+    fn list(&mut self, id: NodeId) -> Vec<String> {
         let items = self.tree.node(id).children.clone();
-        let start: u64 = self
-            .attr(id, "start")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(1);
-        let mut enumtype = self.attr(id, "enumtype").map(str::to_owned);
-        if ordered && !self.numbering_reads_back(start, enumtype.as_deref(), items.len()) {
-            // rST would read it as another kind of list; arabic always works.
-            enumtype = None;
-        }
+        let markers = list_markers(self.tree, id);
         let mut rendered: Vec<(String, Vec<String>)> = Vec::new();
-        for (n, &item) in items.iter().enumerate() {
-            let marker = if ordered {
-                let ordinal = start + n as u64;
-                let text = enumerator_text(enumtype.as_deref(), ordinal)
-                    .or_else(|| enumerator_text(None, ordinal))
-                    .unwrap_or_else(|| ordinal.to_string());
-                format!("{text}.")
-            } else {
-                "-".to_owned()
-            };
+        for (&item, marker) in items.iter().zip(markers) {
             let children = self.tree.node(item).children.clone();
             let mut lines = self.blocks(
                 &children,
@@ -527,24 +567,6 @@ impl Projector<'_> {
             out.extend(indent(lines.collect(), width));
         }
         out
-    }
-
-    /// Whether a list of `count` items numbered from `start` in the kind
-    /// `enumtype` names reads back as that kind: past `z` and past 4999
-    /// there are no letters or numerals, and a first `c` or `x` is read as
-    /// a letter, not a Roman numeral.
-    fn numbering_reads_back(&self, start: u64, enumtype: Option<&str>, count: usize) -> bool {
-        let Some(kind) = enumtype else {
-            return true;
-        };
-        let last = start + count.saturating_sub(1) as u64;
-        let (Some(first), Some(_)) = (
-            enumerator_text(enumtype, start),
-            enumerator_text(enumtype, last),
-        ) else {
-            return false;
-        };
-        describe_enumerator(&format!("{first}.")) == Some((Some(kind_name(kind)), start))
     }
 
     // Inline content.

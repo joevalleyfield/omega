@@ -61,11 +61,7 @@ writes.
   (`tasks/open/261130-rst-code-text-lost.md`), an rST
   construct carried in a block quote two or more lists deep is misread, as is
   at least one carrier in a quote after a `10.` marker
-  (`tasks/open/261130-carried-text-in-containers.md`), and an rST block that
-  holds a tab character can change where the rST view puts it at another
-  column than it had, as after a list marker or quote indented more widely
-  than the view writes them
-  (`tasks/open/261201-rst-tab-width-after-respelling.md`);
+  (`tasks/open/261130-carried-text-in-containers.md`);
 - `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
   checked write and print the resulting document;
 - `get`, `put` and `put-insert` read a block, replace one or add one through the
@@ -1397,10 +1393,43 @@ meaning something else with nothing reported.)
   as it reads the same comment typed with spaces.)
 - **Other tabs** stay as tab characters, so a document whose tabs end at or
   before the block's column, or begin after it, can come back byte for byte.
-  Such a tab is sure to keep its width only where the block is put back at a
-  column that differs from its old one by a multiple of 8. Elsewhere the
-  block can change with nothing reported
-  (`tasks/open/261201-rst-tab-width-after-respelling.md`).
+  A tab's width depends on the column it is at, and the rST view writes lists
+  and quotes in its own spelling (a quote 4 columns in, a bullet item's
+  content at column 2, an ordered item's at its marker's width plus 1, as
+  each item is numbered), so a block can come back at another column than it
+  had. *Decided* (user, 2026-12-01, `tasks/closed/261201-rst-tab-width-after-respelling.md`):
+  a block keeps a tab in its raw text only where the column it has in the
+  source agrees, modulo 8, with the column the default spelling gives it,
+  computed from the lists and quotes around it. Where they disagree every tab
+  of the block, in its first line and in later ones, is written as the
+  spaces docutils reads it as. (*Proposed*: this holds for the blocks of a
+  document and of a section, a quote, and a list item. Inline nodes sit
+  wherever their text puts them and are left as they are.) For example
+  (`\t` stands for a tab):
+
+  ```text
+  -   .. parsed-literal::
+
+         a\tb
+         abcdef c
+  ```
+
+  has its block at column 4, and the view writes the item's content at
+  column 2. At column 2 the tab would be 2 columns wide, so the raw text has
+  the 8 spaces docutils reads between `a` and `b`. With `- ` in place of
+  `-   ` the columns agree, the raw text keeps the tab, and the document
+  returns byte for byte.
+  *Observed* (2026-12-01, docutils 0.23, over 12,000 generated documents of
+  blocks in containers with tabs, seeded): no document that returned byte for
+  byte or in docutils' reading through Markdown before fails to now; 365 that
+  changed before are read the same now, and none changes now that wouldn't if
+  it were written with spaces.
+- **The raw text then depends on the containers around the block**, which the
+  checks of structured writes compare. A move that puts a block under
+  other lists or quotes can then be refused, where the block's tabs would be
+  another width there (*observed*: 19 of 1,895 moves to the top of a
+  document that were accepted before; the earlier result had changed a tab's
+  width in most). A refusal says so and changes nothing.
 - **Structured writes** don't yet re-indent a line with such a tab, so a
   move that would put its block at another column can be refused, though the
   same move of the text written with spaces succeeds

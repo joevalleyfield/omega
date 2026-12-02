@@ -248,7 +248,12 @@ fn matrix(
                 // An rST definition list is itself carried, so what it holds
                 // isn't a node of its own.
                 let texts = carried_texts(&source, from);
-                if how.is_none() && container != "definition" && texts != top {
+                // A tab is as wide as the column it is at, so a text that
+                // holds one is read at the column of its container (task
+                // `261201-rst-tab-width-after-respelling`; the meaning is
+                // still checked by `lost`).
+                let tabbed = body.contains('\t');
+                if how.is_none() && container != "definition" && !tabbed && texts != top {
                     how = Some(format!(
                         "carried {texts:?}, at the top level {top:?}\n--- F\n{source:?}"
                     ));
