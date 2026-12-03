@@ -60,7 +60,7 @@ fn the_line_ending_law_holds_on_the_corpus() {
 /// around it end their lines the same way.
 #[test]
 fn the_line_ending_law_holds_beside_a_lock() {
-    let source = "# T\n\nBefore.\n\n- - > quoted text\n\nAfter\nit.\n\n## S\n\nLast.\n";
+    let source = "# T\n\nBefore.\n\n- > 1. > quoted text\n\nAfter\nit.\n\n## S\n\nLast.\n";
     for flavor in FLAVORS {
         let panache = Panache::new(flavor);
         let session = Session::open(panache.clone(), source.replace('\n', "\r\n"));

@@ -1291,7 +1291,7 @@ fn dropping_a_section_deeper_changes_its_level_and_says_so() {
 
 /// A file the Markdown parser reads wrongly: its tree drops bytes, so the
 /// paragraph used to show as `uoted` and an edit of it rewrote line 1.
-const UNFAITHFUL: &str = "- - > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
+const UNFAITHFUL: &str = "- > 1. > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
 
 #[test]
 fn an_edit_beside_a_locked_block_changes_only_what_is_shown() {
@@ -1321,7 +1321,7 @@ fn an_edit_beside_a_locked_block_changes_only_what_is_shown() {
         assert_eq!(server.text(), before);
     }
     // Editing the file text is how it is repaired.
-    let repaired = before.replace("- - > quoted text", "- > quoted text");
+    let repaired = before.replace("- > 1. > quoted text", "- > quoted text");
     let reply = server.op(&[("op", "text"), ("text", &repaired)]);
     assert!(ok(&reply), "{reply}");
     assert_eq!(server.text(), repaired);
@@ -1333,12 +1333,12 @@ fn an_edit_beside_a_locked_block_changes_only_what_is_shown() {
 /// itself doesn't offer that yet).
 #[test]
 fn a_locked_block_moves_is_rewritten_and_is_deleted_whole() {
-    let doc = "Before.\n\n- - > quoted text\n\nAfter.\n";
+    let doc = "Before.\n\n- > 1. > quoted text\n\nAfter.\n";
     let server = Server::start("locked-whole.md", doc);
     let lock = id_of(&server.get("/state"), "locked", 0);
     let reply = server.op(&[("op", "down"), ("ids", &lock)]);
     assert!(ok(&reply), "{reply}");
-    assert_eq!(server.text(), "Before.\n\nAfter.\n\n- - > quoted text\n");
+    assert_eq!(server.text(), "Before.\n\nAfter.\n\n- > 1. > quoted text\n");
     assert!(ok(&server.undo()));
     assert_eq!(server.text(), doc);
     let lock = id_of(&server.get("/state"), "locked", 0);
@@ -1355,7 +1355,7 @@ fn a_locked_block_moves_is_rewritten_and_is_deleted_whole() {
         ("text", "- > quoted text"),
     ]);
     assert!(ok(&reply), "{reply}");
-    assert_eq!(server.text(), doc.replace("- - >", "- >"));
+    assert_eq!(server.text(), doc.replace("- > 1. >", "- >"));
     assert!(!server.get("/state").contains("\"kind\":\"locked\""));
 }
 
@@ -1364,15 +1364,18 @@ fn a_locked_block_moves_is_rewritten_and_is_deleted_whole() {
 #[test]
 fn a_locked_block_carries_its_cause_and_extent() {
     // Non-ASCII text before it, so bytes, UTF-16 units and columns differ.
-    let doc = "Caf\u{e9} \u{1f600}.\r\n\r\n- - > quoted text\r\n\r\nAfter.\r\n";
+    let doc = "Caf\u{e9} \u{1f600}.\r\n\r\n- > 1. > quoted text\r\n\r\nAfter.\r\n";
     let server = Server::start("lock-cause.md", doc);
     let state = server.get("/state");
     assert_eq!(state.matches("\"lock\":{").count(), 1, "{state}");
     let lock = &state[state.find("\"lock\":{").unwrap()..];
     assert_eq!(string_after(lock, "\"code\":"), "lock-print-back");
     assert_eq!(string_after(lock, "\"format\":"), "md");
-    assert_eq!(string_after(lock, "\"original\":"), "- - > quoted text\r\n");
-    for field in ["\"first_line\":3,", "\"last_line\":3,", "\"bytes\":19,"] {
+    assert_eq!(
+        string_after(lock, "\"original\":"),
+        "- > 1. > quoted text\r\n"
+    );
+    for field in ["\"first_line\":3,", "\"last_line\":3,", "\"bytes\":22,"] {
         assert!(lock.contains(field), "no {field} in {lock}");
     }
     assert!(lock.contains("\"whole_file\":false"), "{lock}");
@@ -1397,7 +1400,7 @@ fn a_locked_block_carries_its_cause_and_extent() {
 
 #[test]
 fn a_file_that_is_all_locked_says_so() {
-    let server = Server::start("lock-whole.md", "\n- - > quoted text\n\n");
+    let server = Server::start("lock-whole.md", "\n- > 1. > quoted text\n\n");
     let state = server.get("/state");
     assert!(state.contains("\"whole_file\":true"), "{state}");
     assert!(
@@ -1412,7 +1415,7 @@ fn a_file_that_is_all_locked_says_so() {
 /// What the view says it will do, and did, to locked text names its lines.
 #[test]
 fn a_delete_or_move_that_takes_locked_text_says_which_lines() {
-    let doc = "# A\n\n- item\n\n- - > quoted text\n\nAfter.\n\n## B\n\nb\n";
+    let doc = "# A\n\n- item\n\n- > 1. > quoted text\n\nAfter.\n\n## B\n\nb\n";
     let server = Server::start("lock-notes.md", doc);
     let state = server.get("/state");
     let lock = id_of(&state, "locked", 0);
@@ -1440,36 +1443,36 @@ fn a_delete_or_move_that_takes_locked_text_says_which_lines() {
 #[test]
 fn a_locked_blocks_text_is_raw_and_keeps_its_line_endings() {
     // Its first line is indented, which a trimmed text would lose.
-    let doc = "  - - > quoted text\r\nmore\r\n\r\nAfter.\r\n";
+    let doc = "  - > 1. > quoted text\r\nmore\r\n\r\nAfter.\r\n";
     let server = Server::start("lock-raw.md", doc);
     let state = server.get("/state");
     let at = state.find("\"kind\":\"locked\"").expect("a lock");
     let shown = string_after(&state[at..], "\"text\":");
-    assert_eq!(shown, "  - - > quoted text\nmore");
+    assert_eq!(shown, "  - > 1. > quoted text\nmore");
     assert!(state.contains("\"editable\":true"), "{state}");
     let lock = id_of(&state, "locked", 0);
-    let new = "  - - > quoted words\nmore\nand a third";
+    let new = "  - > 1. > quoted words\nmore\nand a third";
     let reply = server.op(&[("op", "replace"), ("ids", &lock), ("text", new)]);
     assert!(ok(&reply), "{reply}");
     assert_eq!(
         server.text(),
-        "  - - > quoted words\r\nmore\r\nand a third\r\n\r\nAfter.\r\n"
+        "  - > 1. > quoted words\r\nmore\r\nand a third\r\n\r\nAfter.\r\n"
     );
     // A lock with no final line ending (here the whole file) doesn't gain one.
-    let server = Server::start("lock-raw-end.md", "A.\r\n\r\n- - > q");
+    let server = Server::start("lock-raw-end.md", "A.\r\n\r\n- > 1. > q");
     let lock = id_of(&server.get("/state"), "locked", 0);
     let reply = server.op(&[
         ("op", "replace"),
         ("ids", &lock),
-        ("text", "A.\n\n- - > q\nr"),
+        ("text", "A.\n\n- > 1. > q\nr"),
     ]);
     assert!(ok(&reply), "{reply}");
-    assert_eq!(server.text(), "A.\r\n\r\n- - > q\r\nr");
+    assert_eq!(server.text(), "A.\r\n\r\n- > 1. > q\r\nr");
 }
 
 #[test]
 fn a_lock_with_mixed_line_endings_is_not_rewritten_in_place() {
-    let doc = "- - > quoted text\r\nmore\n\nAfter.\n";
+    let doc = "- > 1. > quoted text\r\nmore\n\nAfter.\n";
     let server = Server::start("lock-mixed.md", doc);
     let state = server.get("/state");
     assert!(state.contains("\"editable\":false"), "{state}");
@@ -1596,7 +1599,7 @@ fn a_longer_title_lengthens_a_crlf_underline() {
 fn an_rst_files_verbatim_markdown_is_not_called_locked() {
     let server = Server::start(
         "verbatim.rst",
-        "Before.\n\n.. omega:locked md\n\n::\n\n   - - > q\n",
+        "Before.\n\n.. omega:locked md\n\n::\n\n   - > 1. > q\n",
     );
     let state = server.get("/state");
     assert!(state.contains("\"kind\":\"verbatim markdown\""), "{state}");

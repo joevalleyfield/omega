@@ -679,9 +679,9 @@ GOOD = ("# H\n\nA *b* [c](d) `e`.\n\n- one\n- two\n\n  more\n\n1. x\n   - y\n\n"
         "- a\n-\n- b\n\n1.\n\nTitle\n-----\n\nlast\n")
 EVERY = FLAVORS
 FAILING = [
-    (EVERY, "- - > q\n"),
-    (EVERY, "- - > p\n    > q\n"),
-    (EVERY, "> - - > pre\n>\n>     # h\n\nafter\n"),
+    (EVERY, "- > 1. > q\n"),
+    (EVERY, "- > 1. > p\n    > q\n"),
+    (EVERY, "> - > 1. > pre\n>\n>     # h\n\nafter\n"),
     (("gfm",), "> - item\n>   [!NOTE]\n>   x\n\nafter\n"),
     (("pandoc",), "> \\begin{x}\n> a\n> \\end{x}\n\nafter\n"),
     (("pandoc",), "- > ::: note\n  > x\n  > :::\n\nafter\n"),
@@ -734,9 +734,9 @@ def cmd_self_test(args) -> int:
     got = probe(binary, "commonmark", ["a\n", deep, "b\n"])
     if [bool(r.get("abort")) for r in got] != [False, True, False]:
         wrong.append(f"a stack overflow was not pinned on its document: {got}")
-    shape = reduce_text("one\n\ntwo\n\n- - > quoted\n\nthree\n",
+    shape = reduce_text("one\n\ntwo\n\n- > 1. > quoted\n\nthree\n",
                         signature(binary, "commonmark", refs, "print-back"))
-    if "- - >" not in shape or len(shape) > 8:
+    if "- > 1. >" not in shape or len(shape) > 12:
         wrong.append(f"reduction gave {shape!r}")
     for problem in wrong:
         print(problem)

@@ -1,0 +1,132 @@
+From 4d46884badb54f61bd3531fd178034b6a8fd8431 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Wed, 2 Dec 2026 20:29:49 -0500
+Subject: [PATCH] fix(parser): keep a block quote that opens on the marker line
+ of a list inside a list item
+
+A block quote on the marker line of an item whose content begins with another list marker (`- - > q`, `1. - > q`, `- 1. > q`) lost the rest of its line: the tree stopped after the quote's marker and no longer printed the source back, so every later span was shifted by the missing bytes and a trailing paragraph could be read from the middle of its text.
+
+The item emitter returns a signal when a quote opens on the marker line and its content still has to be dispatched as a block. For a list opened on that same line the inner item's signal was discarded, so the text after the quote marker was never emitted. The signal is now passed on.
+
+The same discard in the path that opens a list inside a quote on a marker line (`- > - > q`, `- > 1. > q`) is left as it was: dispatching there re-reads the physical line past the list and takes the quoted text for a marker, or panics on an ordered marker. Those inputs still fail to print back.
+
+Applies to every flavor. The new tests use synthetic inputs and check that the tree prints the source back and has the quote and paragraph counts cmark-gfm gives.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../panache-parser/src/parser/blocks/lists.rs |  6 +-
+ .../tests/quote_on_nested_marker_line.rs      | 72 +++++++++++++++++++
+ 2 files changed, 76 insertions(+), 2 deletions(-)
+ create mode 100644 crates/panache-parser/tests/quote_on_nested_marker_line.rs
+
+diff --git a/crates/panache-parser/src/parser/blocks/lists.rs b/crates/panache-parser/src/parser/blocks/lists.rs
+index afc043ba..6bcb02ef 100644
+--- a/crates/panache-parser/src/parser/blocks/lists.rs
++++ b/crates/panache-parser/src/parser/blocks/lists.rs
+@@ -1883,14 +1883,13 @@ fn finish_list_item_with_optional_nested(
+                 virtual_marker_space: inner_match.virtual_marker_space,
+             };
+             let inner_emitted = emit_list_item(builder, &inner_item, config);
+-            let _ = finish_list_item_with_optional_nested(
++            return finish_list_item_with_optional_nested(
+                 containers,
+                 builder,
+                 inner_emitted,
+                 inner_match.virtual_marker_space,
+                 config,
+             );
+-            return ListItemFinish::Done;
+         }
+     }
+ 
+@@ -1946,6 +1945,9 @@ fn finish_list_item_with_optional_nested(
+                     virtual_marker_space: inner_match.virtual_marker_space,
+                 };
+                 let inner_emitted = emit_list_item(builder, &inner_item, config);
++                // The inner item's signal is dropped here: dispatching its
++                // content re-reads the physical line past a list that this
++                // path opened inside a quote, and mislabels the text.
+                 let _ = finish_list_item_with_optional_nested(
+                     containers,
+                     builder,
+diff --git a/crates/panache-parser/tests/quote_on_nested_marker_line.rs b/crates/panache-parser/tests/quote_on_nested_marker_line.rs
+new file mode 100644
+index 00000000..4ce2edd5
+--- /dev/null
++++ b/crates/panache-parser/tests/quote_on_nested_marker_line.rs
+@@ -0,0 +1,72 @@
++//! A block quote that opens on the marker line of an item whose own content
++//! starts with another list marker (`- - > q`, `1. - > q`) keeps its text. The
++//! tree used to stop after the quote's marker and drop the rest of the line,
++//! so it no longer printed the source back.
++
++use panache_parser::syntax::SyntaxKind;
++use panache_parser::{Flavor, ParserOptions, parse};
++
++const FLAVORS: [Flavor; 3] = [Flavor::CommonMark, Flavor::Gfm, Flavor::Pandoc];
++
++/// Parse under each flavor, check the tree prints the input back, and return
++/// the number of block quotes and paragraphs in it, per flavor.
++fn quotes_and_paragraphs(input: &str) -> Vec<(usize, usize)> {
++    FLAVORS
++        .iter()
++        .map(|&flavor| {
++            let tree = parse(input, Some(ParserOptions::for_flavor(flavor)));
++            assert_eq!(tree.text().to_string(), input, "{flavor:?} prints back");
++            let count = |kind| tree.descendants().filter(|n| n.kind() == kind).count();
++            (count(SyntaxKind::BLOCK_QUOTE), count(SyntaxKind::PARAGRAPH))
++        })
++        .collect()
++}
++
++#[test]
++fn a_quote_on_the_marker_line_of_a_two_deep_list_keeps_its_text() {
++    for input in [
++        "- - > quoted text\n",
++        "- - > quoted text\n\nafter\n",
++        "- - > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n",
++        "* - > q\n",
++        "1. - > q\n",
++        "- 1. > q\n",
++        "- - - > q\n",
++    ] {
++        for counts in quotes_and_paragraphs(input) {
++            assert_eq!(counts.0, 1, "one quote in {input:?}");
++            assert!(counts.1 >= 1, "the quote holds a paragraph in {input:?}");
++        }
++    }
++}
++
++#[test]
++fn the_text_after_the_quote_stays_a_separate_paragraph() {
++    let input = "- - > quoted text\n\nafter\n";
++    for counts in quotes_and_paragraphs(input) {
++        assert_eq!(counts, (1, 2), "{input:?}");
++    }
++}
++
++#[test]
++fn a_quote_continued_on_the_next_line_stays_one_quote() {
++    let input = "- - > p\n    > q\n";
++    for counts in quotes_and_paragraphs(input) {
++        assert_eq!(counts, (1, 1), "{input:?}");
++    }
++}
++
++#[test]
++fn other_shapes_on_such_a_line_print_back() {
++    for input in [
++        "- - > # h\n",
++        "- - > <div>\n\nafter\n",
++        "- - > > q\n",
++        "- - > - x\n",
++        "- - > 1. x\n",
++        "> - - > q\n>\n> after\n",
++        "- - > p\n  > q\n",
++    ] {
++        quotes_and_paragraphs(input);
++    }
++}
+-- 
+2.54.0
+

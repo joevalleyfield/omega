@@ -139,10 +139,10 @@ fn lock_edges_are_legal(tree: &Tree, source: &str) {
 /// The inputs observed to fail, each as one top-level block, with the flavors
 /// it fails in.
 const FAILING: &[(&str, &[Flavor])] = &[
-    ("- - > q\n", &[CommonMark, Gfm, Pandoc]),
-    ("- - > quoted text\n", &[CommonMark, Gfm, Pandoc]),
-    ("- - > p\n    > q\n", &[CommonMark, Gfm, Pandoc]),
-    ("> - - > pre\n>\n>     # h\n", &[CommonMark, Gfm, Pandoc]),
+    ("- > 1. > q\n", &[CommonMark, Gfm, Pandoc]),
+    ("- > 1. > quoted text\n", &[CommonMark, Gfm, Pandoc]),
+    ("- > 1. > p\n    > q\n", &[CommonMark, Gfm, Pandoc]),
+    ("> - > 1. > pre\n>\n>     # h\n", &[CommonMark, Gfm, Pandoc]),
     ("> - item\n>   [!NOTE]\n>   x\n", &[Gfm]),
     ("- > ::: note\n  > x\n  > :::\n", &[Pandoc]),
 ];
@@ -176,10 +176,10 @@ fn each_failing_block_locks_alone_between_open_blocks() {
 
 #[test]
 fn the_reported_file_locks_its_first_line_and_places_the_paragraph() {
-    let source = "- - > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
+    let source = "- > 1. > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
     for flavor in Flavor::ALL {
         assert!(still_fails(source, flavor));
-        assert_eq!(locks(source, flavor), ["- - > quoted text\n"]);
+        assert_eq!(locks(source, flavor), ["- > 1. > quoted text\n"]);
         let mut session = Session::open(Panache::new(flavor), source.to_owned());
         let order = session.tree().preorder();
         let paragraph = order
@@ -198,30 +198,57 @@ fn the_reported_file_locks_its_first_line_and_places_the_paragraph() {
     }
 }
 
+/// The input the reported-file test above used to lock (`- - > quoted text`,
+/// task 261126-lossy-markdown-parses): the fork's fix keeps the quote's text
+/// on a list item's marker line two lists deep. The paragraph then opens, its
+/// span is right, and an edit of it leaves line 1 alone.
+#[test]
+fn a_quote_on_the_marker_line_two_lists_deep_prints_back_and_opens() {
+    let source = "- - > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
+    for flavor in Flavor::ALL {
+        assert!(!still_fails(source, flavor), "{flavor:?}");
+        assert!(locks(source, flavor).is_empty(), "{flavor:?}");
+        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let order = session.tree().preorder();
+        let paragraphs: Vec<_> = order
+            .iter()
+            .copied()
+            .filter(|&n| session.tree().node(n).kind == Kind::Paragraph)
+            .collect();
+        assert_eq!(paragraphs.len(), 2, "{flavor:?}");
+        let quoted = session.id(paragraphs[0]);
+        let after = session.id(paragraphs[1]);
+        assert_eq!(session.text(quoted), Ok("quoted text\n"));
+        assert_eq!(session.text(after), Ok("after\n"));
+        session.replace(after, "later\n").unwrap();
+        assert_eq!(session.flush(), source.replace("after", "later"));
+    }
+}
+
 #[test]
 fn two_failures_apart_make_two_locks_and_together_one() {
     for flavor in Flavor::ALL {
-        let apart = "- - > q\n\nBetween.\n\n- - > r\n\nAfter.\n";
+        let apart = "- > 1. > q\n\nBetween.\n\n- > 1. > r\n\nAfter.\n";
         assert!(still_fails(apart, flavor));
-        assert_eq!(locks(apart, flavor), ["- - > q\n", "- - > r\n"]);
+        assert_eq!(locks(apart, flavor), ["- > 1. > q\n", "- > 1. > r\n"]);
         let together =
-            "Before.\n\n> - - > pre\n>\n>     # h\n\n> - - > pre\n>\n>     # i\n\nAfter.\n";
+            "Before.\n\n> - > 1. > pre\n>\n>     # h\n\n> - > 1. > pre\n>\n>     # i\n\nAfter.\n";
         assert!(still_fails(together, flavor));
         assert_eq!(
             locks(together, flavor),
-            ["> - - > pre\n>\n>     # h\n\n> - - > pre\n>\n>     # i\n"]
+            ["> - > 1. > pre\n>\n>     # h\n\n> - > 1. > pre\n>\n>     # i\n"]
         );
     }
 }
 
 #[test]
 fn a_failure_inside_a_list_locks_the_whole_list() {
-    let source = "Before.\n\n- one\n- - > q\n- three\n\nAfter.\n";
+    let source = "Before.\n\n- one\n- > 1. > q\n- three\n\nAfter.\n";
     for flavor in Flavor::ALL {
         assert!(still_fails(source, flavor));
         assert_eq!(
             locks(source, flavor),
-            ["- one\n- - > q\n- three\n"],
+            ["- one\n- > 1. > q\n- three\n"],
             "{flavor:?}"
         );
     }
@@ -239,29 +266,29 @@ fn a_parser_panic_locks_the_whole_file() {
 #[test]
 fn crlf_and_a_missing_final_newline_are_kept() {
     for flavor in Flavor::ALL {
-        let source = "Before.\r\n\r\n- - > q\r\n\r\nAfter.\r\n";
+        let source = "Before.\r\n\r\n- > 1. > q\r\n\r\nAfter.\r\n";
         assert!(still_fails(source, flavor));
-        assert_eq!(locks(source, flavor), ["- - > q\r\n"]);
-        let source = "Before.\n\n- - > q";
+        assert_eq!(locks(source, flavor), ["- > 1. > q\r\n"]);
+        let source = "Before.\n\n- > 1. > q";
         assert!(still_fails(source, flavor));
-        assert_eq!(locks(source, flavor), ["- - > q"]);
+        assert_eq!(locks(source, flavor), ["- > 1. > q"]);
     }
 }
 
 #[test]
 fn a_link_definition_elsewhere_locks_no_more_than_none() {
-    let with = "[Used][ref] and [ref].\n\nMore.\n\n- - > q\n\nAfter [ref].\n\nEnd.\n\n[ref]: http://example.org/\n";
-    let without = "Used ref and ref.\n\nMore.\n\n- - > q\n\nAfter ref.\n\nEnd.\n\nLast.\n";
+    let with = "[Used][ref] and [ref].\n\nMore.\n\n- > 1. > q\n\nAfter [ref].\n\nEnd.\n\n[ref]: http://example.org/\n";
+    let without = "Used ref and ref.\n\nMore.\n\n- > 1. > q\n\nAfter ref.\n\nEnd.\n\nLast.\n";
     for flavor in Flavor::ALL {
         assert!(still_fails(with, flavor));
-        assert_eq!(locks(without, flavor), ["- - > q\n"]);
-        assert_eq!(locks(with, flavor), ["- - > q\n"], "{flavor:?}");
+        assert_eq!(locks(without, flavor), ["- > 1. > q\n"]);
+        assert_eq!(locks(with, flavor), ["- > 1. > q\n"], "{flavor:?}");
     }
 }
 
 #[test]
 fn inline_text_of_a_file_with_a_lock_says_what_the_source_says() {
-    let source = "- - > q\n\nA *b* [c](d) `e`.\n";
+    let source = "- > 1. > q\n\nA *b* [c](d) `e`.\n";
     let tree = Panache::default().embed(source);
     let shown: Vec<&str> = tree
         .preorder()
@@ -285,9 +312,9 @@ fn inline_text_of_a_file_with_a_lock_says_what_the_source_says() {
 /// This records the present behaviour; it is not what is wanted.
 #[test]
 fn a_comment_left_open_across_a_blank_line_leaves_its_inside_open() {
-    let source = "- - > q\n<!--\n\ninside the comment\n\n-->\n\nAfter.\n";
+    let source = "- > 1. > q\n<!--\n\ninside the comment\n\n-->\n\nAfter.\n";
     assert!(still_fails(source, CommonMark));
-    assert_eq!(locks(source, CommonMark), ["- - > q\n<!--\n"]);
+    assert_eq!(locks(source, CommonMark), ["- > 1. > q\n<!--\n"]);
     let tree = Panache::default().embed(source);
     let open: Vec<&str> = tree
         .preorder()
@@ -303,10 +330,10 @@ fn a_comment_left_open_across_a_blank_line_leaves_its_inside_open() {
 /// built; this checks that no text is lost on the way there.
 #[test]
 fn a_view_in_either_projector_keeps_a_locked_blocks_text() {
-    let source = "Before.\n\n- - > quoted text\n\nAfter.\n";
+    let source = "Before.\n\n- > 1. > quoted text\n\nAfter.\n";
     let session = Session::open(Panache::default(), source.to_owned());
     let rst = session.view(&omega_rst::RstProjector);
-    assert!(rst.contains("- - > quoted text"), "{rst:?}");
+    assert!(rst.contains("- > 1. > quoted text"), "{rst:?}");
     let tree = Panache::default().embed(source);
     let md = omega_core::Project::project(&omega_md::CommonMark, &tree, source);
     assert_eq!(md, source);
@@ -325,9 +352,9 @@ fn a_view_in_either_projector_keeps_a_locked_blocks_text() {
 /// left `After.` open as a paragraph.)
 #[test]
 fn a_fence_in_a_damaged_item_ends_with_the_item() {
-    let source = "- - > q\n  ```\n\ninside\n\n```\n\nAfter.\n";
+    let source = "- > 1. > q\n  ```\n\ninside\n\n```\n\nAfter.\n";
     assert!(still_fails(source, CommonMark));
-    assert_eq!(locks(source, CommonMark), ["- - > q\n  ```\n"]);
+    assert_eq!(locks(source, CommonMark), ["- > 1. > q\n  ```\n"]);
     let tree = Panache::default().embed(source);
     let open: Vec<(Kind, &str)> = tree
         .preorder()
@@ -408,7 +435,7 @@ fn locks_in_source(session: &Md) -> Vec<&str> {
         .collect()
 }
 
-const SHAPE: &str = "- - > quoted text\n";
+const SHAPE: &str = "- > 1. > quoted text\n";
 
 #[test]
 fn a_text_edit_that_makes_a_failing_shape_locks_it() {
@@ -431,26 +458,28 @@ fn editing_a_locks_raw_text_unlocks_it_once_it_reads() {
         let source = format!("Before.\n\n{SHAPE}\nAfter.\n");
         let mut session = open(&source, flavor);
         let lock = the_lock(&session);
-        session.replace(lock, "- - > edited\n").unwrap();
-        holds(&session, &["- - > edited\n"]);
-        assert_eq!(session.text(lock), Ok("- - > edited\n"));
+        session.replace(lock, "- > 1. > edited\n").unwrap();
+        holds(&session, &["- > 1. > edited\n"]);
+        assert_eq!(session.text(lock), Ok("- > 1. > edited\n"));
         session.replace(lock, "- > quoted text\n").unwrap();
         assert_eq!(session.flush(), source.replace(SHAPE, "- > quoted text\n"));
         holds(&session, &[]);
     }
 }
 
-/// Wrapping the quote in a second list item would spell `- - > q`, which the
-/// parser can't read. The write is refused and nothing locks.
+/// Wrapping the quote `> - > q` in a list item would spell `- > - > q`, which
+/// the parser can't read (the same family as the locked `- > 1. > q`). The write
+/// is refused and nothing locks.
 #[test]
 fn a_write_whose_only_spellings_fail_is_refused() {
     for flavor in Flavor::ALL {
-        let source = "Before.\n\n- > q\n\nAfter.\n";
-        assert!(still_fails("Before.\n\n- - > q\n\nAfter.\n", flavor));
-        for tail in ["", "\n- - > other\n\nEnd.\n"] {
+        let source = "Before.\n\n> - > q\n\nAfter.\n";
+        assert!(!still_fails(source, flavor));
+        assert!(still_fails("Before.\n\n- > - > q\n\nAfter.\n", flavor));
+        for tail in ["", "\n> - > other\n\nEnd.\n"] {
             let source = format!("{source}{tail}");
             let mut session = Session::open(Panache::new(flavor), source.clone());
-            let quote = find(&session, |k| *k == Kind::BlockQuote, "> q");
+            let quote = find(&session, |k| *k == Kind::BlockQuote, "> - > q");
             let before = session.tree().clone();
             let got = session.enclose(&[quote], Enclose::Item);
             assert!(
@@ -566,7 +595,7 @@ fn a_lock_changes_section_when_the_heading_above_it_goes() {
 
 #[test]
 fn the_reported_file_gives_up_its_last_open_block() {
-    let source = "- - > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
+    let source = "- > 1. > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
     for flavor in Flavor::ALL {
         let mut session = open(source, flavor);
         let id = paragraph(&session, "after");
@@ -604,7 +633,7 @@ fn a_blank_line_beyond_a_lock_does_not_stop_a_delete() {
 /// tests and the ones above.)
 #[test]
 fn every_public_write_works_beside_a_lock() {
-    const SOURCE: &str = "# One\n\nalpha beta\n\ngamma\n\n- - > quoted text\n\ndelta\n\n\
+    const SOURCE: &str = "# One\n\nalpha beta\n\ngamma\n\n- > 1. > quoted text\n\ndelta\n\n\
                           - x\n- y\n\n> held\n\n## Sub\n\nsubtext\n\n# Two\n\nlast\n";
     type Write = fn(&mut Md);
     let writes: [(&str, Write); 17] = [
@@ -697,8 +726,8 @@ fn every_public_write_works_beside_a_lock() {
 fn the_lens_delete_insert_and_move_laws_hold_with_real_locks() {
     let documents = [
         format!("# One\n\nalpha\n\n{SHAPE}\n- x\n- y\n\n> held\n\n# Two\n\nlast\n"),
-        "A.\n\n- - > q\n\nB.\n\n> - - > pre\n>\n>     # h\n\nC.\n".to_owned(),
-        "- - > quoted text\n\nafter\n\n\n\n".to_owned(),
+        "A.\n\n- > 1. > q\n\nB.\n\n> - > 1. > pre\n>\n>     # h\n\nC.\n".to_owned(),
+        "- > 1. > quoted text\n\nafter\n\n\n\n".to_owned(),
     ];
     for flavor in Flavor::ALL {
         let (mut deleted, mut moved, mut inserted) = (0, 0, 0);
@@ -843,10 +872,10 @@ fn measure_the_checks_on_the_repositorys_markdown() {
     let places =
         |text: &str| -> Vec<usize> { text.match_indices("\n\n").map(|(i, _)| i + 2).collect() };
     let shapes = [
-        "- - > q\n\n",
-        "- - > quoted text\n\n",
-        "- - > p\n    > q\n\n",
-        "> - - > pre\n>\n>     # h\n\n",
+        "- > 1. > q\n\n",
+        "- > 1. > quoted text\n\n",
+        "- > 1. > p\n    > q\n\n",
+        "> - > 1. > pre\n>\n>     # h\n\n",
     ];
     let median = |mut times: Vec<Duration>| {
         times.sort();

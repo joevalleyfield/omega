@@ -39,7 +39,7 @@ fn restored(rst: &str) -> Vec<String> {
 
 /// Documents that lock, each with what is awkward about it.
 fn locking_documents() -> Vec<(&'static str, String)> {
-    let shape = "- - > quoted text";
+    let shape = "- > 1. > quoted text";
     let docs = [
         (
             "between blocks",
@@ -50,17 +50,23 @@ fn locking_documents() -> Vec<(&'static str, String)> {
         ("CRLF, no final newline", format!("x\r\n\r\n{shape}")),
         ("blank lines at the end", format!("{shape}\n\n\n\n")),
         ("spaces at the end", format!("{shape}   \n  \n")),
-        ("mixed endings", "- - > a\r\n\r\nb\n\n- - > c\n".to_owned()),
+        (
+            "mixed endings",
+            "- > 1. > a\r\n\r\nb\n\n- > 1. > c\n".to_owned(),
+        ),
         (
             "backslashes and backquotes",
-            "- - > a\\b `c` ``d``\\\n\ne\n".to_owned(),
+            "- > 1. > a\\b `c` ``d``\\\n\ne\n".to_owned(),
         ),
-        ("a form feed", "- - > a\u{c}b\n\nc\n".to_owned()),
+        ("a form feed", "- > 1. > a\u{c}b\n\nc\n".to_owned()),
         (
             "looks like rST",
-            "- - > .. note:: no\n\n.. omega:locked md\n\n::\n\n   x\n".to_owned(),
+            "- > 1. > .. note:: no\n\n.. omega:locked md\n\n::\n\n   x\n".to_owned(),
         ),
-        ("indented lines", "- - > a\n      b\n\t c\n\nd\n".to_owned()),
+        (
+            "indented lines",
+            "- > 1. > a\n      b\n\t c\n\nd\n".to_owned(),
+        ),
         ("before a quote", format!("{shape}\n\n> q\n")),
         ("before a list", format!("{shape}\n\ntext\n\n- a\n")),
         (
@@ -111,7 +117,7 @@ fn a_locked_block_crosses_rst_and_back_byte_for_byte() {
 
 #[test]
 fn a_document_that_is_all_locked_comes_back_whole() {
-    for markdown in ["- - > quoted text", "- - > quoted text\r\n"] {
+    for markdown in ["- > 1. > quoted text", "- > 1. > quoted text\r\n"] {
         let rst = rst_of(markdown);
         assert_eq!(markdown_of(&rst), markdown, "{rst:?}");
     }
@@ -119,29 +125,29 @@ fn a_document_that_is_all_locked_comes_back_whole() {
 
 #[test]
 fn the_view_shows_the_text_as_a_literal_block_under_a_hidden_marker() {
-    let rst = rst_of("Before.\n\n- - > quoted text\n\nAfter.\n");
+    let rst = rst_of("Before.\n\n- > 1. > quoted text\n\nAfter.\n");
     assert_eq!(
         rst,
-        "Before.\n\n.. omega:locked md\n\n::\n\n   - - > quoted text\n\nAfter.\n"
+        "Before.\n\n.. omega:locked md\n\n::\n\n   - > 1. > quoted text\n\nAfter.\n"
     );
-    let crlf = rst_of("Before.\r\n\r\n- - > quoted text\r\n\r\nAfter.\r\n");
+    let crlf = rst_of("Before.\r\n\r\n- > 1. > quoted text\r\n\r\nAfter.\r\n");
     assert!(
-        crlf.contains(".. omega:locked md crlf\n\n::\n\n   - - > quoted text\n"),
+        crlf.contains(".. omega:locked md crlf\n\n::\n\n   - > 1. > quoted text\n"),
         "{crlf:?}"
     );
 }
 
-const VIEW: &str = "Before.\n\n.. omega:locked md\n\n::\n\n   - - > quoted text\n\nAfter.\n";
+const VIEW: &str = "Before.\n\n.. omega:locked md\n\n::\n\n   - > 1. > quoted text\n\nAfter.\n";
 
 #[test]
 fn an_edit_to_the_literal_block_is_an_edit_to_the_text() {
     let edited = VIEW.replace("quoted text", "other words\n\n   and a line");
     assert_eq!(
         markdown_of(&edited),
-        "Before.\n\n- - > other words\n\nand a line\n\nAfter.\n"
+        "Before.\n\n- > 1. > other words\n\nand a line\n\nAfter.\n"
     );
     // A repair made there reads in Markdown.
-    let repaired = VIEW.replace("- - > quoted text", "- quoted text");
+    let repaired = VIEW.replace("- > 1. > quoted text", "- quoted text");
     let back = markdown_of(&repaired);
     assert!(
         back.contains("- quoted text\n") && locks(&back).is_empty(),
@@ -222,9 +228,9 @@ fn in_rst_the_pair_is_one_block() {
     assert!(
         session
             .flush()
-            .starts_with(".. omega:locked md\n\n::\n\n   - - > quoted text\n")
+            .starts_with(".. omega:locked md\n\n::\n\n   - > 1. > quoted text\n")
     );
-    assert_eq!(restored(session.flush()), ["- - > quoted text\n"]);
+    assert_eq!(restored(session.flush()), ["- > 1. > quoted text\n"]);
     let id = pair(&session);
     session.delete(id).unwrap();
     assert_eq!(
