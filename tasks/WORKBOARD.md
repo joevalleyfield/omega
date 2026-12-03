@@ -5,6 +5,29 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-03 (list inside a quote on a marker line).*
+
+**`- > - > q`, `- > 1. > q` and `1. > - > q` now print back** (omega
+`360997684e61`; fork `54ae68c9`, draft 21, unposted; `omega` pushed to the fork,
+fast-forward from `4d46884b`, old tip `omega-pre-list-in-quote-marker-line`).
+The cause had two parts: the in-quote branch dropped the inner item's dispatch
+signal, and the dispatcher stripped only the innermost marker of the line (a
+new opt-in flag makes it strip all of them, for that dispatch alone).
+Engineer's numbers: fork tests 7232 passed; `scripts/check.sh` exit 0 (1027
+passed outside it, 147/147 exact, 41 page tests); no real document changes in
+9,595; of 53,760 generated inputs per flavor the only transition is lossy to
+printing back (2,240 each). Trade: of the newly open CommonMark inputs 292
+differ from cmark-gfm in structure, all from the two older causes named
+below. The PM verified the commit message, tips, diff scan and push, not the
+numbers. This was the last known silent container failure in the parser. Locked
+examples in tests moved to `- - ` with a trailing space (dropped by
+`add_list_item_with_nested_empty_list`), which is still locked and cheap to fix.
+An idea of mine: next fix the two older misreadings (indented code in a quote
+read as a paragraph; a line at the outer item's column after a quote holding a
+non-paragraph block), since they now account for every measured structure
+difference among these inputs. Maintenance count: 4, so the next cycle is the
+parser fork maintenance cycle.
+
 *PM, 2026-12-02, third cycle of that date (quote on a two-deep marker line).*
 
 **The `- - > x` byte loss is fixed** (omega `6a3e1442754e`; fork `4d46884b`,
