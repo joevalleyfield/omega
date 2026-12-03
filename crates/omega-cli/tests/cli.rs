@@ -194,14 +194,14 @@ fn sem_rejects_other_files_and_flavors() {
 #[test]
 fn sem_shows_a_locked_block_which_moves_and_deletes_whole() {
     let path = std::env::temp_dir().join(format!("omega-cli-locked-{}.md", std::process::id()));
-    std::fs::write(&path, "Before.\n\n- > 1. > quoted text\n\nAfter.\n").unwrap();
+    std::fs::write(&path, "Before.\n\n- - \n  quoted text\n\nAfter.\n").unwrap();
     let file = path.to_str().unwrap();
     let out = omega(&["sem", file]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         stdout(&out),
-        "0 Document 0..38\n1 Paragraph 0..8\n2 Text 0..8\n1 Locked:md 9..30\n\
-         1 Paragraph 31..38\n2 Text 31..38\n"
+        "0 Document 0..36\n1 Paragraph 0..8\n2 Text 0..8\n1 Locked:md 9..28\n\
+         1 Paragraph 29..36\n2 Text 29..36\n"
     );
     let out = omega(&["split", file, "3", "4"]);
     assert_eq!(out.status.code(), Some(1));
@@ -210,7 +210,7 @@ fn sem_shows_a_locked_block_which_moves_and_deletes_whole() {
     assert_eq!(stdout(&out), "");
     let out = omega(&["move", file, "3", "0", "2"]);
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(stdout(&out), "Before.\n\nAfter.\n\n- > 1. > quoted text\n");
+    assert_eq!(stdout(&out), "Before.\n\nAfter.\n\n- - \n  quoted text\n");
     let out = omega(&["delete", file, "3"]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(stdout(&out), "Before.\n\nAfter.\n");

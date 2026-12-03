@@ -274,7 +274,7 @@ fn spellings_usage_errors_exit_two() {
 fn a_locked_block_is_counted_and_nothing_in_it_is_listed() {
     // The front end can't read the first block faithfully, so it is locked,
     // and the bullets it starts with are not listed.
-    let inventory = markdown("- > 1. > quoted text\n\n# seen\n");
+    let inventory = markdown("- - \n  quoted text\n\n# seen\n");
     assert_eq!(inventory.locked(), 1);
     assert!(
         rows(&inventory)

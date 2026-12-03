@@ -559,7 +559,7 @@ fn each_refusal_has_its_name() {
             &mut doc,
             &Kind::Paragraph,
             0,
-            ".. omega:locked md\n\n::\n\n   - > 1. > quoted\n"
+            ".. omega:locked md\n\n::\n\n   - - \n     quoted\n"
         ),
         Err(PutError::LockedContent)
     );

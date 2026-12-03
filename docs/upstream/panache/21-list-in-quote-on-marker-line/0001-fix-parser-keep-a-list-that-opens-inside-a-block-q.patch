@@ -1,0 +1,287 @@
+From 54ae68c9411736447ac92588a18a6a0c40b95231 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Thu, 3 Dec 2026 00:28:06 -0500
+Subject: [PATCH] fix(parser): keep a list that opens inside a block quote on
+ the marker line of a list item
+
+A list that opened inside a block quote on the marker line of a list item (`- > - > q`, `- > 1. > q`, `1. > - > q`) lost the rest of its line: the tree stopped after the inner quote's marker and no longer printed the source back.
+
+Two things were wrong. The path that opens the list inside the quote discarded the inner item's signal that a quote had opened on the marker line and its content had to be dispatched as a block, so the text after the inner quote marker was never emitted. Passing the signal on alone made things worse, because the dispatch strips the line with the container recipe, and on that line only the innermost list marker was treated as bytes the parser had already emitted: the outer item's marker was left in place and the quoted text was read as a list marker (`- > - > xyz` printed back with `x` as a marker), or, for an ordered marker, a slice ran past the end of the content and panicked.
+
+The signal is now returned, and the marker-line dispatch of a quote's content marks every list marker on the line as emitted, through a new flag on the strip recipe that is set only for that dispatch. Continuation lines and detection scans are not affected.
+
+Applies to every flavor. The new tests use synthetic inputs and check that the tree prints the source back and has the quote, list and paragraph counts cmark-gfm gives.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../src/parser/blocks/container_prefix.rs     | 27 +++++-
+ .../panache-parser/src/parser/blocks/lists.rs |  6 +-
+ crates/panache-parser/src/parser/core.rs      |  8 +-
+ .../src/parser/core/list_items.rs             |  2 +
+ .../tests/list_in_quote_on_marker_line.rs     | 82 +++++++++++++++++++
+ 5 files changed, 117 insertions(+), 8 deletions(-)
+ create mode 100644 crates/panache-parser/tests/list_in_quote_on_marker_line.rs
+
+diff --git a/crates/panache-parser/src/parser/blocks/container_prefix.rs b/crates/panache-parser/src/parser/blocks/container_prefix.rs
+index 49242130..9179f465 100644
+--- a/crates/panache-parser/src/parser/blocks/container_prefix.rs
++++ b/crates/panache-parser/src/parser/blocks/container_prefix.rs
+@@ -100,6 +100,14 @@ pub(crate) struct ContainerPrefix {
+     /// Affects only the line-0 strip semantics. Lookahead helpers and
+     /// the continuation-line strip always apply every op.
+     pub list_marker_consumed_on_line_0: bool,
++    /// True when every `ListAdvance` on the dispatch line, not just the
++    /// innermost, is a marker the core emitted on that same line: a list
++    /// opened inside a quote inside a list item (`- > - > q`) leaves the
++    /// outer item's `- ` on the line as well, and the strip has to skip it
++    /// too or the dispatcher reads the quoted text as a marker. Set only
++    /// by the marker-line dispatch of a quote's content; meaningful with
++    /// [`Self::list_marker_consumed_on_line_0`].
++    pub outer_list_markers_on_line_0: bool,
+     /// True under the Pandoc dialect, where the blockquote reader extracts
+     /// the quote's raw content line by line and skips the leading
+     /// whitespace of every *lazy* line — one carrying fewer `>` markers
+@@ -371,6 +379,7 @@ impl ContainerPrefix {
+         Self {
+             ops,
+             list_marker_consumed_on_line_0,
++            outer_list_markers_on_line_0: false,
+             lazy_blockquote_gobble: config.dialect == Dialect::Pandoc,
+             div_closer_ends_lines,
+             note_marker_op_bound,
+@@ -383,6 +392,13 @@ impl ContainerPrefix {
+         }
+     }
+ 
++    /// Mark every `ListAdvance` on the dispatch line as an emitted marker
++    /// (see [`Self::outer_list_markers_on_line_0`]).
++    pub fn with_outer_list_markers_on_line_0(mut self, emitted: bool) -> Self {
++        self.outer_list_markers_on_line_0 = emitted;
++        self
++    }
++
+     /// Build from a `BlockContext`. Equivalent to a stack with at most
+     /// one ListAdvance + one BlockQuote run + one ContentIndent, in
+     /// the order `[ListAdvance?, BlockQuote*, ContentIndent?]`. Use
+@@ -420,6 +436,7 @@ impl ContainerPrefix {
+         Self {
+             ops,
+             list_marker_consumed_on_line_0: false,
++            outer_list_markers_on_line_0: false,
+             lazy_blockquote_gobble: ctx.config.dialect == Dialect::Pandoc,
+             div_closer_ends_lines: false,
+             note_marker_op_bound: None,
+@@ -444,6 +461,7 @@ impl ContainerPrefix {
+         Self {
+             ops,
+             list_marker_consumed_on_line_0: false,
++            outer_list_markers_on_line_0: false,
+             lazy_blockquote_gobble: false,
+             div_closer_ends_lines: false,
+             note_marker_op_bound: None,
+@@ -522,6 +540,7 @@ impl ContainerPrefix {
+         Self {
+             ops,
+             list_marker_consumed_on_line_0,
++            outer_list_markers_on_line_0: false,
+             lazy_blockquote_gobble: dialect == Dialect::Pandoc,
+             div_closer_ends_lines: false,
+             note_marker_op_bound: None,
+@@ -694,6 +713,7 @@ impl ContainerPrefix {
+         Self {
+             ops: SmallVec::from_slice(ops_slice),
+             list_marker_consumed_on_line_0,
++            outer_list_markers_on_line_0: false,
+             lazy_blockquote_gobble: false,
+             div_closer_ends_lines: false,
+             note_marker_op_bound: None,
+@@ -763,6 +783,7 @@ impl ContainerPrefix {
+         Self {
+             ops,
+             list_marker_consumed_on_line_0: self.list_marker_consumed_on_line_0,
++            outer_list_markers_on_line_0: self.outer_list_markers_on_line_0,
+             lazy_blockquote_gobble: self.lazy_blockquote_gobble,
+             div_closer_ends_lines: self.div_closer_ends_lines,
+             note_marker_op_bound,
+@@ -806,7 +827,9 @@ impl ContainerPrefix {
+                     s = strip_bq_with_gobble(s, run, self.lazy_blockquote_gobble);
+                     i += run;
+                 }
+-                StripOp::ListAdvance(n) if self.is_innermost_list_advance(i) => {
++                StripOp::ListAdvance(n)
++                    if self.is_innermost_list_advance(i) || self.outer_list_markers_on_line_0 =>
++                {
+                     s = if self.list_marker_consumed_on_line_0 {
+                         advance_emitted_marker_columns(s, n as usize)
+                     } else {
+@@ -856,7 +879,7 @@ impl ContainerPrefix {
+         while i < ops.len() {
+             match ops[i] {
+                 StripOp::ListAdvance(n) => {
+-                    if Some(i) != last_list_idx {
++                    if Some(i) != last_list_idx && !self.outer_list_markers_on_line_0 {
+                         s = strip_list_indent(s, n as usize);
+                     } else if self.list_marker_consumed_on_line_0 {
+                         s = advance_emitted_marker_columns(s, n as usize);
+diff --git a/crates/panache-parser/src/parser/blocks/lists.rs b/crates/panache-parser/src/parser/blocks/lists.rs
+index 6bcb02ef..5871cffc 100644
+--- a/crates/panache-parser/src/parser/blocks/lists.rs
++++ b/crates/panache-parser/src/parser/blocks/lists.rs
+@@ -1945,17 +1945,13 @@ fn finish_list_item_with_optional_nested(
+                     virtual_marker_space: inner_match.virtual_marker_space,
+                 };
+                 let inner_emitted = emit_list_item(builder, &inner_item, config);
+-                // The inner item's signal is dropped here: dispatching its
+-                // content re-reads the physical line past a list that this
+-                // path opened inside a quote, and mislabels the text.
+-                let _ = finish_list_item_with_optional_nested(
++                return finish_list_item_with_optional_nested(
+                     containers,
+                     builder,
+                     inner_emitted,
+                     inner_match.virtual_marker_space,
+                     config,
+                 );
+-                return ListItemFinish::Done;
+             }
+         }
+ 
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 4bd5b7d6..f478fcc1 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -122,6 +122,10 @@ pub struct Parser<'a> {
+     after_metadata_block: bool,
+     at_note_body_start: bool,
+     dispatch_list_marker_consumed: bool,
++    /// Set with `dispatch_list_marker_consumed` by the marker-line dispatch of a
++    /// quote's content: every list marker on the line has been emitted, not
++    /// only the innermost.
++    dispatch_outer_list_markers_emitted: bool,
+     diagnostics: Diagnostics,
+     origin: ParseOrigin,
+     hugo_lookahead: std::cell::RefCell<super::blocks::hugo::LookaheadCache>,
+@@ -163,6 +167,7 @@ impl<'a> Parser<'a> {
+             after_metadata_block: false,
+             at_note_body_start: false,
+             dispatch_list_marker_consumed: false,
++            dispatch_outer_list_markers_emitted: false,
+             diagnostics: Diagnostics::new(),
+             origin,
+             hugo_lookahead: std::cell::RefCell::default(),
+@@ -2254,7 +2259,8 @@ impl<'a> Parser<'a> {
+             &self.containers.stack,
+             self.dispatch_list_marker_consumed,
+             self.config,
+-        );
++        )
++        .with_outer_list_markers_on_line_0(self.dispatch_outer_list_markers_emitted);
+ 
+         if let Some(dispatch) = self.try_fold_list_item_buffer_into_setext(stripped_content) {
+             return dispatch;
+diff --git a/crates/panache-parser/src/parser/core/list_items.rs b/crates/panache-parser/src/parser/core/list_items.rs
+index 309a5730..dd2f0b63 100644
+--- a/crates/panache-parser/src/parser/core/list_items.rs
++++ b/crates/panache-parser/src/parser/core/list_items.rs
+@@ -287,8 +287,10 @@ impl<'a> Parser<'a> {
+         };
+         let pos_before = self.pos;
+         self.dispatch_list_marker_consumed = true;
++        self.dispatch_outer_list_markers_emitted = true;
+         let dispatch = self.parse_inner_content(&content, Some(&content));
+         self.dispatch_list_marker_consumed = false;
++        self.dispatch_outer_list_markers_emitted = false;
+         self.pos = pos_before;
+         match dispatch {
+             LineDispatch::Consumed(n) => n.saturating_sub(1),
+diff --git a/crates/panache-parser/tests/list_in_quote_on_marker_line.rs b/crates/panache-parser/tests/list_in_quote_on_marker_line.rs
+new file mode 100644
+index 00000000..c23f750d
+--- /dev/null
++++ b/crates/panache-parser/tests/list_in_quote_on_marker_line.rs
+@@ -0,0 +1,82 @@
++//! A list that opens inside a block quote on the marker line of a list item
++//! (`- > - > q`, `- > 1. > q`) keeps its text. The tree used to stop after the
++//! inner quote's marker and drop the rest of the line, so it no longer printed
++//! the source back.
++
++use panache_parser::syntax::SyntaxKind;
++use panache_parser::{Flavor, ParserOptions, parse};
++
++const FLAVORS: [Flavor; 3] = [Flavor::CommonMark, Flavor::Gfm, Flavor::Pandoc];
++
++/// Parse under each flavor, check the tree prints the input back, and return
++/// the number of block quotes, lists and paragraphs in it, per flavor.
++fn counts(input: &str) -> Vec<(usize, usize, usize)> {
++    FLAVORS
++        .iter()
++        .map(|&flavor| {
++            let tree = parse(input, Some(ParserOptions::for_flavor(flavor)));
++            assert_eq!(tree.text().to_string(), input, "{flavor:?} prints back");
++            let count = |kind| tree.descendants().filter(|n| n.kind() == kind).count();
++            (
++                count(SyntaxKind::BLOCK_QUOTE),
++                count(SyntaxKind::LIST),
++                count(SyntaxKind::PARAGRAPH),
++            )
++        })
++        .collect()
++}
++
++#[test]
++fn a_list_in_a_quote_on_a_marker_line_keeps_its_text() {
++    for input in [
++        "- > - > quoted text\n",
++        "- > - > quoted text\n\nafter\n",
++        "- > - > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n",
++        "- > 1. > q\n",
++        "1. > - > q\n",
++        "1. > 1. > q\n",
++        "* > - > q\n",
++        "  - > - > q\n",
++    ] {
++        for c in counts(input) {
++            assert_eq!(c.0, 2, "two quotes in {input:?}");
++            assert_eq!(c.1, 2, "two lists in {input:?}");
++            assert!(c.2 >= 1, "the inner quote holds a paragraph in {input:?}");
++        }
++    }
++}
++
++#[test]
++fn the_text_after_such_a_line_stays_a_separate_paragraph() {
++    let input = "- > - > quoted text\n\nafter\n";
++    for c in counts(input) {
++        assert_eq!(c, (2, 2, 2), "{input:?}");
++    }
++}
++
++#[test]
++fn a_quote_continued_on_the_next_line_stays_one_quote() {
++    let input = "- > - > p\n  > > q\n";
++    for c in counts(input) {
++        assert_eq!(c.1, 2, "{input:?}");
++    }
++}
++
++#[test]
++fn other_shapes_on_such_a_line_print_back() {
++    for input in [
++        "- > - > # h\n",
++        "- > - > <div>\n\nafter\n",
++        "- > - > > q\n",
++        "- > - > - x\n",
++        "- > - > 1. x\n",
++        "- > 1. > ```\n  > > code\n",
++        "- > - > p\n  > > q\n",
++        "> - > - > q\n>\n> after\n",
++        "- - > - > q\n",
++        "- > - > - > q\n",
++        "- > 1. >     q\n",
++    ] {
++        counts(input);
++    }
++}
+-- 
+2.54.0
+

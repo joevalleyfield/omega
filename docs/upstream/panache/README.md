@@ -95,6 +95,8 @@ Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 **20** (2026-12-02) is one commit, `4d46884b`, on top of 19 on `omega`; its folder is `20-quote-on-nested-marker-line/`. It keeps the text of a block quote that opens on the marker line of a list inside a list item (`- - > q`), where the tree stopped after the quote marker and no longer printed back. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
+**21** (2026-12-03) is one commit, `54ae68c9`, on top of 20 on `omega`; its folder is `21-list-in-quote-on-marker-line/`. It keeps the text of a list that opens inside a block quote on the marker line of a list item (`- > - > q`, `- > 1. > q`), where the tree stopped after the inner quote marker and no longer printed back; the strip of the marker line now reads every list marker on it as emitted, through a new flag set only for that dispatch. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
+
 **Saved patches, regenerated 2026-11-30.** The `*.patch` files in folders 11
 to 17 are now `git format-patch` output of the eight commits as rebased onto
 upstream `248a132d`, on the local branch `omega-rebase-248a132d`. They are one

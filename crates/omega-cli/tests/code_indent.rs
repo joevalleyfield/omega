@@ -490,7 +490,7 @@ fn carried_math_and_locked_text_keep_shared_indentation() {
         for source in [
             "<pre>\n  a\n    b\n  </pre>\n",
             "$$\n  a\n    b\n$$\n",
-            "- > 1. >     quoted text\n      more\n",
+            "- - \n      quoted text\n      more\n",
         ] {
             let tree = md.embed(source);
             let wanted = tree.semantic(source);
