@@ -5,6 +5,26 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-02, third cycle of that date (quote on a two-deep marker line).*
+
+**The `- - > x` byte loss is fixed** (omega `6a3e1442754e`; fork `4d46884b`,
+draft 20, unposted; `omega` pushed to the fork, fast-forward from `c3c0ec32`,
+old tip `omega-pre-quote-on-nested-marker`). The inner item's signal that a
+quote opened on the marker line was dropped; it is now passed on. Engineer's
+numbers: fork tests 7228 passed; `scripts/check.sh` exit 0; no real document
+changes in 9,587; of 156,360 generated documents the only transition is lossy
+to printing back (15,300 CommonMark). Trade: of those newly open inputs 6,372
+differ from cmark-gfm in structure, from two older causes (indented code in a
+quote read as a paragraph; a line at the outer item's column after a quote
+holding a heading, break, HTML block or fence stays in the inner item), none
+in real documents. The PM verified the commit message, tips and push, not the
+numbers. **Still open and silent:** a list inside a quote on a marker line
+(`- > - > q`, `- > 1. > q`) still fails to print back (the dispatcher strips
+only the innermost marker; the engineer's trial made it worse and reverted
+it); it is the still-locked example in tests. An idea of mine: next fix the
+two older misreading causes, since they now account for most generated
+differences. Maintenance count: 3.
+
 *PM, 2026-12-02, second cycle of that date (HTML block in a quote in a deep list).*
 
 **`261130-carried-text-in-containers` is closed** (`beba1a3bd6e2`). The parser
