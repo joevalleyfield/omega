@@ -1,4 +1,4 @@
-From 8056609580a63032eb6f57abc3b8c1af381cdde2 Mon Sep 17 00:00:00 2001
+From 3f9f939842093551bff43ff7ca54ef078054fd07 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 01:09:51 -0500
 Subject: [PATCH] fix(parser): end an unclosed fence with its CommonMark list
@@ -344,10 +344,10 @@ index 00000000..e385d9f4
 @@ -0,0 +1 @@
 +flavor = "commonmark"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index 72d895b1..aa73ab32 100644
+index ffc9be42..b6192cfa 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -1484,6 +1484,7 @@ golden_test_cases!(
+@@ -1485,6 +1485,7 @@ golden_test_cases!(
      reference_link_code_span_precedence,
      reference_links,
      spaced_reference_links,
@@ -656,6 +656,3 @@ index 00000000..56dad5ba
 +      PLAIN@243..245
 +        TEXT@243..244 "x"
 +        NEWLINE@244..245 "\n"
--- 
-2.54.0
-

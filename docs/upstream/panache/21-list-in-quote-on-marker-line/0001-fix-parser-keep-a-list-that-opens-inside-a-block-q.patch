@@ -1,4 +1,4 @@
-From 54ae68c9411736447ac92588a18a6a0c40b95231 Mon Sep 17 00:00:00 2001
+From b39f244f279a377bece6b15dc160ac21f4a4323c Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Thu, 3 Dec 2026 00:28:06 -0500
 Subject: [PATCH] fix(parser): keep a list that opens inside a block quote on
@@ -282,6 +282,3 @@ index 00000000..c23f750d
 +        counts(input);
 +    }
 +}
--- 
-2.54.0
-

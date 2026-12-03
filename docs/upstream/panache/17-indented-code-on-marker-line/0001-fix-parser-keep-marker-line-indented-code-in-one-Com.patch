@@ -1,4 +1,4 @@
-From 729abd7b5d3363d0cf44301fc2385ff31c94b3b6 Mon Sep 17 00:00:00 2001
+From c57194d5408adac2c50c6b19956344418bf444e5 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 20:47:50 -0500
 Subject: [PATCH] fix(parser): keep marker-line indented code in one CommonMark
@@ -463,10 +463,10 @@ index 00000000..e385d9f4
 @@ -0,0 +1 @@
 +flavor = "commonmark"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index 5465cf9f..4ed76a51 100644
+index 24949fd7..bafbe390 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -1486,6 +1486,7 @@ golden_test_cases!(
+@@ -1487,6 +1487,7 @@ golden_test_cases!(
      spaced_reference_links,
      unclosed_fence_ends_with_list_item_commonmark,
      quote_marker_short_of_list_item_commonmark,
@@ -899,6 +899,3 @@ index 00000000..82461dc6
 +        WHITESPACE@527..533 "      "
 +        TEXT@533..534 "y"
 +        NEWLINE@534..535 "\n"
--- 
-2.54.0
-

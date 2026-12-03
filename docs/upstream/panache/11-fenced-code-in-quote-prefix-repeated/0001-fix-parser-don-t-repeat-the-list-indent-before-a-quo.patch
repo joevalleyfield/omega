@@ -1,7 +1,7 @@
-From a1c5ab6f64fea6f6c69c029a565660c1bd2df3c2 Mon Sep 17 00:00:00 2001
+From 78225a67bf46159c4fdf64334cb3cbf4c246ceca Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 26 Nov 2026 10:54:57 -0500
-Subject: [PATCH 1/2] fix(parser): don't repeat the list indent before a quoted
+Subject: [PATCH] fix(parser): don't repeat the list indent before a quoted
  fence
 
 A fenced code block in a blockquote inside a list item, with the quote opening on a continuation line, gained a second copy of the item's indent before its opening fence: `- item\n  > ```\n` printed back as `- item\n  >   ```\n`, so the tree was no longer lossless and every later range was shifted. The core has already emitted the opening line's `>` markers and the indent in front of them, but the fence opener flushed that indent as a `LINE_PREFIX` again when it stripped the markers. It now only skips it. Math fences share the opener and are fixed too.
@@ -92,10 +92,10 @@ index 00000000..e385d9f4
 @@ -0,0 +1 @@
 +flavor = "commonmark"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index 76eef575..b4c842b9 100644
+index 1850c2d7..6a46440e 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -866,6 +866,7 @@ golden_test_cases!(
+@@ -867,6 +867,7 @@ golden_test_cases!(
      fenced_code,
      fenced_code_in_definition,
      fenced_code_in_list_blockquote,
@@ -245,6 +245,3 @@ index 00000000..704186df
 +  PARAGRAPH@148..154
 +    TEXT@148..153 "after"
 +    NEWLINE@153..154 "\n"
--- 
-2.54.0
-

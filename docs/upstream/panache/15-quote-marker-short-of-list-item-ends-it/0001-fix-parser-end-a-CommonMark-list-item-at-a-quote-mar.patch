@@ -1,4 +1,4 @@
-From e002bee39dd8d6629a5d4d2376fe08b4b536c016 Mon Sep 17 00:00:00 2001
+From 9eba07b006816aac4ae7b9acb65ebbd2510ad13c Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Sat, 28 Nov 2026 10:33:44 -0500
 Subject: [PATCH] fix(parser): end a CommonMark list item at a quote marker
@@ -232,10 +232,10 @@ index 00000000..e385d9f4
 @@ -0,0 +1 @@
 +flavor = "commonmark"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index aa73ab32..09fefe36 100644
+index b6192cfa..e4b3e69d 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -1485,6 +1485,7 @@ golden_test_cases!(
+@@ -1486,6 +1486,7 @@ golden_test_cases!(
      reference_links,
      spaced_reference_links,
      unclosed_fence_ends_with_list_item_commonmark,
@@ -697,6 +697,3 @@ index 00000000..5ccbe1cc
 +            NEWLINE@386..387 "\n"
 +  BLANK_LINE@387..388
 +    BLANK_LINE@387..388 "\n"
--- 
-2.54.0
-

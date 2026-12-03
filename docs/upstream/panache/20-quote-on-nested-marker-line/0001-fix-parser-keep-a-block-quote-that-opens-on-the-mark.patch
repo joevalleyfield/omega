@@ -1,4 +1,4 @@
-From 4d46884badb54f61bd3531fd178034b6a8fd8431 Mon Sep 17 00:00:00 2001
+From e0d8e17a7891a80b9b475f772586357bb41aa9be Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Wed, 2 Dec 2026 20:29:49 -0500
 Subject: [PATCH] fix(parser): keep a block quote that opens on the marker line
@@ -127,6 +127,3 @@ index 00000000..4ce2edd5
 +        quotes_and_paragraphs(input);
 +    }
 +}
--- 
-2.54.0
-

@@ -1,4 +1,4 @@
-From 3589188a754ea305ec9a94caf89d2bafddaf6ba8 Mon Sep 17 00:00:00 2001
+From 812267010585da21f339e1ca2b795c7b46ebef75 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 26 Nov 2026 12:21:30 -0500
 Subject: [PATCH] fix(parser): fold a multi-line setext heading in a list item
@@ -25,7 +25,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_setext_multiline_in_list_item_commonmark.snap
 
 diff --git a/crates/panache-parser/src/parser/block_dispatcher.rs b/crates/panache-parser/src/parser/block_dispatcher.rs
-index 550b4bc0..3e93ae14 100644
+index 57705b86..c6d9774a 100644
 --- a/crates/panache-parser/src/parser/block_dispatcher.rs
 +++ b/crates/panache-parser/src/parser/block_dispatcher.rs
 @@ -190,6 +190,10 @@ pub(crate) struct BlockContext<'a> {
@@ -39,7 +39,7 @@ index 550b4bc0..3e93ae14 100644
      /// Backtick runs buffered into the innermost open paragraph (or list item)
      /// that are still waiting for a closer.
      ///
-@@ -3184,6 +3188,14 @@ impl BlockParser for SetextHeadingParser {
+@@ -3172,6 +3176,14 @@ impl BlockParser for SetextHeadingParser {
              return None;
          }
  
@@ -421,10 +421,10 @@ index 00000000..e385d9f4
 @@ -0,0 +1 @@
 +flavor = "commonmark"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index 25110951..6764ae66 100644
+index 2af8c9e9..78713ff2 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -945,6 +945,7 @@ golden_test_cases!(
+@@ -946,6 +946,7 @@ golden_test_cases!(
      setext_headings,
      setext_after_setext_multiline_paragraph_pandoc,
      setext_heading_in_list_item_commonmark,
@@ -559,6 +559,3 @@ index 00000000..f2948947
 +        SETEXT_HEADING_UNDERLINE@105..108
 +          SETEXT_HEADING_UNDERLINE@105..108 "==="
 +        NEWLINE@108..109 "\n"
--- 
-2.54.0
-

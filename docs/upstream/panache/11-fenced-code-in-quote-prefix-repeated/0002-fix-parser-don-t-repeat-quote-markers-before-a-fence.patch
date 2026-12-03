@@ -1,8 +1,8 @@
-From f15e8b6592906419d656d4d06f327fa8b3ea421a Mon Sep 17 00:00:00 2001
+From 62877b7fe8747f902e985cfa29308bb8585ef613 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 26 Nov 2026 10:55:54 -0500
-Subject: [PATCH 2/2] fix(parser): don't repeat quote markers before a fence on
- a marker line
+Subject: [PATCH] fix(parser): don't repeat quote markers before a fence on a
+ marker line
 
 A fenced code block on a list marker's line inside a blockquote printed the quote's `>` twice: `> - ```\n` printed back as `> - > ```\n`. The core has already emitted those markers when it dispatches the marker line, so the fence opener no longer re-emits them. In a quote, list, quote nesting (`> - > ```\n`), the opener also stripped every `>` before the list indent, so the inner marker ended up in the fence token (`> ``\``). That line now uses the dispatch tail, which strips the prefix in stack order.
 
@@ -126,10 +126,10 @@ index 00000000..e385d9f4
 @@ -0,0 +1 @@
 +flavor = "commonmark"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index b4c842b9..25110951 100644
+index 6a46440e..2af8c9e9 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -867,6 +867,7 @@ golden_test_cases!(
+@@ -868,6 +868,7 @@ golden_test_cases!(
      fenced_code_in_definition,
      fenced_code_in_list_blockquote,
      fenced_code_in_list_item_blockquote_commonmark,
@@ -236,6 +236,3 @@ index 00000000..980f87a9
 +  PARAGRAPH@81..87
 +    TEXT@81..86 "after"
 +    NEWLINE@86..87 "\n"
--- 
-2.54.0
-

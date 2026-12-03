@@ -1,4 +1,4 @@
-From 64f9c37613b6e8afabe072ba5288404268839ebd Mon Sep 17 00:00:00 2001
+From 49aad60f43bd2198a8866513c8aa2b3a4deb1ca3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 1 Dec 2026 20:30:42 -0500
 Subject: [PATCH] fix(parser): keep a tab before a quote marker at a list
@@ -25,7 +25,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  create mode 100644 crates/panache-parser/tests/quote_marker_tab_prefix.rs
 
 diff --git a/crates/panache-parser/src/parser/block_dispatcher.rs b/crates/panache-parser/src/parser/block_dispatcher.rs
-index 3e93ae14..f91bd07e 100644
+index c6d9774a..ce989851 100644
 --- a/crates/panache-parser/src/parser/block_dispatcher.rs
 +++ b/crates/panache-parser/src/parser/block_dispatcher.rs
 @@ -18,8 +18,7 @@ use super::diagnostics::Diagnostics;
@@ -446,6 +446,3 @@ index 00000000..17a005d6
 +    assert_prints_back("1. > x\n\t> y\n");
 +    assert_prints_back("Term\n: def\n\t> y\n");
 +}
--- 
-2.54.0
-

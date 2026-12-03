@@ -15,6 +15,8 @@ its title and a golden case of the same name). The maintainer fixed #562 and
 filed. Ω carries them on `v3.20.0`, where `omega-md`'s tests for each still
 fail without them. The user decides what goes upstream, and when.
 
+Saved patches of 11 to 21 apply to upstream `ce64d4e0` (regenerated 2026-12-03; with upstream's parser alone, `omega-md`'s tests for them still fail).
+
 Earlier status: the branches were published on the public fork,
 [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).
 Issues and PRs follow the plan the user approved: issues first for the larger

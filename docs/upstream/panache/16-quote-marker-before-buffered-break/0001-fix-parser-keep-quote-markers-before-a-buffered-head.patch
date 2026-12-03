@@ -1,4 +1,4 @@
-From 82083ddefdb558a4de40855947682738d823d630 Mon Sep 17 00:00:00 2001
+From 4587dff85c69443fe98d26c3686d65ee9dc870fd Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 20:45:20 -0500
 Subject: [PATCH] fix(parser): keep quote markers before a buffered heading or
@@ -115,10 +115,10 @@ index 00000000..e385d9f4
 @@ -0,0 +1 @@
 +flavor = "commonmark"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index 09fefe36..5465cf9f 100644
+index e4b3e69d..24949fd7 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -1486,6 +1486,7 @@ golden_test_cases!(
+@@ -1487,6 +1487,7 @@ golden_test_cases!(
      spaced_reference_links,
      unclosed_fence_ends_with_list_item_commonmark,
      quote_marker_short_of_list_item_commonmark,
@@ -319,6 +319,3 @@ index 00000000..9035861f
 +        HORIZONTAL_RULE@210..220
 +          HORIZONTAL_RULE@210..219 "      ---"
 +          NEWLINE@219..220 "\n"
--- 
-2.54.0
-
