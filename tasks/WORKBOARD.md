@@ -5,6 +5,22 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-03 (parser fork maintenance, count reset to 0).*
+
+**The fork is rebased onto upstream `ce64d4e0`** (omega `b6453bbd2186`; fork
+`omega` `b39f244f`, 12 commits, none dropped, no conflicts; old tip
+`omega-pre-ce64d4e0` at `54ae68c9`; `omega` pushed to the fork with
+`--force-with-lease`; the fork's `main` fast-forwarded). Upstream's 9 commits
+changed nothing we read differently. Engineer's numbers: fork tests 7243
+passed; `scripts/check.sh` 1027 passed, 147/147 exact, 41 page tests; of 9,867
+real documents the summaries are byte-identical; of 2,025,227 generated inputs
+per flavor no newly failing print back, panic or syntax-tree change. The PM
+verified tips, messages and the push, not the numbers. **To check:** the
+`Build and Test` run on the fork's `main` was still queued after about 12
+minutes. The next focus is the older misreadings named below (indented code in
+a quote read as a paragraph; a line at the outer item's column after a quote
+holding a non-paragraph block). Maintenance count: 0.
+
 *PM, 2026-12-03 (list inside a quote on a marker line).*
 
 **`- > - > q`, `- > 1. > q` and `1. > - > q` now print back** (omega
