@@ -5,6 +5,22 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-03, second cycle of that date (moves of tab-indented rST blocks).*
+
+**A `move` of a block with tab-indented lines in rST now works** (omega
+`3cd11fe005d9`; `261201-move-tab-indented-block-refused` stays open). On a
+failed first try, `move` retries once with tabs expanded to the next multiple
+of 8, and an opaque node is compared with tabs read at its own column. Engineer's
+numbers, from a throwaway generator: of 4,908 moves, 251 refused before are
+accepted now, none accepted before is refused now, and no accepted output
+differs between builds. **Still refused:** 8 moves (about 0.2%) that accept on
+the spaced text, all with a tab in a list item's own marker-line indentation;
+next, read the prefix's columns, then close. The other writes using the same
+dedent (`nest_item`, `unnest_item`, `enclose`, `dissolve`, `split`, `merge`)
+don't retry yet. The PM verified the commit's contents and tips, not the
+numbers. This leaves the parser misreadings below as the next candidates, with
+the task's residual first. Maintenance count: 1.
+
 *PM, 2026-12-03 (parser fork maintenance, count reset to 0).*
 
 **The fork is rebased onto upstream `ce64d4e0`** (omega `b6453bbd2186`; fork
