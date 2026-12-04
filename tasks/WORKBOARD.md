@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-04 (line endings measured).*
+
+**Mixed line endings are rare, and Ω's writes mishandle them in three small ways** (omega `9a127c691c4c`, task `261201-line-ending-dialects`, still inception; the survey is `tools/line_ending_survey.py`). Engineer's numbers: of 109 dogfood files none mix; of 39 corpus files 1 mixes (built on purpose); of 32 harvested documents 1; of 2,842 third-party files 0. They arise from foreign text embedded in a document. On a constructed mixed document, inserted lines take `\n` even in a CRLF section, split re-spells a kept CRLF line as LF, and a move adds its blank line as `\n`. The PM verified the commit and its contents, not the numbers. **For the user:** which rule gives added lines their ending (first line, majority, nearest preceding line, enclosing section); the engineer left it open, and a narrow fix for the split finding waits on it. Maintenance count: 3.
+
 *PM, 2026-12-03, second cycle of that date (moves of tab-indented rST blocks).*
 
 *Engineer, 2026-12-04: `261201-move-tab-indented-block-refused` is closed. Tab
