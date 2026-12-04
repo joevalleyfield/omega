@@ -2,7 +2,7 @@ Filed as: 261201-line-ending-dialects
 FKA:
 AKA: line endings as spelling; local line-ending dialect; mixed endings experiment
 
-keywords: model, trivia, investigation, inception, fidelity, research
+keywords: model, trivia, investigation, experiment, fidelity, research
 
 Parent: `261011-omega-requirements`
 Depends on:
@@ -29,10 +29,105 @@ A written line ending follows the surrounding spelling, within a section where
 that is local, and a style or config can say which. Whether a line ending
 counts as meaning is decided once, for carried text, in the equality rules (Q7).
 
+## Experiment Results (2026-12-04)
+The measurement is `tools/line_ending_survey.py` (kept; read-only; not in
+`scripts/check.sh`): `files NAME=DIR ...` counts by file and by section (a
+section runs from one heading to the next), `harvest` counts over the
+transcripts through `tools/harvest.py`. Section counts below are for the files
+that mix endings. The write experiment was by hand on the built `omega`
+binary over two small documents (below), reading the produced bytes.
+
+**How endings occur** (observed):
+
+| Set | Files | Uniform LF | Uniform CRLF | Mixed | Lone CR |
+|---|---|---|---|---|---|
+| `corpus/` (md, rst) | 39 | 36 | 2 | 1 | 0 |
+| `docs/`, `tasks/`, README and the other root files (dogfood) | 109 | 108 | 1 | 0 | 0 |
+| `harvest/` (git-ignored samples and picks from transcripts) | 32 | 31 | 0 | 1 | 0 |
+| `third_party/` (md, rst, txt, 2842 files, upstream checkouts) | 2842 | 2804 | 34 | 0 | 0 |
+
+(4 third-party files have no line ending; 3 corpus files lack a final one.)
+
+- Every mixed file is deliberate or incidental, none is a human's editing
+  history. The corpus one, `md/adversarial/fence-in-quoted-list.md`, was
+  built half CRLF (35 LF, 12 CRLF lines). Its two sections are each uniform
+  (section-local). The harvest one, `samples/md-fence-info.md` (141 LF, 9
+  CRLF), is a conversation with CRLF **segments**: a fenced `yaml` block
+  and a `stdout:` tool output from a Windows-side shell inside an LF
+  transcript. 2 of its 20 sections mix inside the section; the CRLF runs are
+  fenced or output blocks, not prose.
+- The one uniform-CRLF file under `docs/` is a bug demo under `upstream/panache/`
+  (and 2 in the corpus, added for the CRLF work). No lone CR anywhere.
+- Over the harvested transcripts (read-only, `harvest.py messages()`, this
+  project's own sessions skipped): the 790 files an assistant wrote
+  (`authored`) have no CR at all. Of 4130 user prose messages, 2 mix endings
+  (pasted text). Of 30954 tool outputs, 10204 mix, nearly all inside one
+  output (an LF envelope or header around CRLF file content); 36 of those
+  are section-local by the heading rule, the rest are not meaningful as
+  sections. So the section-local shape that does occur is an **embedded
+  block of foreign text**, and it was never a prose section in the sample.
+- tentatively concluded (inferred from the above, small samples): in the
+  corpora available here mixed endings are rare (1 of 39, 1 of 32, 0 of 2842
+  upstream), and come from embedding or concatenating foreign text, which
+  favors a model that can hold a CRLF run inside an LF document (a local
+  dialect) over one that assumes one ending per file. The sample has no
+  Windows-editing case (a CRLF file edited on Unix), so that shape is
+  untested by data, only by the constructed files.
+
+**What writes do on mixed documents** (observed; binary `omega` on
+`m.md` and `m.rst`: a CRLF section "One" (title, paragraph, bullet list)
+then an LF section "Two", insert, put, put-insert, split, retype, move,
+delete). Controls on an all-CRLF document behave as the README proposes.
+
+| Operation | In the CRLF section of a mixed document | In the LF section | All-CRLF control |
+|---|---|---|---|
+| `insert` a paragraph (`insert_source`) | new lines end in `\n`, also between CRLF lines | `\n` | `\r\n` |
+| `insert` source with its own CRLF | passed through as given: first line `\r\n`, next `\n` if given so | as given | |
+| `put` two lines of text (as given: `a\nb`) | the lines keep the `\n` handed in, but the block's original trailing ending stays `\r\n`: one paragraph ends `\n` then `\r\n` | `\n` | |
+| `put-insert` | `\n` | `\n` | |
+| `retype` paragraph to heading | `## alpha beta\n` (the two CRLF lines become one LF line) | `\n` | `\r\n` |
+| `split` a paragraph | the kept first line is re-spelled `\r\n` to `\n` and the new blank line is `\n` | `\n` | blank line `\r\n`, first line untouched |
+| `move` a block across sections | its own lines keep their ending (CRLF stays CRLF in the LF section, LF stays LF in the CRLF section); the added blank line takes `\n` | same | |
+| `delete` | exact (the block's own lines, CRLF or LF) | exact | |
+
+So the rule in effect (observed) is the README's own line for mixed
+documents: a structured write ends added lines in `\n`, the lines it leaves
+alone keep theirs. Three results go past that line and are findings:
+
+1. **A write in a CRLF section of a mixed document re-spells lines it did
+   not mean to touch** (`split`, `retype`: "alpha\r\n" became "alpha\n"). The
+   README's text-edit rule ("a line the edit left alone keeps its ending")
+   holds for the Text pane, but not for the structured write here.
+2. **A block can end up with two endings** (`put` of several lines in a CRLF
+   section; `move` between sections), which is lawful for Ω (trivia) but
+   reads as an accident to someone in an editor that shows line endings.
+3. **Carried text in a CRLF document** (the 11 refusals in
+   `261129-foreign-view-writes`) is the same mechanism seen through equality:
+   the writer chooses the document's dominant ending for the text it
+   adds. In a *mixed* document the choice is the open part (`\n` today).
+
+Candidate rules for an added line, as options (proposed, not chosen, user
+decides): (a) the document's first line, (b) the majority, (c) the nearest
+preceding line (the README's text-pane rule, so the same rule as the page),
+(d) the enclosing section's ending, with the file's first/majority as
+fallback. On the two documents above (c) and (d) give the same result
+everywhere except the first line of a section whose predecessor lies in the
+other dialect, which is where the options differ. An all-CRLF or all-LF file
+is unchanged by every option.
+
+One more observation (inferred, not verified against a reference reader):
+`retype` of a paragraph whose lines end in a lone CR makes `## alpha\rbeta
+gamma\n`, one title in Panache's reading, but CommonMark counts a lone CR as
+a line end, so a reader would see a heading and a paragraph. Pandoc's
+CommonMark reader drops the CR and cannot arbitrate. Lone CR is absent from
+all samples; it is noted for the escape-ladder step (1), a trivia choice.
+
 ## Next Actions
-- Experiment first (user, 2026-12-01: "some experimentation"): measure how
-  mixed or section-local endings occur in the corpus and the harvested
-  documents (counts by file and by section), and what Ω does on writes there.
-  Throwaway script; record the numbers here.
+- Decide with the user which added-line rule to propose (options (a) to (d)
+  above) after reading it against the style config drafts
+  (`261129-stage-1-styles`); no code change is made here.
+- Consider a narrow follow-on for finding 1 (a structured write must not
+  re-spell a line it leaves alone: `split`, `retype` in a CRLF section of a
+  mixed document), once the rule above is chosen, since the fix depends on it.
 - Then consider line-ending harmony together with the spelling inventory and
   the style config drafts (`261129-stage-1-styles`), not alone.
