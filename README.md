@@ -1421,15 +1421,24 @@ meaning something else with nothing reported.)
   changed before are read the same now, and none changes now that wouldn't if
   it were written with spaces.
 - **The raw text then depends on the containers around the block**, which the
-  checks of structured writes compare. A move that puts a block under
-  other lists or quotes can then be refused, where the block's tabs would be
+  checks of structured writes compare. A move that puts a block under other
+  lists or quotes could then be refused, where the block's tabs would be
   another width there (*observed*: 19 of 1,895 moves to the top of a
-  document that were accepted before; the earlier result had changed a tab's
-  width in most). A refusal says so and changes nothing.
-- **Structured writes** don't yet re-indent a line with such a tab, so a
-  move that would put its block at another column can be refused, though the
-  same move of the text written with spaces succeeds
-  (`tasks/open/261201-move-tab-indented-block-refused.md`).
+  document that were accepted before). A move's check now reads each tab in
+  raw text at the column of its node (below), so these are accepted again
+  where the block means the same.
+- **Structured writes** keep a tab-indented line's tab when a move leaves
+  the result meaning the same. When that is refused, a move tries again with
+  the indentation of each line of the block written as the spaces docutils
+  reads it as, so that the container's columns come off as docutils counts
+  them, and a tab that begins in the container's indentation and reaches past
+  it no longer leaves the line at its old columns. The check compares a
+  block's raw text with each tab read at its node's column, since the raw
+  text keeps a tab only where the block's column agrees with the view's
+  (*decided*: user, 2026-12-01, that refusals are transitional;
+  `tasks/open/261201-move-tab-indented-block-refused.md`). Other writes
+  (nest, unnest, enclose, dissolve, split, merge) don't yet retry, and a tab
+  on a list marker's own line isn't re-indented.
 
 **Code with shared indentation in rST** (*proposed*, engineer, 2026-11-30,
 `tasks/closed/261130-rst-literal-shared-indent.md`). A literal block can't

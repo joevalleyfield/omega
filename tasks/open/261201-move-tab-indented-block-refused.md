@@ -56,10 +56,46 @@ spelling succeeds. Markdown's tab rules are checked separately before its
 writes change.
 
 ## Evidence
-- [ ] The move above succeeds and docutils reads the intended result.
+Implemented 2026-12-03 (engineer): `Session::move_block` tries again after an
+`Inexpressible` on rST text that holds a tab, with `dedent_range` writing the
+indentation of each later line that holds a tab as the spaces docutils reads
+it as (`tab_indented` in `crates/omega-core/src/session.rs`; the container's
+columns come off those). The check then compares an opaque node's raw text
+with each tab read at its node's column (`same_with_tabs_read_in_place`),
+which accepts the moves whose block holds a tab in the old place and spaces in
+the new one, or the other way about. The first attempt is as before, so a
+write that succeeded still gives the same bytes.
+
+- [x] The move above succeeds and docutils reads the intended result. Test
+      `crates/omega-cli/tests/tab_moves.rs` (seen failing first with the
+      refusal); result `\n- term\n        deeper\n\nzz\n`, read by docutils
+      (`third_party/docutils`) as the same definition list as the source's
+      inner list (the leading blank line is how the spaced text comes out too).
 - [ ] Over generated documents, every write accepted on a spaced spelling is
-      accepted on its straddling-tab spelling, with the same meaning.
-- [ ] Writes that don't involve such tabs are byte for byte as before.
+      accepted on its straddling-tab spelling, with the same meaning. Met for
+      `move`, except tabs on a list item's own marker line (below). Throwaway
+      generator (seeded; nested bullet and ordered lists, quotes, definition
+      lists, literal blocks and directives, tabs in leading whitespace; the
+      parent commit's build against this one, each on the tab text and on its
+      spaced spelling, random `move`s), 409 documents with a tab, 4,908
+      moves: accepted by both builds 485; refused before and accepted now 251,
+      all of which the spaced text accepted; refused by both 4,172 (4,164 of
+      them also refused with spaces); still refused, accepted with spaces: 8
+      (all with a tab in the indentation of a list item's marker line, such as
+      `\t- ::`, where the container prefix isn't spaces only); accepted before
+      and refused now: 0. A second seed (159 documents, 1,908 moves) gave
+      186 / 68 / 5 / 1,649 in the same order. The sets of the earlier engineer
+      (36 of 1,600 documents; 19 moves to the top) were not rebuilt.
+- [x] Writes that don't involve such tabs are byte for byte as before: spaced
+      text moved to the same bytes in both builds in every case above (0
+      differences), and over the tab text no move that both builds accepted
+      differs in its result (0 differences in the 4,908 moves).
+- `scripts/check.sh`: all checks passed (run outside the sandbox: its cargo
+  lock is in a path the sandbox denies), including the 41 page tests.
 
 ## Next Actions
-- Reproduce as a test in `omega-core` or `omega-cli`.
+- Tab-indented marker lines: `cont_of` of an item whose marker is indented
+  with a tab isn't spaces only, so `tab_indented` returns nothing; read the
+  prefix's columns instead of its characters. Then close.
+- `nest_item`, `unnest_item`, `enclose`, `dissolve`, `split` and `merge` use
+  `dedent_range` too and don't retry; measure them the same way (proposed).

@@ -208,6 +208,9 @@ pub struct Session<E: Embed> {
     /// The reverse, for every node in the current tree.
     ids: HashMap<NodeId, Id>,
     next: u64,
+    /// Whether [`Session::dedent_range`] writes a tab-indented line of rST as
+    /// spaces (set by a write that is trying again after a refusal).
+    expand_tabs: bool,
 }
 
 impl<E: Embed> Session<E> {
@@ -224,6 +227,7 @@ impl<E: Embed> Session<E> {
             nodes: HashMap::new(),
             ids: HashMap::new(),
             next: 0,
+            expand_tabs: false,
         };
         for node in session.tree.preorder() {
             session.fresh(node);
@@ -574,7 +578,30 @@ impl<E: Embed> Session<E> {
     /// A locked block moves with its bytes unchanged, among the blocks of the
     /// document or a section, and a section carries its locks along. Putting
     /// either into a list, list item or quote is [`WriteError::Locked`].
+    ///
+    /// A line indented with a tab keeps its tab when the block moves, as long
+    /// as the result reads the same. If it doesn't (the tab would be another
+    /// width in the new place, or it begins in the prefix being taken off and
+    /// reaches past it), the write is tried again with the indentation of
+    /// rST lines written as the spaces docutils reads it as, so a move
+    /// succeeds wherever the same move of the text written with spaces does.
     pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
+        let first = self.move_block_once(id, parent, index);
+        if matches!(first, Err(WriteError::Inexpressible(_)))
+            && self.embedder.format() == "rst"
+            && self.source.contains('\t')
+        {
+            self.expand_tabs = true;
+            let again = self.move_block_once(id, parent, index);
+            self.expand_tabs = false;
+            if again.is_ok() {
+                return again;
+            }
+        }
+        first
+    }
+
+    fn move_block_once(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
         self.unlocked(parent)?;
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
@@ -2413,6 +2440,23 @@ impl<E: Embed> Session<E> {
             .enumerate()
         {
             let body = line.trim_end_matches(['\n', '\r']);
+            if i > 0
+                && self.expand_tabs
+                && let Some((ws, rest)) = tab_indented(body, cont)
+            {
+                // A tab in the indentation reaches past the container's
+                // columns, which docutils (and so the re-read) counts as
+                // spaces: take the container's columns off those.
+                lines.push(DedentLine {
+                    kept: at + (body.len() - rest.len()),
+                    end: at + body.len(),
+                    plain: plain.len() + ws.len(),
+                });
+                plain.push_str(&ws);
+                plain.push_str(&line[body.len() - rest.len()..]);
+                at += line.len();
+                continue;
+            }
             let kept = if i == 0 || cont.is_empty() {
                 0
             } else if body.trim().is_empty() || body.trim_end() == cont.trim_end() {
@@ -2616,7 +2660,10 @@ impl<E: Embed> Session<E> {
                 continue;
             };
             let got = tree.semantic(&text);
-            if got.len() != expected.len() || !got.iter().zip(&expected).all(|(g, (e, _))| g == e) {
+            if got.len() != expected.len()
+                || !got.iter().zip(&expected).all(|(g, (e, _))| g == e)
+                    && !self.same_with_tabs_read_in_place(&tree, &text, &got, &expected)
+            {
                 continue;
             }
             let aligned: Vec<Option<NodeId>> = expected.iter().map(|(_, o)| *o).collect();
@@ -2632,6 +2679,57 @@ impl<E: Embed> Session<E> {
                 .collect());
         }
         Err(WriteError::Inexpressible(id))
+    }
+
+    /// Whether `got` (the rows of `tree`, read from `text`) means what
+    /// `expected` says, when raw text of opaque nodes is compared with each
+    /// tab read as the spaces docutils reads it as, at the column its node
+    /// has. A block keeps a tab in its raw text only where its column agrees
+    /// with the default spelling's, so a moved block can hold a tab where the
+    /// old one held spaces and the other way about, and still be the same.
+    /// Only for rST, where a tab goes to the next multiple of 8 columns.
+    fn same_with_tabs_read_in_place(
+        &self,
+        tree: &Tree,
+        text: &str,
+        got: &[Row],
+        expected: &[(Row, Option<NodeId>)],
+    ) -> bool {
+        if self.embedder.format() != "rst"
+            || got.len() != expected.len()
+            || !(text.contains('\t') || self.source.contains('\t'))
+        {
+            return false;
+        }
+        let new_nodes = tree.preorder();
+        got.iter()
+            .zip(expected)
+            .enumerate()
+            .all(|(i, (g, (e, old)))| {
+                if g == e {
+                    return true;
+                }
+                let (Some(raw_g), Some(raw_e)) = (g.2.get("raw"), e.2.get("raw")) else {
+                    return false;
+                };
+                let (Some(&new), Some(&old)) = (new_nodes.get(i), old.as_ref()) else {
+                    return false;
+                };
+                let mut g = g.clone();
+                let mut e = e.clone();
+                g.2.insert(
+                    "raw".to_owned(),
+                    tabs_read_at(raw_g, column_of(text, tree.node(new).extent().start)),
+                );
+                e.2.insert(
+                    "raw".to_owned(),
+                    tabs_read_at(
+                        raw_e,
+                        column_of(&self.source, self.tree.node(old).extent().start),
+                    ),
+                );
+                g == e
+            })
     }
 
     /// Whether `node` is a block among blocks: the kinds that stand alone in
@@ -2939,6 +3037,75 @@ struct Dedent {
     lines: Vec<DedentLine>,
     /// Where the block's text starts in the source, past any indentation.
     visible: usize,
+}
+
+/// The column of byte `at` of `text` as docutils counts it: a tab goes to the
+/// next multiple of 8 columns of its line.
+fn column_of(text: &str, at: usize) -> usize {
+    let line = &text[line_start(text.as_bytes(), at)..at];
+    line.chars().fold(0, |col, c| {
+        if c == '\t' {
+            (col / 8 + 1) * 8
+        } else {
+            col + 1
+        }
+    })
+}
+
+/// `raw`, a block's lines with the container's prefix off, with each tab
+/// written as the spaces it is read as when the lines begin at column `col`.
+fn tabs_read_at(raw: &str, col: usize) -> String {
+    if !raw.contains('\t') {
+        return raw.to_owned();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut at = col;
+    for c in raw.chars() {
+        match c {
+            '\t' => {
+                let next = (at / 8 + 1) * 8;
+                out.extend(std::iter::repeat_n(' ', next - at));
+                at = next;
+            }
+            '\n' => {
+                out.push(c);
+                at = col;
+            }
+            _ => {
+                out.push(c);
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+/// For a line of rST whose indentation holds a tab, under the container
+/// prefix `cont` (spaces only): the indentation left after the prefix's
+/// columns come off, as spaces with every tab expanded to the next multiple of
+/// 8 columns of the line (docutils' rule), and the rest of the line. A tab's
+/// width depends on the column it is at, so a line that keeps one is read
+/// differently once the prefix is another width; and a tab that begins in the
+/// prefix and reaches past it can't be taken off by characters. A line
+/// indented less than `cont` keeps no indentation.
+fn tab_indented<'a>(body: &'a str, cont: &str) -> Option<(String, &'a str)> {
+    if !cont.bytes().all(|b| b == b' ') {
+        return None;
+    }
+    let rest = body.trim_start_matches([' ', '\t']);
+    let ws = &body[..body.len() - rest.len()];
+    if !ws.contains('\t') || rest.is_empty() {
+        return None;
+    }
+    let mut col: usize = 0;
+    for c in ws.chars() {
+        col = if c == '\t' {
+            (col / 8 + 1) * 8
+        } else {
+            col + 1
+        };
+    }
+    Some((" ".repeat(col.saturating_sub(cont.len())), rest))
 }
 
 /// Where one line's kept text sits in the source, and in `Dedent::plain`.
