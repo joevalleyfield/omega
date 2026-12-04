@@ -586,13 +586,24 @@ impl<E: Embed> Session<E> {
     /// rST lines written as the spaces docutils reads it as, so a move
     /// succeeds wherever the same move of the text written with spaces does.
     pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
-        let first = self.move_block_once(id, parent, index);
+        self.with_tab_retry(|s| s.move_block_once(id, parent, index))
+    }
+
+    /// Run a write; if it is refused as [`WriteError::Inexpressible`] on rST
+    /// text that holds a tab, run it once more with `expand_tabs` set (see
+    /// [`Session::move_block`]), and keep the first refusal if that fails too.
+    /// A refused write changes nothing, so running it again is safe.
+    fn with_tab_retry<T>(
+        &mut self,
+        mut write: impl FnMut(&mut Self) -> Result<T, WriteError>,
+    ) -> Result<T, WriteError> {
+        let first = write(self);
         if matches!(first, Err(WriteError::Inexpressible(_)))
             && self.embedder.format() == "rst"
             && self.source.contains('\t')
         {
             self.expand_tabs = true;
-            let again = self.move_block_once(id, parent, index);
+            let again = write(self);
             self.expand_tabs = false;
             if again.is_ok() {
                 return again;
@@ -1040,6 +1051,10 @@ impl<E: Embed> Session<E> {
     /// of a list has nothing to go into: [`WriteError::BadIndex`].
     /// [`Session::unnest_item`] undoes this.
     pub fn nest_item(&mut self, id: Id) -> Result<(), WriteError> {
+        self.with_tab_retry(|s| s.nest_item_once(id))
+    }
+
+    fn nest_item_once(&mut self, id: Id) -> Result<(), WriteError> {
         self.unlocked(id)?;
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
@@ -1152,6 +1167,10 @@ impl<E: Embed> Session<E> {
     /// comes out as a sibling after the item), then nest the item and each of
     /// them again, in order.
     pub fn unnest_item(&mut self, id: Id) -> Result<(), WriteError> {
+        self.with_tab_retry(|s| s.unnest_item_once(id))
+    }
+
+    fn unnest_item_once(&mut self, id: Id) -> Result<(), WriteError> {
         self.unlocked(id)?;
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         let sub = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
@@ -1223,6 +1242,10 @@ impl<E: Embed> Session<E> {
     /// [`WriteError::Inexpressible`] otherwise). Other kinds of node:
     /// [`WriteError::NotABlock`].
     pub fn dissolve(&mut self, id: Id) -> Result<(), WriteError> {
+        self.with_tab_retry(|s| s.dissolve_once(id))
+    }
+
+    fn dissolve_once(&mut self, id: Id) -> Result<(), WriteError> {
         self.unlocked(id)?;
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         let kind = self.tree.node(target).kind.clone();
@@ -1329,11 +1352,31 @@ impl<E: Embed> Session<E> {
                 .dedent_range(self.tree.node(first).extent().start, extent.end, &inner)
                 .ok_or(WriteError::Inexpressible(id))?
                 .plain;
-            vec![splice(
-                &self.source,
-                &(from..extent.end),
-                &indent_after_first(&plain, &outer),
-            )]
+            // `from` counts the outer prefix in bytes, which is its width
+            // only where the line's own indentation is spaces. With a tab in
+            // it (a retry), the line's indentation is written as the prefix.
+            let line = line_start(bytes, extent.start);
+            let indentation = self.source[line..]
+                .bytes()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .count();
+            if self.expand_tabs
+                && self.source[line..line + indentation].contains('\t')
+                && line + indentation >= extent.start.min(from)
+                && !outer.contains(|c: char| !c.is_whitespace())
+            {
+                vec![splice(
+                    &self.source,
+                    &(line..extent.end),
+                    &format!("{outer}{}", indent_after_first(&plain, &outer)),
+                )]
+            } else {
+                vec![splice(
+                    &self.source,
+                    &(from..extent.end),
+                    &indent_after_first(&plain, &outer),
+                )]
+            }
         };
         self.realize(id, texts, expected).map(|_| ())
     }
@@ -1345,6 +1388,10 @@ impl<E: Embed> Session<E> {
     /// item can't hold a heading's content), and neither can a list item
     /// (it is already in a list). The result is checked like a move.
     pub fn enclose(&mut self, ids: &[Id], with: Enclose) -> Result<Id, WriteError> {
+        self.with_tab_retry(|s| s.enclose_once(ids, with))
+    }
+
+    fn enclose_once(&mut self, ids: &[Id], with: Enclose) -> Result<Id, WriteError> {
         let (nodes, _) = self.run_to_enclose(ids)?;
         let first_id = ids[0];
         let rows = self.rows();
@@ -2190,6 +2237,10 @@ impl<E: Embed> Session<E> {
     /// whitespace, with no emphasis, link or code span cut in two. Else
     /// [`WriteError::Inexpressible`].
     pub fn split(&mut self, id: Id, at: usize) -> Result<Id, WriteError> {
+        self.with_tab_retry(|s| s.split_once(id, at))
+    }
+
+    fn split_once(&mut self, id: Id, at: usize) -> Result<Id, WriteError> {
         self.unlocked(id)?;
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
@@ -2261,6 +2312,10 @@ impl<E: Embed> Session<E> {
     /// what the two said: no emphasis, link or code span may form or break
     /// across the join. Else [`WriteError::Inexpressible`].
     pub fn merge(&mut self, first: Id, second: Id) -> Result<(), WriteError> {
+        self.with_tab_retry(|s| s.merge_once(first, second))
+    }
+
+    fn merge_once(&mut self, first: Id, second: Id) -> Result<(), WriteError> {
         self.unlocked(first)?;
         self.unlocked(second)?;
         let (_ea, eb) = (self.single_span(first)?, self.single_span(second)?);
@@ -3081,7 +3136,7 @@ fn tabs_read_at(raw: &str, col: usize) -> String {
 }
 
 /// For a line of rST whose indentation holds a tab, under the container
-/// prefix `cont` (spaces only): the indentation left after the prefix's
+/// prefix `cont` (spaces and tabs, as the marker line's own indentation can be): the indentation left after the prefix's
 /// columns come off, as spaces with every tab expanded to the next multiple of
 /// 8 columns of the line (docutils' rule), and the rest of the line. A tab's
 /// width depends on the column it is at, so a line that keeps one is read
@@ -3089,23 +3144,24 @@ fn tabs_read_at(raw: &str, col: usize) -> String {
 /// prefix and reaches past it can't be taken off by characters. A line
 /// indented less than `cont` keeps no indentation.
 fn tab_indented<'a>(body: &'a str, cont: &str) -> Option<(String, &'a str)> {
-    if !cont.bytes().all(|b| b == b' ') {
+    if !cont.bytes().all(|b| matches!(b, b' ' | b'\t')) {
         return None;
     }
     let rest = body.trim_start_matches([' ', '\t']);
     let ws = &body[..body.len() - rest.len()];
-    if !ws.contains('\t') || rest.is_empty() {
+    if !(ws.contains('\t') || cont.contains('\t')) || rest.is_empty() {
         return None;
     }
-    let mut col: usize = 0;
-    for c in ws.chars() {
-        col = if c == '\t' {
-            (col / 8 + 1) * 8
-        } else {
-            col + 1
-        };
-    }
-    Some((" ".repeat(col.saturating_sub(cont.len())), rest))
+    let columns = |text: &str| {
+        text.chars().fold(0usize, |col, c| {
+            if c == '\t' {
+                (col / 8 + 1) * 8
+            } else {
+                col + 1
+            }
+        })
+    };
+    Some((" ".repeat(columns(ws).saturating_sub(columns(cont))), rest))
 }
 
 /// Where one line's kept text sits in the source, and in `Dedent::plain`.

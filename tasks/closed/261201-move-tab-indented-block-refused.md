@@ -12,6 +12,8 @@ Related: `261014-structured-operations`, `261201-rst-tab-width-after-respelling`
 
 # Re-indent tab-indented lines when a structured write moves a block
 
+**Closed 2026-12-04** (engineer): see Evidence.
+
 A structured write leaves a line indented with a tab at its old columns, so a
 move the user could make on the same text written with spaces is refused.
 
@@ -71,31 +73,45 @@ write that succeeded still gives the same bytes.
       refusal); result `\n- term\n        deeper\n\nzz\n`, read by docutils
       (`third_party/docutils`) as the same definition list as the source's
       inner list (the leading blank line is how the spaced text comes out too).
-- [ ] Over generated documents, every write accepted on a spaced spelling is
-      accepted on its straddling-tab spelling, with the same meaning. Met for
-      `move`, except tabs on a list item's own marker line (below). Throwaway
-      generator (seeded; nested bullet and ordered lists, quotes, definition
-      lists, literal blocks and directives, tabs in leading whitespace; the
-      parent commit's build against this one, each on the tab text and on its
-      spaced spelling, random `move`s), 409 documents with a tab, 4,908
-      moves: accepted by both builds 485; refused before and accepted now 251,
-      all of which the spaced text accepted; refused by both 4,172 (4,164 of
-      them also refused with spaces); still refused, accepted with spaces: 8
-      (all with a tab in the indentation of a list item's marker line, such as
-      `\t- ::`, where the container prefix isn't spaces only); accepted before
-      and refused now: 0. A second seed (159 documents, 1,908 moves) gave
-      186 / 68 / 5 / 1,649 in the same order. The sets of the earlier engineer
-      (36 of 1,600 documents; 19 moves to the top) were not rebuilt.
+- [x] Over generated documents, every write accepted on a spaced spelling is
+      accepted on its straddling-tab spelling, with the same meaning. Met
+      for `move` except tabs on a list item's own marker line at the first
+      landing (3cd11fe; 8 of 4,908 moves, 5 of 1,908 on a second seed, by
+      that landing's generator, which was not kept). Closed 2026-12-04:
+      `tab_indented` now counts the columns of the prefix too (it may hold
+      tabs, as a marker line's own indentation does), and the retry applies
+      to `nest_item`, `unnest_item`, `dissolve`, `enclose` and `split` and
+      `merge` as well (`Session::with_tab_retry`). `dissolve` of a quote
+      needed one more change: on a retry, a first line whose indentation
+      holds a tab is written with the outer prefix in place of its bytes
+      (the prefix's width was counted in bytes). New throwaway generator
+      (seeded LCG; bullet, ordered and definition lists, literal blocks,
+      tabs in leading whitespace; for each document, 8 random writes of each
+      of the 7 writes, on the tab text and on its spaced spelling; 1,500
+      documents, 84,000 text pairs): tab text refused but spaced accepted,
+      0 for every write (the first-landing build had 891 for dissolve, 872
+      enclose, 74 nest, 43 unnest, 24 move, all accepted with spaces); the
+      other 3 seeds of 600 documents had 0 as well, `merge` never
+      succeeded on the generator's random pairs, so it is unmeasured
+      beyond the code sharing the retry. A few writes (1 to 2 per seed,
+      `split` or `dissolve`) accept on the tab text and refuse on the spaced
+      spelling; they were accepted before this change too.
 - [x] Writes that don't involve such tabs are byte for byte as before: spaced
       text moved to the same bytes in both builds in every case above (0
       differences), and over the tab text no move that both builds accepted
       differs in its result (0 differences in the 4,908 moves).
 - `scripts/check.sh`: all checks passed (run outside the sandbox: its cargo
   lock is in a path the sandbox denies), including the 41 page tests.
+- Closed 2026-12-04: no write accepted before is changed (0 of 168,000
+  results differ where the first-landing build accepted, and the spaced text's
+  results are identical in both builds); tests `a_tab_on_the_marker_line_of_a_container_moves`
+  and `other_writes_agree_with_the_spaced_text` in
+  `crates/omega-cli/tests/tab_moves.rs` were seen failing first (move of
+  `\t- - term\n\t\t  deeper\n\nzz\n`, dissolve of
+  `- - term\n\t  deeper\n- item\nzz\n` row 3). Operator check: `omega move`
+  on `\t- - term\n\t\t  deeper\n\nzz\n` (inner list after the outer item's
+  quote) prints `\t- \n- term\n        deeper\n\nzz\n`, which with its tabs
+  expanded equals the spaced text's result byte for byte.
 
 ## Next Actions
-- Tab-indented marker lines: `cont_of` of an item whose marker is indented
-  with a tab isn't spaces only, so `tab_indented` returns nothing; read the
-  prefix's columns instead of its characters. Then close.
-- `nest_item`, `unnest_item`, `enclose`, `dissolve`, `split` and `merge` use
-  `dedent_range` too and don't retry; measure them the same way (proposed).
+None. Markdown's tab rules are checked separately before its writes change (not part of this task).

@@ -105,3 +105,88 @@ fn a_move_of_spaced_text_is_unchanged() {
     let got = moved("- - term\n    deeper\n\nzz\n", 2, 0, 0).unwrap();
     assert_eq!(got, "\n- term\n  deeper\n\nzz\n");
 }
+
+/// A tab in the indentation of a list item's own marker line is part of the
+/// container's prefix; its columns come off as docutils counts them.
+#[test]
+fn a_tab_on_the_marker_line_of_a_container_moves() {
+    for source in [
+        "\t- - a\n\t    b\n\nzz\n",
+        "\t- - term\n\t\t  deeper\n\nzz\n",
+        "\t- ::\n\n\t\t  lit\n\t- x\n",
+    ] {
+        let n = Session::open(Rst, source.to_owned())
+            .tree()
+            .preorder()
+            .len();
+        for row in 1..n {
+            for parent in 0..n {
+                for index in 0..3 {
+                    let got = moved(source, row, parent, index);
+                    let want = moved(&spaced(source), row, parent, index);
+                    assert_eq!(
+                        got.is_some(),
+                        want.is_some(),
+                        "{source:?} row {row} to {parent}/{index}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Run structured write number `op` on the node at preorder row `row`; the
+/// new text, or `None` if it was refused.
+fn written(source: &str, op: usize, row: usize, arg: usize) -> Option<String> {
+    use omega_core::Enclose;
+    let mut session = Session::open(Rst, source.to_owned());
+    let ids: Vec<_> = {
+        let tree = session.tree();
+        tree.preorder().into_iter().map(|n| session.id(n)).collect()
+    };
+    let id = *ids.get(row)?;
+    let done = match op {
+        0 => session.nest_item(id).is_ok(),
+        1 => session.unnest_item(id).is_ok(),
+        2 => session.dissolve(id).is_ok(),
+        3 => session
+            .enclose(
+                &[id],
+                [Enclose::Quote, Enclose::Item, Enclose::List][arg % 3],
+            )
+            .is_ok(),
+        _ => session.split(id, arg).is_ok(),
+    };
+    done.then(|| session.flush().to_owned())
+}
+
+/// The other structured writes (nest, unnest, dissolve, enclose, split) try
+/// again like a move, so each succeeds on a tab-indented text wherever it
+/// succeeds on the text written with spaces.
+#[test]
+fn other_writes_agree_with_the_spaced_text() {
+    for source in [
+        "- - term\n\t  deeper\n- item\nzz\n",
+        "- item\n\n\t1. one\n\t  two\nzz\n",
+        "  \t- item\n\n  \t- ::\n\n    \t  lit\nzz\n",
+        "- item\n  more\n\n\t- - term\n\t\t  deeper\n\nzz\n",
+        "- - term\n\n\t\t    lit\n",
+        "- - term\n\n\t  - ::\n",
+    ] {
+        let n = Session::open(Rst, source.to_owned())
+            .tree()
+            .preorder()
+            .len();
+        for op in 0..5 {
+            for row in 0..n {
+                for arg in 0..6 {
+                    let got = written(source, op, row, arg);
+                    let want = written(&spaced(source), op, row, arg);
+                    if want.is_some() {
+                        assert!(got.is_some(), "{source:?} op {op} row {row} arg {arg}");
+                    }
+                }
+            }
+        }
+    }
+}

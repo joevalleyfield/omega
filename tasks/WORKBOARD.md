@@ -1,14 +1,19 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes and cross-format views are built; styles and loss codes are not
-> **Last Sync:** 2026-12-03
+> **Last Sync:** 2026-12-04
 
 ## Current Focus (manual triage)
 
 *PM, 2026-12-03, second cycle of that date (moves of tab-indented rST blocks).*
 
+*Engineer, 2026-12-04: `261201-move-tab-indented-block-refused` is closed. Tab
+marker-line indentation is read by column, and nest, unnest, enclose, dissolve,
+split and merge retry like move; 0 of 84,000 generated tab/spaced pairs
+refuse on the tab text alone. The paragraph below is the state at 3cd11fe.*
+
 **A `move` of a block with tab-indented lines in rST now works** (omega
-`3cd11fe005d9`; `261201-move-tab-indented-block-refused` stays open). On a
+`3cd11fe005d9`; the task was still open then). On a
 failed first try, `move` retries once with tabs expanded to the next multiple
 of 8, and an opaque node is compared with tabs read at its own column. Engineer's
 numbers, from a throwaway generator: of 4,908 moves, 251 refused before are
@@ -585,7 +590,6 @@ Markdown round trips).
 - **[`261129-test-run-time`]** Test run time
 - **[`261130-rst-code-text-lost`]** The code's text survives the round trip byte for byte, or the view refuses or names the loss.
 - **[`261201-line-ending-dialects`]** A written line ending follows the surrounding spelling, within a section where that is local, and a style or config can say which. Whether a line endi...
-- **[`261201-move-tab-indented-block-refused`]** In rST, a write that moves a block takes the container's columns off a tab-indented line as docutils would, so it succeeds wherever the spaced spellin...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -610,7 +614,6 @@ Markdown round trips).
   - `261129-stage-1-styles`: A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi... (depends on `261012-omega-core-stage-0`; blocks `261015-operation-spelling-style`; related `261011-style-scope-policy`, `261011-evaluate-panache-markdown-front-end`)
   - `261130-rst-code-text-lost`: The code's text survives the round trip byte for byte, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-rst-literal-shared-indent`, `261201-rst-tab-indent-in-containers`)
   - `261201-line-ending-dialects`: A written line ending follows the surrounding spelling, within a section where that is local, and a style or config can say which. Whether a line endi... (related `261129-stage-1-styles`, `261129-foreign-view-writes`, `261011-style-scope-policy`, `261127-crlf-structural-writes`)
-  - `261201-move-tab-indented-block-refused`: In rST, a write that moves a block takes the container's columns off a tab-indented line as docutils would, so it succeeds wherever the spaced spellin... (depends on `261201-rst-tab-indent-in-containers`; related `261014-structured-operations`, `261201-rst-tab-width-after-respelling`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -624,6 +627,7 @@ Markdown round trips).
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261201-rst-tab-width-after-respelling`]** Closed 2026-12-01: a block keeps a tab in its raw text only where its source column agrees, modulo 8, with the column th
 - **[`261201-rst-tab-indent-in-containers`]** - [x] The reported document comes back with the meaning docutils gave it
+- **[`261201-move-tab-indented-block-refused`]** Implemented 2026-12-03 (engineer): `Session::move_block` tries again after an
 - **[`261130-rst-literal-shared-indent`]** Closed 2026-11-30: code whose lines all begin with a space keeps its text through rST. All observed that day.
 - **[`261130-carried-text-in-containers`]** **2026-12-02 (parser fix, observed).** `containers.rs` against the parser
 - **[`261127-text-pane-crlf`]** Closed 2026-11-27: text typed in the Text pane or in a block keeps the file's line endings, in the session and in the sa
@@ -631,5 +635,4 @@ Markdown round trips).
 - **[`261126-locked-blocks`]** Closed 2026-11-27: all four slices are built and every acceptance box is ticked; the questions left for the user are und
 - **[`261126-fence-in-quoted-list-item`]** Closed 2026-11-26: the fence opener is fixed in the fork (two local commits), the reported input and its variants print 
 - **[`261014-structured-operations`]** Closed 2026-10-15. Commits (jj), in order: `8bac0353` laws and delete; `c737693c` insert and move; `633aebc5` split and 
-- **[`261012-rst-tabs-inside-lines`]** - `tab_after_bar` un-ignored and passing; `tests/tabs.rs` has a case per marker (bullet, enumerator, field, option, `..`
 <!-- WORKBOARD:CLOSED:END -->

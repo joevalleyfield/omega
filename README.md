@@ -1427,8 +1427,9 @@ meaning something else with nothing reported.)
   document that were accepted before). A move's check now reads each tab in
   raw text at the column of its node (below), so these are accepted again
   where the block means the same.
-- **Structured writes** keep a tab-indented line's tab when a move leaves
-  the result meaning the same. When that is refused, a move tries again with
+- **Structured writes** keep a tab-indented line's tab when a write leaves
+  the result meaning the same. When that is refused, a write (move, nest,
+  unnest, enclose, dissolve, split, merge) tries again with
   the indentation of each line of the block written as the spaces docutils
   reads it as, so that the container's columns come off as docutils counts
   them, and a tab that begins in the container's indentation and reaches past
@@ -1436,9 +1437,9 @@ meaning something else with nothing reported.)
   block's raw text with each tab read at its node's column, since the raw
   text keeps a tab only where the block's column agrees with the view's
   (*decided*: user, 2026-12-01, that refusals are transitional;
-  `tasks/open/261201-move-tab-indented-block-refused.md`). Other writes
-  (nest, unnest, enclose, dissolve, split, merge) don't yet retry, and a tab
-  on a list marker's own line isn't re-indented.
+  `tasks/closed/261201-move-tab-indented-block-refused.md`). The columns of
+  a container's prefix are counted the same way, so a tab on a list marker's
+  own line is read at its column too.
 
 **Code with shared indentation in rST** (*proposed*, engineer, 2026-11-30,
 `tasks/closed/261130-rst-literal-shared-indent.md`). A literal block can't
