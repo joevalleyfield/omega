@@ -57,6 +57,8 @@ provenance of its justification). Strongest first:
 - **F**, the formatter's own invariant (idempotence), which upstream's tests
   already assume.
 
+Draft 15 has no section below: its label is **R, L**.
+
 Not yet verified (observed 2026-12-04): the labels for 01 to 21 were read from
 the drafts' summaries, not checked against the spec text, so an **S** is only
 where the draft cites a section, and some **R**-only drafts may have a spec
@@ -114,7 +116,7 @@ Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 **14** (2026-11-28) is one commit. Its folder, `14-unclosed-fence-ends-with-list-item/`, holds the patch as committed on Ω's `omega` branch (on `v3.18.0` after 11 to 13; the tip before it is `omega-pre-list-fence`). It hasn't been ported to upstream `main`, and whether `main` has the bug wasn't checked. It hands following lines to code with older defects that the runaway code block used to hide (its `pr.md`, "What this exposes"), which matters for when to offer it. It's authored like the others, with a `Co-Authored-By: Claude Sonnet 5.5` trailer. Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
-**16** and **17** (2026-11-28) landed on Ω's `omega` branch by the user's decision on 2026-11-29. Each is one commit on top of the `v3.20.0` stack (the tip before them is `omega-pre-marker-code`): `16-quote-marker-before-buffered-break/` holds `a90a7247`, and `17-indented-code-on-marker-line/` holds `8e291dcc`, which sits on 16. Both are on the public fork's `omega` branch; neither is offered upstream, filed or tried on upstream `main`. 17 adds failures on generated inputs, and the user decided to use it regardless (`tasks/open/261126-lossy-markdown-parses.md`, Decisions). Neither has a `demo.md`: its input would join the Markdown that Ω's round-trip checks read, and draft 16's doesn't print back on the parser Ω builds on.
+**16** and **17** (2026-11-28; justification: 16 L, 17 L, R) landed on Ω's `omega` branch by the user's decision on 2026-11-29. Each is one commit on top of the `v3.20.0` stack (the tip before them is `omega-pre-marker-code`): `16-quote-marker-before-buffered-break/` holds `a90a7247`, and `17-indented-code-on-marker-line/` holds `8e291dcc`, which sits on 16. Both are on the public fork's `omega` branch; neither is offered upstream, filed or tried on upstream `main`. 17 adds failures on generated inputs, and the user decided to use it regardless (`tasks/open/261126-lossy-markdown-parses.md`, Decisions). Neither has a `demo.md`: its input would join the Markdown that Ω's round-trip checks read, and draft 16's doesn't print back on the parser Ω builds on.
 
 **18** (2026-12-01; justification: L) is one commit, `64f9c376`, on top of 17 on the local branch `omega-rebase-248a132d`; its folder is `18-tab-before-quote-marker-in-list-item/`. It keeps a tab that precedes a quote marker at a list item's content column, which the tree used to write back as four spaces. That fault is older than upstream `248a132d`, whose Pandoc change sends one more document shape down the same path (the 27 inputs that stopped printing back in the 2026-11-30 trial). Not on `omega`, not on the public fork, not offered upstream or tried on `main` alone. Task: `tasks/open/261013-panache-local-fixes.md`.
 
