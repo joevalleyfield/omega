@@ -136,4 +136,4 @@ Files in each: `omega-one-pager.md`, `concept-graph.md`,
 `2026-05-09-config-precedence-principles.md` (from `md/toas/`).
 
 ## Not yet
-- **CommonMark spec examples:** optional, only if the files above miss constructs.
+- **CommonMark and GFM spec examples:** not part of the corpus (CC-BY-SA 4.0); `tools/spec_examples.py fetch` downloads them at run time into git-ignored `third_party/specs/` (`261204-spec-examples-as-oracle`).

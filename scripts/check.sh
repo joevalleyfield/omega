@@ -18,6 +18,7 @@ step cargo clippy --quiet --all-targets -- -D warnings
 step cargo fmt --check
 step cargo run --quiet -p omega-cli -- roundtrip identity
 step python3 tools/rst_oracle.py --self-test
+step python3 tools/spec_examples.py --self-test
 # The block view's page, driven in headless Chrome (skips itself without one).
 if command -v node >/dev/null; then
     target="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
