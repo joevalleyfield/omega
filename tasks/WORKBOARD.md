@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-04, second cycle of that date (GFM tables that ended early).*
+
+**A GFM pipe table now continues over a line with no pipe** (omega `fe56f0961ff7`, task `261126-lossy-markdown-parses`, stays open; fork `410947ca`, draft 22, unposted; `omega` pushed to the fork, fast-forward from `b39f244f`, old tip `omega-pre-gfm-table-rows`). The parser applied Pandoc's rule (a row needs a pipe) to GFM; cmark-gfm and markdown-it-py read `c` after `| b |` as a one-cell row. Engineer's numbers: fork tests 7249 passed; `scripts/check.sh` exit 0; of the real documents, GFM ones differing from the references fell from 87 to 82 with none new; of 4,200 generated inputs per flavor 712 now agree in GFM and none newly differs or fails to print back. The PM verified tips, the commit message and the push, not the numbers. Left over, not ranked: a table starting on a list marker's line (`- | a |`) is not read as a table, and a tab-indented line in a quote. Count: 4, so the next cycle is the parser fork maintenance cycle.
+
 *PM, 2026-12-04 (line endings measured).*
 
 **Mixed line endings are rare, and Ω's writes mishandle them in three small ways** (omega `9a127c691c4c`, task `261201-line-ending-dialects`, still inception; the survey is `tools/line_ending_survey.py`). Engineer's numbers: of 109 dogfood files none mix; of 39 corpus files 1 mixes (built on purpose); of 32 harvested documents 1; of 2,842 third-party files 0. They arise from foreign text embedded in a document. On a constructed mixed document, inserted lines take `\n` even in a CRLF section, split re-spells a kept CRLF line as LF, and a move adds its blank line as `\n`. The PM verified the commit and its contents, not the numbers. **For the user:** which rule gives added lines their ending (first line, majority, nearest preceding line, enclosing section); the engineer left it open, and a narrow fix for the split finding waits on it. Maintenance count: 3.
