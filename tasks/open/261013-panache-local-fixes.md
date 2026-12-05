@@ -171,4 +171,6 @@ Stop building on Panache's known parser bugs. Fix each one in a local fork, as a
 
 **Superseded decision** (2026-11-30): whether to land `omega-rebase-248a132d`, which brings upstream's Pandoc fix and its new print-back failures on generated inputs, or to stay on the `v3.20.0` stack until upstream moves again. **proposed** (an idea of the engineer's): stay until the next maintenance cycle, since no real document in the measurement reads differently, while the new failure locks a whole document.
 
+**Decided (user, 2026-12-04): label each fork commit's justification.** Why we call a behavior a bug differs in strength (Ω's law: print back or panic; spec text; the references; the formatter's own invariant), so `docs/upstream/panache/README.md` carries a label per draft and every new draft names one. The maintainer's intent is read passively first (his issues, PR comments, commits and docs, for consistency and a change in posture); asking him, politely, is for the cases that matter most to Ω, if any do. Nothing has been asked. **Not yet verified:** the labels for 01 to 21 come from the drafts' summaries, and no draft's spec citation was checked against the spec text except 22 (GFM 0.29, "Tables").
+
 ## Acceptance Evidence

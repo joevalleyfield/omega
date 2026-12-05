@@ -27,22 +27,47 @@ changes, PRs for the small ones.
 All are based on upstream `main` at `87212acd` (v3.16.0), except 04.
 09 and 10 fix the two bugs found along the way (issues #562, #563).
 
-| # | Branch in the fork | Fixes | Depends on | Upstream |
-|---|---|---|---|---|
-| 01 | `fix/email-autolink-single-char-label` | panic on `<a@b.co>` (a one-character domain label) |  | [merged #564](https://github.com/jolars/panache/pull/564) |
-| 02 | `fix/backslash-hard-break-before-crlf` | backslash hard break before CRLF read as text; formatter not idempotent on CRLF |  | [merged #565](https://github.com/jolars/panache/pull/565) |
-| 03 | `fix/html-block-ends-with-list-item` | an HTML block in a list item runs past the item |  | [merged #573](https://github.com/jolars/panache/pull/573) (#559) |
-| 04 | `fix/html-block-on-list-marker-line` | HTML on a list marker's line is always inline | 03 | appears fixed upstream by `598fd82d` |
-| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected |  | [merged #566](https://github.com/jolars/panache/pull/566) |
-| 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block |  | [merged #574](https://github.com/jolars/panache/pull/574) (#560) |
-| 07 | `fix/commonmark-deep-ordered-list-nesting` | a deep ordered marker at the content column becomes a sibling |  | [merged #567](https://github.com/jolars/panache/pull/567) |
-| 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering |  | [merged #575](https://github.com/jolars/panache/pull/575) (#561) |
-| 09 | `fix/blockquote-after-list` | a blockquote after a list lands inside the list |  | superseded: upstream fixed #562 itself (`0b852ef7`) |
-| 10 | `fix/ordered-list-interrupt-start-in-list-item` | inside an item, a non-`1` or empty list interrupts a paragraph |  | superseded: upstream fixed #563 itself (`2592b04f`) |
-| 11 | none yet (suggested: `fix/fenced-code-in-quote-prefix-repeated`) | a fence quoted in a list item, or on a quoted list marker's line, repeats prefix bytes (lossless parsing broken) |  | not pushed or filed (drafted 2026-11-26) |
-| 12 | none yet (suggested: `fix/multiline-setext-in-list-item`) | a setext heading of two or more lines in a list item panics a debug build and reorders bytes |  | not pushed or filed (drafted 2026-11-26) |
-| 13 | none yet (suggested: `fix/list-item-ends-lazy-quote-paragraph`) | a list item after a quote is read as the quoted paragraph's lazy continuation (lossless, misread) |  | not pushed or filed; not ported to `main` (drafted 2026-11-27) |
-| 14 | none yet (suggested: `fix/unclosed-fence-ends-with-list-item`) | an unclosed fence in a list item runs on past the item (lossless, misread) |  | not pushed or filed; not ported to `main` (drafted 2026-11-28) |
+| # | Branch in the fork | Fixes | Justification | Depends on | Upstream |
+|---|---|---|---|---|---|
+| 01 | `fix/email-autolink-single-char-label` | panic on `<a@b.co>` (a one-character domain label) | L, R |  | [merged #564](https://github.com/jolars/panache/pull/564) |
+| 02 | `fix/backslash-hard-break-before-crlf` | backslash hard break before CRLF read as text; formatter not idempotent on CRLF | R, F |  | [merged #565](https://github.com/jolars/panache/pull/565) |
+| 03 | `fix/html-block-ends-with-list-item` | an HTML block in a list item runs past the item | R, S |  | [merged #573](https://github.com/jolars/panache/pull/573) (#559) |
+| 04 | `fix/html-block-on-list-marker-line` | HTML on a list marker's line is always inline | R, S | 03 | appears fixed upstream by `598fd82d` |
+| 05 | `fix/html-block-in-nested-list-item` | an HTML block two list levels deep isn't detected | R |  | [merged #566](https://github.com/jolars/panache/pull/566) |
+| 06 | `fix/marker-only-item-keeps-blocks` | a blank-start item ends at a blank line after a non-paragraph block | R, S |  | [merged #574](https://github.com/jolars/panache/pull/574) (#560) |
+| 07 | `fix/commonmark-deep-ordered-list-nesting` | a deep ordered marker at the content column becomes a sibling | R, S |  | [merged #567](https://github.com/jolars/panache/pull/567) |
+| 08 | `fix/commonmark-lazy-line-needs-paragraph` | lazy continuation without a paragraph; setext byte reordering | S, R, L |  | [merged #575](https://github.com/jolars/panache/pull/575) (#561) |
+| 09 | `fix/blockquote-after-list` | a blockquote after a list lands inside the list | R |  | superseded: upstream fixed #562 itself (`0b852ef7`) |
+| 10 | `fix/ordered-list-interrupt-start-in-list-item` | inside an item, a non-`1` or empty list interrupts a paragraph | S, R |  | superseded: upstream fixed #563 itself (`2592b04f`) |
+| 11 | none yet (suggested: `fix/fenced-code-in-quote-prefix-repeated`) | a fence quoted in a list item, or on a quoted list marker's line, repeats prefix bytes (lossless parsing broken) | L, R |  | not pushed or filed (drafted 2026-11-26) |
+| 12 | none yet (suggested: `fix/multiline-setext-in-list-item`) | a setext heading of two or more lines in a list item panics a debug build and reorders bytes | L, R |  | not pushed or filed (drafted 2026-11-26) |
+| 13 | none yet (suggested: `fix/list-item-ends-lazy-quote-paragraph`) | a list item after a quote is read as the quoted paragraph's lazy continuation (lossless, misread) | L, R |  | not pushed or filed; not ported to `main` (drafted 2026-11-27) |
+| 14 | none yet (suggested: `fix/unclosed-fence-ends-with-list-item`) | an unclosed fence in a list item runs on past the item (lossless, misread) | L, R |  | not pushed or filed; not ported to `main` (drafted 2026-11-28) |
+
+**Justification** says why we call the behavior a bug, because the claims differ
+in strength (decided, user, 2026-12-04: label every fork commit with the
+provenance of its justification). Strongest first:
+- **L**, Ω's law: the tree doesn't print back byte for byte, or the parser
+  panics. A fault for Ω whatever any spec says.
+- **S**, spec: a spec rule is cited (CommonMark, or the GFM spec 0.29). The
+  rule is quoted in the draft.
+- **R**, references: cmark-gfm and markdown-it-py (for Pandoc, `pandoc`) agree
+  with each other and not with Panache. Evidence of the specs' reading, not the
+  maintainer's intent.
+- **F**, the formatter's own invariant (idempotence), which upstream's tests
+  already assume.
+
+Not yet verified (observed 2026-12-04): the labels for 01 to 21 were read from
+the drafts' summaries, not checked against the spec text, so an **S** is only
+where the draft cites a section, and some **R**-only drafts may have a spec
+rule behind them. A new draft names its label or labels in a "Justification"
+paragraph, with the spec text quoted for **S**.
+
+The maintainer's intent is a separate question. Passively (decided, user,
+2026-12-04): read the maintainer's utterances (issues, PR comments, commit
+messages, docs) for consistency and for a change in posture. Actively,
+later and only where the case matters most: ask politely what the rubric or
+intention is. Nothing has been asked yet.
 
 Each folder has:
 - `pr.md`, the PR body: summary, demo, tests, notes, and the PR template's
@@ -91,15 +116,15 @@ Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 **16** and **17** (2026-11-28) landed on Ω's `omega` branch by the user's decision on 2026-11-29. Each is one commit on top of the `v3.20.0` stack (the tip before them is `omega-pre-marker-code`): `16-quote-marker-before-buffered-break/` holds `a90a7247`, and `17-indented-code-on-marker-line/` holds `8e291dcc`, which sits on 16. Both are on the public fork's `omega` branch; neither is offered upstream, filed or tried on upstream `main`. 17 adds failures on generated inputs, and the user decided to use it regardless (`tasks/open/261126-lossy-markdown-parses.md`, Decisions). Neither has a `demo.md`: its input would join the Markdown that Ω's round-trip checks read, and draft 16's doesn't print back on the parser Ω builds on.
 
-**18** (2026-12-01) is one commit, `64f9c376`, on top of 17 on the local branch `omega-rebase-248a132d`; its folder is `18-tab-before-quote-marker-in-list-item/`. It keeps a tab that precedes a quote marker at a list item's content column, which the tree used to write back as four spaces. That fault is older than upstream `248a132d`, whose Pandoc change sends one more document shape down the same path (the 27 inputs that stopped printing back in the 2026-11-30 trial). Not on `omega`, not on the public fork, not offered upstream or tried on `main` alone. Task: `tasks/open/261013-panache-local-fixes.md`.
+**18** (2026-12-01; justification: L) is one commit, `64f9c376`, on top of 17 on the local branch `omega-rebase-248a132d`; its folder is `18-tab-before-quote-marker-in-list-item/`. It keeps a tab that precedes a quote marker at a list item's content column, which the tree used to write back as four spaces. That fault is older than upstream `248a132d`, whose Pandoc change sends one more document shape down the same path (the 27 inputs that stopped printing back in the 2026-11-30 trial). Not on `omega`, not on the public fork, not offered upstream or tried on `main` alone. Task: `tasks/open/261013-panache-local-fixes.md`.
 
-**19** (2026-12-02) is one commit, `c3c0ec32`, on top of 18 on `omega`; its folder is `19-html-block-in-indented-quote/`. It keeps a CommonMark HTML block whole inside a quote whose list indent is four columns or more (a `10.` item, or two lists deep), where the parser ended the block after its first line. Landed on `omega` under the user's 2026-12-02 decision to go forward; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/closed/261130-carried-text-in-containers.md`.
+**19** (2026-12-02; justification: R) is one commit, `c3c0ec32`, on top of 18 on `omega`; its folder is `19-html-block-in-indented-quote/`. It keeps a CommonMark HTML block whole inside a quote whose list indent is four columns or more (a `10.` item, or two lists deep), where the parser ended the block after its first line. Landed on `omega` under the user's 2026-12-02 decision to go forward; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/closed/261130-carried-text-in-containers.md`.
 
-**20** (2026-12-02) is one commit, `4d46884b`, on top of 19 on `omega`; its folder is `20-quote-on-nested-marker-line/`. It keeps the text of a block quote that opens on the marker line of a list inside a list item (`- - > q`), where the tree stopped after the quote marker and no longer printed back. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
+**20** (2026-12-02; justification: L, R) is one commit, `4d46884b`, on top of 19 on `omega`; its folder is `20-quote-on-nested-marker-line/`. It keeps the text of a block quote that opens on the marker line of a list inside a list item (`- - > q`), where the tree stopped after the quote marker and no longer printed back. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
-**21** (2026-12-03) is one commit, `54ae68c9`, on top of 20 on `omega`; its folder is `21-list-in-quote-on-marker-line/`. It keeps the text of a list that opens inside a block quote on the marker line of a list item (`- > - > q`, `- > 1. > q`), where the tree stopped after the inner quote marker and no longer printed back; the strip of the marker line now reads every list marker on it as emitted, through a new flag set only for that dispatch. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
+**21** (2026-12-03; justification: L, R) is one commit, `54ae68c9`, on top of 20 on `omega`; its folder is `21-list-in-quote-on-marker-line/`. It keeps the text of a list that opens inside a block quote on the marker line of a list item (`- > - > q`, `- > 1. > q`), where the tree stopped after the inner quote marker and no longer printed back; the strip of the marker line now reads every list marker on it as emitted, through a new flag set only for that dispatch. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
-**22** (2026-12-04) is one commit, `410947ca`, on top of 21 on `omega`; its folder is `22-gfm-table-rows-without-a-pipe/`. It continues a GFM pipe table over a line without a pipe (a row of one cell, as cmark-gfm and markdown-it-py read it) unless the line starts another block, leaves its container or lacks a quote's marker. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
+**22** (2026-12-04; justification: S, R) is one commit, `410947ca`, on top of 21 on `omega`; its folder is `22-gfm-table-rows-without-a-pipe/`. It continues a GFM pipe table over a line without a pipe (a row of one cell, as cmark-gfm and markdown-it-py read it) unless the line starts another block, leaves its container or lacks a quote's marker. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 **Saved patches, regenerated 2026-11-30.** The `*.patch` files in folders 11
 to 17 are now `git format-patch` output of the eight commits as rebased onto
