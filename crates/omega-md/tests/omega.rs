@@ -2647,3 +2647,38 @@ fn placing_sections_holds_on_every_document() {
         "only {done} of {asked} placements happened"
     );
 }
+
+/// What a GFM table takes in: "the table is broken at the first empty line,
+/// or beginning of another block-level structure", so a line without a pipe is
+/// a body row, as cmark-gfm and markdown-it read it. (Panache ended the table
+/// before it and read the line as a paragraph, a setext heading or a
+/// reference definition, `tasks/open/261126-lossy-markdown-parses.md`.)
+/// Each source, and the byte ranges of its top-level blocks that are tables.
+#[test]
+fn a_gfm_table_takes_in_lines_without_a_pipe() {
+    let cases: &[(&str, &[(usize, usize)])] = &[
+        ("| a |\n|---|\n| b |\nc\n", &[(0, 20)]),
+        ("| a |\n|---|\n| b |\nc\nd\n\ne\n", &[(0, 22)]),
+        ("| a |\n|---|\n| b |\n[x]: /u\n", &[(0, 26)]),
+        ("| a |\n|---|\n| b |\nSetext\n---\n", &[(0, 25)]),
+        // Another block ends it, and so does a quote's missing marker.
+        ("| a |\n|---|\n| b |\n# h\n", &[(0, 18)]),
+        ("| a |\n|---|\n| b |\n- x\n", &[(0, 18)]),
+        ("| a |\n|---|\n| b |\n    code\n", &[(0, 18)]),
+        ("> | a |\n> |---|\n> | b |\nc\n", &[]),
+    ];
+    for (source, tables) in cases {
+        let tree = Panache::new(Flavor::Gfm).embed(source);
+        tree.check(source.len())
+            .unwrap_or_else(|e| panic!("{source:?}: {e}"));
+        let found: Vec<(usize, usize)> = tree
+            .node(tree.root())
+            .children
+            .iter()
+            .map(|&n| tree.node(n))
+            .filter(|n| matches!(&n.kind, Kind::Opaque { kind, .. } if kind == "PIPE_TABLE"))
+            .map(|n| (n.extent().start, n.extent().end))
+            .collect();
+        assert_eq!(&found, tables, "{source:?}");
+    }
+}

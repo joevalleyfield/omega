@@ -99,6 +99,8 @@ Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 **21** (2026-12-03) is one commit, `54ae68c9`, on top of 20 on `omega`; its folder is `21-list-in-quote-on-marker-line/`. It keeps the text of a list that opens inside a block quote on the marker line of a list item (`- > - > q`, `- > 1. > q`), where the tree stopped after the inner quote marker and no longer printed back; the strip of the marker line now reads every list marker on it as emitted, through a new flag set only for that dispatch. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
+**22** (2026-12-04) is one commit, `410947ca`, on top of 21 on `omega`; its folder is `22-gfm-table-rows-without-a-pipe/`. It continues a GFM pipe table over a line without a pipe (a row of one cell, as cmark-gfm and markdown-it-py read it) unless the line starts another block, leaves its container or lacks a quote's marker. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
+
 **Saved patches, regenerated 2026-11-30.** The `*.patch` files in folders 11
 to 17 are now `git format-patch` output of the eight commits as rebased onto
 upstream `248a132d`, on the local branch `omega-rebase-248a132d`. They are one

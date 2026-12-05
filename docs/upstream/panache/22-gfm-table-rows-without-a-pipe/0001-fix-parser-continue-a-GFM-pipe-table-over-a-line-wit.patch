@@ -1,0 +1,189 @@
+From 410947ca8066431c5a43b4b8e23ba53ba593e489 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Fri, 4 Dec 2026 20:34:04 -0500
+Subject: [PATCH] fix(parser): continue a GFM pipe table over a line without a
+ pipe
+
+In the CommonMark dialect a table is "broken at the first empty line, or
+beginning of another block-level structure", so a body line with no pipe
+is a row whose one cell is the line (cmark-gfm and markdown-it-py agree).
+The parser ended the table there and read the line as a paragraph, or as
+a setext heading or reference definition.
+
+The line must reach the table's container and carry its quote markers, since
+only a paragraph continues lazily, and must not open a quote, ATX heading,
+fence, thematic break, list item, HTML block or indented code. The Pandoc
+dialect is unchanged.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../src/parser/blocks/tables.rs               | 45 ++++++++-
+ .../src/parser/blocks/tests/tables.rs         | 92 +++++++++++++++++++
+ 2 files changed, 136 insertions(+), 1 deletion(-)
+
+diff --git a/crates/panache-parser/src/parser/blocks/tables.rs b/crates/panache-parser/src/parser/blocks/tables.rs
+index 35dea9aa..89b921b8 100644
+--- a/crates/panache-parser/src/parser/blocks/tables.rs
++++ b/crates/panache-parser/src/parser/blocks/tables.rs
+@@ -1550,6 +1550,49 @@ pub(crate) fn opens_multiline_pipe_table(
+     (consumed >= 2).then_some(consumed)
+ }
+ 
++/// Whether line `pos`, which has no pipe, is a body row of a CommonMark-dialect
++/// (GFM) pipe table. GFM breaks a table "at the first empty line, or beginning
++/// of another block-level structure", so a line that starts no block is a row
++/// whose single cell is the line. cmark-gfm and markdown-it-py read it so; the
++/// Pandoc dialect ends the table at such a line instead.
++///
++/// The line must lie inside the table's container (a dedented line is a
++/// paragraph, not a lazy row) and must not open a block that ends a table:
++/// a quote, ATX heading, fence, thematic break, list item, HTML block (every
++/// type, though only cmark-gfm ends a table at type 7) or indented code. A
++/// footnote definition marker also ends it, as it did before this rule, where
++/// the GFM flavor has footnotes. A setext heading's text is a row, and its
++/// underline then reads as a thematic break, as in both references.
++fn gfm_pipeless_row(window: &StrippedLines<'_, '_>, pos: usize, config: &ParserOptions) -> bool {
++    use super::headings::try_parse_atx_heading;
++    use super::horizontal_rules::try_parse_horizontal_rule;
++    use super::html_blocks::try_parse_html_block_start;
++    use super::lists::{OpenListHint, try_parse_list_marker};
++
++    if config.dialect != Dialect::CommonMark || !window.frame_verdict(pos).reaches_frame() {
++        return false;
++    }
++    // Quote markers strip silently, so a line without them reads as inside
++    // the quote. Only a paragraph continues lazily; a row cannot.
++    let carried = crate::parser::utils::marker_utils::count_blockquote_markers(
++        window.raw()[pos].trim_start_matches(' '),
++    )
++    .0;
++    if carried < window.prefix().bq_depth() {
++        return false;
++    }
++    let line = window.line(pos);
++    let (indent, _) = super::super::utils::container_stack::leading_indent(line);
++    !(indent >= 4
++        || line.trim_start_matches([' ', '\t']).starts_with('>')
++        || try_parse_atx_heading(line).is_some()
++        || try_parse_horizontal_rule(line).is_some()
++        || super::code_blocks::try_parse_fence_open(line, config.dialect).is_some()
++        || try_parse_list_marker(line, config, OpenListHint::None).is_some()
++        || try_parse_html_block_start(line, true).is_some()
++        || try_parse_footnote_marker(line).is_some())
++}
++
+ /// Try to parse a pipe table starting at the given position.
+ /// Returns the number of lines consumed if successful.
+ pub(crate) fn try_parse_pipe_table(
+@@ -1628,7 +1671,7 @@ pub(crate) fn try_parse_pipe_table(
+             break;
+         }
+         let row = prepare_pipe_table_row(window, end_pos, config, &jupyter_lines);
+-        if !row.text.contains('|') {
++        if !row.text.contains('|') && !gfm_pipeless_row(window, end_pos, config) {
+             break;
+         }
+         end_pos = row.end;
+diff --git a/crates/panache-parser/src/parser/blocks/tests/tables.rs b/crates/panache-parser/src/parser/blocks/tests/tables.rs
+index 4e8fbbb0..5f7264aa 100644
+--- a/crates/panache-parser/src/parser/blocks/tests/tables.rs
++++ b/crates/panache-parser/src/parser/blocks/tests/tables.rs
+@@ -2087,3 +2087,95 @@ fn marker_shaped_delimiter_row_may_be_narrower_than_its_header() {
+         "the delimiter row declares one column: {native}"
+     );
+ }
++
++/// GFM's table "is broken at the first empty line, or beginning of another
++/// block-level structure", so a line without a pipe is a body row (cmark-gfm
++/// and markdown-it-py agree). The Pandoc dialect still ends at such a line.
++#[test]
++fn gfm_body_row_without_a_pipe_continues_the_table() {
++    for tail in ["c", "$$", "[x]: /u", "Setext"] {
++        let input = format!("| a |\n|---|\n| b |\n{tail}\n");
++        let node = parse_blocks_gfm(&input);
++        assert_eq!(node.text().to_string(), input);
++        assert_eq!(child_kinds(&node), vec![SyntaxKind::PIPE_TABLE], "{tail:?}");
++        let rows = node
++            .descendants()
++            .filter(|n| n.kind() == SyntaxKind::TABLE_ROW)
++            .count();
++        assert_eq!(rows, 2, "{tail:?}");
++    }
++}
++
++#[test]
++fn gfm_table_ends_where_another_block_begins() {
++    for tail in [
++        "# h", "> q", "- x", "2. x", "-", "```", "~~~", "<div>", "---", "***", "    code",
++    ] {
++        let input = format!("| a |\n|---|\n| b |\n{tail}\n");
++        let node = parse_blocks_gfm(&input);
++        assert_eq!(node.text().to_string(), input);
++        let kinds = child_kinds(&node);
++        assert_eq!(kinds.len(), 2, "{tail:?}: {kinds:?}");
++        assert_eq!(kinds[0], SyntaxKind::PIPE_TABLE, "{tail:?}");
++        let rows = node
++            .descendants()
++            .filter(|n| n.kind() == SyntaxKind::TABLE_ROW)
++            .count();
++        assert_eq!(rows, 1, "{tail:?}");
++    }
++}
++
++#[test]
++fn gfm_setext_text_after_a_table_is_a_row_and_the_rule_a_break() {
++    let input = "| a |\n|---|\n| b |\nSetext\n---\n";
++    let node = parse_blocks_gfm(input);
++    assert_eq!(node.text().to_string(), input);
++    assert_eq!(
++        child_kinds(&node),
++        vec![SyntaxKind::PIPE_TABLE, SyntaxKind::HORIZONTAL_RULE]
++    );
++}
++
++#[test]
++fn gfm_pipeless_line_without_the_quote_marker_is_not_a_row() {
++    let input = "> | a |\n> |---|\n> | b |\nc\n";
++    let node = parse_blocks_gfm(input);
++    assert_eq!(node.text().to_string(), input);
++    assert_eq!(
++        child_kinds(&node),
++        vec![SyntaxKind::BLOCK_QUOTE, SyntaxKind::PARAGRAPH]
++    );
++
++    let input = "> | a |\n> |---|\n> | b |\n> c\n";
++    let node = parse_blocks_gfm(input);
++    assert_eq!(child_kinds(&node), vec![SyntaxKind::BLOCK_QUOTE]);
++    let rows = node
++        .descendants()
++        .filter(|n| n.kind() == SyntaxKind::TABLE_ROW)
++        .count();
++    assert_eq!(rows, 2);
++}
++
++#[test]
++fn gfm_pipeless_line_dedented_from_a_list_item_is_not_a_row() {
++    let input = "- x\n\n  | a |\n  |---|\n  | b |\nc\n";
++    let node = parse_blocks_gfm(input);
++    assert_eq!(node.text().to_string(), input);
++    let table = first_of(&node, SyntaxKind::PIPE_TABLE).expect("table");
++    assert_eq!(table.text().to_string(), "  | a |\n  |---|\n  | b |\n");
++    assert_eq!(
++        child_kinds(&node),
++        vec![SyntaxKind::LIST, SyntaxKind::PARAGRAPH]
++    );
++}
++
++#[test]
++fn pandoc_table_still_ends_at_a_line_without_a_pipe() {
++    let input = "| a |\n|---|\n| b |\nc\n";
++    let node = parse_blocks(input);
++    assert_eq!(node.text().to_string(), input);
++    assert_eq!(
++        child_kinds(&node),
++        vec![SyntaxKind::PIPE_TABLE, SyntaxKind::PARAGRAPH]
++    );
++}
+-- 
+2.54.0
+
