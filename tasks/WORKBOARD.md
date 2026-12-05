@@ -598,6 +598,7 @@ Markdown round trips).
 - **[`261129-test-run-time`]** Test run time
 - **[`261130-rst-code-text-lost`]** The code's text survives the round trip byte for byte, or the view refuses or names the loss.
 - **[`261201-line-ending-dialects`]** A written line ending follows the surrounding spelling, within a section where that is local, and a style or config can say which. Whether a line endi...
+- **[`261204-spec-examples-as-oracle`]** Every example's input round trips through `omega-md`, and is a case for `md_parse_check.py`, without the text being committed to the MIT tree unless t...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -622,6 +623,7 @@ Markdown round trips).
   - `261129-stage-1-styles`: A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi... (depends on `261012-omega-core-stage-0`; blocks `261015-operation-spelling-style`; related `261011-style-scope-policy`, `261011-evaluate-panache-markdown-front-end`)
   - `261130-rst-code-text-lost`: The code's text survives the round trip byte for byte, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-rst-literal-shared-indent`, `261201-rst-tab-indent-in-containers`)
   - `261201-line-ending-dialects`: A written line ending follows the surrounding spelling, within a section where that is local, and a style or config can say which. Whether a line endi... (related `261129-stage-1-styles`, `261129-foreign-view-writes`, `261011-style-scope-policy`, `261127-crlf-structural-writes`)
+  - `261204-spec-examples-as-oracle`: Every example's input round trips through `omega-md`, and is a case for `md_parse_check.py`, without the text being committed to the MIT tree unless t... (related `261126-lossy-markdown-parses`, `261129-stage-1-styles`, `261013-panache-local-fixes`, `261108-harvest-conversation-examples`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
