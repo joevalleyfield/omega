@@ -13,7 +13,7 @@ In the CommonMark dialect (CommonMark, GFM) a pipe table ends at the first blank
 c
 ```
 
-cmark-gfm and markdown-it-py both give the table two body rows (`b`, `c`). The same held for a line that Panache read as a setext heading's text, a reference definition or `$$` after a table: all are rows. The setext underline that follows, `---`, is then a thematic break, as in both references.
+cmark-gfm and markdown-it-py both give the table two body rows (`b`, `c`). The GFM spec (0.29, "Tables (extension)") says the table "is broken at the first empty line, or beginning of another block-level structure", and its example `| bar | baz |` / `bar` / blank / `bar` reads the first `bar` as a row with an empty second cell. The same held for a line that Panache read as a setext heading's text, a reference definition or `$$` after a table: all are rows. The setext underline that follows, `---`, is then a thematic break, as in both references.
 
 ## Change
 
