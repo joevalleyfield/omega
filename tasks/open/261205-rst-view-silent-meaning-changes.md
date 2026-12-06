@@ -29,8 +29,8 @@ Causes, each reduced by hand to a minimal input (all observed, CommonMark flavor
 1. **A code span that rST can't hold becomes plain text.** `` `a\` `` (a code span ending in a backslash), `` `` \` `` `` , `` `  ``  ` ``, and a span of several lines (`` `foo   bar `` newline `` baz` ``) come back as text (examples 17, 121, 138, 331 to 338, 640). The view writes the text with escapes and no mark that code was there. inferred: docutils' rule that an inline literal can't end in a backslash is the reason for the first; the rest not looked at. Candidate for the escape ladder (an `omega-md` or `omega-nest` carrier before a named loss).
 2. **A code span of a single backtick projects to a transition.** `` `` ` `` `` becomes ```` ````` ```` in rST, which reads back as a thematic break (330). The text is a different block.
 3. **A thematic break in a list item.** `- a` / `- ***` becomes `- \----`, which reads as a paragraph of dashes (61). rST has no transition inside a list item.
-4. **An empty block quote disappears.** `>` alone gives an empty rST text (239, 240); inside a document it vanishes between neighbours.
-5. **An empty link destination drops the link.** `[a]()` gives the text `a`; `[]()` gives nothing (485, 486, 487, 484).
+4. **An empty block quote disappears.** `>` alone gives an empty rST text (239, 240); inside a document it vanishes between neighbours. **Fixed 2026-12-06**: the `md` block carrier `BLOCK_QUOTE` (README, "Empty block quote in rST"); the Markdown view also wrote nothing for a quote with no blocks and now writes `>`. Test: `an_empty_block_quote_crosses_through_rst_as_a_carrier`.
+5. **An empty link destination drops the link.** `[a]()` gives the text `a`; `[]()` gives nothing (485, 486, 487, 484). **Fixed 2026-12-06**: observed that docutils reports `` `a <>`__ `` as an error and has no other spelling, so the link takes the existing `omega-nest` carrier (README, "Link with no destination in rST"). Test: `a_link_with_no_destination_crosses_through_rst_as_a_carrier`.
 6. **An ordered list with an empty item reads as a paragraph** on the way back: `1. a` / `2.` / `3. b` (283). The rST text is the same list; the Markdown view escapes the markers as `1\.`. inferred: docutils and Ω's rST reader differ on an empty item; not checked against docutils.
 7. **A multi-line setext heading** (`a` / `b` / `===`) becomes a one-line title `a b` and returns as `# a b` (81, 82). The newline in the heading text is lost; the heading survives.
 8. **`\![foo]` then a definition** (593): the escaped `!` and the link are carried, but the Markdown view prints `![foo]`, an image. The text `!` plus a link turns into an image.
@@ -53,6 +53,7 @@ Causes, each reduced by hand to a minimal input (all observed, CommonMark flavor
 
 ## Transformations
 - 2026-12-05: cause 9 fixed (`crates/omega-md/src/project.rs`, `crates/omega-cli/tests/cross.rs`).
+- 2026-12-06: causes 4 and 5 fixed (`crates/omega-rst/src/{project,embed,carrier}.rs`, `crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`). Meaning changed over the spec examples, CommonMark spec: commonmark flavor 52 to 46, gfm 52 to 46, pandoc 79 to 73; GFM spec: commonmark 50 to 45, gfm 50 to 45, pandoc 77 to 72.
 
 ## Evidence
 `tools/spec_examples.py cross` and `show SPEC NUMBER [--flavor F]` print the counts and the three texts of any example. Minimal inputs above were run through `cross_probe`.

@@ -217,3 +217,41 @@ fn nested_inline_markup_crosses_through_rst_as_a_carrier() {
     let (_, _, rst) = trip("**a** *b*\n", &Panache::default(), &RstProjector, &Rst);
     assert!(!rst.contains("omega-nest"), "{rst}");
 }
+
+#[test]
+fn an_empty_block_quote_crosses_through_rst_as_a_carrier() {
+    // Found by the spec examples (CommonMark 239, 240): the view wrote no
+    // lines for a quote with nothing in it, and it vanished.
+    for markdown in [
+        ">\n",
+        "a\n\n>\n\nb\n",
+        ">\n\n> b\n",
+        "> a\n\n>\n",
+        "- >\n",
+        "> >\n",
+    ] {
+        let (before, after, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
+        assert_eq!(before, after, "{markdown:?} -> {rst}");
+        assert!(rst.contains(".. omega:md:BLOCK_QUOTE"), "{rst}");
+        let back = CommonMark.project(&Rst.embed(&rst), &rst);
+        assert_eq!(
+            back.matches('>').count(),
+            markdown.matches('>').count(),
+            "{markdown:?} -> {rst} -> {back:?}"
+        );
+    }
+    // A quote with something in it stays indentation.
+    let (_, _, rst) = trip("> a\n", &Panache::default(), &RstProjector, &Rst);
+    assert!(!rst.contains("omega:md"), "{rst}");
+}
+
+#[test]
+fn a_link_with_no_destination_crosses_through_rst_as_a_carrier() {
+    // Found by the spec examples (CommonMark 484 to 487): `[a]()` came back
+    // as the text `a`, and `[]()` as nothing, because rST has no such link.
+    let markdown = "[a]() and [](), [*b*]() and [c](/d)\n";
+    let (before, after, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
+    assert_eq!(before, after, "{rst}");
+    assert_eq!(rst.matches(":omega-nest:`").count(), 3, "{rst}");
+    assert!(rst.contains("`c </d>`__"), "{rst}");
+}

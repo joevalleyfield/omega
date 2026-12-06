@@ -1329,7 +1329,8 @@ Docutils accepts every carrier with no warnings. Markdown's
 [locked text](#locked-blocks-in-rst-proposed) has its own form, a marker and a
 literal block, so that a reader sees it.
 - **Nested inline markup:** an emphasis, strong or link that holds anything
-  but text (code in strong, a link in emphasis, code in a link) is written as
+  but text (code in strong, a link in emphasis, code in a link), or a link
+  with no destination (`[a]()`), is written as
   one `` :omega-nest:`INLINE <strong>bold <code>x</code></strong>` ``, the
   construct in `<em>`, `<strong>`, `<code>` and `<a href="…">`, with `&amp;`,
   `&lt;`, `&gt;` and `&quot;` escaped, and the role declared in the preamble
@@ -1621,6 +1622,44 @@ whitespace, which includes an empty one, goes to the
   other lines), and nothing reports this.
 - **To remove it:** drop `carrier::blank_code` from the projector and
   `carrier::decode_blank_code` from the reader.
+
+**Empty block quote in rST** (*proposed*, engineer, 2026-12-06,
+`tasks/open/261205-rst-view-silent-meaning-changes.md`, cause 4; found by the
+CommonMark spec examples 239 and 240). A Markdown `>` with nothing after it is
+a block quote with no blocks. rST's only spelling of a quote is indentation,
+and nothing indented is nothing: the view wrote no lines, and the quote was
+gone, between its neighbours as well as alone. The ladder: no trivia choice
+changes this (the quote is content); docutils has no inert place for an empty
+quote (a comment, an empty `..`, reads as nothing, and a quote of only a
+comment is a different tree); so it goes to the
+[block carrier](#carriers-implemented-v0), holding the Markdown the quote is
+written as:
+
+````rst
+.. omega:md:BLOCK_QUOTE
+   >
+````
+
+- **What is read as an empty quote:** a carrier of kind `BLOCK_QUOTE` for
+  Markdown whose text is, character for character, `>` and a line end. Any
+  other carrier of that kind is an opaque node, kept as written. The Markdown
+  view writes an empty quote as `>`.
+- **Cost:** an rST reader sees a comment and no quote, as for the empty code
+  block. The Markdown that held an empty quote loses little in rST.
+- **Editing:** the comment holds the only copy of the quote. Deleting it
+  deletes the quote.
+- **To remove it:** drop `carrier::empty_quote` from the projector and the
+  `BLOCK_QUOTE` case from the reader.
+
+**Link with no destination in rST** (*proposed*, engineer, 2026-12-06, same
+task, cause 5; spec examples 484 to 487). `[a]()` is a link to nothing, and
+`[]()` has no text either. rST has no such link: docutils reports an
+embedded `` `a <>`__ `` as an error (*observed*, 0.23), so the view wrote the
+text alone, and `[]()` left no trace. The `omega-nest` carrier already holds a
+link as `<a href="…">`, so a link with an empty destination takes it
+(`` :omega-nest:`INLINE <a href="">a</a>` ``), where before the carrier was
+only for links that hold more than text. The Markdown view writes the
+destination as `<>`.
 
 **Observed results:**
 - Every rST projection of every Markdown document is accepted by docutils with

@@ -503,6 +503,27 @@ pub(crate) fn decode_blank_code(raw: &str) -> Option<(String, Option<String>)> {
         .then(|| (code, language.map(str::to_owned)))
 }
 
+/// The kind of the block carrier that holds a block quote with nothing in it.
+const EMPTY_QUOTE_KIND: &str = "BLOCK_QUOTE";
+
+/// What the Markdown view writes for a block quote with nothing in it.
+const EMPTY_QUOTE_RAW: &str = ">\n";
+
+/// The lines (unindented) of the block carrier that holds an empty block
+/// quote (README, "An empty block quote in rST"). A quote is indentation in
+/// rST, and docutils shows no quote where nothing is indented, so the
+/// carrier holds the Markdown the quote is written as.
+pub(crate) fn empty_quote() -> Vec<String> {
+    encode_block("md", EMPTY_QUOTE_KIND, EMPTY_QUOTE_RAW)
+}
+
+/// Whether a carrier of the md kind `BLOCK_QUOTE` holds an empty block
+/// quote: its text is, character for character, what [`empty_quote`]
+/// writes. Any other text stays an opaque carried node.
+pub(crate) fn is_empty_quote(raw: &str) -> bool {
+    raw == EMPTY_QUOTE_RAW
+}
+
 /// The comment that gives the title after it section level `level`, where
 /// rST's own rule (the order in which adornment styles first appear) would
 /// give another. It is an annotation on the next block, not a carrier of

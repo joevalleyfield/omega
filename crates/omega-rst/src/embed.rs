@@ -364,6 +364,13 @@ impl Embedder<'_> {
             }
             return;
         }
+        if carried.format == "md"
+            && carried.kind == "BLOCK_QUOTE"
+            && carrier::is_empty_quote(&carried.raw)
+        {
+            self.tree.push(parent, Kind::BlockQuote, vec![at]);
+            return;
+        }
         if carried.format == "nest"
             && let Some(frags) = carrier::decode_nest(&carried.raw)
         {

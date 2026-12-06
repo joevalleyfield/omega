@@ -235,17 +235,25 @@ impl Writer<'_> {
                 .lines()
                 .map(str::to_owned)
                 .collect(),
-            Kind::BlockQuote => self
-                .blocks(&node.children)
-                .into_iter()
-                .map(|l| {
-                    if l.is_empty() {
-                        ">".to_owned()
-                    } else {
-                        format!("> {l}")
-                    }
-                })
-                .collect(),
+            Kind::BlockQuote => {
+                let lines: Vec<String> = self
+                    .blocks(&node.children)
+                    .into_iter()
+                    .map(|l| {
+                        if l.is_empty() {
+                            ">".to_owned()
+                        } else {
+                            format!("> {l}")
+                        }
+                    })
+                    .collect();
+                // A quote with nothing in it is still a quote.
+                if lines.is_empty() {
+                    vec![">".to_owned()]
+                } else {
+                    lines
+                }
+            }
             Kind::BulletList => self.list(id, |_| if alternate { "*" } else { "-" }.to_owned()),
             Kind::OrderedList => {
                 let start: u64 = self

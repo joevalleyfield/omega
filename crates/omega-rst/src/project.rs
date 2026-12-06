@@ -306,6 +306,13 @@ impl Projector<'_> {
         self.tree.node(id).attrs.get(key).map(String::as_str)
     }
 
+    /// Whether `id` is a block quote written as indentation; an empty one
+    /// is a carrier, which begins with its own `..`.
+    fn is_indented_quote(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        node.kind == Kind::BlockQuote && !node.children.is_empty()
+    }
+
     /// A sequence of blocks, separated by blank lines.
     fn blocks(&mut self, ids: &[NodeId], ctx: Ctx) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -409,14 +416,13 @@ impl Projector<'_> {
                     },
                 );
                 if lines.is_empty() {
-                    return (lines, Prev::Quote);
+                    // Indentation is the only spelling of a quote, and an
+                    // empty one is no indentation: the block carrier.
+                    return (carrier::empty_quote(), Prev::Other);
                 }
                 // Without a separator, a quote's first block quote would
                 // merge into it.
-                if children
-                    .first()
-                    .is_some_and(|&c| self.tree.node(c).kind == Kind::BlockQuote)
-                {
+                if children.first().is_some_and(|&c| self.is_indented_quote(c)) {
                     lines.splice(0..0, ["..".to_owned(), String::new()]);
                 }
                 (indent(lines, QUOTE_INDENT), Prev::Quote)
@@ -550,10 +556,7 @@ impl Projector<'_> {
             // The first line sits on the marker's line, where leading
             // indentation would be lost: a block quote starts after an
             // empty comment instead.
-            if children
-                .first()
-                .is_some_and(|&c| self.tree.node(c).kind == Kind::BlockQuote)
-            {
+            if children.first().is_some_and(|&c| self.is_indented_quote(c)) {
                 lines.splice(0..0, ["..".to_owned(), String::new()]);
             }
             rendered.push((marker, lines));
@@ -717,7 +720,11 @@ impl Projector<'_> {
             carrier::Frag::Em(k) | carrier::Frag::Strong(k) | carrier::Frag::Link(_, k) => k,
             _ => return false,
         };
-        if inner.iter().all(|f| matches!(f, carrier::Frag::Text(_))) {
+        // A link with no destination (`[a]()`) has no rST spelling at all
+        // (docutils reports an embedded `<>` as an error), so it travels in
+        // the carrier even when it holds only text.
+        let no_destination = matches!(&frag, carrier::Frag::Link(target, _) if target.is_empty());
+        if !no_destination && inner.iter().all(|f| matches!(f, carrier::Frag::Text(_))) {
             return false;
         }
         self.uses_nest_role = true;
@@ -742,9 +749,6 @@ impl Projector<'_> {
             Kind::Strong => Frag::Strong(kids(self)?),
             Kind::Link => {
                 let target = self.attr(id, "target")?.trim();
-                if target.is_empty() {
-                    return None;
-                }
                 Frag::Link(target.to_owned(), kids(self)?)
             }
             _ => return None,
