@@ -226,6 +226,13 @@ candidates into git-ignored `third_party/` at the pins in
 [docs/dependencies.md](docs/dependencies.md). It's for reading and spikes,
 not a build input; keep the script and the manifest in sync.
 
+Tests of locked blocks don't rest on a parser bug: `omega-md`'s `test-failures`
+feature (`crates/omega-md/src/failures.rs`; the crates' tests turn it on,
+`OMEGA_TEST_FAILURES` drives the binaries) makes the front end fail on a marked
+piece of Markdown. Real parser failures are recorded only in the canary,
+`crates/omega-md/tests/canary.rs`: a fixed parser fails it, and the fix is to
+delete the entry. A new parser bug's smallest input goes there.
+
 Dev builds, tests included, use `opt-level = 2` (`Cargo.toml`): unoptimized,
 the test run took several times as long. Debug assertions stay on. For
 stepping through code in a debugger, set `CARGO_PROFILE_DEV_OPT_LEVEL=0`.

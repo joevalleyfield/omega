@@ -1,4 +1,4 @@
-<!-- PR draft for jolars/panache. Not offered upstream or posted: the patch beside this draft is commit `410947ca` on `omega` (`../panache-omega`), on top of draft 21 and the stack rebased onto upstream `ce64d4e0`. It has not been tried on upstream `main` alone. -->
+<!-- PR draft for jolars/panache. Not offered upstream or posted: the patch beside this draft is commit `72809355` on `omega` (`../panache-omega`), the only commit on top of upstream `80c2e399` (2026-12-06; it was `410947ca` on top of drafts 11 to 21, ported by hand to upstream's two-phase block parser, `prepare_pipe_table`). The patch was regenerated against `80c2e399` with `git format-patch`. -->
 
 # fix(parser): continue a GFM pipe table over a line without a pipe
 

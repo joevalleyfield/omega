@@ -7,11 +7,12 @@
 //!
 //! [`Panache`] also implements `omega_core::Embed` (stage 0; see `embed.rs`).
 //!
-//! Panache is built from a local fork: upstream plus fixes for seven parser
-//! bugs `omega-md` used to work around (a backslash break before CRLF, a
-//! one-character email label, HTML blocks in list items, list nesting and
-//! lazy continuation). Each fix is shaped as an upstream PR and has a
-//! regression test here; see `tasks/open/261013-panache-local-fixes.md`.
+//! Panache is built from a local fork: upstream `80c2e399` (the two-phase block
+//! parser) plus one fix, a GFM pipe table over a line without a pipe. Earlier
+//! the fork carried up to thirteen fixes (a backslash break before CRLF, HTML
+//! blocks in list items, list nesting, lazy continuation, and more); upstream's
+//! rewrite made twelve of them unnecessary. See
+//! `tasks/open/261013-panache-local-fixes.md`.
 
 // Span lists (`vec![start..end]`) are lists of ranges by design (see
 // omega-core); a single range in one is the common case.

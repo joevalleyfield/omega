@@ -1,4 +1,4 @@
-From 410947ca8066431c5a43b4b8e23ba53ba593e489 Mon Sep 17 00:00:00 2001
+From 72809355740d257877d5d3ed590aafbdb373c995 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Fri, 4 Dec 2026 20:34:04 -0500
 Subject: [PATCH] fix(parser): continue a GFM pipe table over a line without a
@@ -22,11 +22,11 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  2 files changed, 136 insertions(+), 1 deletion(-)
 
 diff --git a/crates/panache-parser/src/parser/blocks/tables.rs b/crates/panache-parser/src/parser/blocks/tables.rs
-index 35dea9aa..89b921b8 100644
+index a0b094b7..fe45f3fb 100644
 --- a/crates/panache-parser/src/parser/blocks/tables.rs
 +++ b/crates/panache-parser/src/parser/blocks/tables.rs
-@@ -1550,6 +1550,49 @@ pub(crate) fn opens_multiline_pipe_table(
-     (consumed >= 2).then_some(consumed)
+@@ -1643,6 +1643,49 @@ fn emit_pipe_table_row_content(
+     }
  }
  
 +/// Whether line `pos`, which has no pipe, is a body row of a CommonMark-dialect
@@ -74,13 +74,13 @@ index 35dea9aa..89b921b8 100644
 +
  /// Try to parse a pipe table starting at the given position.
  /// Returns the number of lines consumed if successful.
- pub(crate) fn try_parse_pipe_table(
-@@ -1628,7 +1671,7 @@ pub(crate) fn try_parse_pipe_table(
+ #[cfg(test)]
+@@ -1773,7 +1816,7 @@ pub(crate) fn prepare_pipe_table(
              break;
          }
-         let row = prepare_pipe_table_row(window, end_pos, config, &jupyter_lines);
--        if !row.text.contains('|') {
-+        if !row.text.contains('|') && !gfm_pipeless_row(window, end_pos, config) {
+         let (row, text) = prepare_pipe_table_row(window, end_pos, config);
+-        if pipe_delimiters(&text, config).is_empty() {
++        if pipe_delimiters(&text, config).is_empty() && !gfm_pipeless_row(window, end_pos, config) {
              break;
          }
          end_pos = row.end;
@@ -185,5 +185,5 @@ index 4e8fbbb0..5f7264aa 100644
 +    );
 +}
 -- 
-2.54.0
+2.56.1
 

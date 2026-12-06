@@ -111,4 +111,5 @@ Spike C and the axis inventory: not started.
 - proposed: install `markdown-it-py` (`pip install markdown-it-py`) and rerun `tools/spec_examples.py html` to finish Spike B; then Spike C.
 - proposed: because the spec examples are the first measurement where `omega` is behind the trial (1 print back failure in 1,324 inputs per flavor), cite them in the maintenance decision for Tim.
 - Acceptance criteria refined: Spike A reports counts per spec and flavor and names failing examples by number and section (met); the tool runs from a fresh checkout after `fetch` and skips cleanly without the specs (met).
-- next, from the 2026-12-06 decisions: build the gate (fetch first, fail on a failed fetch, an explicit skip option); land the parser trial, with the rewrite of the tests that pin parser failures.
+- Done 2026-12-06: the parser trial landed (`omega` is `72809355`), with the rewrite of the tests that pin parser failures and the canary (`crates/omega-md/tests/canary.rs`); the spec examples now print back in every flavor (0 failures of 1,324 per flavor). The fence-info-string gap is gone with it.
+- next, from the 2026-12-06 decisions: build the gate (fetch first, fail on a failed fetch, an explicit skip option) in `scripts/check.sh`.

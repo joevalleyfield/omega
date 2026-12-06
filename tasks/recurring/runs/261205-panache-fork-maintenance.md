@@ -4,7 +4,7 @@ A scheduled maintenance cycle (the count was 4). Procedure:
 `../templates/panache-fork-maintenance.md`. Task: `261013-panache-local-fixes`.
 Everything below is observed unless labelled otherwise.
 
-**Outcome: synced, parked with a decision waiting.** Upstream moved 28
+**Outcome: synced, parked with a decision waiting; landed on 2026-12-06 (see "Landed" at the end).** Upstream moved 28
 commits, one of them a rewrite of the block parser that makes twelve of our
 thirteen patches unnecessary. The trial passes the
 fork's checks, but moving `omega` would leave 43 tests in Ω failing, because
@@ -124,11 +124,70 @@ and 12 fewer patches to carry; staying means Ω's parser is 28 commits behind.
 
 Design notes (proposed, from reading `omega-core/src/lock.rs` and `omega-md/tests/locked.rs`): the core's `Flaky` toy marks a block by a word in its text and mangles it (`!drop`, `!swap`, `!panic`); the `omega-md` hook should mark by a substring of the real Markdown instead, and mangle the block's printed text in a way that leaves the tree consistent (swap the first two characters) or panic. The tests in `omega-cli` that run the binary (`cli.rs`, `wire.rs`) can't use an in-process wrapper, so they need a switch the binary reads, compiled only under a cargo feature; sizing that is the first step.
 
+## Landed (2026-12-06)
+
+The user decided to land the trial, give the tests a way to fail on a marked
+input, and keep a canary. All done, in `omega` (Ω) and in `../panache-omega`.
+
+- **The branch.** `omega` in `../panache-omega` moved from `410947ca` to
+  `72809355` (`git checkout -B omega omega-rebase-80c2e399`; the old tip is
+  `omega-pre-80c2e399`). Not pushed: the fork's `omega` is still `410947ca`.
+  The push (the PM's, after review) needs
+  `--force-with-lease=omega:410947ca8066431c5a43b4b8e23ba53ba593e489`. The
+  fork's `main`, and `../panache`'s, are not fast-forwarded here either.
+- **The hook** (sized first). A cargo feature `test-failures` on `omega-md`
+  (`src/failures.rs`, about 100 lines): a top-level block of the concrete tree
+  holding a mark, a substring of real Markdown, has two characters swapped at
+  the mark (so it doesn't print back, lengths agree and the semantic tree is the
+  parser's own), or reading panics. In-process: `Panache::failing_on(mark)` and
+  `panicking_on(mark)`. For the binaries: `OMEGA_TEST_FAILURES`, read by every
+  `Panache::new`, with `omega_md::encode_failures`. The crates' tests turn the
+  feature on as a dev-dependency (`omega-md` on itself, `omega-cli`,
+  `omega-block-view`); `scripts/check.sh` builds the block view with
+  `--features test-failures` for the page test (`tools/page_test.mjs` sets the
+  variable). A normal `cargo build` has none of it. The size: one new file, three
+  manifest lines, a cfg'd call in `embed.rs`, and a small edit per test file.
+- **The conversion.** The 43 tests were converted to marks: `locked.rs` (22 of 26;
+  the file's marks are `- - `, a `[!NOTE]` line, a `::: note` line, `- >` and seven
+  spaces, and a panic mark for the Pandoc panic), `crlf.rs`, `cli.rs`, `wire.rs`
+  (7), `locked_rst.rs` (3), `spellings.rs`, the page test (18 cases), and
+  `math.rs`, whose GFM case joined the loop of flavors that read the quoted math
+  fence (the one test here that passes on the new parser only, and fails on the
+  old one, by design). Three tests in `locked.rs` recorded how the old parser
+  damaged a particular reading (a Pandoc TeX block swallowing the rest, an HTML
+  comment left open across a blank line, a fence that ends with its damaged item);
+  a mark can't stand for that, so they were removed, not weakened. The tests passed on both parsers
+  before the branch moved (all but that math case on the old one).
+- **The canary** (`crates/omega-md/tests/canary.rs`): a list of inputs the real
+  parser misreads, with a check that it still does. CommonMark and GFM: empty.
+  Pandoc: three inline-punctuation panics (`__*_*___`, `**_*_***`,
+  `_**a*_a**_ _`; the first two found by a small search over punctuation pieces,
+  the third reduced earlier). A test shows the check failing on a listed input
+  that reads fine, and the demonstration was run once on the real list too (a
+  plain input added made the canary fail and name it). Not reduced and not listed:
+  the three panicking real documents (`inlines/core.rs` 420 and 701), and the other
+  inline panics the generated search saw (`~~`, `[^1]` shapes).
+- **Verified.** `cargo test --workspace`: 1,037 passed, 0 failed, 4 ignored
+  (the 998 passed and 43 failing of the trial, plus the 2 canary tests, minus
+  the 3 removed, with the converted ones passing); clippy `-D warnings`, `fmt
+  --check`, identity round trip, the oracle self-tests and the page tests
+  (`scripts/check.sh`) exit 0. Spec examples (`tools/spec_examples.py run`,
+  fetched specs, nothing committed): CommonMark 652 and GFM 672 examples, 0 print
+  back failures, 0 panics, 0 locks, in all three flavors (was 1 and 1 on the old
+  stack). `md_parse_check.py run` over 11,559 distinct documents (the set has grown since
+  the 10,706 above): not printing back or panicking, CommonMark 0, GFM 0, Pandoc
+  3 panics (the same documents); against the references, CommonMark 11,517 agree
+  of 11,559 (16 differ in structure, 26 in lines), GFM 11,479 (17 dialect, 17
+  structure, 45 lines), Pandoc 11,472 of 11,556 (48 dialect, 33 structure). The old stack was not
+  rerun on the larger set.
+
 ## For the PM
 
-- `omega` in `../panache-omega` is unchanged, `410947ca8066431c5a43b4b8e23ba53ba593e489`,
-  the same as `fork/omega` (confirmed by `git ls-remote`). Nothing to push.
+- `omega` in `../panache-omega` is now `72809355740d257877d5d3ed590aafbdb373c995`
+  (was `410947ca8066431c5a43b4b8e23ba53ba593e489`, the fork's `fork/omega`).
+  Push with `--force-with-lease=omega:410947ca8066431c5a43b4b8e23ba53ba593e489`
+  after reading the commit (its message was read before).
 - The fork's `main` and `../panache`'s `main` can fast-forward to `80c2e399`
-  (not done: the PM does it). The trial branch `omega-rebase-80c2e399`
-  (`72809355`) and `omega-pre-80c2e399` are local only.
-- Not verified: the block view page by hand; `scripts/check.sh` to its end.
+  (not done: the PM does it). `omega-rebase-80c2e399` and `omega-pre-80c2e399`
+  are local only.
+- The maintenance count is reset to 0.

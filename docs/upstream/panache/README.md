@@ -15,7 +15,7 @@ its title and a golden case of the same name). The maintainer fixed #562 and
 filed. Ω carries them on `v3.20.0`, where `omega-md`'s tests for each still
 fail without them. The user decides what goes upstream, and when.
 
-Saved patches of 11 to 21 apply to upstream `ce64d4e0` (regenerated 2026-12-03; with upstream's parser alone, `omega-md`'s tests for them still fail). **2026-12-05:** against upstream `80c2e399` (the two-phase block parser, `b484c5b9`) they no longer apply, and none is needed: `omega-md`'s tests for 11 to 21 and the fork's own tests for them (their integration tests pass; six golden snapshots differ only in token kinds, the text printing back) pass on upstream alone. Draft 22 is still needed. Nothing is offered upstream from 11 to 21.
+**2026-12-06 (landed; `tasks/recurring/runs/261205-panache-fork-maintenance.md`):** Ω's `omega` is upstream `80c2e399` (the two-phase block parser, `b484c5b9`) plus one commit, draft 22 as `72809355`. Drafts 11 to 21 are **dropped, not offered**: upstream's parser alone reads every input of their tests, so no fork commit carries them (their folders, `pr.md` texts and saved patches stay as a record; the patches apply to `ce64d4e0` and no longer to upstream `main`). The old tip is `omega-pre-80c2e399` (`410947ca`). The one saved patch that is current is draft 22's, regenerated against `80c2e399`. PR and issue states, read with `gh` on 2026-12-05: #564 to #567 and #573 to #575 merged; none of ours is open; the only open upstream PR is the release PR #648. Where a draft's notes below say it is "landed on `omega`", that was true of the stack before this date.
 
 Earlier status: the branches were published on the public fork,
 [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).

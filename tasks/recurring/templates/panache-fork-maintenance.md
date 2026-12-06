@@ -19,7 +19,7 @@ a failure the cycle can't fix, and report the trade.
 
 ## Cadence
 
-Cycles since last maintenance: 3
+Cycles since last maintenance: 0
 
 - A cycle that starts with the count at 4 or more is a maintenance cycle: this
   procedure is its selected issue.
