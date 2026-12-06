@@ -22,6 +22,9 @@ step python3 tools/spec_examples.py --self-test
 # The block view's page, driven in headless Chrome (skips itself without one).
 if command -v node >/dev/null; then
     target="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+    # The page's tests of locked blocks need a front end that fails on request,
+    # so its binary is built with that feature on (it is off in a normal build).
+    step cargo build --quiet -p omega-block-view --features test-failures
     step node tools/page_test.mjs "$target/debug/omega-block-view"
 fi
 echo "==> all checks passed"

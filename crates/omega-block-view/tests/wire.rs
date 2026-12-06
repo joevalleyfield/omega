@@ -41,7 +41,14 @@ impl Server {
                 .unwrap()
                 .port();
             let mut command = Command::new(env!("CARGO_BIN_EXE_omega-block-view"));
+            // The binary is built with `omega-md`'s `test-failures` feature:
+            // these marks make a block holding `- - ` fail to read, so the
+            // locked-block tests rest on a mark and not on a parser bug.
             command
+                .env(
+                    omega_md::FAILURES_ENVIRONMENT,
+                    omega_md::encode_failures(&["- - \n", "- - \r\n"], &[]),
+                )
                 .arg(&file)
                 .args(["--port", &port.to_string()])
                 .args(extra)

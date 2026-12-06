@@ -1,9 +1,10 @@
 //! Failing on request (`test-failures` feature; tests only).
 //!
 //! A *mark* is a piece of real Markdown. Any top-level block whose text holds
-//! one is read badly: either its printed text changes (its first two
-//! characters swap, so the lengths agree and the tree stays consistent), or
-//! reading panics. The semantic tree is the parser's own, so a marked input
+//! one is read badly: either its printed text changes (the first two adjacent
+//! characters that differ, from the mark on, swap, so the lengths agree, the
+//! tree stays consistent and the first mismatch is at the mark), or reading
+//! panics. The semantic tree is the parser's own, so a marked input
 //! keeps the shape it really has, and the failure is the only thing wrong with
 //! it. Nothing here depends on a parser bug, so a parser fix can't change what
 //! a test built on it means.
@@ -63,7 +64,7 @@ pub(crate) fn from_environment() -> Vec<Failure> {
 
 impl Panache {
     /// Also fail on any top-level block whose text holds `mark`: its printed
-    /// text has its first two characters swapped.
+    /// text has two characters at the mark swapped.
     #[must_use]
     pub fn failing_on(mut self, mark: &str) -> Self {
         self.failures.push(Failure {
@@ -92,19 +93,24 @@ impl Panache {
                 }
                 match failure.how {
                     How::Panic => panic!("a test mark makes reading panic: {:?}", failure.mark),
-                    How::Swap => swap_first_two(&mut block.text),
+                    How::Swap => {
+                        let at = block.text.find(&failure.mark).expect("it holds the mark");
+                        swap_differing(&mut block.text, at);
+                    }
                 }
             }
         }
     }
 }
 
-fn swap_first_two(text: &mut String) {
-    let mut chars = text.chars();
-    if let (Some(a), Some(b)) = (chars.next(), chars.next())
-        && a != b
-    {
-        let rest = chars.as_str();
-        *text = format!("{b}{a}{rest}");
+/// Swaps the first two adjacent characters that differ at or after byte `at`,
+/// so the length stays and the text no longer prints back as itself, with the
+/// first difference at the mark.
+fn swap_differing(text: &mut String, at: usize) {
+    let chars: Vec<(usize, char)> = text[at..].char_indices().collect();
+    if let Some(i) = chars.windows(2).position(|pair| pair[0].1 != pair[1].1) {
+        let (first, second) = (chars[i], chars[i + 1]);
+        let (from, to) = (at + first.0, at + second.0 + second.1.len_utf8());
+        text.replace_range(from..to, &format!("{}{}", second.1, first.1));
     }
 }

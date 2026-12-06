@@ -62,7 +62,10 @@ fn the_line_ending_law_holds_on_the_corpus() {
 fn the_line_ending_law_holds_beside_a_lock() {
     let source = "# T\n\nBefore.\n\n- - \n  quoted text\n\nAfter\nit.\n\n## S\n\nLast.\n";
     for flavor in FLAVORS {
-        let panache = Panache::new(flavor);
+        // The block `- - ` is marked, in either line ending, to fail.
+        let panache = Panache::new(flavor)
+            .failing_on("- - \n")
+            .failing_on("- - \r\n");
         let session = Session::open(panache.clone(), source.replace('\n', "\r\n"));
         let tree = session.tree();
         assert!(

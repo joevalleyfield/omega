@@ -6,8 +6,16 @@ use omega_core::{Embed, Kind, Session};
 use omega_md::{CommonMark, Panache};
 use omega_rst::{Rst, RstProjector};
 
+/// The Markdown front end, made to fail on `- - ` (the shape the parser once
+/// misread), so these tests rest on a mark and not on a parser bug.
+fn md() -> Panache {
+    Panache::default()
+        .failing_on("- - \n")
+        .failing_on("- - \r\n")
+}
+
 fn rst_of(markdown: &str) -> String {
-    Session::open(Panache::default(), markdown.to_owned()).view(&RstProjector)
+    Session::open(md(), markdown.to_owned()).view(&RstProjector)
 }
 
 fn markdown_of(rst: &str) -> String {
@@ -16,7 +24,7 @@ fn markdown_of(rst: &str) -> String {
 
 /// The text of each locked block of a Markdown document.
 fn locks(markdown: &str) -> Vec<String> {
-    let session = Session::open(Panache::default(), markdown.to_owned());
+    let session = Session::open(md(), markdown.to_owned());
     let tree = session.tree();
     tree.preorder()
         .into_iter()

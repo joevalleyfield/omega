@@ -272,9 +272,12 @@ fn spellings_usage_errors_exit_two() {
 
 #[test]
 fn a_locked_block_is_counted_and_nothing_in_it_is_listed() {
-    // The front end can't read the first block faithfully, so it is locked,
-    // and the bullets it starts with are not listed.
-    let inventory = markdown("- - \n  quoted text\n\n# seen\n");
+    // The front end, marked to fail on `- - `, can't read the first block
+    // faithfully, so it is locked, and the bullets it starts with are not
+    // listed.
+    let source = "- - \n  quoted text\n\n# seen\n";
+    let md = Panache::new(Flavor::Gfm).failing_on("- - \n");
+    let inventory = omega_md::spellings(&md.embed(source), source);
     assert_eq!(inventory.locked(), 1);
     assert!(
         rows(&inventory)

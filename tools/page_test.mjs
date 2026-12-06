@@ -61,7 +61,11 @@ async function startServer(dir, name, text) {
   writeFileSync(file, text);
   for (let attempt = 0; attempt < 5; attempt++) {
     const port = await freePort();
-    const child = spawn(binary, [file, '--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    // The binary is built with omega-md's `test-failures` feature (scripts/check.sh),
+    // and reads which Markdown to fail on: a nest of lists whose first item is
+    // empty (`- - `) and indented code in a quote on a list marker's line, so the locked-block tests rest on a mark, not a parser bug.
+    const env = { ...process.env, OMEGA_TEST_FAILURES: 'swap:- - \n\u001fswap:- - \r\n\u001fswap:- >       ' };
+    const child = spawn(binary, [file, '--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'], env });
     const line = await new Promise(resolve => {
       child.stdout.once('data', d => resolve(String(d)));
       child.once('exit', () => resolve(''));

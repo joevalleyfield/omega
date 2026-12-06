@@ -1,8 +1,12 @@
-//! Locked blocks over real Markdown that the parser can't read faithfully
-//! (README, "Locked blocks"). The core's own tests use a front end that fails
-//! on request; these are the second layer, and each first checks that its
-//! input still fails, so a parser fix shows up here instead of leaving a test
-//! that tests nothing.
+//! Locked blocks over real Markdown (README, "Locked blocks"). The core's own
+//! tests use a toy front end that fails on request; these are the second
+//! layer, with the real Markdown front end made to fail on request too: the
+//! `test-failures` feature of `omega-md` marks a piece of Markdown, and a
+//! top-level block holding it is read badly (swapped first characters, or a
+//! panic). So what these tests rest on is a mark, not a parser bug, and a
+//! parser fix can't change what they mean. Each still checks first that its
+//! input fails, so a mark that stops matching shows up here. Real parser
+//! failures belong to the canary (`tests/canary.rs`).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -11,11 +15,33 @@ use omega_md::{Flavor, Panache};
 
 use Flavor::{CommonMark, Gfm, Pandoc};
 
-/// Whether the parser still fails on `source`: its tree doesn't print back, or
-/// it panics.
-fn still_fails(source: &str, flavor: Flavor) -> bool {
+/// The Markdown these tests mark (a mark is a substring of real Markdown).
+/// `- - ` and an empty item's line ending are a nest of lists whose first item
+/// is empty, the shape the parser used to misread.
+const MARKS: [&str; 5] = ["- - \n", "- - \r\n", "[!NOTE]", "::: note", "- >       q"];
+
+/// A line block in a quote in a list item, which the parser used to panic on.
+const PANIC_MARK: &str = "- > - | a";
+
+/// The front end, failing on [`MARKS`] and panicking on [`PANIC_MARK`].
+fn md(flavor: Flavor) -> Panache {
+    MARKS
+        .iter()
+        .fold(Panache::new(flavor), |md, mark| md.failing_on(mark))
+        .panicking_on(PANIC_MARK)
+}
+
+/// Whether the front end fails on `source`: its tree doesn't print back, or it
+/// panics.
+fn fails(source: &str, flavor: Flavor) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
-        omega_md::parse(source, flavor).to_string() != source
+        let reading = md(flavor).read(source);
+        reading
+            .blocks
+            .iter()
+            .map(|b| b.text.as_str())
+            .collect::<String>()
+            != source
     }))
     .unwrap_or(true)
 }
@@ -29,7 +55,7 @@ fn lock_nodes(tree: &Tree) -> Vec<omega_core::NodeId> {
 
 /// Open `source`, check what holds for every file, and give the locks' text.
 fn locks(source: &str, flavor: Flavor) -> Vec<String> {
-    let session = Session::open(Panache::new(flavor), source.to_owned());
+    let session = Session::open(md(flavor), source.to_owned());
     assert_eq!(session.flush(), source);
     let tree = session.tree();
     assert_eq!(tree.check(source.len()), Ok(()), "{flavor:?} {source:?}");
@@ -91,7 +117,7 @@ fn open_blocks_pass(tree: &Tree, source: &str, flavor: Flavor) {
             catch_unwind(AssertUnwindSafe(|| {
                 omega_md::parse(c, flavor).to_string() == *c
                     && said(
-                        &Panache::new(flavor).read(c).tree,
+                        &md(flavor).read(c).tree,
                         c,
                         lead.len()..lead.len() + apart.len(),
                     ) == whole
@@ -136,42 +162,26 @@ fn lock_edges_are_legal(tree: &Tree, source: &str) {
     }
 }
 
-/// The inputs observed to fail, each as one top-level block, with the flavors
-/// it fails in.
-const FAILING: &[(&str, &[Flavor])] = &[
-    ("- - \n  q\n", &[CommonMark, Gfm, Pandoc]),
-    ("- - \n  quoted text\n", &[CommonMark, Gfm, Pandoc]),
-    ("- - \n  p\n  > q\n", &[CommonMark, Gfm, Pandoc]),
-    (
-        "> - - \n>   pre\n>\n>     # h\n",
-        &[CommonMark, Gfm, Pandoc],
-    ),
-    ("> - item\n>   [!NOTE]\n>   x\n", &[Gfm]),
-    ("- > ::: note\n  > x\n  > :::\n", &[Pandoc]),
+/// Inputs that fail, each as one top-level block: shapes the parser once
+/// misread, now failing by a mark.
+const FAILING: &[&str] = &[
+    "- - \n  q\n",
+    "- - \n  quoted text\n",
+    "- - \n  p\n  > q\n",
+    "> - - \n>   pre\n>\n>     # h\n",
+    "> - item\n>   [!NOTE]\n>   x\n",
+    "- > ::: note\n  > x\n  > :::\n",
 ];
 
-/// Pandoc: the damaged reading puts all that follows this quote into one TeX
-/// block, so no later block is there to be found open, and the lock runs to
-/// the end of the file. That locks more than it needs to; this records it.
-#[test]
-fn where_the_damaged_reading_swallows_the_rest_the_rest_locks() {
-    let source = "Before.\n\n> \\begin{x}\n> a\n> \\end{x}\n\nAfter.\n\nLast.\n";
-    assert!(still_fails(source, Pandoc), "now reads");
-    assert_eq!(locks(source, Pandoc), [&source["Before.\n\n".len()..]]);
-}
-
-/// A Pandoc line block in a quote in a list item makes the parser panic.
+/// A text the front end panics on, by [`PANIC_MARK`].
 const PANICS: &str = "- > - | a\n  >   | b\n\nafter\n";
 
 #[test]
 fn each_failing_block_locks_alone_between_open_blocks() {
-    for &(shape, flavors) in FAILING {
-        for &flavor in flavors {
+    for &shape in FAILING {
+        for flavor in Flavor::ALL {
             let source = format!("# Head\n\nBefore.\n\n{shape}\nAfter.\n\n## Next\n\nLast.\n");
-            assert!(
-                still_fails(&source, flavor),
-                "{flavor:?} {shape:?} now reads"
-            );
+            assert!(fails(&source, flavor), "{flavor:?} {shape:?} does not fail");
             assert_eq!(locks(&source, flavor), [shape], "{flavor:?}");
         }
     }
@@ -181,9 +191,9 @@ fn each_failing_block_locks_alone_between_open_blocks() {
 fn the_reported_file_locks_its_first_line_and_places_the_paragraph() {
     let source = "- - \n  quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
     for flavor in Flavor::ALL {
-        assert!(still_fails(source, flavor));
+        assert!(fails(source, flavor));
         assert_eq!(locks(source, flavor), ["- - \n  quoted text\n"]);
-        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let mut session = Session::open(md(flavor), source.to_owned());
         let order = session.tree().preorder();
         let paragraph = order
             .iter()
@@ -209,9 +219,9 @@ fn the_reported_file_locks_its_first_line_and_places_the_paragraph() {
 fn a_quote_on_the_marker_line_two_lists_deep_prints_back_and_opens() {
     let source = "- - > quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n";
     for flavor in Flavor::ALL {
-        assert!(!still_fails(source, flavor), "{flavor:?}");
+        assert!(!fails(source, flavor), "{flavor:?}");
         assert!(locks(source, flavor).is_empty(), "{flavor:?}");
-        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let mut session = Session::open(md(flavor), source.to_owned());
         let order = session.tree().preorder();
         let paragraphs: Vec<_> = order
             .iter()
@@ -238,9 +248,9 @@ fn a_list_in_a_quote_on_a_marker_line_prints_back_and_opens() {
     for marker in ["- > - > ", "- > 1. > ", "1. > - > "] {
         let source = format!("{marker}quoted text\n\nafter\n\n\n\n\n\n\n\n\n\n\n\n");
         for flavor in Flavor::ALL {
-            assert!(!still_fails(&source, flavor), "{flavor:?} {marker:?}");
+            assert!(!fails(&source, flavor), "{flavor:?} {marker:?}");
             assert!(locks(&source, flavor).is_empty(), "{flavor:?} {marker:?}");
-            let mut session = Session::open(Panache::new(flavor), source.clone());
+            let mut session = Session::open(md(flavor), source.clone());
             let order = session.tree().preorder();
             let paragraphs: Vec<_> = order
                 .iter()
@@ -262,11 +272,11 @@ fn a_list_in_a_quote_on_a_marker_line_prints_back_and_opens() {
 fn two_failures_apart_make_two_locks_and_together_one() {
     for flavor in Flavor::ALL {
         let apart = "- - \n  q\n\nBetween.\n\n- - \n  r\n\nAfter.\n";
-        assert!(still_fails(apart, flavor));
+        assert!(fails(apart, flavor));
         assert_eq!(locks(apart, flavor), ["- - \n  q\n", "- - \n  r\n"]);
         let together =
             "Before.\n\n> - - \n>   pre\n>\n>     # h\n\n> - - \n>   pre\n>\n>     # i\n\nAfter.\n";
-        assert!(still_fails(together, flavor));
+        assert!(fails(together, flavor));
         assert_eq!(
             locks(together, flavor),
             ["> - - \n>   pre\n>\n>     # h\n\n> - - \n>   pre\n>\n>     # i\n"]
@@ -278,7 +288,7 @@ fn two_failures_apart_make_two_locks_and_together_one() {
 fn a_failure_inside_a_list_locks_the_whole_list() {
     let source = "Before.\n\n- one\n- - \n  q\n- three\n\nAfter.\n";
     for flavor in Flavor::ALL {
-        assert!(still_fails(source, flavor));
+        assert!(fails(source, flavor));
         assert_eq!(
             locks(source, flavor),
             ["- one\n- - \n  q\n- three\n"],
@@ -290,8 +300,8 @@ fn a_failure_inside_a_list_locks_the_whole_list() {
 #[test]
 fn a_parser_panic_locks_the_whole_file() {
     assert!(
-        catch_unwind(|| omega_md::parse(PANICS, Pandoc)).is_err(),
-        "no longer panics"
+        catch_unwind(|| md(Pandoc).read(PANICS)).is_err(),
+        "the mark no longer makes reading panic"
     );
     assert_eq!(locks(PANICS, Pandoc), [PANICS]);
 }
@@ -300,10 +310,10 @@ fn a_parser_panic_locks_the_whole_file() {
 fn crlf_and_a_missing_final_newline_are_kept() {
     for flavor in Flavor::ALL {
         let source = "Before.\r\n\r\n- - \r\n  q\r\n\r\nAfter.\r\n";
-        assert!(still_fails(source, flavor));
+        assert!(fails(source, flavor));
         assert_eq!(locks(source, flavor), ["- - \r\n  q\r\n"]);
         let source = "Before.\n\n- - \n  q";
-        assert!(still_fails(source, flavor));
+        assert!(fails(source, flavor));
         assert_eq!(locks(source, flavor), ["- - \n  q"]);
     }
 }
@@ -313,7 +323,7 @@ fn a_link_definition_elsewhere_locks_no_more_than_none() {
     let with = "[Used][ref] and [ref].\n\nMore.\n\n- - \n  q\n\nAfter [ref].\n\nEnd.\n\n[ref]: http://example.org/\n";
     let without = "Used ref and ref.\n\nMore.\n\n- - \n  q\n\nAfter ref.\n\nEnd.\n\nLast.\n";
     for flavor in Flavor::ALL {
-        assert!(still_fails(with, flavor));
+        assert!(fails(with, flavor));
         assert_eq!(locks(without, flavor), ["- - \n  q\n"]);
         assert_eq!(locks(with, flavor), ["- - \n  q\n"], "{flavor:?}");
     }
@@ -322,7 +332,7 @@ fn a_link_definition_elsewhere_locks_no_more_than_none() {
 #[test]
 fn inline_text_of_a_file_with_a_lock_says_what_the_source_says() {
     let source = "- - \n  q\n\nA *b* [c](d) `e`.\n";
-    let tree = Panache::default().embed(source);
+    let tree = md(CommonMark).embed(source);
     let shown: Vec<&str> = tree
         .preorder()
         .into_iter()
@@ -337,71 +347,23 @@ fn inline_text_of_a_file_with_a_lock_says_what_the_source_says() {
     assert_eq!(shown, ["*b*", "[c](d)", "`e`"]);
 }
 
-/// Where the rules are known to fall short (README, "Questioned"). The damaged
-/// first block ends where the parser says, so an HTML comment it opened and
-/// left open across a blank line is not seen: the lock stops at that blank
-/// line, and text that markdown-it-py 3.0.0 (and the CommonMark rule for HTML
-/// blocks) puts inside the comment is left open, where a write can reach it.
-/// This records the present behaviour; it is not what is wanted.
-#[test]
-fn a_comment_left_open_across_a_blank_line_leaves_its_inside_open() {
-    let source = "- - \n  q\n<!--\n\ninside the comment\n\n-->\n\nAfter.\n";
-    assert!(still_fails(source, CommonMark));
-    assert_eq!(locks(source, CommonMark), ["- - \n  q\n<!--\n"]);
-    let tree = Panache::default().embed(source);
-    let open: Vec<&str> = tree
-        .preorder()
-        .into_iter()
-        .filter(|&n| tree.node(n).kind == Kind::Paragraph)
-        .map(|n| &source[tree.node(n).extent()])
-        .collect();
-    assert!(open.contains(&"inside the comment\n"), "{open:?}");
-}
-
 /// Another format's view carries a locked block's text like any opaque of
 /// this format. The verbatim block README "In another format" calls for is not
 /// built; this checks that no text is lost on the way there.
 #[test]
 fn a_view_in_either_projector_keeps_a_locked_blocks_text() {
     let source = "Before.\n\n- - \n  quoted text\n\nAfter.\n";
-    let session = Session::open(Panache::default(), source.to_owned());
+    let session = Session::open(md(CommonMark), source.to_owned());
     let rst = session.view(&omega_rst::RstProjector);
     assert!(rst.contains("   - - \n     quoted text"), "{rst:?}");
-    let tree = Panache::default().embed(source);
-    let md = omega_core::Project::project(&omega_md::CommonMark, &tree, source);
-    assert_eq!(md, source);
-    let whole = Session::open(Panache::new(Pandoc), PANICS.to_owned());
+    let tree = md(CommonMark).embed(source);
+    let projected = omega_core::Project::project(&omega_md::CommonMark, &tree, source);
+    assert_eq!(projected, source);
+    let whole = Session::open(md(Pandoc), PANICS.to_owned());
     let rst = whole.view(&omega_rst::RstProjector);
     for line in PANICS.lines() {
         assert!(rst.contains(line), "{line:?} lost in {rst:?}");
     }
-}
-
-/// A fence in the damaged item ends where the item does, so the later
-/// ```` ``` ```` opens a second one, which nothing closes and which holds
-/// `After.`, as cmark-gfm and markdown-it-py 3.0.0 read it. The lock covers
-/// the damaged list alone. (Until the parser ended a fence with its item, the
-/// first one ran on to that later fence, which pulled it into the lock and
-/// left `After.` open as a paragraph.)
-#[test]
-fn a_fence_in_a_damaged_item_ends_with_the_item() {
-    let source = "- - \n  q\n  ```\n\ninside\n\n```\n\nAfter.\n";
-    assert!(still_fails(source, CommonMark));
-    assert_eq!(locks(source, CommonMark), ["- - \n  q\n  ```\n"]);
-    let tree = Panache::default().embed(source);
-    let open: Vec<(Kind, &str)> = tree
-        .preorder()
-        .into_iter()
-        .map(|n| (tree.node(n).kind.clone(), &source[tree.node(n).extent()]))
-        .filter(|(kind, _)| matches!(kind, Kind::Paragraph | Kind::CodeBlock))
-        .collect();
-    assert_eq!(
-        open,
-        [
-            (Kind::Paragraph, "inside\n"),
-            (Kind::CodeBlock, "```\n\nAfter.\n")
-        ]
-    );
 }
 
 // Slice 2, writes, over real failing inputs (`tasks/closed/261126-locked-blocks.md`).
@@ -409,11 +371,8 @@ fn a_fence_in_a_damaged_item_ends_with_the_item() {
 type Md = Session<Panache>;
 
 fn open(source: &str, flavor: Flavor) -> Md {
-    assert!(
-        still_fails(source, flavor),
-        "{flavor:?} {source:?} now reads"
-    );
-    Session::open(Panache::new(flavor), source.to_owned())
+    assert!(fails(source, flavor), "{flavor:?} {source:?} does not fail");
+    Session::open(md(flavor), source.to_owned())
 }
 
 /// The first node in preorder, the document aside, whose kind `wanted` accepts
@@ -474,9 +433,9 @@ const SHAPE: &str = "- - \n  quoted text\n";
 fn a_text_edit_that_makes_a_failing_shape_locks_it() {
     for flavor in Flavor::ALL {
         let source = "Before.\n\nChange me.\n\nAfter.\n";
-        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let mut session = Session::open(md(flavor), source.to_owned());
         let id = paragraph(&session, "Change");
-        assert!(still_fails(&source.replace("Change me.\n", SHAPE), flavor));
+        assert!(fails(&source.replace("Change me.\n", SHAPE), flavor));
         session.replace(id, SHAPE).unwrap();
         assert_eq!(session.flush(), source.replace("Change me.\n", SHAPE));
         holds(&session, &[SHAPE]);
@@ -508,11 +467,11 @@ fn editing_a_locks_raw_text_unlocks_it_once_it_reads() {
 fn a_write_whose_only_spellings_fail_is_refused() {
     for flavor in [CommonMark, Gfm] {
         let source = "Before.\n\n>       q\n\nAfter.\n";
-        assert!(!still_fails(source, flavor));
-        assert!(still_fails("Before.\n\n- >       q\n\nAfter.\n", flavor));
+        assert!(!fails(source, flavor));
+        assert!(fails("Before.\n\n- >       q\n\nAfter.\n", flavor));
         for tail in ["", "\n>       other\n\nEnd.\n"] {
             let source = format!("{source}{tail}");
-            let mut session = Session::open(Panache::new(flavor), source.clone());
+            let mut session = Session::open(md(flavor), source.clone());
             let quote = find(&session, |k| *k == Kind::BlockQuote, ">       q");
             let before = session.tree().clone();
             let got = session.enclose(&[quote], Enclose::Item);
@@ -845,7 +804,7 @@ fn the_nested_list_move_behaves_the_same_in_debug_and_release_builds() {
         "  - Unlike an inline HTML comment, it's safe at the start of a line (a comment\n",
     );
     for flavor in Flavor::ALL {
-        let mut session = Session::open(Panache::new(flavor), source.to_owned());
+        let mut session = Session::open(md(flavor), source.to_owned());
         assert!(lock_nodes(session.tree()).is_empty(), "the input reads");
         let nodes = session.tree().preorder();
         let of = |wanted: Kind| {
@@ -916,7 +875,7 @@ fn measure_the_checks_on_the_repositorys_markdown() {
         times[times.len() / 2]
     };
     for flavor in Flavor::ALL {
-        let md = Panache::new(flavor);
+        let md = md(flavor);
         let time = |source: &str, run: &dyn Fn(&str)| {
             median(
                 (0..7)
@@ -960,7 +919,7 @@ fn measure_the_checks_on_the_repositorys_markdown() {
             for (k, shape) in shapes.iter().enumerate() {
                 let mut source = text.clone();
                 source.insert_str(at[at.len() * (k + 1) / 5], shape);
-                if !still_fails(&source, flavor) {
+                if !fails(&source, flavor) {
                     continue;
                 }
                 let start = Instant::now();
@@ -1002,14 +961,14 @@ fn measure_the_checks_on_the_repositorys_markdown() {
     }
 }
 
-/// README, "Cause codes", over the real failing inputs: what the code and the
-/// position are is the parser's present behavior, which these record.
+/// README, "Cause codes", over the marked inputs: a swapped start prints back
+/// wrongly at its first character, and a panic has no position.
 #[test]
 fn a_real_failing_shape_has_a_cause_and_a_position_inside_its_lock() {
-    for &(shape, flavors) in FAILING {
-        for &flavor in flavors {
+    for &shape in FAILING {
+        for flavor in Flavor::ALL {
             let source = format!("# Head\n\nBefore.\n\n{shape}\nAfter.\n\n## Next\n\nLast.\n");
-            let session = Session::open(Panache::new(flavor), source.clone());
+            let session = Session::open(md(flavor), source.clone());
             let causes = session.lock_causes();
             assert_eq!(causes.len(), 1, "{flavor:?} {shape:?}");
             let (id, found) = causes[0];
@@ -1026,7 +985,7 @@ fn a_real_failing_shape_has_a_cause_and_a_position_inside_its_lock() {
             );
         }
     }
-    let session = Session::open(Panache::new(Pandoc), PANICS.to_owned());
+    let session = Session::open(md(Pandoc), PANICS.to_owned());
     let causes = session.lock_causes();
     assert_eq!(causes.len(), 1);
     assert_eq!(causes[0].1.cause.code(), "lock-parser-panic");

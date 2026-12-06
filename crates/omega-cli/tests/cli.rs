@@ -3,8 +3,16 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+/// The binary is built with `omega-md`'s `test-failures` feature, and reads
+/// which Markdown to fail on from the environment: a nest of lists whose first
+/// item is empty, as `- - `, which the parser once misread. So the tests of
+/// locked blocks rest on a mark and not on a parser bug.
 fn omega(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_omega"))
+        .env(
+            omega_md::FAILURES_ENVIRONMENT,
+            omega_md::encode_failures(&["- - \n", "- - \r\n"], &[]),
+        )
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .args(args)
         .output()
