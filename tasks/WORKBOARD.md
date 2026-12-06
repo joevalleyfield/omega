@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-06 (the parser trial landed).*
+
+**`omega` in `../panache-omega` is now `72809355`** (upstream `80c2e399` plus one commit, the GFM pipe-table fix; old tip `omega-pre-80c2e399` at `410947ca`; omega `eb4eedb66d87`, `8a4d34aed34b`). It was pushed to the fork with `--force-with-lease`; the fork's `main` was already `80c2e399`. The tests that pinned parser failures now fail on a marked input through the `test-failures` feature of `omega-md`, and `crates/omega-md/tests/canary.rs` lists real parser misreads (none for CommonMark and GFM; three Pandoc inline panics). Engineer's numbers: `cargo test --workspace` 1037 passed; `scripts/check.sh` exit 0; spec examples 0 print-back failures in all flavors (was 1); of 11,559 real documents none fails to print back in CommonMark or GFM, Pandoc 3 panics as before. The PM verified commits, the tip, the commit message and the push, not the numbers. **Next:** the print-back gate in `scripts/check.sh` (`261204-spec-examples-as-oracle`); then the remaining rST view causes. Maintenance count: 0.
+
 *PM, 2026-12-06 (rST view silent meaning changes, causes 1, 2, 4, 5).*
 
 **The rST view no longer silently changes an empty quote, a link with no destination, or a code span rST can't hold** (omega `eeda616ea18b`, `8ed78e19fd59`; task `261205-rst-view-silent-meaning-changes` stays open). Each now takes a carrier (`.. omega:md:BLOCK_QUOTE`, `omega-nest` for the link and the code span), so nothing is lost and no loss code was added. Engineer's numbers: spec examples whose meaning changes fell from 52 to 33 (CommonMark spec, CommonMark and GFM flavors), 50 to 32 (GFM spec), 79 to 58 and 77 to 57 (Pandoc flavor); 8,344 generated code spans came back unchanged; `scripts/check.sh` exit 0. The PM verified commits and diff stat, not the numbers. **To check:** the engineer re-pinned four refusal counts in `crates/omega-cli/tests/putget.rs` (rST to Markdown `Hidden` 25 to 24, `Inexpressible` 11 to 13; Markdown to rST `Untranslatable` 21 to 20) with an untraced explanation. Still open: causes 3, 6, 7, 8, 11 and a known-mismatch list. Maintenance count: 3.
