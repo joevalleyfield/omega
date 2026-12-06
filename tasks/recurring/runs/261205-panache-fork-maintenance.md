@@ -120,7 +120,9 @@ and brings in a parser with far fewer failures (fewer real documents failing and
 structure differences from the references)
 and 12 fewer patches to carry; staying means Ω's parser is 28 commits behind.
 
-**Decided (user, 2026-12-06):** land the trial. The next maintenance step is to land it, rewrite the tests that pin parser failures (or build the test-only way to fail on a marked input), and update the records.
+**Decided (user, 2026-12-06):** land the trial, and give the tests a test-only way for `omega-md` to fail on a marked input (option B), so they stop depending on a parser bug. **Also decided (user, 2026-12-06):** a canary, a short list of inputs the real parser is known to misread, expected empty for CommonMark and GFM today, with a check that the parser still fails on each. The canary has to be shown at least once to fail when it should (a deliberately listed input that the parser reads fine must make it fail). The canary's list is where a future parser bug goes; the 43 tests don't depend on it.
+
+Design notes (proposed, from reading `omega-core/src/lock.rs` and `omega-md/tests/locked.rs`): the core's `Flaky` toy marks a block by a word in its text and mangles it (`!drop`, `!swap`, `!panic`); the `omega-md` hook should mark by a substring of the real Markdown instead, and mangle the block's printed text in a way that leaves the tree consistent (swap the first two characters) or panic. The tests in `omega-cli` that run the binary (`cli.rs`, `wire.rs`) can't use an in-process wrapper, so they need a switch the binary reads, compiled only under a cargo feature; sizing that is the first step.
 
 ## For the PM
 
