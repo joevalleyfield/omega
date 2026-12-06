@@ -193,6 +193,18 @@ fn heading_levels_cross_through_rst_as_a_comment() {
 }
 
 #[test]
+fn emphasis_in_emphasis_stays_emphasis_through_rst() {
+    // Found by the spec examples (CommonMark 461, 463): `*_a_*` came back as
+    // `**a**`, which is strong.
+    for markdown in ["*_a_*\n", "_*a*_\n"] {
+        let (before, after, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
+        assert_eq!(before, after, "{rst}");
+        let back = CommonMark.project(&Rst.embed(&rst), &rst);
+        assert_eq!(back, "*_a_*\n");
+    }
+}
+
+#[test]
 fn nested_inline_markup_crosses_through_rst_as_a_carrier() {
     // docutils never nests inline markup, so code in strong, a link in
     // emphasis and code in a link travel as `omega-nest` roles.

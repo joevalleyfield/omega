@@ -419,7 +419,14 @@ impl Writer<'_> {
         match &node.kind {
             Kind::Text => self.text(self.attr(id, "value").unwrap_or(""), false),
             Kind::Math => self.math_inline(id, false),
-            Kind::Emphasis => format!("*{}*", self.inlines(&node.children)),
+            // Emphasis that holds only emphasis would print `**…**`, which
+            // reads as strong; the inner one takes underscores (`*_a_*`).
+            Kind::Emphasis => match node.children[..] {
+                [only] if self.tree.node(only).kind == Kind::Emphasis => {
+                    format!("*_{}_*", self.inlines(&self.tree.node(only).children))
+                }
+                _ => format!("*{}*", self.inlines(&node.children)),
+            },
             Kind::Strong => format!("**{}**", self.inlines(&node.children)),
             Kind::InlineCode => code_span(self.attr(id, "value").unwrap_or("")),
             Kind::HardBreak => "\\\n".to_owned(),

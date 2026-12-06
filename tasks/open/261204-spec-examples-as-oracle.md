@@ -8,7 +8,7 @@ Parent: `261011-omega-requirements`
 Depends on:
 Blocks:
 Blocked by:
-Related: `261126-lossy-markdown-parses`, `261129-stage-1-styles`, `261013-panache-local-fixes`, `261108-harvest-conversation-examples`
+Related: `261205-rst-view-silent-meaning-changes`, `261126-lossy-markdown-parses`, `261129-stage-1-styles`, `261013-panache-local-fixes`, `261108-harvest-conversation-examples`
 
 # Use the CommonMark and GFM spec examples as a corpus, an oracle and a knob inventory
 
@@ -43,7 +43,8 @@ The specs' input-to-HTML examples are an untapped resource: inputs written to pr
 1. **Spike A, round trip.** Extract the CommonMark and GFM examples to a git-ignored directory. Run each through `omega roundtrip`-style retraction for `omega-md` in each flavor, and through `md_parse_check.py`. Report: counts, and the first examples that fail to print back or panic.
 2. **Spike B, the references.** Run cmark-gfm and markdown-it-py over the examples to HTML and compare with the expected HTML; report the disagreements by section.
 3. **Spike C, skeleton.** Map expected HTML to a block skeleton and compare with Ω's outline per flavor. Count where the skeleton agrees and where it can't judge.
-4. **Axis inventory.** For example pairs that differ only in spelling and share HTML, list the axes and compare with `omega spellings` and the README's spelling inventory.
+4. **Spike D, cross-format.** Over every example, in each flavor, take Markdown -> Ω -> rST view -> Ω -> Markdown view and sort the result: panic or refusal, byte-exact, other bytes with the same meaning, another meaning. Reuse `Session::view` (the machinery of `omega view --as`), not a parallel path.
+5. **Axis inventory.** For example pairs that differ only in spelling and share HTML, list the axes and compare with `omega spellings` and the README's spelling inventory.
 
 ## Models / Forecasts / Risks
 - risk: licence. Committing the examples puts CC-BY-SA text in an MIT repository; fetch, don't commit, until decided.
@@ -51,7 +52,7 @@ The specs' input-to-HTML examples are an untapped resource: inputs written to pr
 - risk: Panache's flavors may not be meant to follow the GFM spec in places (maintainer intent is unknown; see `261013-panache-local-fixes`).
 
 ## Transformations
-- 2026-12-05: `tools/spec_examples.py` (stdlib Python, tracked) fetches the two specs at pinned versions into git-ignored `third_party/specs/`, extracts the examples to git-ignored `harvest/spec-examples/`, runs Spike A through `omega-md`'s `parse_probe` example (the machinery of `md_parse_check.py`), and does the cmark-gfm half of Spike B. `scripts/check.sh` runs its `--self-test` (no spec text needed). No spec text is committed.
+- 2026-12-05: `tools/spec_examples.py` (stdlib Python, tracked; the `cross` and `show` subcommands for Spike D use the `omega-cli` example `cross_probe`) fetches the two specs at pinned versions into git-ignored `third_party/specs/`, extracts the examples to git-ignored `harvest/spec-examples/`, runs Spike A through `omega-md`'s `parse_probe` example (the machinery of `md_parse_check.py`), and does the cmark-gfm half of Spike B. `scripts/check.sh` runs its `--self-test` (no spec text needed). No spec text is committed.
 
 ## Evidence
 Labels: observed unless marked. Specs: CommonMark 0.31.2 (`spec.txt`, 652 examples, SHA-256 `257c41ad...`, the file `third_party/panache` carries too) and GFM 0.29 (`cmark-gfm` tag `0.29.0.gfm.13`, 672 examples: 648 plain, 11 autolink, 8 table, 2 strikethrough, 1 tagfilter, 2 disabled; SHA-256 `7d8e5814...`). Both are fetched by `tools/spec_examples.py fetch`.
@@ -75,6 +76,22 @@ Labels: observed unless marked. Specs: CommonMark 0.31.2 (`spec.txt`, 652 exampl
 - `cmark-gfm` 0.29.0.gfm.13 against the GFM 0.29 spec: 670 examples, 0 differ (670 byte-exact). Against the CommonMark 0.31.2 spec: 652 examples, 11 differ, 641 byte-exact: example 28 ("Entity and numeric character references") and examples 354, 389, 417, 425 to 427, 464 to 466, 468 ("Emphasis and strong emphasis"). inferred: those are the rules that changed between 0.29 and 0.31 (emphasis and entity handling), so cmark-gfm is a 0.29 reference and not a 0.31.2 one; not examined.
 - `markdown-it-py`: not measured (module missing). The tool reports that and skips.
 
+**Spike D, Markdown -> rST view -> Markdown view (2026-12-05; `tools/spec_examples.py cross`, built on the new `omega-cli` example `cross_probe`, which opens each example as a `Session`, views it as rST, opens that, and views it as Markdown in the same flavor).** "Meaning" is `Tree::semantic`, the corpus test's measure in `crates/omega-cli/tests/cross.rs`. Observed. Stateless byte-exactness is not what L3 promises (README, "Reading L3": F's trivia stays in the referent), so it is reported as a measure and not as a failure; meaning is the law's content.
+
+| spec (examples) | flavor | byte-exact | other bytes, same meaning | meaning changed | panic or refused |
+|---|---|---|---|---|---|
+| CommonMark (652) | commonmark | 199 | 401 | 52 | 0 |
+| | gfm | 198 | 402 | 52 | 0 |
+| | pandoc | 206 | 367 | 79 | 0 |
+| GFM (672) | commonmark | 210 | 412 | 50 | 0 |
+| | gfm | 215 | 407 | 50 | 0 |
+| | pandoc | 223 | 372 | 77 | 0 |
+
+- In 51 of the 52 (CommonMark spec, CommonMark flavor) the rST text itself already means something else; so the change is made by the view and not on the way back. No example panics, is refused or read with a locked part in this path.
+- The failures by section (CommonMark spec, CommonMark flavor): thematic breaks 61; ATX headings 76; setext headings 81, 82, 95; fenced code blocks 121, 138, 142, 146; backslash escapes 13, 16, 17, 22, 24; entities 32, 34, 39; block quotes 239, 240; list items 283; code spans 330 to 338; links 482 to 567; images 593; hard line breaks 633 to 640. A second run, after the fix below, drops examples 461 and 463 (emphasis).
+- Reduced by hand and filed in `261205-rst-view-silent-meaning-changes`: a code span that rST can't hold becomes text (`` `a\` ``); a code span of one backtick becomes a thematic break; a thematic break in a list item becomes a paragraph; an empty quote vanishes; `[a]()` loses its link; an empty list item turns the list into a paragraph; a multi-line setext title is joined. One small bug fixed this cycle: emphasis holding only emphasis (`*_a_*`) came back as strong.
+- Read as an operator would: `[a](/u "t")` shows as `` `a </u>`__ `` and returns without its title, which rST users would find normal; `>` giving an empty rST file is not something a rST reader could tell was intentional.
+
 Spike C and the axis inventory: not started.
 
 ## Decisions
@@ -86,7 +103,7 @@ Spike C and the axis inventory: not started.
 - Whether a conformance knob belongs in a style selector or in the dialect definition.
 
 ## Next Actions
-- Done 2026-12-05: Spike A (tool, counts, both stacks) and the cmark-gfm half of Spike B.
+- Done 2026-12-05: Spike A (tool, counts, both stacks), the cmark-gfm half of Spike B, and Spike D (counts, causes filed in `261205-rst-view-silent-meaning-changes`).
 - proposed: file the fence info string gap (spaces or a tab before the info string, `omega` only; the trial parser fixes it) in `261013-panache-local-fixes` only if `omega` stays; if the trial lands it disappears.
 - proposed: install `markdown-it-py` (`pip install markdown-it-py`) and rerun `tools/spec_examples.py html` to finish Spike B; then Spike C.
 - proposed: because the spec examples are the first measurement where `omega` is behind the trial (1 print back failure in 1,324 inputs per flavor), cite them in the maintenance decision for Tim.

@@ -13,6 +13,8 @@ and section names are printed.
     tools/spec_examples.py run [--debug] [--spec commonmark|gfm]
                                [--flavor commonmark|gfm|pandoc] [-v]
     tools/spec_examples.py html [--spec ...]     # reference HTML vs the spec's
+    tools/spec_examples.py cross [--debug] [--spec ...] [--flavor ...] [-v]
+    tools/spec_examples.py show SPEC NUMBER [--flavor F]   # one example's trip
 
 ``run`` (Spike A) sends every example input through the ``parse_probe`` example
 of ``omega-md`` (the print-back law: the concrete tree prints the input byte for
@@ -20,6 +22,12 @@ byte) in each flavor and reports the examples that fail to print back or panic,
 and those that ``Session::open`` locks (read as opaque). ``html`` (Spike B)
 compares ``cmark-gfm``'s HTML with the spec's expected HTML; ``markdown_it`` is
 used too if installed. Without the spec files the tool says so and exits 0,
+``cross`` (Spike D) takes the trip Markdown -> Omega -> rST view -> Omega ->
+Markdown view through ``Session`` (the machinery of ``omega view --as``; the
+``cross_probe`` example of ``omega-cli``) and sorts each example: refused or
+panicked, exact (byte for byte), same meaning but other bytes, or different
+meaning. ``show`` prints one example's input, rST text and returned Markdown.
+Without the spec files the tool says so and exits 0,
 so ``scripts/check.sh`` may call ``--self-test`` and ``run`` safely.
 
 See tasks/open/261204-spec-examples-as-oracle.md.
@@ -202,6 +210,111 @@ def cmd_run(args) -> int:
     return 0
 
 
+def build_cross(debug: bool) -> str:
+    cmd = ["cargo", "build", "-q", "-p", "omega-cli", "--example", "cross_probe"]
+    if not debug:
+        cmd.append("--release")
+    subprocess.run(cmd, check=True)
+    meta = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"],
+                          check=True, capture_output=True)
+    target = json.loads(meta.stdout)["target_directory"]
+    return os.path.join(target, "debug" if debug else "release", "examples", "cross_probe")
+
+
+def cross_probe(binary: str, flavor: str, docs: list[str], texts: bool = False,
+                timeout: float = 600) -> list[dict]:
+    """One result per document; a crash or a hang becomes ``stage: abort``."""
+    results: list[dict] = []
+    while len(results) < len(docs):
+        blob = "".join(d + "\0" for d in docs[len(results):]).encode("utf-8", "replace")
+        why = None
+        try:
+            cmd = [binary, flavor] + (["--texts"] if texts else [])
+            done = subprocess.run(cmd, input=blob, capture_output=True, timeout=timeout)
+            out = done.stdout
+            if done.returncode:
+                why = f"exit {done.returncode}"
+        except subprocess.TimeoutExpired as late:
+            out, why = late.stdout or b"", "timeout"
+        results += [json.loads(line) for line in out.split(b"\n")[:-1]]
+        if len(results) < len(docs):
+            if why is None:
+                raise RuntimeError("the probe stopped early and reported success")
+            results.append({"stage": "abort", "panic": why, "locks": 0, "exact": False,
+                            "meaning_rst": False, "meaning_back": False})
+    return results
+
+
+def classify(r: dict) -> str:
+    """refused (a panic or abort), exact, trivia (other bytes, same meaning
+    back in the same flavor) or meaning (the returned Markdown means something
+    else)."""
+    if r["stage"] != "ok":
+        return "refused"
+    if r["exact"]:
+        return "exact"
+    return "trivia" if r["meaning_back"] else "meaning"
+
+
+def cmd_cross(args) -> int:
+    specs = load(args.spec)
+    if not specs:
+        return 0
+    binary = build_cross(args.debug)
+    os.makedirs(OUT, exist_ok=True)
+    report: dict = {}
+    for name, examples in specs.items():
+        docs = [e["input"] for e in examples]
+        for flavor in args.flavor:
+            results = cross_probe(binary, flavor, docs)
+            kinds: dict[str, list] = {"exact": [], "trivia": [], "meaning": [], "refused": []}
+            for e, r in zip(examples, results):
+                kinds[classify(r)].append((e, r))
+            rst_changed = [e for e, r in zip(examples, results)
+                           if r["stage"] == "ok" and not r["meaning_rst"]]
+            print(f"\n{name} spec, {flavor}: {len(examples)} examples; "
+                  f"exact {len(kinds['exact'])}; other bytes, same meaning {len(kinds['trivia'])}; "
+                  f"meaning changed {len(kinds['meaning'])}; "
+                  f"panic or abort {len(kinds['refused'])}; "
+                  f"rST text read as another meaning {len(rst_changed)}")
+            for kind in ("refused", "meaning", "trivia"):
+                by_section: dict[str, list[int]] = {}
+                for e, _ in kinds[kind]:
+                    by_section.setdefault(e["section"], []).append(e["number"])
+                if kind == "trivia" and not args.verbose:
+                    continue
+                for section, numbers in by_section.items():
+                    print(f"  {kind}: {section}: {numbers}")
+            causes: dict[str, list[int]] = {}
+            for e, r in kinds["meaning"]:
+                causes.setdefault(r.get("first_diff") or "?", []).append(e["number"])
+            for cause, numbers in sorted(causes.items(), key=lambda kv: -len(kv[1])):
+                print(f"  first node to differ {cause}: {len(numbers)}: {numbers[:12]}")
+            for e, r in kinds["refused"]:
+                print(f"  panic: example {e['number']} at {r.get('stage')}: {r.get('panic')}")
+            report[f"{name}/{flavor}"] = {
+                k: [e["number"] for e, _ in v] for k, v in kinds.items()}
+            report[f"{name}/{flavor}"]["rst_meaning_changed"] = [
+                e["number"] for e in rst_changed]
+    with open(os.path.join(OUT, "cross.json"), "w") as f:
+        json.dump(report, f, indent=1)
+    return 0
+
+
+def cmd_show(args) -> int:
+    specs = load([args.spec])
+    if not specs:
+        return 0
+    example = next(e for e in specs[args.spec] if e["number"] == args.number)
+    binary = build_cross(False)
+    r = cross_probe(binary, args.flavor, [example["input"]], texts=True)[0]
+    print(f"example {example['number']} ({example['section']}), {args.flavor}: {classify(r)}")
+    for label, text in (("input", example["input"]), ("rST view", r.get("rst")),
+                        ("Markdown back", r.get("back"))):
+        print(f"--- {label}\n{text!r}" if text is not None else f"--- {label}: none")
+    return 0
+
+
 def norm_html(s: str) -> str:
     """The spec test runner's own leniency, roughly: whitespace around tags and
     runs of whitespace compare equal."""
@@ -264,6 +377,11 @@ def self_test() -> int:
     assert [e["number"] for e in got] == [1, 2], got
     assert got[0]["input"] == "\tfoo\n" and got[0]["section"] == "Tabs", got[0]
     assert got[1]["tag"] == "table" and got[1]["html"] == "x\n", got[1]
+    ok = {"stage": "ok", "exact": True, "meaning_back": True}
+    assert classify(ok) == "exact"
+    assert classify({**ok, "exact": False}) == "trivia"
+    assert classify({**ok, "exact": False, "meaning_back": False}) == "meaning"
+    assert classify({"stage": "rst"}) == "refused"
     assert norm_html("<ul>\n<li>a</li>\n</ul>") == norm_html("<ul><li>a</li></ul>")
     print("self-test ok")
     return 0
@@ -274,10 +392,14 @@ def main() -> int:
     ap.add_argument("--self-test", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("fetch")
-    for name in ("extract", "run", "html"):
+    p = sub.add_parser("show")
+    p.add_argument("spec", choices=list(PINS))
+    p.add_argument("number", type=int)
+    p.add_argument("--flavor", choices=FLAVORS, default="commonmark")
+    for name in ("extract", "run", "html", "cross"):
         p = sub.add_parser(name)
         p.add_argument("--spec", action="append", choices=list(PINS))
-        if name == "run":
+        if name in ("run", "cross"):
             p.add_argument("--flavor", action="append", choices=FLAVORS)
             p.add_argument("--debug", action="store_true")
             p.add_argument("-v", "--verbose", action="store_true")
@@ -289,10 +411,13 @@ def main() -> int:
     if args.cmd is None:
         ap.print_help()
         return 2
+    if args.cmd == "show":
+        return cmd_show(args)
     args.spec = args.spec or list(PINS)
-    if args.cmd == "run":
+    if args.cmd in ("run", "cross"):
         args.flavor = args.flavor or list(FLAVORS)
-    return {"extract": cmd_extract, "run": cmd_run, "html": cmd_html}[args.cmd](args)
+    return {"extract": cmd_extract, "run": cmd_run, "html": cmd_html,
+            "cross": cmd_cross}[args.cmd](args)
 
 
 if __name__ == "__main__":
