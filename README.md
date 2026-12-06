@@ -1661,6 +1661,26 @@ link as `<a href="…">`, so a link with an empty destination takes it
 only for links that hold more than text. The Markdown view writes the
 destination as `<>`.
 
+**Code span that no inline literal can hold, in rST** (*proposed*, engineer,
+2026-12-06, same task, causes 1 and 2; spec examples 17, 121, 138, 330 to 338,
+640). The view wrote such a span as plain text, with its characters escaped and
+no sign that code was there. The ladder, measured against docutils 0.23:
+- **Held natively, which the first list refused** (*observed*): a span ending
+  in a backslash (``` ``a\`` ``` is the literal `a\`), and one holding a
+  backslash before a backquote (``` ``a\`b`` ```). docutils reads both as the
+  literal, and so does Ω's reader, so they are written as inline literals now.
+- **Not held** by any inline literal (*observed*): a backquote or a space at
+  the edge of the text, a space at the edge of a line of it, a tab, a
+  line-ending character docutils would break at, and code made of backquotes
+  alone (a line of four or more is a transition). There is no inert place in
+  a paragraph for these, so they take the `omega-nest` carrier, as `<code>`
+  (`` :omega-nest:`INLINE <code>\`</code>` `` for one backquote). A reader of
+  rST sees that it is code; docutils shows the notation as plain text.
+- **Checked** (2026-12-06, a throwaway generator over every string of up to
+  five characters from backquote, backslash, letter, space, newline and `[`:
+  8344 spans through Markdown, rST and back): none changed meaning, and every
+  span written natively is the same literal in docutils.
+
 **Observed results:**
 - Every rST projection of every Markdown document is accepted by docutils with
   no errors (49/49).

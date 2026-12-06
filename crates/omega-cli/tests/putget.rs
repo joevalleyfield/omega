@@ -329,11 +329,11 @@ fn writing_markdown_through_a_view_of_rst_documents() {
     assert_eq!(refusals(&tally, "2"), pinned(&[]));
     assert_eq!(
         refusals(&tally, "3"),
-        pinned(&[("Inexpressible", 15), ("Untranslatable", 21)])
+        pinned(&[("Inexpressible", 15), ("Untranslatable", 20)])
     );
     assert_eq!(
         refusals(&tally, "4"),
-        pinned(&[("Inexpressible", 41), ("Untranslatable", 21)])
+        pinned(&[("Inexpressible", 41), ("Untranslatable", 20)])
     );
 }
 
@@ -351,15 +351,15 @@ fn writing_rst_through_a_view_of_markdown_documents() {
     tally.print("rST written into Markdown documents");
     assert_eq!(
         refusals(&tally, "2"),
-        pinned(&[("Hidden", 25), ("Inexpressible", 1), ("Untranslatable", 5)])
+        pinned(&[("Hidden", 24), ("Inexpressible", 1), ("Untranslatable", 5)])
     );
     assert_eq!(
         refusals(&tally, "3"),
-        pinned(&[("Inexpressible", 11), ("Unparsed", 1)])
+        pinned(&[("Inexpressible", 13), ("Unparsed", 1)])
     );
     assert_eq!(
         refusals(&tally, "4"),
-        pinned(&[("Inexpressible", 11), ("Unparsed", 1)])
+        pinned(&[("Inexpressible", 13), ("Unparsed", 1)])
     );
 }
 

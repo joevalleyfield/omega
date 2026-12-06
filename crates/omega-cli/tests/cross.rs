@@ -255,3 +255,38 @@ fn a_link_with_no_destination_crosses_through_rst_as_a_carrier() {
     assert_eq!(rst.matches(":omega-nest:`").count(), 3, "{rst}");
     assert!(rst.contains("`c </d>`__"), "{rst}");
 }
+
+#[test]
+fn a_code_span_rst_cannot_hold_crosses_as_a_carrier_and_not_as_text() {
+    // Found by the spec examples (CommonMark 17, 121, 138, 330 to 338, 640):
+    // a code span ending in a backslash, one with a space at the edge of a
+    // line, one of backquotes alone came back as plain text.
+    let held_natively = [
+        "`a\\`\n",
+        "`` a\\`b ``\n",
+        "x `foo   bar\nbaz` y\n",
+        "x `` a ` `` y\n",
+    ];
+    for markdown in held_natively {
+        let (before, after, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
+        assert_eq!(before, after, "{markdown:?} -> {rst}");
+        assert!(!rst.contains("omega-nest"), "{markdown:?} -> {rst}");
+        assert!(rst.contains("``"), "{rst}");
+    }
+    let carried = [
+        "`` ` ``\n",
+        "` `` `\n",
+        "``  ``  ``\n",
+        "`` a``\n",
+        "`foo \nbar`\n",
+        "`\u{a0}b\u{a0}`\n",
+    ];
+    for markdown in carried {
+        let (before, after, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
+        assert_eq!(before, after, "{markdown:?} -> {rst}");
+        assert!(
+            rst.contains(":omega-nest:`INLINE <code>"),
+            "{markdown:?} -> {rst}"
+        );
+    }
+}

@@ -39,6 +39,12 @@
 //! `omega-nest` role, see [`crate::carrier`]; markup holding anything else
 //! is flattened to the outer construct's plain text.
 //!
+//! A code span that no inline literal can hold (a backquote or a space at its
+//! edge, a space at the edge of one of its lines, a tab, code made of
+//! backquotes alone) also travels as an `omega-nest` role, as `<code>`. A
+//! trailing backslash and a backslash before a backquote are fine in a
+//! literal (observed, docutils 0.23).
+//!
 //! Known mismatches (valid rST, different meaning when read back): hard
 //! breaks become soft ones; code block languages are dropped; trailing
 //! whitespace on lines of code can't be written, and a code block of nothing
@@ -658,7 +664,15 @@ impl Projector<'_> {
                     if spellable_literal(&value) {
                         out.push(Piece::Markup(format!("``{value}``"), None));
                     } else {
-                        push_text(&mut out, &value);
+                        // Code that no inline literal can hold (a backquote
+                        // at its edge, a space at the edge of a line, a
+                        // backslash at its end) is not text: the carrier.
+                        self.uses_nest_role = true;
+                        let raw = carrier::encode_nest(&[carrier::Frag::Code(value)]);
+                        out.push(Piece::Markup(
+                            carrier::encode_inline("nest", "INLINE", &raw),
+                            None,
+                        ));
                     }
                 }
                 Kind::Link => self.link(&mut out, id),
@@ -910,8 +924,9 @@ fn tail_of(pieces: &[Piece]) -> Tail {
 /// whitespace, punctuation or the end; the closing one has to be it.
 fn spellable_literal(value: &str) -> bool {
     if value.is_empty()
-        || value.ends_with('\\')
-        || value.contains("\\`")
+        // Backquotes alone make a line of four or more of them, which is a
+        // transition when it stands by itself.
+        || value.chars().all(|c| c == '`')
         || value.contains('\t')
         || value.chars().any(crate::text::is_line_special)
         || !value.split('\n').all(|line| {
