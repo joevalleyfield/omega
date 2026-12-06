@@ -96,15 +96,17 @@ Spike C and the axis inventory: not started.
 
 ## Decisions
 - decided (user, 2026-12-04): open this task with the axis inventory in scope, and with Ω's role as the union (Known Facts) as a constraint on how the spec is used.
+- decided (user, 2026-12-06): spec text is not committed. The extractor fetches lazily into `third_party/specs/` (git-ignored) and keeps a reasonable cache; the pin and SHA-256 stay the single source. Measured: the two specs are 422 KB (94 KB gzipped), so size was not the reason; one source of truth and no second copy to drift were. The licence note (CC-BY-SA 4.0 is ShareAlike and MIT is not a compatible licence, so any committed text would need its own attributed directory, kept as data and out of source files) stays for a later, smaller question.
+- decided (user, 2026-12-06): the print-back run joins `scripts/check.sh` as a gate; the cross-format run stays a report until it has a known-mismatch list. The gate does not weaken silently: if the specs cannot be fetched, it fails, and the failure message names the option to pass to skip the run on purpose (the option's name is to be chosen when it is built). This holds in CI above all.
+- decided (user, 2026-12-06): land the parked parser trial (`tasks/recurring/runs/261205-panache-fork-maintenance.md`); it also removes the one print-back failure found here (a fence with two or more spaces or a tab before its info string).
 
 ## Open Fronts
-- The licence question for committed examples. For Tim to decide (not decided here): whether any spec text may enter the repository, or the extractor keeps fetching it at run time. Today nothing is committed.
-- Whether the spec examples join `scripts/check.sh` as a gate (they take under a second once built; the trial and the current fork differ on them, which also makes them evidence for the parked parser maintenance decision, `tasks/recurring/runs/261205-panache-fork-maintenance.md`).
 - Whether a conformance knob belongs in a style selector or in the dialect definition.
 
 ## Next Actions
 - Done 2026-12-05: Spike A (tool, counts, both stacks), the cmark-gfm half of Spike B, and Spike D (counts, causes filed in `261205-rst-view-silent-meaning-changes`).
-- proposed: file the fence info string gap (spaces or a tab before the info string, `omega` only; the trial parser fixes it) in `261013-panache-local-fixes` only if `omega` stays; if the trial lands it disappears.
+- proposed (superseded by the 2026-12-06 decision to land the trial): file the fence info string gap (spaces or a tab before the info string, `omega` only; the trial parser fixes it) in `261013-panache-local-fixes` only if `omega` stays; if the trial lands it disappears.
 - proposed: install `markdown-it-py` (`pip install markdown-it-py`) and rerun `tools/spec_examples.py html` to finish Spike B; then Spike C.
 - proposed: because the spec examples are the first measurement where `omega` is behind the trial (1 print back failure in 1,324 inputs per flavor), cite them in the maintenance decision for Tim.
 - Acceptance criteria refined: Spike A reports counts per spec and flavor and names failing examples by number and section (met); the tool runs from a fresh checkout after `fetch` and skips cleanly without the specs (met).
+- next, from the 2026-12-06 decisions: build the gate (fetch first, fail on a failed fetch, an explicit skip option); land the parser trial, with the rewrite of the tests that pin parser failures.

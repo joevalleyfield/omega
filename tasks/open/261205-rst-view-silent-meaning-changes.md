@@ -61,12 +61,11 @@ Causes, each reduced by hand to a minimal input (all observed, CommonMark flavor
 `tools/spec_examples.py cross` and `show SPEC NUMBER [--flavor F]` print the counts and the three texts of any example. Minimal inputs above were run through `cross_probe`.
 
 ## Decisions
-None yet.
+- decided (user, 2026-12-06, taking the PM's proposal): escape hatches go first to code spans rST can't hold (causes 1, 2), then to the cases where a whole node vanishes (4, 5); the other causes get named losses. Fits the escape ladder (README; AGENTS.md).
 
 ## Open Fronts
-- Which causes are worth an escape hatch and which a named loss (a decision for Tim after causes 1 to 8 are sized).
 
 ## Next Actions
 - done 2026-12-06: causes 1, 2, 4, 5.
 - proposed: cause 3 (a thematic break in a list item, 61) and cause 6 (an empty ordered-list item, 283) next, then 7 and 8; cause 11 and the "Text -> Text" group need reducing first (Investigation 1).
-- proposed: a known-mismatch list for the spec examples (Investigation 3) once the remaining causes are sized; whether spec runs join `scripts/check.sh` is Tim's call and is not decided here.
+- proposed: a known-mismatch list for the spec examples (Investigation 3) once the remaining causes are sized; whether the spec runs join `scripts/check.sh` was decided 2026-12-06 (print-back only; see `261204-spec-examples-as-oracle`).

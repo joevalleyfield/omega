@@ -120,6 +120,8 @@ and brings in a parser with far fewer failures (fewer real documents failing and
 structure differences from the references)
 and 12 fewer patches to carry; staying means Ω's parser is 28 commits behind.
 
+**Decided (user, 2026-12-06):** land the trial. The next maintenance step is to land it, rewrite the tests that pin parser failures (or build the test-only way to fail on a marked input), and update the records.
+
 ## For the PM
 
 - `omega` in `../panache-omega` is unchanged, `410947ca8066431c5a43b4b8e23ba53ba593e489`,
