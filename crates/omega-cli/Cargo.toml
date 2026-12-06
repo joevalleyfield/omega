@@ -17,6 +17,7 @@ omega-rst.workspace = true
 omega-roundtrip.workspace = true
 
 [dev-dependencies]
+omega-md = { workspace = true, features = ["test-failures"] }
 proptest = "1.12"
 
 [lints]

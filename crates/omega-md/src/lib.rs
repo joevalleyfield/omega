@@ -83,6 +83,8 @@ pub fn parse(source: &str, flavor: Flavor) -> SyntaxNode {
 pub struct Panache {
     flavor: Flavor,
     name: String,
+    #[cfg(feature = "test-failures")]
+    failures: Vec<failures::Failure>,
 }
 
 impl Panache {
@@ -90,9 +92,20 @@ impl Panache {
         Self {
             flavor,
             name: format!("panache:{}", flavor.name()),
+            #[cfg(feature = "test-failures")]
+            failures: failures::from_environment(),
         }
     }
 }
+
+/// A way to make the front end fail on request, for tests of what Ω does with
+/// a failure (locked blocks), so that those tests don't depend on a parser bug.
+/// Compiled only under the `test-failures` cargo feature, which the crates'
+/// tests turn on and nothing else does. See `tasks/open/261204-spec-examples-as-oracle.md`.
+#[cfg(feature = "test-failures")]
+mod failures;
+#[cfg(feature = "test-failures")]
+pub use failures::{ENVIRONMENT as FAILURES_ENVIRONMENT, encode as encode_failures};
 
 impl Default for Panache {
     fn default() -> Self {

@@ -40,9 +40,13 @@ impl Embed for Panache {
         let cst = parse(source, self.flavor);
         let mut tree = Tree::new(source.len());
         sections(&cst, &mut tree, source.len());
+        #[allow(unused_mut)]
+        let mut blocks: Vec<Block> = cst.children_with_tokens().map(|e| block(&e)).collect();
+        #[cfg(feature = "test-failures")]
+        self.fail_marked(&mut blocks);
         Reading {
             tree,
-            blocks: cst.children_with_tokens().map(|e| block(&e)).collect(),
+            blocks,
             definitions: cst
                 .descendants()
                 .filter(|n| matches!(n.kind(), Md::REFERENCE_DEFINITION | Md::FOOTNOTE_DEFINITION))

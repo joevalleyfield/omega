@@ -15,7 +15,14 @@ omega-roundtrip.workspace = true
 # may change between releases". See docs/dependencies.md.
 panache-parser = { version = "=0.37.0", path = "../../../panache-omega/crates/panache-parser" }
 
+[features]
+# Makes the front end fail on request, for tests of locked blocks
+# (src/failures.rs). Off unless a crate's tests turn it on.
+test-failures = []
+
 [dev-dependencies]
+# Itself, to turn the feature on for its own tests.
+omega-md = { path = ".", features = ["test-failures"] }
 omega-rst.workspace = true
 proptest = "1.12"
 
