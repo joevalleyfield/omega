@@ -60,10 +60,12 @@ writes.
   of its own at the start or end of the code is lost through rST
   (`tasks/open/261130-rst-code-text-lost.md`). Observed 2026-12-06, also
   through rST: a thematic break in a list item comes back as a paragraph of
-  dashes, an ordered list with an empty item as a paragraph, a setext title of
-  several lines as one line, and an escaped `!` before a link as an image
-  (`tasks/open/261205-rst-view-silent-meaning-changes.md`, which lists causes
-  not yet sorted);
+  dashes, an ordered list with an empty item as a paragraph, and a setext title
+  of several lines as one line. Observed 2026-12-07, also through rST: an
+  image, footnote reference, reference link or equation inside emphasis, strong
+  or link text (a linked badge among them) comes back as literal text
+  (`tasks/open/261205-rst-view-silent-meaning-changes.md`, which lists the
+  others);
 - `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
   checked write and print the resulting document;
 - `get`, `put` and `put-insert` read a block, replace one or add one through the
@@ -1321,6 +1323,9 @@ carrier choices, written so later styles can offer others.*
   text escaped as Markdown, e.g. ``[:ref:`x`](omega:rst:INTERPRETED_TEXT)``.
   - Unlike an inline HTML comment, it's safe at the start of a line (a comment
     there would open an HTML block).
+  - In the GFM flavor a `:name:` in the text is read as part of the raw text,
+    not as an emoji shortcode (*observed*, 2026-12-07: until then every rST
+    role carried into a GFM view was read back as an ordinary link).
   - It keeps the content visible to Markdown readers.
   - Raw text with a line break uses `omega64:FORMAT:KIND` with base64 text.
 - **Annotations** (Ω-native, on the block that follows):
@@ -1685,6 +1690,22 @@ no sign that code was there. The ladder, measured against docutils 0.23:
   five characters from backquote, backslash, letter, space, newline and `[`:
   8344 spans through Markdown, rST and back): none changed meaning, and every
   span written natively is the same literal in docutils.
+
+**Text beside markup, in the Markdown view** (*observed*, 2026-12-07, same
+task, causes 8, 12 and 13). The view escapes each text on its own, so what a
+text and its neighbour would spell together needs a further escape, which the
+view now writes:
+- `!` at the end of a text before anything written with `[` (a link, a
+  reference, a carrier), which would otherwise be an image: `\![a](/u)`;
+- `(` right after `]`, and `:` after a bracket form that starts its line,
+  which would make a link or a definition: `[a]\(x)`, `[a]\: x`;
+- `{` after a link, span or code span in the Pandoc flavor (attributes);
+- the last `#` of a heading whose text ends in a run that would be a closing
+  sequence (`## Item \#`; Pandoc needs no space before the run).
+
+The `(` and `:` escapes are written even where the following text could not in
+fact have completed a link or definition, so a view can gain a backslash that
+the source did not have.
 
 **Observed results:**
 - Every rST projection of every Markdown document is accepted by docutils with

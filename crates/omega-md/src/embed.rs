@@ -366,7 +366,9 @@ fn link_carrier(node: &SyntaxNode) -> Option<decode::Carried> {
         return None;
     }
     let text = node.children().find(|c| c.kind() == Md::LINK_TEXT);
-    let value = match text.map(|t| decode::pieces(&t, &|_| false)) {
+    // GFM reads `:name:` in the text as an emoji shortcode; in a carrier it
+    // is part of the raw text (every rST role has one).
+    let value = match text.map(|t| decode::pieces(&t, &|kind| kind == Md::EMOJI)) {
         None => String::new(),
         Some(pieces) => match pieces.as_slice() {
             [] => String::new(),

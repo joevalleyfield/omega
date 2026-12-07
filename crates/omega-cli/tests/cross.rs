@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use omega_core::{Embed, Kind, Project};
-use omega_md::{CommonMark, Panache};
+use omega_md::{CommonMark, Flavor, Gfm, Panache, Pandoc};
 use omega_roundtrip::{ALL, CORPUS, Format, discover};
 use omega_rst::{Rst, RstProjector};
 
@@ -288,5 +288,146 @@ fn a_code_span_rst_cannot_hold_crosses_as_a_carrier_and_not_as_text() {
             rst.contains(":omega-nest:`INLINE <code>"),
             "{markdown:?} -> {rst}"
         );
+    }
+}
+
+/// The whole trip Markdown → rST view → Markdown view in one flavor: the
+/// returned Markdown must mean what the input meant. Returns the rST text and
+/// the returned Markdown.
+fn there_and_back(markdown: &str, flavor: Flavor) -> (String, String) {
+    let reader = Panache::new(flavor);
+    let (before, _, rst) = trip(markdown, &reader, &RstProjector, &Rst);
+    let back = markdown_view(&rst, flavor);
+    let after = reader.embed(&back).semantic(&back);
+    assert_eq!(
+        after, before,
+        "{flavor:?} {markdown:?} -> {rst:?} -> {back:?}"
+    );
+    (rst, back)
+}
+
+fn markdown_view(rst: &str, flavor: Flavor) -> String {
+    let tree = Rst.embed(rst);
+    match flavor {
+        Flavor::CommonMark => CommonMark.project(&tree, rst),
+        Flavor::Gfm => Gfm.project(&tree, rst),
+        Flavor::Pandoc => Pandoc.project(&tree, rst),
+    }
+}
+
+const FLAVORS: [Flavor; 3] = [Flavor::CommonMark, Flavor::Gfm, Flavor::Pandoc];
+
+#[test]
+fn an_exclamation_mark_before_a_link_does_not_become_an_image() {
+    // Found by the spec examples (CommonMark 593): the text `!` and a link
+    // after it were written `![…]`, which is an image.
+    for flavor in FLAVORS {
+        for markdown in [
+            "\\![a](/u)\n",
+            "\\![a](/u \"t\")\n",
+            "wow\\!![a](/u)\n",
+            "\\\\\\![a](/u)\n",
+            "*\\![a](/u)*\n",
+            "# \\![a](/u)\n",
+            "> - wow\\![a](/u)\n",
+            "\\![foo]\n\n[foo]: /url\n",
+        ] {
+            // A title is dropped by the rST view, a known mismatch, so only
+            // the Markdown view is checked for it.
+            if markdown.contains('"') {
+                let tree = Panache::new(flavor).embed(markdown);
+                let back = CommonMark.project(&tree, markdown);
+                assert_eq!(back, markdown, "{flavor:?}");
+            } else {
+                there_and_back(markdown, flavor);
+            }
+        }
+    }
+    // Written in rST, where `\ ` separates the mark from what follows. Each of
+    // these is spelled as a link or as a carrier link in Markdown.
+    for rst in [
+        "Wow!\\ `a </u>`__\n",
+        "Wow!\\ :ref:`x`\n",
+        "Wow!\\ name_\n\n.. _name: http://a.b\n",
+        "Wow!\\ [1]_\n\n.. [1] note\n",
+        "- Wow!\\ :math:`x`\n",
+    ] {
+        for flavor in FLAVORS {
+            let back = markdown_view(rst, flavor);
+            let tree = Panache::new(flavor).embed(&back);
+            assert_eq!(
+                tree.semantic(&back),
+                Rst.embed(rst).semantic(rst),
+                "{flavor:?} {rst:?} -> {back:?}"
+            );
+        }
+    }
+    // An exclamation mark elsewhere is left as it is.
+    let (_, back) = there_and_back("Wow! [a](/u)!\n", Flavor::CommonMark);
+    assert_eq!(back, "Wow! [a](/u)!\n");
+}
+
+#[test]
+fn text_after_a_bracket_form_does_not_join_it() {
+    // The neighbours of the case above: text that follows a reference, a link
+    // or a code span and would be read as part of it.
+    for flavor in FLAVORS {
+        there_and_back("[foo]\\(x)\n\n[foo]: /url\n", flavor);
+        there_and_back("[foo]\\: x\n\n[foo]: /url\n", flavor);
+    }
+    for flavor in [Flavor::Gfm, Flavor::Pandoc] {
+        there_and_back("[^1]\\: x\n\n[^1]: note\n", flavor);
+    }
+    // CommonMark spec examples 493 and 494 in the Pandoc flavor, and the
+    // attributes only Pandoc reads.
+    for markdown in [
+        "[a]\\(<b>)\n",
+        "[a]\\{.x}\n",
+        "[a](/u)\\{.x}\n",
+        "`a`\\{.x}\n",
+    ] {
+        there_and_back(markdown, Flavor::Pandoc);
+    }
+    // No escape where nothing would join.
+    let (_, back) = there_and_back("`a`{x} and [b](/u): c\n", Flavor::CommonMark);
+    assert_eq!(back, "`a`{x} and [b](/u): c\n");
+    let (_, back) = there_and_back("see [foo]: it\n\n[foo]: /url\n", Flavor::CommonMark);
+    assert!(back.starts_with("see [foo]: it\n"), "{back:?}");
+}
+
+#[test]
+fn a_heading_ending_in_hashes_keeps_them() {
+    // Found by the spec examples (CommonMark 76): the text `foo ###` was
+    // written as `# foo ###`, where the hashes are a closing sequence.
+    for flavor in FLAVORS {
+        there_and_back(
+            "### foo \\###\n\n## foo #\\##\n\n# foo \\#\n\n# \\#\n",
+            flavor,
+        );
+        // Pandoc needs no space before a closing sequence.
+        there_and_back("# foo#\\#\n", flavor);
+    }
+    there_and_back("# C\\#\n", Flavor::Pandoc);
+    let (_, back) = there_and_back("# C#\n", Flavor::CommonMark);
+    assert_eq!(back, "# C#\n");
+}
+
+#[test]
+fn an_rst_role_carried_to_markdown_is_read_back_in_every_flavor() {
+    // GFM reads `:ref:` as an emoji shortcode, so the carrier link was taken
+    // for an ordinary link and the role was gone on the way back.
+    for rst in [
+        "a :ref:`x` and :class:`Foo`\n",
+        ":x:`a:smile:b` :py:func:`f`\n",
+    ] {
+        for flavor in FLAVORS {
+            let back = markdown_view(rst, flavor);
+            let tree = Panache::new(flavor).embed(&back);
+            assert_eq!(
+                tree.semantic(&back),
+                Rst.embed(rst).semantic(rst),
+                "{flavor:?} {rst:?} -> {back:?}"
+            );
+        }
     }
 }

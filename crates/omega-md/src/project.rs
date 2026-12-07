@@ -300,7 +300,7 @@ impl Writer<'_> {
             out.extend(title.lines().map(str::to_owned));
             out.push(if level == 1 { "=" } else { "-" }.repeat(width));
         } else {
-            let title = title.replace('\n', " ");
+            let title = self.keep_hashes(title.replace('\n', " "));
             if level > 6 {
                 out.push(format!("<!-- omega:level {level} -->"));
             }
@@ -317,6 +317,25 @@ impl Writer<'_> {
             out.extend(body);
         }
         out
+    }
+
+    /// An ATX heading's text with its final `#` escaped where the run of them
+    /// would be read as a closing sequence, which is not part of the heading.
+    /// CommonMark and GFM want a space before the run; Pandoc does not.
+    fn keep_hashes(&self, mut title: String) -> String {
+        let before = title.trim_end_matches('#');
+        let mut run = title.len() - before.len();
+        // A backslash before the run escapes its first `#`.
+        let escaped = (before.len() - before.trim_end_matches('\\').len()) % 2 == 1;
+        if escaped {
+            run = run.saturating_sub(1);
+        }
+        let pandoc = self.dollars && !self.gfm;
+        let spaced = !escaped && (before.is_empty() || before.ends_with([' ', '\t']));
+        if run > 0 && (pandoc || spaced) {
+            title.insert(title.len() - 1, '\\');
+        }
+        title
     }
 
     fn list(&self, id: NodeId, marker: impl Fn(usize) -> String) -> Vec<String> {
@@ -400,26 +419,62 @@ impl Writer<'_> {
         }
     }
 
-    /// Inline children as text (may contain line breaks).
+    /// Inline children as text (may contain line breaks). Text is escaped one
+    /// node at a time, so what two neighbours would spell together is handled
+    /// here.
     fn inlines(&self, children: &[NodeId]) -> String {
         let mut out = String::new();
+        // Where the latest node other than text started, if it is the latest
+        // node written.
+        let mut markup: Option<usize> = None;
         for (i, &child) in children.iter().enumerate() {
             let at_line_start = out.is_empty() || out.ends_with('\n');
             if self.tree.node(child).kind == Kind::Text {
                 let value = self.attr(child, "value").unwrap_or("");
-                out.push_str(&self.text(value, at_line_start));
-            } else if self.tree.node(child).kind == Kind::Math {
+                let text = self.text(value, at_line_start);
+                if text.is_empty() {
+                    continue;
+                }
+                if let Some(start) = markup.take()
+                    && self.would_join(&out, start, &text)
+                {
+                    out.push('\\');
+                }
+                out.push_str(&text);
+                continue;
+            }
+            let piece = if self.tree.node(child).kind == Kind::Math {
                 // A closing `$` followed by a digit doesn't close.
                 let digit_next = children.get(i + 1).is_some_and(|&n| {
                     self.attr(n, "value")
                         .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
                 });
-                out.push_str(&self.math_inline(child, digit_next));
+                self.math_inline(child, digit_next)
             } else {
-                out.push_str(&self.inline(child));
+                self.inline(child)
+            };
+            // Text ending in `!` before a bracket would spell an image.
+            if markup.is_none() && piece.starts_with('[') && out.ends_with('!') {
+                out.insert(out.len() - 1, '\\');
             }
+            markup = Some(out.len());
+            out.push_str(&piece);
         }
         out
+    }
+
+    /// Whether `text`, written right after the markup that starts at byte
+    /// `start` of `out`, would be read as part of it.
+    fn would_join(&self, out: &str, start: usize, text: &str) -> bool {
+        let line_start = start == 0 || out[..start].ends_with('\n');
+        match text.chars().next() {
+            // `[a](…` is a link, and `[a]:` at a line's start a definition.
+            Some('(') => out.ends_with(']'),
+            Some(':') => line_start && out.ends_with(']'),
+            // Pandoc reads attributes after a link, a span or a code span.
+            Some('{') => self.dollars && !self.gfm && out.ends_with([']', ')', '`', '>']),
+            _ => false,
+        }
     }
 
     fn inline(&self, id: NodeId) -> String {
