@@ -388,7 +388,10 @@ fn text_after_a_bracket_form_does_not_join_it() {
     ] {
         there_and_back(markdown, Flavor::Pandoc);
     }
-    // No escape where nothing would join.
+    // No escape where nothing would join. A label holding a bracket makes no
+    // definition for Ω's readers (a wiki-style `[[page]]: note`).
+    let (_, back) = there_and_back("- [[page]]: note\n", Flavor::Pandoc);
+    assert_eq!(back, "- [[page]]: note\n");
     let (_, back) = there_and_back("`a`{x} and [b](/u): c\n", Flavor::CommonMark);
     assert_eq!(back, "`a`{x} and [b](/u): c\n");
     let (_, back) = there_and_back("see [foo]: it\n\n[foo]: /url\n", Flavor::CommonMark);
@@ -410,6 +413,65 @@ fn a_heading_ending_in_hashes_keeps_them() {
     there_and_back("# C\\#\n", Flavor::Pandoc);
     let (_, back) = there_and_back("# C#\n", Flavor::CommonMark);
     assert_eq!(back, "# C#\n");
+}
+
+#[test]
+fn an_ordered_list_with_an_empty_item_stays_a_list_through_rst() {
+    // Found by the spec examples (CommonMark 283): docutils takes `1. a`
+    // followed by a bare `2.` for a paragraph, so the rST list is written
+    // with blank lines between its items.
+    for markdown in [
+        "1. a\n2.\n3. b\n",
+        "1. a\n2.\n",
+        "1.\n2.\n3. c\n",
+        "> 1. a\n> 2.\n",
+        "- x\n\n  1. a\n  2.\n",
+    ] {
+        let (rst, _) = there_and_back(markdown, Flavor::CommonMark);
+        assert!(!rst.contains("a\n2."), "{rst:?}");
+    }
+    // A list whose only empty item is the first reads as a list when tight,
+    // and so does a bullet list.
+    for (markdown, rst_text) in [("1.\n2. b\n", "1.\n2. b\n"), ("- a\n-\n", "- a\n-\n")] {
+        let (rst, _) = there_and_back(markdown, Flavor::CommonMark);
+        assert_eq!(rst, rst_text);
+    }
+}
+
+#[test]
+fn a_heading_with_markup_over_two_lines_stays_a_heading() {
+    // Found by the spec examples (CommonMark 81): a title is one line in rST,
+    // and the line break inside the emphasis stayed, which made a paragraph.
+    // The break itself still becomes a space (a known mismatch).
+    for markdown in [
+        "Foo *bar\nbaz*\n====\n",
+        "Foo **bar\nbaz**\n====\n",
+        "[bar\nbaz](/u)\n====\n",
+    ] {
+        let (_, _, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
+        let tree = Rst.embed(&rst);
+        let joined = markdown.replacen("bar\nbaz", "bar baz", 1);
+        assert_eq!(
+            tree.semantic(&rst),
+            Panache::default().embed(&joined).semantic(&joined),
+            "{markdown:?} -> {rst:?}"
+        );
+    }
+}
+
+#[test]
+fn a_link_with_no_text_crosses_through_rst_natively() {
+    // Found by the spec examples (CommonMark 484): `[](./t.md)` came back
+    // with the address as its text. docutils reads `` `\ <./t.md>`__ `` as a
+    // link with no text.
+    for flavor in FLAVORS {
+        let (rst, _) = there_and_back("[](./t.md) and [](http://a.b)\n", flavor);
+        assert!(rst.contains("`\\ <./t.md>`__"), "{rst:?}");
+        assert!(!rst.contains("omega"), "{rst:?}");
+    }
+    // `<uri>` alone still shows the address.
+    let rst = "`<./t.md>`__\n";
+    assert_eq!(markdown_view(rst, Flavor::CommonMark), "[./t.md](./t.md)\n");
 }
 
 #[test]

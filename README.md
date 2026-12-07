@@ -60,8 +60,8 @@ writes.
   of its own at the start or end of the code is lost through rST
   (`tasks/open/261130-rst-code-text-lost.md`). Observed 2026-12-06, also
   through rST: a thematic break in a list item comes back as a paragraph of
-  dashes, an ordered list with an empty item as a paragraph, and a setext title
-  of several lines as one line. Observed 2026-12-07, also through rST: an
+  dashes, and a setext title of several lines as one line. Observed
+  2026-12-07, also through rST: an
   image, footnote reference, reference link or equation inside emphasis, strong
   or link text (a linked badge among them) comes back as literal text
   (`tasks/open/261205-rst-view-silent-meaning-changes.md`, which lists the
@@ -1662,7 +1662,7 @@ written as:
   `BLOCK_QUOTE` case from the reader.
 
 **Link with no destination in rST** (*proposed*, engineer, 2026-12-06, same
-task, cause 5; spec examples 484 to 487). `[a]()` is a link to nothing, and
+task, cause 5; spec examples 485 to 487). `[a]()` is a link to nothing, and
 `[]()` has no text either. rST has no such link: docutils reports an
 embedded `` `a <>`__ `` as an error (*observed*, 0.23), so the view wrote the
 text alone, and `[]()` left no trace. The `omega-nest` carrier already holds a
@@ -1670,6 +1670,18 @@ link as `<a href="…">`, so a link with an empty destination takes it
 (`` :omega-nest:`INLINE <a href="">a</a>` ``), where before the carrier was
 only for links that hold more than text. The Markdown view writes the
 destination as `<>`.
+
+**Spellings the rST view chooses so the text reads back** (*observed*,
+2026-12-07, same task; each is native rST, checked with docutils 0.23):
+- **Link with a destination and no text** (`[](./a.md)`, spec example 484):
+  `` `\ <./a.md>`__ ``. `<./a.md>` alone shows the address as the text; with an
+  escaped space before it, docutils and Ω's reader take the text to be empty.
+- **Ordered list with an empty item** (cause 6): docutils reads `1. a` followed
+  by a bare `2.` as a paragraph, so such a list is written with blank lines
+  between its items. Bullet lists need none.
+- **Section title**: one line, so a line break inside emphasis or link text in a
+  title becomes a space, as one in plain title text already did. The break is
+  lost (cause 7); the heading is kept.
 
 **Code span that no inline literal can hold, in rST** (*proposed*, engineer,
 2026-12-06, same task, causes 1 and 2; spec examples 17, 121, 138, 330 to 338,
@@ -1703,9 +1715,11 @@ view now writes:
 - the last `#` of a heading whose text ends in a run that would be a closing
   sequence (`## Item \#`; Pandoc needs no space before the run).
 
-The `(` and `:` escapes are written even where the following text could not in
-fact have completed a link or definition, so a view can gain a backslash that
-the source did not have.
+The `:` escape is left out when the label holds a bracket (`[[page]]: note`),
+which Ω's readers do not take for a definition; `pandoc` itself does where the
+rest of the line can be a destination. Otherwise the `(` and `:` escapes are
+written even where the following text could not in fact have completed a link
+or definition, so a view can gain a backslash that the source did not have.
 
 **Observed results:**
 - Every rST projection of every Markdown document is accepted by docutils with

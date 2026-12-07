@@ -470,7 +470,13 @@ impl Writer<'_> {
         match text.chars().next() {
             // `[a](…` is a link, and `[a]:` at a line's start a definition.
             Some('(') => out.ends_with(']'),
-            Some(':') => line_start && out.ends_with(']'),
+            // A label holding a bracket makes no definition.
+            Some(':') => {
+                let label = out[start..]
+                    .strip_prefix('[')
+                    .and_then(|l| l.strip_suffix(']'));
+                line_start && label.is_some_and(|l| !l.contains('['))
+            }
             // Pandoc reads attributes after a link, a span or a code span.
             Some('{') => self.dollars && !self.gfm && out.ends_with([']', ')', '`', '>']),
             _ => false,

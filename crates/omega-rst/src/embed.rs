@@ -777,7 +777,7 @@ impl Embedder<'_> {
                 return;
             }
             let target = embedded_target(alias);
-            let id = self.tree.push(parent, Kind::Link, vec![r]);
+            let id = self.tree.push(parent, Kind::Link, vec![r.clone()]);
             let before: Vec<Element> = elems
                 .iter()
                 .take_while(|el| !matches!(el, NodeOrToken::Node(n) if n.kind() == EMBEDDED_TARGET))
@@ -792,7 +792,9 @@ impl Embedder<'_> {
                     segs.pop();
                 }
             }
-            if segs.is_empty() {
+            // Something written before `<` is the link's text even when it
+            // reads as empty (`` `\ <uri>` ``).
+            if segs.is_empty() && self.range_text(r.start + 1..e.start).trim().is_empty() {
                 // `<uri>` alone: the address is also the visible text.
                 let text = self.tree.push(id, Kind::Text, vec![e.clone()]);
                 self.tree.set_attr(text, "value", target.clone());

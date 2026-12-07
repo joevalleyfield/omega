@@ -567,9 +567,15 @@ impl Projector<'_> {
             }
             rendered.push((marker, lines));
         }
-        let loose = rendered
-            .iter()
-            .any(|(_, lines)| lines.iter().any(String::is_empty));
+        // docutils takes an enumerated item for a paragraph when the next
+        // line is a bare marker (an empty item), so such a list has blank
+        // lines between its items.
+        let ordered = self.tree.node(id).kind == Kind::OrderedList;
+        let bare_marker = ordered && rendered.iter().skip(1).any(|(_, l)| l.is_empty());
+        let loose = bare_marker
+            || rendered
+                .iter()
+                .any(|(_, lines)| lines.iter().any(String::is_empty));
         let mut out = Vec::new();
         for (n, (marker, lines)) in rendered.into_iter().enumerate() {
             if n > 0 && loose {
@@ -619,12 +625,17 @@ impl Projector<'_> {
         (lines, Prev::Paragraph(tail))
     }
 
-    /// A section title: one line.
+    /// A section title: one line, line breaks inside markup included.
     fn title_line(&mut self, children: &[NodeId]) -> String {
+        let one_line = |text: &mut String| *text = text.replace('\n', " ");
         let mut pieces = self.pieces(children);
         for piece in &mut pieces {
-            if let Piece::Text(text) = piece {
-                *text = text.replace('\n', " ");
+            match piece {
+                Piece::Text(text) => one_line(text),
+                Piece::Markup(markup, delimited) => {
+                    one_line(markup);
+                    delimited.iter_mut().for_each(one_line);
+                }
             }
         }
         let text = assemble(&pieces);
@@ -818,9 +829,9 @@ impl Projector<'_> {
             }
             link.push(c);
         }
-        if !text.is_empty() {
-            link.push(' ');
-        }
+        // `<uri>` alone shows the address; an escaped space before it is a
+        // text that reads as empty.
+        link.push_str(if text.is_empty() { "\\ " } else { " " });
         link.push('<');
         for c in target.chars() {
             match c {
