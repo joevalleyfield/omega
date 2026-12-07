@@ -60,10 +60,7 @@ writes.
   of its own at the start or end of the code is lost through rST
   (`tasks/open/261130-rst-code-text-lost.md`). Observed 2026-12-06, also
   through rST: a thematic break in a list item comes back as a paragraph of
-  dashes, and a setext title of several lines as one line. Observed
-  2026-12-07, also through rST: an
-  image, footnote reference, reference link or equation inside emphasis, strong
-  or link text (a linked badge among them) comes back as literal text
+  dashes, and a setext title of several lines as one line
   (`tasks/open/261205-rst-view-silent-meaning-changes.md`, which lists the
   others);
 - `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
@@ -1346,8 +1343,14 @@ literal block, so that a reader sees it.
   `&lt;`, `&gt;` and `&quot;` escaped, and the role declared in the preamble
   like the others. It is the carrier rung of the escape ladder: docutils has
   nowhere inert inside a paragraph to put the structure, and renders the
-  notation as plain text. Markup that holds anything else (math, an opaque
-  node, a hard break) is still flattened.
+  notation as plain text. Math and opaque nodes inside such markup (a linked
+  badge, a footnote reference in bold) are held too (**decided**, user
+  2026-12-07; spec examples 517 and 533): `<math>LaTeX</math>`, with
+  `<math display>` for a displayed equation, and `<md kind="KIND">source</md>`
+  (`<rst …>` likewise) for an opaque node's exact source, so a linked badge is
+  `` :omega-nest:`INLINE <a href="ci"><md kind="IMAGE_LINK">![build](b.svg)</md></a>` ``
+  (the spelling is proposed). A reader of rST sees the notation and no image.
+  Markup that holds a hard break is still flattened.
 - **Preamble:** if any inline carrier occurs, the document starts with
   `.. role:: omega-md`, declaring a role with no base. Docutils renders such
   text as a plain `inline` element, and the embedder drops exactly this

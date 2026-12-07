@@ -44,7 +44,7 @@ Causes, each reduced by hand to a minimal input (all observed, CommonMark flavor
 
 Open causes from the reduction (all observed 2026-12-07; example numbers are the CommonMark spec's; the GFM spec's meaning changes are all the same inputs):
 
-15. **Markup around something the `omega-nest` carrier can't hold** (517, 533; Pandoc 512). Emphasis, strong or link text holding an image, a reference link, a footnote reference or an equation is flattened: `[![build](b.svg)](ci)` returns with the image as literal text, `*a $x$ b*` as `*a x b*`. The carrier holds only emphasis, strong, links, code and text (`Projector::fragment`). rST does not nest inline markup, so holding these means extending a carrier or naming a loss. risk, inferred: linked badges and footnotes in bold are ordinary in real documents, so this one is likelier to be met than the others.
+15. **Markup around something the `omega-nest` carrier can't hold** (517, 533; Pandoc 512). Emphasis, strong or link text holding an image, a reference link, a footnote reference or an equation is flattened: `[![build](b.svg)](ci)` returns with the image as literal text, `*a $x$ b*` as `*a x b*`. The carrier holds only emphasis, strong, links, code and text (`Projector::fragment`). rST does not nest inline markup, so holding these means extending a carrier or naming a loss. risk, inferred: linked badges and footnotes in bold are ordinary in real documents, so this one is likelier to be met than the others. **Fixed 2026-12-07** by decision of the user: the `omega-nest` carrier holds math and opaque nodes. Test: `images_references_and_math_inside_markup_cross_through_rst_as_a_carrier`. A hard break inside such markup is still flattened (a known mismatch).
 16. **A tab in text** (13) becomes spaces. docutils expands tabs before parsing; rST can't hold it.
 17. **Newline characters written as character references** (39: `a&#10;&#10;b`) lose one. A blank line would end the rST paragraph.
 18. **A non-breaking space in a link destination** (507) becomes an ordinary space. docutils 0.23 deletes it even when escaped, so rST can't hold it.
@@ -67,7 +67,7 @@ Questions for the user:
 What an emitter needs:
 - A way for a projector to return diagnostics with its text (`Project::project` returns a `String`), each with a code and the node's origin span.
 - A site for each code. Most are single places in `omega-rst/src/project.rs`: the flattening in `wrapped` and `link`, the thematic break outside a section, `title_line`, `normalize_lines`, and the silent `_ => {}` for blocks among inline content.
-- `docs/loss-codes.md` with an example per code. proposed names: `rst/nested-inline-flattened` (15), `rst/transition-in-container` (3), `rst/title-line-break-joined` (7), `rst/tab-expanded` (16).
+- `docs/loss-codes.md` with an example per code. proposed names: `rst/nested-inline-flattened` (a hard break, what remains of 15), `rst/transition-in-container` (3), `rst/title-line-break-joined` (7), `rst/tab-expanded` (16).
 - An idea of mine: besides the per-site codes, have the lossy view read its own output back and report a general code when the semantic trees differ, because the per-site list covers only causes already known (causes 12 to 14 and 18 were not on any list).
 
 ## Known Facts / Assumptions / Unknowns
@@ -84,6 +84,7 @@ What an emitter needs:
 - risk: the spec examples probe edge cases on purpose; real documents hit these rarely. The corpus test (`corpus_documents_keep_their_meaning_across_formats`) passes, so the real-document rate is low; the cost here is correctness at the edges, where a silent change is least likely to be noticed.
 
 ## Transformations
+- 2026-12-07: cause 15 fixed (`crates/omega-rst/src/{carrier,project,embed}.rs`, README, `crates/omega-cli/tests/cross.rs`). Meaning changed over the spec examples: commonmark and gfm flavors 30 to 28, pandoc 50 to 48, on both specs; examples fixed: CommonMark 517, 533 (Pandoc 512, 517), GFM 525, 541 (Pandoc 520, 525); none newly changes.
 - 2026-12-07: causes 6 and 7 (part) and example 484 fixed (`crates/omega-rst/src/{project,embed}.rs`, README, `crates/omega-cli/tests/cross.rs`); Investigation 1 done. Meaning changed over the spec examples, both causes of this date's two commits together, CommonMark spec: commonmark flavor 34 to 30, gfm 34 to 30, pandoc 56 to 50; GFM spec: commonmark 33 to 30, gfm 33 to 30, pandoc 55 to 50. Compared list by list: no example newly changes meaning, and none panics. Over the repository's 135 tracked Markdown files, the trip's texts and meaning verdicts are the same before and after (CommonMark, GFM, Pandoc).
 - 2026-12-07: causes 8, 12, 13 and 14 fixed (`crates/omega-md/src/{project,embed}.rs`, README, `crates/omega-cli/tests/cross.rs`).
 - 2026-12-05: cause 9 fixed (`crates/omega-md/src/project.rs`, `crates/omega-cli/tests/cross.rs`).
@@ -95,6 +96,7 @@ What an emitter needs:
 `tools/spec_examples.py cross` and `show SPEC NUMBER [--flavor F]` print the counts and the three texts of any example. Minimal inputs above were run through `cross_probe`.
 
 ## Decisions
+- decided (user, 2026-12-07: "Add a carrier"): cause 15 gets a carrier, as an exception to the 2026-12-06 decision that the causes after 5 get named losses. The notation (`<math>`, `<md kind="…">`) is proposed (assistant).
 - decided (user, 2026-12-06, taking the PM's proposal; ratified after causes 1, 2, 4 and 5 were already carried by an earlier cycle of the same date, `eeda616ea18b`, `8ed78e19fd59`): escape hatches go first to code spans rST can't hold (causes 1, 2), then to the cases where a whole node vanishes (4, 5); the other causes get named losses. Fits the escape ladder (README; AGENTS.md).
 
 ## Open Fronts
@@ -102,6 +104,6 @@ What an emitter needs:
 ## Next Actions
 - done 2026-12-06: causes 1, 2, 4, 5.
 - done 2026-12-07: causes 6, 8, 12 to 14, part of 7, and Investigation 1.
-- Waiting on the user: how losses are named (the questions above) for causes 3, 7 and 15 to 20, and whether cause 15 gets a carrier instead.
+- Waiting on the user: how losses are named (the questions above) for causes 3, 7 and 16 to 20 (cause 15 was given a carrier, 2026-12-07).
 - proposed: cause 21 as a small follow-on fix.
 - proposed: a known-mismatch list for the spec examples (Investigation 3) once the remaining causes are sized; whether the spec runs join `scripts/check.sh` was decided 2026-12-06 (print-back only; see `261204-spec-examples-as-oracle`).

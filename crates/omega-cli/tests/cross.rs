@@ -219,6 +219,37 @@ fn nested_inline_markup_crosses_through_rst_as_a_carrier() {
 }
 
 #[test]
+fn images_references_and_math_inside_markup_cross_through_rst_as_a_carrier() {
+    // Found by the spec examples (CommonMark 517, 533): rST can't nest, and
+    // the carrier held no such thing, so a linked badge came back as text.
+    for markdown in [
+        "[![build](b.svg)](https://ci.example/x)\n",
+        "*see ![i](u.png) here*\n",
+        "**a [b][r] c**\n\n[r]: /u\n",
+        "**note[^1]**\n\n[^1]: x\n",
+        "*a $x<y$ b*\n",
+        "[**![i](u)**](/v)\n",
+        "# [![build](b.svg)](/ci) Title\n",
+        "*a <span title=\"q\">`c`</span> & </md>*\n",
+    ] {
+        for flavor in FLAVORS {
+            let (rst, _) = there_and_back(markdown, flavor);
+            // Footnotes and dollar math aren't read in every flavor; where
+            // the markup holds only text there is nothing to carry.
+            if markdown.contains("![") {
+                assert!(rst.contains(":omega-nest:`INLINE "), "{rst}");
+            }
+        }
+    }
+    let (rst, back) = there_and_back("[![build](b.svg)](/ci)\n", Flavor::Gfm);
+    assert!(
+        rst.contains("<a href=\"/ci\"><md kind=\"IMAGE_LINK\">![build](b.svg)</md></a>"),
+        "{rst}"
+    );
+    assert_eq!(back, "[![build](b.svg)](/ci)\n");
+}
+
+#[test]
 fn an_empty_block_quote_crosses_through_rst_as_a_carrier() {
     // Found by the spec examples (CommonMark 239, 240): the view wrote no
     // lines for a quote with nothing in it, and it vanished.

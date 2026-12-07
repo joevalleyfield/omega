@@ -46,7 +46,9 @@ pub(crate) const FORMATS: &[&str] = &["md", "math", "nest"];
 /// `nest` is not a format either: it carries inline markup that nests
 /// (code in strong, a link in emphasis), which rST can't write natively. Its
 /// kind is `INLINE` and its raw text is the construct in a small HTML-like
-/// notation: `<em>`, `<strong>`, `<code>`, `<a href="…">`, with `&amp;`,
+/// notation: `<em>`, `<strong>`, `<code>`, `<a href="…">`, `<math>` or
+/// `<math display>`, and `<md kind="…">` or `<rst kind="…">` around an opaque
+/// node's source, with `&amp;`,
 /// `&lt;`, `&gt;` and `&quot;` for the four characters the notation uses.
 /// A reader who knows only rST sees `` :omega-nest:`INLINE <strong>…</strong>` ``
 /// and can tell what it says.
@@ -643,7 +645,20 @@ pub(crate) enum Frag {
     Em(Vec<Frag>),
     Strong(Vec<Frag>),
     Link(String, Vec<Frag>),
+    Math {
+        source: String,
+        display: bool,
+    },
+    /// An opaque node: its format, its front end's name for it, its source.
+    Opaque {
+        format: &'static str,
+        kind: String,
+        raw: String,
+    },
 }
+
+/// The formats whose opaque nodes the `nest` notation holds.
+const OPAQUE_FORMATS: &[&str] = &["md", "rst"];
 
 fn escape_markup(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -694,9 +709,45 @@ pub(crate) fn encode_nest(frags: &[Frag]) -> String {
                 escape_markup(target),
                 encode_nest(k)
             )),
+            Frag::Math { source, display } => out.push_str(&format!(
+                "<math{}>{}</math>",
+                if *display { " display" } else { "" },
+                escape_markup(source)
+            )),
+            Frag::Opaque { format, kind, raw } => out.push_str(&format!(
+                "<{format} kind=\"{}\">{}</{format}>",
+                escape_markup(kind),
+                escape_markup(raw)
+            )),
         }
     }
     out
+}
+
+/// A leading `<math>` element, and what follows it.
+fn decode_math(rest: &str) -> Option<(Frag, &str)> {
+    let (after, display) = match rest.strip_prefix("<math>") {
+        Some(after) => (after, false),
+        None => (rest.strip_prefix("<math display>")?, true),
+    };
+    let (source, rest) = after.split_once("</math>")?;
+    let source = unescape_markup(source)?;
+    Some((Frag::Math { source, display }, rest))
+}
+
+/// A leading opaque element, and what follows it.
+fn decode_opaque(rest: &str) -> Option<(Frag, &str)> {
+    OPAQUE_FORMATS.iter().find_map(|&format| {
+        let after = rest.strip_prefix(&format!("<{format} kind=\""))?;
+        let (kind, after) = after.split_once("\">")?;
+        let (raw, rest) = after.split_once(&format!("</{format}>"))?;
+        let frag = Frag::Opaque {
+            format,
+            kind: unescape_markup(kind)?,
+            raw: unescape_markup(raw)?,
+        };
+        Some((frag, rest))
+    })
 }
 
 /// The inline markup in the raw text of a `nest` carrier; `None` if it is
@@ -726,6 +777,9 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
             let code = unescape_markup(&after[..end])?;
             stack.last_mut()?.1.push(Frag::Code(code));
             rest = &after[end + "</code>".len()..];
+        } else if let Some((frag, after)) = decode_math(rest).or_else(|| decode_opaque(rest)) {
+            stack.last_mut()?.1.push(frag);
+            rest = after;
         } else if let Some(after) = rest.strip_prefix("<em>") {
             stack.push((Some(Open::Em), Vec::new()));
             rest = after;
@@ -798,6 +852,24 @@ mod tests {
                 )]),
             ]),
             Frag::Text(" tail".into()),
+            Frag::Math {
+                source: "a<b </math>".into(),
+                display: false,
+            },
+            Frag::Math {
+                source: "x".into(),
+                display: true,
+            },
+            Frag::Opaque {
+                format: "md",
+                kind: "IMAGE_LINK".into(),
+                raw: "![\"a\" </md>](u&v)".into(),
+            },
+            Frag::Opaque {
+                format: "rst",
+                kind: "INTERPRETED_TEXT".into(),
+                raw: ":ref:`x`".into(),
+            },
         ];
         let raw = encode_nest(&frags);
         assert_eq!(decode_nest(&raw), Some(frags));
@@ -820,6 +892,9 @@ mod tests {
             "a & b",
             "<b>x</b>",
             "<a href=\"u>x</a>",
+            "<math>x",
+            "<md kind=\"K\">x</rst>",
+            "<html kind=\"K\">x</html>",
         ] {
             assert_eq!(decode_nest(bad), None, "{bad}");
         }

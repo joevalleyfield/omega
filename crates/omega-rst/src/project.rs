@@ -35,9 +35,10 @@
 //! - **Opaque nodes** of rST are written as their raw text, other formats'
 //!   as carriers (see [`crate::carrier`]).
 //!
-//! Nested inline markup (code in strong, a link in emphasis) travels as an
-//! `omega-nest` role, see [`crate::carrier`]; markup holding anything else
-//! is flattened to the outer construct's plain text.
+//! Nested inline markup (code in strong, a link in emphasis, an image in a
+//! link, math in emphasis) travels as an `omega-nest` role, see
+//! [`crate::carrier`]; markup holding a hard break is flattened to the outer
+//! construct's plain text.
 //!
 //! A code span that no inline literal can hold (a backquote or a space at its
 //! edge, a space at the edge of one of its lines, a tab, code made of
@@ -776,6 +777,15 @@ impl Projector<'_> {
                 let target = self.attr(id, "target")?.trim();
                 Frag::Link(target.to_owned(), kids(self)?)
             }
+            Kind::Math => Frag::Math {
+                source: self.attr(id, "source")?.to_owned(),
+                display: self.attr(id, "display").is_some(),
+            },
+            Kind::Opaque { format, ref kind } => Frag::Opaque {
+                format,
+                kind: kind.clone(),
+                raw: self.tree.raw(id, self.source).into_owned(),
+            },
             _ => return None,
         })
     }

@@ -395,6 +395,23 @@ impl Embedder<'_> {
     fn fragment(&mut self, parent: NodeId, frag: &carrier::Frag, at: &Range<usize>) {
         use carrier::Frag;
         let (kind, value, kids): (Kind, Option<&str>, &[Frag]) = match frag {
+            Frag::Math { source, display } => {
+                let id = self.tree.push(parent, Kind::Math, vec![at.clone()]);
+                self.tree.set_attr(id, "source", source.as_str());
+                if *display {
+                    self.tree.set_attr(id, "display", "true");
+                }
+                return;
+            }
+            Frag::Opaque { format, kind, raw } => {
+                let kind = Kind::Opaque {
+                    format,
+                    kind: kind.clone(),
+                };
+                let id = self.tree.push(parent, kind, vec![at.clone()]);
+                self.tree.set_attr(id, "raw", raw.as_str());
+                return;
+            }
             Frag::Text(t) => (Kind::Text, Some(t), &[]),
             Frag::Code(t) => (Kind::InlineCode, Some(t), &[]),
             Frag::Em(k) => (Kind::Emphasis, None, k),

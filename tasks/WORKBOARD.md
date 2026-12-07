@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*Assistant, 2026-12-07 (linked badges through rST).*
+
+**A linked badge, and any image, footnote reference, reference link or equation inside emphasis, strong or link text, now survives the trip through rST** (user's decision: "Add a carrier"; task `261205-rst-view-silent-meaning-changes` stays open). The rST text shows the carrier's notation and no image. Spec examples whose meaning changes: 30 to 28, Pandoc 50 to 48, none new; `scripts/check.sh` steps all pass, the 41 page tests run outside the sandbox. **Next:** the byte order mark (entry below). Still for the user: where named losses are reported, for causes 3, 7 and 16 to 20. Not a scheduled cycle, so the maintenance count stays 3.
+
 *PM, 2026-12-07, second cycle of that date (indented `#` lines in Pandoc).*
 
 **The Pandoc flavor no longer opens a section at an indented `#` line that `pandoc` reads as text** (omega `5ed311dd`; fork `aa6c0807`, draft 23, unposted; `omega` pushed to the fork, fast-forward from `72809355`, old tip `omega-pre-indented-atx`; task `261126-lossy-markdown-parses` stays open). Engineer's numbers over 12,062 real documents: Pandoc differences from `pandoc` fell from 36 to 18, CommonMark and GFM unchanged; CommonMark's 18 are 16 where markdown-it agrees with Ω and 2 with lone CR line endings, which Ω does misread; `scripts/check.sh` 1046 passed, the 41 page tests run outside the sandbox. Trade: 2 of 60,000 generated inputs stop agreeing with `pandoc`. The PM ran the fork's parser tests (3893 passed), the `omega-md` tests, the spec gate and a minimal document, not the measurements. The two older misreadings named as next in the 2026-12-03 entries no longer reproduce (engineer, 18 inputs). **Next:** a UTF-8 byte order mark hides a file's first heading in all three flavors (the PM reproduced it in the default flavor). Moving the indented paragraph itself is now refused as `Inexpressible`. The user questions of the entry below still wait. Maintenance count: 3.
