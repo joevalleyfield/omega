@@ -1,0 +1,339 @@
+From aa6c0807dc80cf73fbb288c4c2347acf4a96d30f Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Mon, 7 Dec 2026 10:42:55 -0500
+Subject: [PATCH] fix(parser): read an indented hash line as text in the Pandoc
+ dialect
+
+Pandoc's ATX header starts at its container's content column. A `#` line
+with spaces past that column is paragraph text: at the top level, in a
+block quote, a list item, a div or after a code block, rule or comment.
+The parser read it as a header, as CommonMark would.
+
+Where pandoc does skip the spaces, the header stays: after a list,
+definition or footnote marker, after a comment or processing instruction
+on the same line, on the line after a raw TeX block, and on a lazy line
+of a block quote.
+
+The test for leading spaces now uses the CommonMark flavor, which allows
+up to three.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../src/parser/blocks/html_blocks.rs          | 38 ++++++++-
+ .../src/parser/blocks/tests/headings.rs       | 44 +++++++++-
+ crates/panache-parser/src/parser/core.rs      |  1 +
+ .../src/parser/core/containers.rs             | 31 +++++++
+ .../atx_heading_indented_pandoc/input.md      | 20 +++++
+ .../tests/golden_parser_cases.rs              |  1 +
+ ...arser_cst_atx_heading_indented_pandoc.snap | 84 +++++++++++++++++++
+ 7 files changed, 217 insertions(+), 2 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/atx_heading_indented_pandoc/input.md
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_atx_heading_indented_pandoc.snap
+
+diff --git a/crates/panache-parser/src/parser/blocks/html_blocks.rs b/crates/panache-parser/src/parser/blocks/html_blocks.rs
+index e020455a..873b89c0 100644
+--- a/crates/panache-parser/src/parser/blocks/html_blocks.rs
++++ b/crates/panache-parser/src/parser/blocks/html_blocks.rs
+@@ -859,6 +859,31 @@ impl HtmlBlockParse<'_> {
+         let root = self.parse_grafted(source, [source], HtmlSubparse::ClosingTagTail);
+         graft_document_children(builder, &root, demote, &mut None);
+     }
++
++    /// Parse `heading` and keep `spaces` inside its node.
++    fn graft_spaced_heading(
++        &self,
++        builder: &mut GreenNodeBuilder<'static>,
++        spaces: &str,
++        heading: &str,
++    ) {
++        let root = self.parse_grafted(heading, [heading], HtmlSubparse::ClosingTagTail);
++        for child in root.children() {
++            builder.start_node(child.kind().into());
++            if child.kind() == SyntaxKind::HEADING && child.text_range().start() == 0.into() {
++                builder.token(SyntaxKind::WHITESPACE.into(), spaces);
++            }
++            for part in child.children_with_tokens() {
++                match part {
++                    rowan::NodeOrToken::Node(node) => graft_subtree(builder, &node, &mut None),
++                    rowan::NodeOrToken::Token(token) => {
++                        builder.token(token.kind().into(), token.text())
++                    }
++                }
++            }
++            builder.finish_node();
++        }
++    }
+ }
+ 
+ fn try_parse_comment_pi_with_trailing_split(
+@@ -1219,7 +1244,18 @@ fn parse_raw_html_block_with_trailing(
+         }
+     }
+ 
+-    context.graft_tail(builder, trailing, LastParaDemote::Never);
++    // Pandoc skips the spaces between this block and a heading on its line,
++    // though a heading may not be indented on a line of its own.
++    let heading = trailing.trim_start_matches(' ');
++    let spaces = &trailing[..trailing.len() - heading.len()];
++    if !spaces.is_empty()
++        && config.dialect == crate::options::Dialect::Pandoc
++        && super::headings::try_parse_atx_heading(heading).is_some()
++    {
++        context.graft_spaced_heading(builder, spaces, heading);
++    } else {
++        context.graft_tail(builder, trailing, LastParaDemote::Never);
++    }
+     next
+ }
+ 
+diff --git a/crates/panache-parser/src/parser/blocks/tests/headings.rs b/crates/panache-parser/src/parser/blocks/tests/headings.rs
+index 848b3faa..c5ed7f80 100644
+--- a/crates/panache-parser/src/parser/blocks/tests/headings.rs
++++ b/crates/panache-parser/src/parser/blocks/tests/headings.rs
+@@ -23,11 +23,53 @@ fn empty_atx_heading() {
+ 
+ #[test]
+ fn parses_atx_heading_with_leading_spaces() {
+-    let node = parse_blocks("  # Leading spaces\n");
++    let config = ParserOptions::for_flavor(Flavor::CommonMark);
++    let node = Parser::new("  # Leading spaces\n", &config).parse();
+     let content = get_heading_content(&node).unwrap();
+     assert_eq!(content, "Leading spaces");
+ }
+ 
++#[test]
++fn pandoc_atx_heading_cannot_be_indented() {
++    // Pandoc reads each of these as paragraph text.
++    for input in [
++        "  # Leading spaces\n",
++        "text\n\n # h\n",
++        ">  # h\n",
++        "- >  # h\n",
++        "- a\n\n   # h\n",
++        "# a\n # h\n",
++        "<!--c-->\n # h\n",
++    ] {
++        let node = parse_blocks(input);
++        assert_eq!(node.to_string(), input);
++        let indented = node.descendants().find(|node| {
++            let text = node.to_string();
++            node.kind() == SyntaxKind::HEADING && (text.contains("# h") || text.contains("Leading"))
++        });
++        assert!(indented.is_none(), "{input:?}");
++    }
++}
++
++#[test]
++fn pandoc_atx_heading_may_follow_a_marker_a_comment_or_raw_tex() {
++    for input in [
++        "- # h\n",
++        "-    # h\n",
++        "- a\n\n  # h\n",
++        "> # h\n",
++        "<!--c--> # h\n",
++        "> <!--c-->  # h\n",
++        "\\newpage\n # h\n",
++        "\\begin{x}\na\n\\end{x}\n # h\n",
++    ] {
++        let node = parse_blocks(input);
++        assert_eq!(node.to_string(), input);
++        let content = get_heading_content(&node);
++        assert_eq!(content.as_deref(), Some("h"), "{input:?}");
++    }
++}
++
+ #[test]
+ fn parses_atx_heading_with_multiple_hashes() {
+     let node = parse_blocks("### Subheading\n");
+diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
+index 4330518f..8ea31d83 100644
+--- a/crates/panache-parser/src/parser/core.rs
++++ b/crates/panache-parser/src/parser/core.rs
+@@ -568,6 +568,7 @@ fn plan<'a>(
+             *blocks.last_mut().unwrap() = Block::Setext(range, pos);
+         } else if indent < 4
+             && marker == Some(b'#')
++            && (commonmark || indent == 0 || matches!(blocks.last(), Some(Block::RawTex(..))))
+             && (fresh || !options.extensions.blank_before_header)
+             && let Some(level) = try_parse_atx_heading(line)
+         {
+diff --git a/crates/panache-parser/src/parser/core/containers.rs b/crates/panache-parser/src/parser/core/containers.rs
+index fd783ad5..6d8826e8 100644
+--- a/crates/panache-parser/src/parser/core/containers.rs
++++ b/crates/panache-parser/src/parser/core/containers.rs
+@@ -979,6 +979,21 @@ pub(super) struct Scope<'c> {
+     pub(super) first_directive_open: Option<DirectiveOpen>,
+ }
+ 
++/// Whether `line` reaches `remaining` through fewer quote markers than there
++/// are quotes open, as a lazy continuation line does.
++fn lacks_quote_marker(line: &str, remaining: &str, frames: &[Frame]) -> bool {
++    let consumed = line.len().saturating_sub(remaining.len());
++    let markers = line.as_bytes()[..consumed]
++        .iter()
++        .filter(|&&byte| byte == b'>')
++        .count();
++    let quotes = frames
++        .iter()
++        .filter(|frame| matches!(frame, Frame::Quote(_)))
++        .count();
++    markers < quotes
++}
++
+ pub(super) fn plan<'a>(
+     source_lines: &'a [&'a str],
+     start: usize,
+@@ -5194,6 +5209,22 @@ pub(super) fn plan<'a>(
+             continue;
+         } else if !note_opener
+             && (!commonmark || commonmark_list_indent(line, list_frame_start, list_columns) < 4)
++            // Pandoc's ATX header starts at its container's content column;
++            // spaces past it make the line paragraph text. A body's marker
++            // takes the spaces after it, a raw TeX block those before the
++            // next line, an item's HTML block those after it on its line, and
++            // a quote those before a lazy line.
++            && (commonmark
++                || after_line_or_tex_block
++                || continues_item_html
++                || lacks_quote_marker(line, remaining, &planner.frames)
++                || (opened_item && matches!(planner.frames.last(), Some(Frame::Item { .. })))
++                || (opened_body
++                    && matches!(
++                        planner.frames.last(),
++                        Some(Frame::Definition { .. } | Frame::Footnote)
++                    ))
++                || !remaining.starts_with([' ', '\t']))
+             && (commonmark
+                 || planner.div_source() == DivSource::Ordinary
+                 || !remaining.starts_with([' ', '\t']))
+diff --git a/crates/panache-parser/tests/fixtures/cases/atx_heading_indented_pandoc/input.md b/crates/panache-parser/tests/fixtures/cases/atx_heading_indented_pandoc/input.md
+new file mode 100644
+index 00000000..d1e82085
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/atx_heading_indented_pandoc/input.md
+@@ -0,0 +1,20 @@
++ # one space
++
++text
++
++   ## three spaces
++
++>  ## in a quote
++
++- item
++
++   ## past the content column
++
++- item
++
++  ## at the content column
++
++<!--c--> ## after a comment
++
++\newpage
++ ## after raw TeX
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 3c5265bf..8ed11605 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -791,6 +791,7 @@ golden_test_cases!(
+     all_punctuation_escapes_pandoc,
+     atx_closing_run_and_attributes,
+     atx_empty_with_closing_fence,
++    atx_heading_indented_pandoc,
+     atx_heading_in_quoted_list_item_commonmark,
+     atx_heading_in_quoted_list_item_pandoc,
+     atx_in_lazy_blockquote_paragraph_pandoc,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_atx_heading_indented_pandoc.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_atx_heading_indented_pandoc.snap
+new file mode 100644
+index 00000000..02e1332a
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_atx_heading_indented_pandoc.snap
+@@ -0,0 +1,84 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..189
++  PARAGRAPH@0..13
++    TEXT@0..12 " # one space"
++    NEWLINE@12..13 "\n"
++  BLANK_LINE@13..14
++    BLANK_LINE@13..14 "\n"
++  PARAGRAPH@14..19
++    TEXT@14..18 "text"
++    NEWLINE@18..19 "\n"
++  BLANK_LINE@19..20
++    BLANK_LINE@19..20 "\n"
++  PARAGRAPH@20..39
++    TEXT@20..38 "   ## three spaces"
++    NEWLINE@38..39 "\n"
++  BLANK_LINE@39..40
++    BLANK_LINE@39..40 "\n"
++  BLOCK_QUOTE@40..57
++    BLOCK_QUOTE_MARKER@40..41 ">"
++    WHITESPACE@41..42 " "
++    PARAGRAPH@42..57
++      TEXT@42..56 " ## in a quote"
++      NEWLINE@56..57 "\n"
++  BLANK_LINE@57..58
++    BLANK_LINE@57..58 "\n"
++  LIST@58..132
++    LIST_ITEM@58..96
++      LIST_MARKER@58..59 "-"
++      WHITESPACE@59..60 " "
++      PLAIN@60..65
++        TEXT@60..64 "item"
++        NEWLINE@64..65 "\n"
++      BLANK_LINE@65..66
++        BLANK_LINE@65..66 "\n"
++      PLAIN@66..96
++        TEXT@66..95 "   ## past the conten ..."
++        NEWLINE@95..96 "\n"
++    BLANK_LINE@96..97
++      BLANK_LINE@96..97 "\n"
++    LIST_ITEM@97..132
++      LIST_MARKER@97..98 "-"
++      WHITESPACE@98..99 " "
++      PLAIN@99..104
++        TEXT@99..103 "item"
++        NEWLINE@103..104 "\n"
++      BLANK_LINE@104..105
++        BLANK_LINE@104..105 "\n"
++      HEADING@105..132
++        WHITESPACE@105..107 "  "
++        ATX_HEADING_MARKER@107..109
++          ATX_HEADING_MARKER@107..109 "##"
++        WHITESPACE@109..110 " "
++        HEADING_CONTENT@110..131
++          TEXT@110..131 "at the content column"
++        NEWLINE@131..132 "\n"
++  BLANK_LINE@132..133
++    BLANK_LINE@132..133 "\n"
++  HTML_BLOCK_RAW@133..141
++    HTML_BLOCK_TAG@133..141
++      TEXT@133..141 "<!--c-->"
++  HEADING@141..161
++    WHITESPACE@141..142 " "
++    ATX_HEADING_MARKER@142..144
++      ATX_HEADING_MARKER@142..144 "##"
++    WHITESPACE@144..145 " "
++    HEADING_CONTENT@145..160
++      TEXT@145..160 "after a comment"
++    NEWLINE@160..161 "\n"
++  BLANK_LINE@161..162
++    BLANK_LINE@161..162 "\n"
++  TEX_BLOCK@162..171
++    TEXT@162..170 "\\newpage"
++    NEWLINE@170..171 "\n"
++  HEADING@171..189
++    WHITESPACE@171..172 " "
++    ATX_HEADING_MARKER@172..174
++      ATX_HEADING_MARKER@172..174 "##"
++    WHITESPACE@174..175 " "
++    HEADING_CONTENT@175..188
++      TEXT@175..188 "after raw TeX"
++    NEWLINE@188..189 "\n"
+-- 
+2.56.1
+

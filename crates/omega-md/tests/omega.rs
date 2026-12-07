@@ -2682,3 +2682,79 @@ fn a_gfm_table_takes_in_lines_without_a_pipe() {
         assert_eq!(&found, tables, "{source:?}");
     }
 }
+
+/// How many headings the tree holds, as sections or as opaque headings inside
+/// a container.
+fn headings(tree: &omega_core::Tree, id: omega_core::NodeId) -> usize {
+    let node = tree.node(id);
+    let own = match &node.kind {
+        Kind::Section { .. } => 1,
+        Kind::Opaque { kind, .. } if kind == "HEADING" => 1,
+        _ => 0,
+    };
+    own + node
+        .children
+        .iter()
+        .map(|&child| headings(tree, child))
+        .sum::<usize>()
+}
+
+/// Pandoc Markdown starts an ATX heading at its container's content column. A
+/// `#` line indented past that column is paragraph text (pandoc 3.14), where
+/// CommonMark and GFM allow up to three columns. (Panache read it as a heading
+/// in every flavor, `tasks/open/261126-lossy-markdown-parses.md`.)
+/// Each source, and the headings pandoc and CommonMark find in it.
+#[test]
+fn an_indented_hash_line_is_not_a_pandoc_heading() {
+    let cases: &[(&str, usize, usize)] = &[
+        (" ## x\n", 0, 1),
+        ("   ## x\n", 0, 1),
+        (" ##\n", 0, 1),
+        (" ## x {#id}\n", 0, 1),
+        ("a\n\n  ## x\n", 0, 1),
+        ("a\r\n\r\n  ## x\r\n", 0, 1),
+        (">  ## x\n", 0, 1),
+        ("> a\n>\n>   ## x\n", 0, 1),
+        ("- a\n\n   ## x\n", 0, 1),
+        ("  1. a\n\n ## x\n", 0, 1),
+        // At the column, or after a list marker's own spaces, it is a heading.
+        ("## x\n", 1, 1),
+        ("> ## x\n", 1, 1),
+        (">## x\n", 1, 1),
+        ("- a\n\n  ## x\n", 1, 1),
+        (" - a\n\n   ## x\n", 1, 1),
+        ("1. a\n\n   ## x\n", 1, 1),
+        ("- ## x\n", 1, 1),
+        ("-    ## x\n", 1, 1),
+        // A setext heading may be indented in both.
+        (" x\n---\n", 1, 1),
+    ];
+    for &(source, pandoc, commonmark) in cases {
+        for (flavor, expected) in [
+            (Flavor::Pandoc, pandoc),
+            (Flavor::CommonMark, commonmark),
+            (Flavor::Gfm, commonmark),
+        ] {
+            let tree = Panache::new(flavor).embed(source);
+            tree.check(source.len())
+                .unwrap_or_else(|e| panic!("{source:?}: {e}"));
+            let session = Session::open(Panache::new(flavor), source.to_string());
+            assert_eq!(
+                headings(session.tree(), session.tree().root()),
+                expected,
+                "{flavor:?} {source:?}"
+            );
+        }
+    }
+}
+
+/// An indented `#` line ends no section in Pandoc, so deleting the section
+/// around it takes it along.
+#[test]
+fn deleting_a_pandoc_section_takes_its_indented_hash_line() {
+    let source = "# A\n\n  # not a heading\n\nbody\n\n# B\n";
+    let mut session = Session::open(Panache::new(Flavor::Pandoc), source.to_string());
+    let first = session.tree().node(session.tree().root()).children[0];
+    session.delete(session.id(first)).unwrap();
+    assert_eq!(session.flush(), "# B\n");
+}

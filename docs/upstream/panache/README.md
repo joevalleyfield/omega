@@ -128,6 +128,8 @@ Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
 **22** (2026-12-04; justification: S, R) is one commit, `410947ca`, on top of 21 on `omega`; its folder is `22-gfm-table-rows-without-a-pipe/`. It continues a GFM pipe table over a line without a pipe (a row of one cell, as cmark-gfm and markdown-it-py read it) unless the line starts another block, leaves its container or lacks a quote's marker. Landed on `omega`; not pushed, not offered upstream or tried on `main` alone. Task: `tasks/open/261126-lossy-markdown-parses.md`.
 
+**23** (2026-12-07; justification: R) is one commit, `aa6c0807`, on top of `72809355` on `omega`; its folder is `23-pandoc-indented-atx-heading/`. In the Pandoc dialect a `#` line indented past its container's content column is paragraph text, as `pandoc` reads it, where the parser read a heading. Its patch applies to upstream `80c2e399` alone. Landed on `omega`; not pushed, not offered upstream. Task: `tasks/open/261126-lossy-markdown-parses.md`.
+
 **Saved patches, regenerated 2026-11-30.** The `*.patch` files in folders 11
 to 17 are now `git format-patch` output of the eight commits as rebased onto
 upstream `248a132d`, on the local branch `omega-rebase-248a132d`. They are one

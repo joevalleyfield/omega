@@ -16,6 +16,8 @@ Related: `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `2610
 Fixing the quoted fence turned up more inputs where the Markdown front end breaks L1/L2 or misreads CommonMark. Some of them let the block view save an edit in the wrong place.
 
 ## Current Reality
+Observed 2026-12-07, over 12,062 distinct real documents on the parser after the 2026-12-06 rebase (section "Measured again, and an indented `#` line in Pandoc"): none fails to print back in CommonMark or GFM, and what CommonMark and GFM still differ in is a reference disagreement, front matter or math, and lone CR line endings in two harness traces. Half of Pandoc's differences were one cause, an indented `#` line read as a heading, now fixed in the fork (`aa6c0807`, draft 23). The two older misreadings the workboard named are gone from the inputs tried. Desired Reality still isn't met. The entries below are history.
+
 Observed 2026-12-03: a list inside a quote on a marker line (`- > - > q`, `- > 1. > q`, `1. > - > q`), the last known silent container failure, is fixed in the fork (`54ae68c9`, draft 21; section "Fixed: a list inside a quote on a marker line"). The discarded signal was only half of it: the dispatcher also stripped only the innermost marker from the marker line, so the outer item's marker was read as content; a new flag on the strip recipe, set only for that dispatch, treats every list marker on the line as emitted. The tests' still-locked example is now `- - ` with a trailing space (an item whose second marker ends the line with a space; all flavors), and the page test's is `- >       q` (seven spaces after the `>`: indented code in a quote on a marker line; CommonMark and GFM). Desired Reality still isn't met.
 
 Observed 2026-12-02: a quote on the marker line of a list inside a list item (`- - > q`), the last known silent container failure, is fixed in the fork (`4d46884b`, draft 20; section "Fixed: a quote on a marker line two lists deep"). Its neighbour, a list inside a quote on a marker line, didn't print back then and is fixed on 2-3 December (above). Desired Reality still isn't met.
@@ -87,6 +89,50 @@ When the tree doesn't print back, the session still holds the true source, so sa
 Both behave the same before and after that slice, and neither involves a locked block.
 - CommonMark: `# H` with `---` on the next line reads as a setext heading whose title is `# H` (the misreading of an ATX heading above an underline, noted above). A move that changes the section's level respells it `# # H` and drops the underline.
 - Pandoc: in `[r]: http://x/`, then `    indented` on the next line, the second line is a paragraph, and moving it drops its four spaces.
+
+### Measured again, and an indented `#` line in Pandoc (2026-12-07)
+
+**Real documents, before** (observed; `tools/md_parse_check.py run`, release, `omega` `72809355`, 12,062 distinct documents, sessions about omega left out; run with a Python that imports markdown-it 3.0.0, beside cmark-gfm and pandoc 3.14). Causes were sorted by reading the documents and by removing the suspected part and comparing again.
+
+| Flavor | Cause | Before | After |
+|---|---|---|---|
+| CommonMark, GFM | a closing tag alone on a line right after a list item's text (a harness wrapper): cmark-gfm ends the list for an HTML block; markdown-it and Ω continue the paragraph | 16 | 16 |
+| CommonMark, GFM | lone CR line endings (terminal output in a harness trace), which both references read as line ends and Ω does not | 2 | 2 |
+| GFM | front matter (16) and display math (1), kinds the references lack; with the front matter blanked those 16 agree | 17 | 17 |
+| GFM | a `[!IMPORTANT]` alert quote, which neither reference reads; agrees with the marker disguised | 1 | 1 |
+| CommonMark | differs in block structure from cmark-gfm, all rows above that apply | 18 | 18 |
+| Pandoc | an indented `#` line read as a heading | 18 | 0 |
+| Pandoc | `<div>` blocks (3) and `<summary>` tags (4) split or read inside by `pandoc` | 7 | 7 |
+| Pandoc | a reference-like `[[]]:` in a list item (2), a lettered marker with nothing after it (2), one each of seven other reduced shapes, mostly around backtick runs and dash lines | 11 | 11 |
+| Pandoc | differs in block structure, the tool's `dialect` verdicts aside | 36 | 18 |
+
+- The Pandoc labels past the first come from automatic reduction of each document and weren't examined further.
+- Of Pandoc's 53 `dialect` verdicts the comparison removes the difference for all when `yaml_metadata`, title blocks and the spelling of `line_block` are discounted: they are artefacts of the outline.
+- GFM's line-only differences (19 documents) are alerts, or cmark-gfm's positions where markdown-it agrees with Ω.
+- **proposed** (an idea of the engineer's): leave the first row. The specs say an HTML block of type 7 can't interrupt a paragraph, and markdown-it agrees with Ω. GitHub's own reader, cmark-gfm, does end the list, so a GFM flavor that follows GitHub rather than the spec's text would differ here.
+- **The two older misreadings** named in the workboard (indented code in a quote on a marker line read as a paragraph; a line at the outer item's column after a quote holding a heading, break, HTML block or fence): observed on `72809355`, none of 18 CommonMark and GFM inputs of those shapes is read apart from both references. The upstream rewrite fixed them; nothing was done here.
+- `md_parse_check.py --self-test` **fails** since the 2026-12-06 rebase: three of its `FAILING` inputs and its reduction case now print back. Not changed here. `--self-test` isn't in `scripts/check.sh`.
+- Found in passing, in no measured document: a file that starts with a UTF-8 byte order mark has its first `# x` read as a paragraph in CommonMark and GFM (cmark-gfm reads a heading) and in Pandoc (`pandoc` too). Not fixed.
+
+**The cause taken.** Pandoc starts an ATX header at its container's content column; spaces past it make the line paragraph text (observed with `pandoc` 3.14). Panache read a heading in every flavor, up to three spaces. In a session the false heading opened a section, so deleting the section above it left the line and everything after it behind.
+
+**Criteria** (the behavior is the test written before the source change; this list was written into the file afterwards):
+- [x] Pandoc: a `#` line indented past its container's content column is not a heading (top level, quote, list item, empty heading, with attributes, CRLF). At the column, or after a list marker's spaces, it is one. Indented setext headings stay.
+- [x] CommonMark and GFM readings don't change.
+- [x] Deleting the section around such a line takes it along.
+- [x] Synthetic tests in `omega-md` that failed first (`an_indented_hash_line_is_not_a_pandoc_heading`, `deleting_a_pandoc_section_takes_its_indented_hash_line`), and a golden case and unit tests in the fork that fail without the source change.
+- [x] The label's count falls (18 to 0) and no real document newly differs, fails to print back or panics, in release and debug.
+- [ ] No generated input newly differs from `pandoc`. **Not met by 2 of 60,000**: see below.
+
+**The change** (fork `aa6c0807` on `omega`, old tip `omega-pre-indented-atx`; draft 23, `docs/upstream/panache/23-pandoc-indented-atx-heading/`; not pushed). Both places that open an ATX heading refuse an indented one in the Pandoc dialect, except where `pandoc` skips the spaces: after a list, definition or footnote marker, after a comment or processing instruction on its line, on the line after a raw TeX block, and on a lazy line of a quote. One upstream unit test asserted the old reading in the Pandoc dialect and now names CommonMark.
+
+**Verification** (observed 2026-12-07).
+- Fork: `cargo test --workspace` 7990 passed, 0 failed, 10 ignored (7987 before); `check`, `clippy --workspace --all-targets --all-features -- -D warnings` and `fmt --check` clean. The patch applies to upstream `80c2e399` alone and `panache-parser`'s tests pass there (3887).
+- Real documents, old and new probe, release and debug alike: CommonMark and GFM identical; 18 Pandoc documents change, each from differing from `pandoc` to agreeing. Print-back and the 3 Pandoc panics are unchanged.
+- Generated inputs (throwaway script; 60,000 around indented `#` lines in containers, after other blocks, some CRLF): everything prints back before and after, release and debug, no panics. CommonMark and GFM identical. Pandoc outlines change on 6,693: 3,950 go to agreeing with `pandoc`, 2,741 differ before and after, **2 stop agreeing**. In both, an indented `#` line in a quote inside a definition is now a paragraph, and an older reading then takes the following `- k` into the quote, as it does today with ordinary text in that place. Over all 60,000, inputs agreeing with `pandoc` rose from 29,842 to 33,790.
+- Run as a user: `omega sem --flavor pandoc` on a document with `  ## …` between two paragraphs shows three paragraphs, as `pandoc -t native` does, and CommonMark shows a section; `delete` of the first section removes all of them; `view --as rst` shows the line as text, and the Markdown view of that writes `\## …`.
+- **Trade:** `omega move` of such a paragraph itself is refused (`Inexpressible`): the writer drops a paragraph's indentation, which would make it a heading, and the re-read check catches that. **proposed:** a spelling with `\#` would let the move through.
+- Not verified: writes over the 18 real documents; the block view page by hand; upstream `main` newer than `80c2e399`.
 
 ### Fixed: a GFM table that ended early (2026-12-04)
 
@@ -508,6 +554,7 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
 - For the user: whether to widen the measurement to other Markdown on the machine. Nothing outside the transcript stores and this repo was read.
 
 ## Next Actions
+- **proposed** (engineer's ranking, 2026-12-07, replacing the older ones below for what to take next): (1) the byte order mark, since any such file loses its first heading and a fix is likely small; (2) repair `md_parse_check.py --self-test`; (3) lone CR line endings, with `261201-line-ending-dialects`; (4) Pandoc's remaining singles only if the Pandoc flavor gets real use.
 - ~~The user's decision on the parked fix.~~ Landed 2026-11-29. Open follow-up: the older defects it exposes ("Older defects" and "Not covered" under its evidence).
 - ~~(b), indented code on a marker line (12 real documents), is ready to be taken.~~ Fixed 2026-11-28, landed 2026-11-29 (first entry above). It had two parts: the parser's one-line block for the marker line, and `omega-md`'s fixed four-column strip for indented code in a list item. A parser fix alone would leave the merged block's value with the item's indentation.
 - ~~Describe the locked block in the README before code.~~ Drafted 2026-11-26 (README, "Locked blocks"), and its choices settled with the user the same day. The draft was held until the setext panic it reached through the corpus move law was fixed.
