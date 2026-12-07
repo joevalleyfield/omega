@@ -56,6 +56,12 @@ The specs' input-to-HTML examples are an untapped resource: inputs written to pr
 
 - 2026-12-06 (the landing of the parser trial, slice 1): `omega-md` gets a test-only way to fail on a marked input (cargo feature `test-failures`, `crates/omega-md/src/failures.rs`): a top-level block holding a mark (a substring of real Markdown) has two characters swapped at the mark, so it doesn't print back, or reading panics; `Panache::failing_on` and `panicking_on` in process, and `OMEGA_TEST_FAILURES` for the binaries (`omega`, `omega-block-view`), which the crates' tests and `scripts/check.sh` (the page test's build) turn on. The 43 tests that pinned parser failures now fail by a mark (`locked.rs`, `crlf.rs`, `cli.rs`, `wire.rs`, `locked_rst.rs`, `spellings.rs`, the page test). Three tests that recorded the old parser's particular damage (a Pandoc TeX block swallowing the rest, an HTML comment left open across a blank line, a fence ending with its damaged item) were removed: they described a reading no longer reproducible, and a mark can't stand for it. The canary (`crates/omega-md/tests/canary.rs`) is the one place that records real parser failures.
 
+- 2026-12-06 (the gate): `tools/spec_examples.py gate` is a step of `scripts/check.sh`. It fetches what `third_party/specs/` lacks (three attempts per file, written aside and renamed), then runs both specs in the three flavors through `parse_probe` on the dev profile, with the judging shared with `run`. `scripts/check.sh --skip-spec-examples` skips it; the script's last line then says the gate was skipped, and any other argument is refused (exit 2). The report subcommands now also require the pinned SHA-256 of a cached file. Choices made while building (assistant, unreviewed):
+  - **A locked part fails the gate**, as does a panic met only while a part was read apart. The probe's `lossless` field measures Panache's concrete tree; `Session::open` is the path that embeds into Ω, and it locks what it can't read faithfully, a failed print-back of its own among the causes. observed: with `omega-md`'s failure hook swapping two characters, `lossless` stays true and only the lock reports it. No example is locked today, so no list of known cases is needed.
+  - The skip is a command-line argument and not an environment variable, so that it can't be inherited unnoticed and shows in whatever invokes the script.
+  - The gate removes `OMEGA_TEST_FAILURES` from its environment. observed: `parse_probe` is an example of `omega-md`, examples are built with dev-dependencies, and the crate's dev-dependency on itself turns `test-failures` on, so the variable does change the probe's readings.
+  - The number of examples per spec (652, 672) is pinned beside the SHA-256, so that an extractor that finds fewer fails instead of checking less.
+
 ## Evidence
 Labels: observed unless marked. Specs: CommonMark 0.31.2 (`spec.txt`, 652 examples, SHA-256 `257c41ad...`, the file `third_party/panache` carries too) and GFM 0.29 (`cmark-gfm` tag `0.29.0.gfm.13`, 672 examples: 648 plain, 11 autolink, 8 table, 2 strikethrough, 1 tagfilter, 2 disabled; SHA-256 `7d8e5814...`). Both are fetched by `tools/spec_examples.py fetch`.
 
@@ -94,6 +100,15 @@ Labels: observed unless marked. Specs: CommonMark 0.31.2 (`spec.txt`, 652 exampl
 - Reduced by hand and filed in `261205-rst-view-silent-meaning-changes`: a code span that rST can't hold becomes text (`` `a\` ``); a code span of one backtick becomes a thematic break; a thematic break in a list item becomes a paragraph; an empty quote vanishes; `[a]()` loses its link; an empty list item turns the list into a paragraph; a multi-line setext title is joined. One small bug fixed this cycle: emphasis holding only emphasis (`*_a_*`) came back as strong.
 - Read as an operator would: `[a](/u "t")` shows as `` `a </u>`__ `` and returns without its title, which rST users would find normal; `>` giving an empty rST file is not something a rST reader could tell was intentional.
 
+**The gate, 2026-12-06** (`omega` `72809355`). Passing: 652 CommonMark and 672 GFM examples in three flavors all print back, with no panic and nothing locked. Shown to fail, in a scratch jj workspace without `third_party/specs/`:
+- fetch refused (proxy pointed at a closed port): `scripts/check.sh` exits 1 at the gate, naming both URLs and `--skip-spec-examples`;
+- a cached file with a line appended: reported `stale`, fetched again with network, a failure without it;
+- planted in `omega_md::parse`: dropping bytes gives `does not print back`, a panic gives `panic or abort` with its place, `std::process::abort` gives `panic or abort (exit -6)`, each line naming spec, flavor, section and example numbers;
+- `OMEGA_TEST_FAILURES='swap:ruby'` with the gate's removal of the variable disabled: `is read with a locked part` for CommonMark 142, 143 and GFM 112, 113 in every flavor;
+- `scripts/check.sh --skip-spec-examples` prints `SKIPPED ... did NOT run` and fetches nothing.
+
+observed: through this session's sandbox proxy 6 of 10 downloads were cut off (`IncompleteRead`), which is why the fetch retries; nothing is known about other networks, and a cached file is not fetched again. With a warm cache, after `cargo test` has built the examples, the gate takes about 0.3 s; `scripts/check.sh` exits 0 with it (98 s in all, 41 page tests).
+
 Spike C and the axis inventory: not started.
 
 ## Decisions
@@ -112,4 +127,6 @@ Spike C and the axis inventory: not started.
 - proposed: because the spec examples are the first measurement where `omega` is behind the trial (1 print back failure in 1,324 inputs per flavor), cite them in the maintenance decision for Tim.
 - Acceptance criteria refined: Spike A reports counts per spec and flavor and names failing examples by number and section (met); the tool runs from a fresh checkout after `fetch` and skips cleanly without the specs (met).
 - Done 2026-12-06: the parser trial landed (`omega` is `72809355`), with the rewrite of the tests that pin parser failures and the canary (`crates/omega-md/tests/canary.rs`); the spec examples now print back in every flavor (0 failures of 1,324 per flavor). The fence-info-string gap is gone with it.
-- next, from the 2026-12-06 decisions: build the gate (fetch first, fail on a failed fetch, an explicit skip option) in `scripts/check.sh`.
+- Done 2026-12-06: the gate from that day's decisions (fetch first, fail on a failed fetch, `--skip-spec-examples`) is in `scripts/check.sh`.
+- Acceptance criteria for the gate (met, see Evidence): a failure to print back, a panic, an abort or a locked part in any flavor of either spec fails `scripts/check.sh`, naming spec, example, section and flavor; a checkout without the specs fetches them; a cached file with another SHA-256 is not used; a failed fetch fails and names the skip option; the skip says that nothing was checked; `--self-test` covers the cache, the judging and the skip without network.
+- Remaining in this task: Spike C, the `markdown-it-py` half of Spike B, the axis inventory, and a known-mismatch list before the cross-format run can gate.

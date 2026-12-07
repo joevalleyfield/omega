@@ -169,6 +169,9 @@ Run everything, stopping at the first failure:
 scripts/check.sh
 ```
 
+Its one option is `--skip-spec-examples`, which leaves out the spec print-back
+gate (below).
+
 The individual steps (the script runs all but coverage and the workboard sync):
 
 ```bash
@@ -178,6 +181,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 cargo llvm-cov --summary-only   # coverage report; no gate yet
 cargo run -q -p omega-cli -- roundtrip identity   # harness self-check: all exact
+python3 tools/spec_examples.py gate               # CommonMark/GFM spec examples print back
 python3 tasks/scripts/sync_workboard.py
 ```
 
@@ -191,6 +195,18 @@ the Markdown front end in `omega-md`, and `rst`, Ω's own rST parser in
 `omega sem [--flavor F] FILE.md|FILE.rst` the Ω stage 0 semantic tree, and
 `omega spellings [--flavor F] FILE.md|FILE.rst` how the document spells some
 choices (README, "Spelling inventory"). Parser candidates implement `omega_roundtrip::RoundTrip` in a spike.
+
+Spec print-back gate: `python3 tools/spec_examples.py gate` sends every example
+input of the CommonMark 0.31.2 and GFM 0.29 specs through `omega-md` in all
+three flavors, and fails on one that doesn't print back byte for byte, panics,
+aborts, or is read with a locked part. The spec text is not committed
+(CC-BY-SA 4.0): the pinned files are fetched into git-ignored
+`third_party/specs/` and used only if they have the pinned SHA-256, so a fresh
+checkout needs network once. A failed fetch fails the gate;
+`scripts/check.sh --skip-spec-examples` skips it on purpose. The gate ignores
+`OMEGA_TEST_FAILURES`. The tool's other subcommands (`run`, `html`, `cross`,
+`show`) are reports and gate nothing
+(`tasks/open/261204-spec-examples-as-oracle.md`).
 
 rST oracle: `python3 tools/rst_oracle.py [-v] [FILE.rst ...]` compares
 `omega outline` with docutils' block structure and reports each file's first

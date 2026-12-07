@@ -101,7 +101,7 @@ Pin notes:
 |---|---|
 | [MyST spec](https://mystmd.org/spec) | semantic node vocabulary and directive/role extension model |
 | mdast / unist | the base MyST builds on; `markdown-rs` emits it |
-| [CommonMark spec](https://spec.commonmark.org) | block and inline syntax of the CommonMark dialect: prose plus examples (input and expected HTML). Authority for what `md_parse_check.py` calls the CommonMark flavor; AGENTS.md names them as BDD material, but the corpus doesn't hold them yet (`261204-spec-examples-as-oracle`) |
+| [CommonMark spec](https://spec.commonmark.org) | block and inline syntax of the CommonMark dialect: prose plus examples (input and expected HTML). Authority for what `md_parse_check.py` calls the CommonMark flavor; AGENTS.md names them as BDD material; the corpus doesn't hold them, and `tools/spec_examples.py` fetches this spec (0.31.2) and the GFM one at pinned SHA-256 for the print-back gate in `scripts/check.sh` (`261204-spec-examples-as-oracle`) |
 | [GFM spec](https://github.github.com/gfm/) (`cmark-gfm`'s `test/spec.txt`, version 0.29, 2019-04-06) | CommonMark plus tables, strikethrough, task lists and autolinks. Authority for the GFM flavor. Has no footnotes (the fork's footnote handling has no spec here) and says nothing about HTML block type 7 against a table |
 
 ## License compatibility
