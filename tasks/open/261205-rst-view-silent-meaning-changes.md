@@ -1,6 +1,6 @@
 Filed as: 261205-rst-view-silent-meaning-changes
 FKA:
-AKA: spec examples through rST; cross-format trip over the spec examples; code span to text; empty quote dropped
+AKA: spec examples through rST; cross-format trip over the spec examples; code span to text; empty quote dropped; cross-format trip over real documents
 Legacy index:
 
 keywords: investigation, rst, roundtrip, correctness, escape-hatch, loss-codes, corpus, markdown
@@ -19,6 +19,8 @@ Over the CommonMark and GFM spec examples, the trip Markdown -> Ω -> rST view -
 - observed (2026-12-05, `tools/spec_examples.py cross`, `omega-cli` example `cross_probe`): the counts per spec and flavor are in `261204-spec-examples-as-oracle`, "Spike D". In CommonMark, of 652 examples, 52 come back with another meaning; of 672 GFM examples, 50. None panics or is refused. In the Pandoc flavor 79 and 77.
 - observed: in 51 of those 52 (CommonMark flavor) the rST text itself reads as something other than the Markdown (the L3 corpus test's check), so the change happens in the view, not on the way back.
 - inferred: part of the 52 are known and listed elsewhere: a hard line break (`261129-foreign-view-writes`, "Hidden"), a code block's info string, a link title. Under the decided stateful reading of L3 these are not losses of the document, because the referent keeps them; they matter only for a G text read alone. The distinct causes below are not on those lists as far as read.
+
+- observed (2026-12-07): the trip was then measured over real documents, see "Real documents" below. About 5.6% come back with another meaning, and for about four fifths of those the only cause is a code block's info string.
 
 ## Desired Reality
 Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the corpus test does for the corpus documents.
@@ -55,6 +57,48 @@ Open causes from the reduction (all observed 2026-12-07; example numbers are the
 
 Known mismatches, listed elsewhere and counted here: hard line break (16, 90, 226, 633 to 639, 644, 646), code block info string (24, 34, 142, 143, 146, 161), link title (22, 32, 482, 505, 506, 508 to 510). Cause 3 is 61, cause 7 is 81, 82, 95.
 
+## Real documents
+
+observed (2026-12-07), `tools/md_parse_check.py cross`, before any fix of that day's third slice. Documents: the harvested conversations and this repository (12,618 distinct, 136 of them the repository's), sessions about this project left out (`harvest.py`'s default). Not measured before: the earlier real-document runs were the corpus, the tracked files and eight harvested files. Only counts are recorded; the changed documents are in git-ignored `harvest/md-check/cross.jsonl`.
+
+| flavor | byte-exact | same meaning, other bytes | meaning changed | panic or abort | with a locked part |
+|---|---|---|---|---|---|
+| CommonMark | 4967 | 6937 | 714 | 0 | 0 |
+| GFM | 5008 | 6901 | 709 | 0 | 0 |
+| Pandoc | 5600 | 6343 | 675 | 0 | 3 |
+
+Documents per cause (one document can have several), CommonMark / GFM / Pandoc. The names are `cause` in the tool, judged from the rows of Ω's meaning that differ, so they are labels for counting. inferred: a rare cause hidden inside a stretch that another rule names is not counted.
+
+| cause | CM | GFM | Pandoc |
+|---|---|---|---|
+| code block info string (known) | 608 | 608 | 563 |
+| heading over several lines (7) | 65 | 49 | 0 |
+| hard line break (known) | 40 | 40 | 45 |
+| space at an inner edge of emphasis (20) | 0 | 0 | 27 |
+| tab in text (16) | 12 | 12 | 14 |
+| emphasis respelled by the Markdown view (21 and like) | 5 | 5 | 12 |
+| carried role before a colon (**new**, 24) | 5 | 0 | 12 |
+| bare URL after an escape (**new**, 27) | 0 | 11 | 0 |
+| block quote after the role declaration (**new**, 23) | 2 | 2 | 2 |
+| raw block gains the missing final newline (**new**, 28) | 9 | 12 | 12 |
+| line break in a link destination (19), raw HTML (22), link title (10) | 1 | 1 | 9 |
+
+- Documents whose causes are all among the known three (info string, hard break, title): 615, 615 and 582. The info string alone: 580, 580, 542. So the open question of whether the three omissions the referent keeps get loss codes (question 2 below) decides whether about 5% or about 0.75% of real documents would report one.
+- observed: the info strings of those documents are mostly single words (`text`, `bash`, `markdown`, `python`, `yaml`, `json`).
+- The other direction, rST -> Markdown -> rST, over 2,649 distinct rST files (docutils' own documents in `third_party/`, and the files installed with Homebrew packages; no rST was written in the conversations): meaning changed 1, 6 and 9 (CommonMark, GFM, Pandoc), no panic, nothing locked. New there: `:name:` read as an emoji by the GFM view (**25**, 5 documents), `@name` as a citation by the Pandoc view (**26**, 3), and fancy list markers in text read as lists by the Pandoc view (**30**, up to 5 documents, not told apart one by one).
+
+New causes still open (synthetic inputs, observed with `cross_probe`):
+
+27. **A bare URL after an escape** (GFM): in `a \"http://x.test\" b` Ω's reader makes no link, and the view writes `a "http://x.test" b`, which it reads as one. observed: `cmark-gfm` links both texts (the first with the backslash in the address), so the difference is in the reading of the source, in the parser, and a view that escaped the URL would take away a link GitHub shows. Not fixed; a lead for the parser fork (`261126-lossy-markdown-parses`, recurring fork maintenance).
+28. **A document with no final newline** that ends in an HTML comment, table or other opaque block: the view ends the file with a newline, which that block's raw text then holds. The rendering is the same. Not fixed.
+29. **A code span over several lines** (Pandoc, 2 documents): a line of it that starts with backquotes becomes a fence in the Markdown view.
+30. **Text that Pandoc takes for a list marker** (`\(1) a` at the start of a list item) is written bare by the Pandoc view.
+31. **An opaque inline over several lines** (`~~__a__` newline, four spaces, `~~~` in GFM): the view drops the continuation's indentation and the line opens a fence (1 document).
+
+Cause 21 occurs in CommonMark and GFM too (`_}*)*-_` comes back as `*}*)**`-like text that reads otherwise), not only in Pandoc; the documents read are test output whose underscores pair up as emphasis.
+
+proposed (an idea of the engineer's, for the info string): write the language as a class on the `code` directive the view already uses, `.. code::` with `:class: omega-code language-python`. observed (docutils 0.23 without Pygments): that is accepted with no message, while `.. code:: python` is replaced by a warning and the directive's source. It would show no highlighting in rST, and a hand-written `.. code:: python` would still be opaque to Ω. Not built: the info string is a listed known mismatch, and the 2026-12-06 decision leaves the remaining causes to named losses, so a new encoding is the user's call.
+
 ## proposed: what a first loss-code emitter needs
 
 *proposed* (engineer, 2026-12-07). Nothing here is built, and no code is emitted.
@@ -81,9 +125,10 @@ What an emitter needs:
 3. Add a known-mismatch list for the spec examples, like `KNOWN` in `cross.rs`, so a fix or a regression shows.
 
 ## Models / Forecasts / Risks
-- risk: the spec examples probe edge cases on purpose; real documents hit these rarely. The corpus test (`corpus_documents_keep_their_meaning_across_formats`) passes, so the real-document rate is low; the cost here is correctness at the edges, where a silent change is least likely to be noticed.
+- risk: the spec examples probe edge cases on purpose. observed (2026-12-07, superseding the earlier inference that the real-document rate is low): 5.6% of real documents change meaning, nearly all through the known info string and a few listed causes; outside the known three it is under 1%.
 
 ## Transformations
+- 2026-12-07: the trip measured over real documents (`tools/md_parse_check.py cross`, with `--rows` and `--from-rst` added to `cross_probe`; `cross --self-test` checks the cause names on synthetic inputs).
 - 2026-12-07: cause 15 fixed (`crates/omega-rst/src/{carrier,project,embed}.rs`, README, `crates/omega-cli/tests/cross.rs`). Meaning changed over the spec examples: commonmark and gfm flavors 30 to 28, pandoc 50 to 48, on both specs; examples fixed: CommonMark 517, 533 (Pandoc 512, 517), GFM 525, 541 (Pandoc 520, 525); none newly changes.
 - 2026-12-07: causes 6 and 7 (part) and example 484 fixed (`crates/omega-rst/src/{project,embed}.rs`, README, `crates/omega-cli/tests/cross.rs`); Investigation 1 done. Meaning changed over the spec examples, both causes of this date's two commits together, CommonMark spec: commonmark flavor 34 to 30, gfm 34 to 30, pandoc 56 to 50; GFM spec: commonmark 33 to 30, gfm 33 to 30, pandoc 55 to 50. Compared list by list: no example newly changes meaning, and none panics. Over the repository's 135 tracked Markdown files, the trip's texts and meaning verdicts are the same before and after (CommonMark, GFM, Pandoc).
 - 2026-12-07: causes 8, 12, 13 and 14 fixed (`crates/omega-md/src/{project,embed}.rs`, README, `crates/omega-cli/tests/cross.rs`).

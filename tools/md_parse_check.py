@@ -14,12 +14,20 @@ Runs every Markdown document from the harvested conversations (see
   reference is ``pandoc``, compared without line numbers. A difference is a
   lead to inspect, not a proven defect: see :func:`outline_markdown_it`.
 
+``cross`` asks another question of the same documents: does the trip
+Markdown -> Omega -> rST view -> Omega -> Markdown view keep what they mean
+(the ``cross_probe`` example of ``omega-cli``)? ``--rst PATH`` takes rST files
+instead and runs the trip the other way. A document whose meaning changed is
+counted under each cause seen in it (:func:`cause`).
+
 Only counts are printed. The documents that fail go to
 ``harvest/md-check/`` (ignored by git), for a person to read.
 
     tools/md_parse_check.py --self-test
     tools/md_parse_check.py run [--debug] [--no-reference] [--include-omega]
     tools/md_parse_check.py reduce [--debug]    # after run
+    tools/md_parse_check.py cross [--debug] [--include-omega] [--rst PATH ...]
+    tools/md_parse_check.py cross --self-test   # the cause names; synthetic inputs
     tools/md_parse_check.py check FILE.md       # one document, all flavors
 
 Needs ``cargo``; the references need ``cmark-gfm`` and ``pandoc`` on PATH and
@@ -33,6 +41,7 @@ from __future__ import annotations
 import argparse
 import collections
 import concurrent.futures
+import difflib
 import json
 import os
 import re
@@ -549,6 +558,221 @@ def cmd_run(args) -> int:
 
 
 # ----------------------------------------------------------------------------
+# The trip through the other format. Meaning is a list of rows
+# ``[depth, kind, attributes]`` in document order, from ``cross_probe --rows``.
+
+def spec_tool():
+    """``spec_examples``, which owns the ``cross_probe`` runner."""
+    sys.dont_write_bytecode = True  # no __pycache__ in the tracked tools/
+    import spec_examples  # noqa: E402
+
+    return spec_examples
+
+
+def word(kind: str) -> str:
+    return re.split(r"[ ({]", kind)[0]
+
+
+def above(rows: list) -> list[tuple]:
+    """For each row, the names of the nodes it is inside."""
+    path: list = []
+    out = []
+    for depth, kind, _ in rows:
+        del path[depth:]
+        out.append(tuple(path))
+        path.append(word(kind))
+    return out
+
+
+EMPHASIS = {"Emphasis", "Strong"}
+INNER_SPACE = "space at an inner edge of emphasis (20)"
+# Space that cause 20 moved to the text beside the emphasis; else its own kind.
+MOVED = "space moved at an edge of text"
+
+
+def cause(flavor: str, text: str, before: list, after: list, inside: tuple) -> set[str]:
+    """Names for one differing stretch: the rows ``before`` became ``after``.
+    ``inside`` holds, for each row of ``before``, the names of the nodes it is
+    in. A name is a label for counting, judged from the rows; ``other: ...``
+    is what no rule knows. A number in a name is the cause's number in
+    tasks/open/261205-rst-view-silent-meaning-changes.md."""
+    for _, kind, attrs in after:
+        raw = attrs.get("raw", "")
+        if '"rst"' in kind and "PROBLEMATIC" in kind and raw.startswith((":omega-", ":math:")):
+            return {"carried role before a colon"}
+        if '"rst"' in kind and "DIRECTIVE" in kind and raw.startswith(".. role:: omega-"):
+            return {"block quote taken by the role declaration"}
+    if [r[:2] for r in before] == [r[:2] for r in after]:
+        found = set()
+        for (_, kind, was), (_, _, now), within in zip(before, after, inside):
+            kind = word(kind)
+            for key in set(was) | set(now):
+                x, y = was.get(key, ""), now.get(key, "")
+                if x == y and (key in was) == (key in now):
+                    continue
+                if kind == "CodeBlock" and key == "language":
+                    found.add("code block info string (known)")
+                elif kind == "CodeBlock" and key == "value" and \
+                        [l.strip() for l in x.split("\n")] == [l.strip() for l in y.split("\n")]:
+                    found.add("blank line of spaces at an end of code (261130)")
+                elif kind == "Link" and key == "title":
+                    found.add("link title (known, 10)")
+                elif kind == "Link" and key == "target" and "\n" in x:
+                    found.add("line break in a link destination (19)")
+                elif key == "value" and "Title" in within and x.replace("\n", " ") == y:
+                    found.add("heading over several lines (7)")
+                elif key == "value" and "\t" in x:
+                    found.add("tab in text (16)")
+                elif key == "value" and "\r" in x:
+                    found.add("carriage return in text (261201)")
+                elif key == "value" and EMPHASIS & set(within) and x != x.strip():
+                    found.add(INNER_SPACE)
+                elif key == "raw" and y == x + "\n" and not text.endswith("\n"):
+                    found.add("no final newline: a raw block gains one")
+                elif key == "value" and x.strip() == y.strip():
+                    found.add(MOVED)
+                elif kind == "Opaque" and "HTML" in str(before):
+                    found.add("raw HTML (22 and like)")
+                else:
+                    found.add(f"other: {kind}.{key}")
+        return found
+    was = collections.Counter(word(r[1]) for r in before)
+    now = collections.Counter(word(r[1]) for r in after)
+    if any(word(k) == "Link" and "\n" in a.get("target", "") for _, k, a in before):
+        return {"line break in a link destination (19)"}
+    if any("HTML" in r[1] for r in before + after) and was["Opaque"] != now["Opaque"]:
+        return {"raw HTML (22 and like)"}
+    if was["HardBreak"] > now["HardBreak"]:
+        return {"hard line break (known)"}
+    urls = [a.get("target", "") for _, k, a in after if word(k) == "Link"]
+    if flavor == "gfm" and not was["Link"] and any("://" in u or "www." in u for u in urls):
+        return {"bare URL after an escape, linked on return"}
+    for _, kind, _ in after:
+        if '"md"' in kind and "EMOJI" in kind and not any("EMOJI" in r[1] for r in before):
+            return {"text read as an emoji on return"}
+        if '"md"' in kind and "CITATION" in kind and not any("CITATION" in r[1] for r in before):
+            return {"text read as a citation on return"}
+    if EMPHASIS & (set(was) | set(now)):
+        return {"emphasis respelled by the Markdown view (21 and like)"}
+    lost = " ".join(sorted(was - now))
+    gained = " ".join(sorted(now - was))
+    return {f"other: lost [{lost}] gained [{gained}]"}
+
+
+def causes(flavor: str, text: str, rows: list) -> set[str]:
+    before, after = rows
+    inside = above(before)
+
+    def key(row):
+        return json.dumps(row, sort_keys=True)
+
+    parts = difflib.SequenceMatcher(a=[key(r) for r in before], b=[key(r) for r in after],
+                                    autojunk=False).get_opcodes()
+    found: set[str] = set()
+    for tag, i1, i2, j1, j2 in parts:
+        if tag != "equal":
+            found |= cause(flavor, text, before[i1:i2], after[j1:j2], inside[i1:i2])
+    if INNER_SPACE in found:
+        found.discard(MOVED)
+    return found
+
+
+def rst_documents(paths: list[str]) -> list[dict]:
+    """The distinct texts of the ``*.rst`` files under ``paths``."""
+    docs, seen = [], set()
+    for root in paths:
+        files = [root] if os.path.isfile(root) else sorted(
+            os.path.join(d, f) for d, _, names in os.walk(root)
+            for f in names if f.endswith(".rst"))
+        for path in files:
+            try:
+                with open(path, "rb") as f:
+                    text = f.read().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if text not in seen and "\0" not in text and text.strip():
+                seen.add(text)
+                docs.append({"group": f"rst/{root}", "text": text, "session": path,
+                             "project": ""})
+    return docs
+
+
+def cross_self_test(spec, binary: str) -> int:
+    wrong = []
+    for flavor, text, want in CROSS:
+        r = spec.cross_probe(binary, flavor, [text], options=("--rows",))[0]
+        got = causes(flavor, text, r["rows"]) if spec.classify(r) == "meaning" else set()
+        if got != want:
+            wrong.append(f"{flavor}: {text!r}: causes {got}, not {want}")
+    for problem in wrong:
+        print(problem)
+    print(f"cross self-test: {'FAILED' if wrong else 'passed'} ({len(CROSS)} cases)")
+    return 1 if wrong else 0
+
+
+def cmd_cross(args) -> int:
+    spec = spec_tool()
+    binary = spec.build_cross(args.debug)
+    if args.self_test_cross:
+        return cross_self_test(spec, binary)
+    options = ("--rows",)
+    if args.rst:
+        docs = rst_documents(args.rst)
+        options += ("--from-rst",)
+    else:
+        docs = documents(args.include_omega, not args.no_newline)
+    texts = [d["text"] for d in docs]
+
+    def side(d):
+        if args.rst:
+            return d["group"]
+        return "repository" if d["group"].startswith("repo/") else "conversations"
+
+    groups = sorted({side(d) for d in docs})
+    trip = "rST -> Markdown -> rST" if args.rst else "Markdown -> rST -> Markdown"
+    print(f"{trip}; {len(docs)} distinct documents; sessions about omega "
+          f"{'included' if args.include_omega else 'left out'}")
+    os.makedirs(OUT, exist_ok=True)
+    path = f"{OUT}/cross{'-rst' if args.rst else ''}{'-omega' if args.include_omega else ''}.jsonl"
+    with open(path, "w") as out:
+        for flavor in FLAVORS:
+            results = spec.cross_probe(binary, flavor, texts, options=options)
+            kinds = [spec.classify(r) for r in results]
+            found = [causes(flavor, t, r["rows"]) if k == "meaning" else set()
+                     for t, r, k in zip(texts, results, kinds)]
+            names = {"documents": None, "exact": "exact", "same meaning": "trivia",
+                     "changed": "meaning", "panic/abort": "refused", "locked": None}
+
+            def count(g, c):
+                ids = [i for i, d in enumerate(docs) if g in ("all", side(d))]
+                if c == "documents":
+                    return len(ids)
+                if c == "locked":
+                    return sum(bool(results[i].get("locks")) for i in ids)
+                return sum(kinds[i] == names[c] for i in ids)
+
+            table(f"{flavor} flavor", groups, list(names), count)
+            seen = collections.Counter(c for f in found for c in f)
+            print(f"  meaning changed, by cause: documents ({', '.join(groups)}); "
+                  "of them, with no other cause")
+            for name, n in sorted(seen.items(), key=lambda s: (-s[1], s[0])):
+                by = [sum(name in found[i] and side(d) == g for i, d in enumerate(docs))
+                      for g in groups]
+                alone = sum(f == {name} for f in found)
+                print(f"    {n:5}  {name} ({', '.join(map(str, by))}); alone {alone}")
+            for r, k in zip(results, kinds):
+                if k == "refused":
+                    print(f"  panic or abort at {r.get('stage')}: {r.get('panic')}")
+            for i, k in enumerate(kinds):
+                if k in ("meaning", "refused"):
+                    out.write(json.dumps({"flavor": flavor, "doc": i, "group": docs[i]["group"],
+                                          "session": docs[i]["session"],
+                                          "causes": sorted(found[i]), "text": texts[i]}) + "\n")
+    print(f"\nchanged documents: {path}")
+    return 0
+
+
+# ----------------------------------------------------------------------------
 # Reduction: the smallest text that still fails the same way.
 
 def ddmin(items: list, holds) -> list:
@@ -702,6 +926,20 @@ MISREAD = [
 ]
 
 
+# (flavor, input, the causes the trip through rST is counted under). Inputs the
+# trip changes by design or for want of an rST spelling, so a fix elsewhere
+# doesn't move them.
+CROSS = [
+    ("commonmark", "a\n", set()),
+    ("commonmark", "```py\nx\n```\n", {"code block info string (known)"}),
+    ("commonmark", '[a](/u "t")\n', {"link title (known, 10)"}),
+    ("commonmark", "a\\\nb\n", {"hard line break (known)"}),
+    ("commonmark", "a\nb\n===\n", {"heading over several lines (7)"}),
+    ("commonmark", "a\tb\n", {"tab in text (16)"}),
+    ("pandoc", "x *a * y\n", {"space at an inner edge of emphasis (20)"}),
+]
+
+
 def cmd_self_test(args) -> int:
     binary = build(args.debug)
     refs = references()
@@ -777,6 +1015,15 @@ def main() -> int:
     d.add_argument("--input")
     d.add_argument("--debug", action="store_true", default=argparse.SUPPRESS)
     d.set_defaults(run=cmd_reduce)
+    x = sub.add_parser("cross", help="the trip through the other format")
+    x.add_argument("--self-test", action="store_true", dest="self_test_cross",
+                   help="check that the causes are told apart (synthetic inputs)")
+    x.add_argument("--include-omega", action="store_true")
+    x.add_argument("--no-newline", action="store_true")
+    x.add_argument("--rst", nargs="+", metavar="PATH",
+                   help="rST files or directories: the trip the other way")
+    x.add_argument("--debug", action="store_true", default=argparse.SUPPRESS)
+    x.set_defaults(run=cmd_cross)
     c = sub.add_parser("check")
     c.add_argument("file")
     c.add_argument("--debug", action="store_true", default=argparse.SUPPRESS)

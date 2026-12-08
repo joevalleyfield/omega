@@ -15,7 +15,15 @@
 //! L3 corpus test's check), `meaning_back` (the returned Markdown means what
 //! the input meant, same flavor), `first_diff` (the first node whose kind
 //! differs, as `before -> after`, else empty) and `rst_lines` (the rST text's length).
-//! `rst` and `back` hold the two texts only with `--texts`.
+//! `rst` and `back` hold the two texts only with `--texts`. With `--rows`,
+//! `rows` holds Ω's meaning of the input and of what came back, as
+//! `[before, after]` lists of `[depth, kind, attributes]`, for a document whose
+//! meaning changed (else null).
+//!
+//! With `--from-rst` the trip runs the other way: the documents are rST, and
+//! go rST → Ω → Markdown view (in the flavor) → Ω → rST view. The field names
+//! stay: `rst` and `rst_lines` then hold the middle (Markdown) text, `back`
+//! the returned rST.
 
 use std::cell::RefCell;
 use std::io::{Read as _, Write as _};
@@ -35,7 +43,13 @@ fn main() {
         .next()
         .and_then(|name| Flavor::from_name(&name))
         .expect("usage: cross_probe commonmark|gfm|pandoc [--texts] < NUL-separated documents");
-    let texts = args.next().as_deref() == Some("--texts");
+    let options: Vec<String> = args.collect();
+    let has = |name: &str| options.iter().any(|o| o == name);
+    let asked = Asked {
+        texts: has("--texts"),
+        rows: has("--rows"),
+        from_rst: has("--from-rst"),
+    };
     std::panic::set_hook(Box::new(|info| {
         let place = info.location().map_or_else(
             || "?".to_owned(),
@@ -52,12 +66,19 @@ fn main() {
         .expect("UTF-8 on standard input");
     let mut out = std::io::stdout().lock();
     for source in input.split_terminator('\0') {
-        writeln!(out, "{}", probe(source, flavor, texts)).expect("standard output");
+        writeln!(out, "{}", probe(source, flavor, asked)).expect("standard output");
         out.flush().expect("standard output");
     }
 }
 
 type Semantic = Vec<(usize, Kind, std::collections::BTreeMap<String, String>)>;
+
+#[derive(Clone, Copy)]
+struct Asked {
+    texts: bool,
+    rows: bool,
+    from_rst: bool,
+}
 
 struct Trip {
     locks: usize,
@@ -67,6 +88,8 @@ struct Trip {
     first_diff: String,
     rst: String,
     back: String,
+    before: Semantic,
+    after: Semantic,
 }
 
 fn step<T>(stage: &mut &'static str, name: &'static str, f: impl FnOnce() -> T) -> T {
@@ -74,26 +97,50 @@ fn step<T>(stage: &mut &'static str, name: &'static str, f: impl FnOnce() -> T) 
     f()
 }
 
-fn trip(source: &str, flavor: Flavor, stage: &mut &'static str) -> Trip {
-    let panache = Panache::new(flavor);
-    let session = step(stage, "read", || Session::open(panache, source.to_owned()));
-    let locks = session
+fn markdown<E: Embed>(session: &Session<E>, flavor: Flavor) -> String {
+    match flavor {
+        Flavor::CommonMark => session.view(&CommonMark),
+        Flavor::Gfm => session.view(&Gfm),
+        Flavor::Pandoc => session.view(&Pandoc),
+    }
+}
+
+fn locked<E: Embed>(session: &Session<E>) -> usize {
+    session
         .tree()
         .preorder()
         .into_iter()
         .filter(|&n| matches!(session.tree().node(n).kind, Kind::Locked { .. }))
-        .count();
-    let before: Semantic = session.tree().semantic(source);
-    let rst = step(stage, "rst", || session.view(&RstProjector));
-    let from_rst = step(stage, "reread", || Session::open(Rst, rst.clone()));
-    let meaning_rst = from_rst.tree().semantic(&rst) == before;
-    let back = step(stage, "md", || match flavor {
-        Flavor::CommonMark => from_rst.view(&CommonMark),
-        Flavor::Gfm => from_rst.view(&Gfm),
-        Flavor::Pandoc => from_rst.view(&Pandoc),
-    });
-    let again = step(stage, "reread", || Panache::new(flavor).embed(&back));
-    let after = again.semantic(&back);
+        .count()
+}
+
+fn trip(source: &str, flavor: Flavor, from_rst: bool, stage: &mut &'static str) -> Trip {
+    let panache = Panache::new(flavor);
+    // (locked blocks, meaning of the input, middle text, its meaning, returned
+    // text, its meaning)
+    let (locks, before, middle, between, back, after) = if from_rst {
+        let session = step(stage, "read", || Session::open(Rst, source.to_owned()));
+        let before = session.tree().semantic(source);
+        let md = step(stage, "md", || markdown(&session, flavor));
+        let there = step(stage, "reread", || {
+            Session::open(Panache::new(flavor), md.clone())
+        });
+        let between = there.tree().semantic(&md);
+        let back = step(stage, "rst", || there.view(&RstProjector));
+        let after = step(stage, "reread", || Rst.embed(&back).semantic(&back));
+        (locked(&session), before, md, between, back, after)
+    } else {
+        let session = step(stage, "read", || Session::open(panache, source.to_owned()));
+        let before = session.tree().semantic(source);
+        let rst = step(stage, "rst", || session.view(&RstProjector));
+        let there = step(stage, "reread", || Session::open(Rst, rst.clone()));
+        let between = there.tree().semantic(&rst);
+        let back = step(stage, "md", || markdown(&there, flavor));
+        let after = step(stage, "reread", || {
+            Panache::new(flavor).embed(&back).semantic(&back)
+        });
+        (locked(&session), before, rst, between, back, after)
+    };
     let meaning_back = after == before;
     let name = |row: Option<&(usize, Kind, _)>| {
         row.map_or_else(
@@ -117,23 +164,47 @@ fn trip(source: &str, flavor: Flavor, stage: &mut &'static str) -> Trip {
     Trip {
         locks,
         exact: back == source,
-        meaning_rst,
+        meaning_rst: between == before,
         meaning_back,
         first_diff,
-        rst,
+        rst: middle,
         back,
+        before,
+        after,
     }
 }
 
-fn probe(source: &str, flavor: Flavor, texts: bool) -> String {
+/// Meaning rows as a JSON list of `[depth, kind, {attribute: value}]`.
+fn rows(semantic: &Semantic) -> String {
+    let rows: Vec<String> = semantic
+        .iter()
+        .map(|(depth, kind, attrs)| {
+            let attrs: Vec<String> = attrs
+                .iter()
+                .map(|(k, v)| format!("{}:{}", json(k), json(v)))
+                .collect();
+            format!(
+                "[{depth},{},{{{}}}]",
+                json(&format!("{kind:?}")),
+                attrs.join(",")
+            )
+        })
+        .collect();
+    format!("[{}]", rows.join(","))
+}
+
+fn probe(source: &str, flavor: Flavor, asked: Asked) -> String {
+    let texts = asked.texts;
     PANICKED.with(|p| p.borrow_mut().take());
     let mut stage = "ok";
-    let done = catch_unwind(AssertUnwindSafe(|| trip(source, flavor, &mut stage)));
+    let done = catch_unwind(AssertUnwindSafe(|| {
+        trip(source, flavor, asked.from_rst, &mut stage)
+    }));
     let panic = PANICKED.with(|p| p.borrow_mut().take());
     let quoted = |s: Option<&str>| s.map_or_else(|| "null".to_owned(), json);
     match done {
         Ok(t) => format!(
-            "{{\"stage\":\"ok\",\"panic\":null,\"locks\":{},\"exact\":{},\"meaning_rst\":{},\"meaning_back\":{},\"first_diff\":{},\"rst_lines\":{},\"rst\":{},\"back\":{}}}",
+            "{{\"stage\":\"ok\",\"panic\":null,\"locks\":{},\"exact\":{},\"meaning_rst\":{},\"meaning_back\":{},\"first_diff\":{},\"rst_lines\":{},\"rst\":{},\"back\":{},\"rows\":{}}}",
             t.locks,
             t.exact,
             t.meaning_rst,
@@ -142,9 +213,14 @@ fn probe(source: &str, flavor: Flavor, texts: bool) -> String {
             t.rst.lines().count(),
             quoted(texts.then_some(t.rst.as_str())),
             quoted(texts.then_some(t.back.as_str())),
+            if asked.rows && !t.meaning_back {
+                format!("[{},{}]", rows(&t.before), rows(&t.after))
+            } else {
+                "null".to_owned()
+            },
         ),
         Err(_) => format!(
-            "{{\"stage\":\"{stage}\",\"panic\":{},\"locks\":0,\"exact\":false,\"meaning_rst\":false,\"meaning_back\":false,\"first_diff\":\"\",\"rst_lines\":0,\"rst\":null,\"back\":null}}",
+            "{{\"stage\":\"{stage}\",\"panic\":{},\"locks\":0,\"exact\":false,\"meaning_rst\":false,\"meaning_back\":false,\"first_diff\":\"\",\"rst_lines\":0,\"rst\":null,\"back\":null,\"rows\":null}}",
             quoted(panic.as_deref()),
         ),
     }

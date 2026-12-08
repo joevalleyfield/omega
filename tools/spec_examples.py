@@ -370,14 +370,14 @@ def build_cross(debug: bool) -> str:
 
 
 def cross_probe(binary: str, flavor: str, docs: list[str], texts: bool = False,
-                timeout: float = 600) -> list[dict]:
+                timeout: float = 600, options: tuple = ()) -> list[dict]:
     """One result per document; a crash or a hang becomes ``stage: abort``."""
     results: list[dict] = []
     while len(results) < len(docs):
         blob = "".join(d + "\0" for d in docs[len(results):]).encode("utf-8", "replace")
         why = None
         try:
-            cmd = [binary, flavor] + (["--texts"] if texts else [])
+            cmd = [binary, flavor] + (["--texts"] if texts else []) + list(options)
             done = subprocess.run(cmd, input=blob, capture_output=True, timeout=timeout)
             out = done.stdout
             if done.returncode:
