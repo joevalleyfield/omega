@@ -28,10 +28,12 @@
 //! - **Text** is escaped so that docutils reads it back as the same text:
 //!   markup characters are backslash-escaped only where they could start or
 //!   end markup, a line that could start a block construct gets a leading
-//!   backslash, and markup next to a letter is separated with `\ `.
+//!   backslash, and markup next to a letter is separated with `\ `, as is text
+//!   that would give interpreted text before it a suffix role (`:name:`).
 //! - **Separators:** where two blocks would merge (a block quote after a
 //!   list, two block quotes, two lists of one kind) an empty comment `..`
-//!   goes between them, as rST writers do; Ω reads it as nothing.
+//!   goes between them, as rST writers do; Ω reads it as nothing. So does one
+//!   between the role declarations and a quote that begins the document.
 //! - **Opaque nodes** of rST are written as their raw text, other formats'
 //!   as carriers (see [`crate::carrier`]).
 //!
@@ -56,6 +58,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::block::list::{describe_enumerator, enumerator_text};
 use crate::carrier;
+use crate::explicit::simplename_len;
 
 /// The rST projector.
 #[derive(Debug, Default, Clone, Copy)]
@@ -94,6 +97,11 @@ impl Project for RstProjector {
         }
         if !head.is_empty() {
             head.push(String::new());
+            // Indented lines right after a directive are its content, so a
+            // quote there needs an empty comment before it.
+            if lines.first().is_some_and(|l| l.starts_with(' ')) {
+                head.extend(["..".to_owned(), String::new()]);
+            }
             head.append(&mut lines);
             lines = head;
         }
@@ -116,7 +124,11 @@ impl Project for RstProjector {
         if found.is_empty() {
             return (found, projected);
         }
-        (found, rest.strip_prefix('\n').unwrap_or(rest))
+        let rest = rest.strip_prefix('\n').unwrap_or(rest);
+        // The empty comment that keeps a quote out of the declarations goes
+        // with them.
+        let quote = rest.strip_prefix("..\n\n").filter(|q| q.starts_with(' '));
+        (found, quote.unwrap_or(rest))
     }
 
     fn in_place(&self, blocks: &str, replaced: &str) -> Vec<String> {
@@ -1032,15 +1044,17 @@ fn assemble(pieces: &[Piece]) -> String {
                     out.is_empty() || out.ends_with('\n'),
                     out.is_empty(),
                 );
+                let may_follow = |c: char| {
+                    c.is_whitespace()
+                        || if after_bare {
+                            bare_may_end_before(&escaped, next_is_markup)
+                        } else {
+                            CLOSE_OK.contains(c)
+                        }
+                };
                 if after_markup
-                    && !escaped.chars().next().is_none_or(|c| {
-                        c.is_whitespace()
-                            || if after_bare {
-                                bare_may_end_before(&escaped, next_is_markup)
-                            } else {
-                                CLOSE_OK.contains(c)
-                            }
-                    })
+                    && (starts_role_suffix(&out, &escaped)
+                        || !escaped.chars().next().is_none_or(may_follow))
                 {
                     out.push_str("\\ ");
                 }
@@ -1079,6 +1093,22 @@ fn assemble(pieces: &[Piece]) -> String {
         }
     }
     out
+}
+
+/// Whether `text`, written right after `out`, would be read as the suffix
+/// role of the interpreted text that `out` ends in (`` `x`:name: ``): after a
+/// prefix role docutils reports two roles, and after none it takes the name
+/// for the text's role.
+fn starts_role_suffix(out: &str, text: &str) -> bool {
+    // An inline literal ends in two backquotes and takes no role.
+    if !out.ends_with('`') || out.ends_with("``") {
+        return false;
+    }
+    let Some(rest) = text.strip_prefix(':') else {
+        return false;
+    };
+    // A name may itself hold colons, so any of them can close the role.
+    simplename_len(rest).is_some_and(|n| rest[..n].contains(':') || rest[n..].starts_with(':'))
 }
 
 /// Whether markup that follows the opening character `before` starts with

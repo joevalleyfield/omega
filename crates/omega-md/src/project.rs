@@ -9,7 +9,8 @@
 //! - **Inlines:** `*emphasis*`, `**strong**`, `` `code` ``, `[text](target)`
 //!   or `<autolink>`, `\` hard breaks.
 //! - Lists are tight when every item is a single paragraph.
-//! - Text is escaped so it reads back as the same values.
+//! - Text is escaped so it reads back as the same values, flavor markup
+//!   included (a GFM emoji's `:`, a Pandoc citation's `@`).
 //!
 //! - **Math:** [`CommonMark`] reads no math, so it carries a `Math` node (see
 //!   below). [`Pandoc`] writes `$…$` and `$$…$$`, which Pandoc and GFM read
@@ -408,15 +409,20 @@ impl Writer<'_> {
         block_carrier(format, kind, &raw)
     }
 
-    /// Text as Markdown: escaped, and with `$` escaped where it would open
-    /// math.
+    /// Text as Markdown: escaped, and where the flavor has markup of its
+    /// own, `$` where it would open math, `:` where it would open a GFM emoji
+    /// and `@` where it would open a Pandoc citation.
     fn text(&self, value: &str, at_line_start: bool) -> String {
-        let out = escape(value, at_line_start);
+        let mut out = escape(value, at_line_start);
         if self.dollars {
-            out.replace('$', "\\$")
-        } else {
-            out
+            out = out.replace('$', "\\$");
+            out = if self.gfm {
+                escape_where(&out, ':', opens_emoji)
+            } else {
+                escape_where(&out, '@', opens_citation)
+            };
         }
+        out
     }
 
     /// Inline children as text (may contain line breaks). Text is escaped one
@@ -677,6 +683,42 @@ pub(crate) fn escape(value: &str, at_line_start: bool) -> String {
         line_start = c == '\n';
     }
     out
+}
+
+/// `text` with a backslash before each `mark` that `opens` says would begin
+/// markup, judged from what is before and after it.
+fn escape_where(text: &str, mark: char, opens: fn(&str, &str) -> bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (at, found) in text.match_indices(mark) {
+        if opens(&text[..at], &text[at + found.len()..]) {
+            out.push_str(&text[from..at]);
+            out.push('\\');
+            from = at;
+        }
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+/// Whether a `:` with `after` following it begins `:name:`, as the GFM reader
+/// takes an emoji shortcode.
+fn opens_emoji(_before: &str, after: &str) -> bool {
+    let name = after
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-')))
+        .unwrap_or(after.len());
+    let Some(rest) = after[name..].strip_prefix(':') else {
+        return false;
+    };
+    name > 0 && !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Whether an `@` between `before` and `after` begins a citation, as the
+/// Pandoc reader takes one: a key follows, and what precedes is not the end
+/// of a word (a `-` asks for the citation even there).
+fn opens_citation(before: &str, after: &str) -> bool {
+    let key = after.starts_with(|c: char| c.is_alphanumeric() || c == '{');
+    key && !before.ends_with(|c: char| c.is_alphanumeric() || c == '.')
 }
 
 /// Whether `$source$` reads back as math with exactly this source: nothing

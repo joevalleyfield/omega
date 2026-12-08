@@ -1736,6 +1736,20 @@ rest of the line can be a destination. Otherwise the `(` and `:` escapes are
 written even where the following text could not in fact have completed a link
 or definition, so a view can gain a backslash that the source did not have.
 
+**Roles, quotes and flavor markup** (*observed*, 2026-12-07,
+`tasks/open/261205-rst-view-silent-meaning-changes.md`, causes 23 to 26; found
+over real documents and not by the spec examples):
+- Indented lines right after a directive are its content, so a rST view that
+  declares a carrier role and begins with a block quote puts an empty comment
+  `..` between them. Without it docutils reports "no content permitted".
+- Text that begins like a role name (`:1:`) right after a role or a
+  `` `interpreted text` `` is separated with `\ `. Otherwise rST reads the name
+  as a second role of the text before it.
+- The GFM view writes `\:` where `:name:` would be read as an emoji, and the
+  Pandoc view `\@` where `@name` would be read as a citation. Ω's readers take
+  any name for an emoji, so the view can add a backslash that GitHub, which
+  knows a fixed list of names, did not need (`10\:30: sharp`).
+
 **Observed results:**
 - Every rST projection of every Markdown document is accepted by docutils with
   no errors (49/49).

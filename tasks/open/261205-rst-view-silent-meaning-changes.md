@@ -87,6 +87,14 @@ Documents per cause (one document can have several), CommonMark / GFM / Pandoc. 
 - observed: the info strings of those documents are mostly single words (`text`, `bash`, `markdown`, `python`, `yaml`, `json`).
 - The other direction, rST -> Markdown -> rST, over 2,649 distinct rST files (docutils' own documents in `third_party/`, and the files installed with Homebrew packages; no rST was written in the conversations): meaning changed 1, 6 and 9 (CommonMark, GFM, Pandoc), no panic, nothing locked. New there: `:name:` read as an emoji by the GFM view (**25**, 5 documents), `@name` as a citation by the Pandoc view (**26**, 3), and fancy list markers in text read as lists by the Pandoc view (**30**, up to 5 documents, not told apart one by one).
 
+New causes fixed the same day (view bugs, no carrier and no choice of product):
+
+23. **A block quote that begins a document with carriers** was the content of the `.. role::` declaration above it (`> <i>q</i>`): docutils reports "no content permitted" (observed, 0.23), and the Markdown view hid the whole quote in a comment. **Fixed**: an empty comment `..` between them, which goes with the declarations in a write through a view. Test: `a_block_quote_is_not_taken_by_the_role_declaration`.
+24. **Text such as `:1:` right after a carried role** (`<stdin>:1:` in a traceback) was a suffix role, which docutils reports. **Fixed**: `\ ` between them, also after other interpreted text. Test: `text_beginning_like_a_role_does_not_join_a_carried_role`.
+25 and 26. Emoji and citation in text, below. **Fixed** (`omega-md`'s projector writes `\:` and `\@`). Test: `text_a_flavor_would_read_as_its_own_markup_is_escaped`.
+
+observed, after the fixes: Markdown -> rST -> Markdown, meaning changed 714 to 709 (CommonMark), 709 to 708 (GFM), 675 to 660 (Pandoc); rST -> Markdown -> rST, 1, 6 to 1, and 9 to 7. Compared document by document (by text): none newly changes. The byte-exact counts of the Markdown trip are unchanged, and so is every list of the spec examples' runs (`spec_examples.py cross`).
+
 New causes still open (synthetic inputs, observed with `cross_probe`):
 
 27. **A bare URL after an escape** (GFM): in `a \"http://x.test\" b` Ω's reader makes no link, and the view writes `a "http://x.test" b`, which it reads as one. observed: `cmark-gfm` links both texts (the first with the backslash in the address), so the difference is in the reading of the source, in the parser, and a view that escaped the URL would take away a link GitHub shows. Not fixed; a lead for the parser fork (`261126-lossy-markdown-parses`, recurring fork maintenance).
@@ -128,6 +136,7 @@ What an emitter needs:
 - risk: the spec examples probe edge cases on purpose. observed (2026-12-07, superseding the earlier inference that the real-document rate is low): 5.6% of real documents change meaning, nearly all through the known info string and a few listed causes; outside the known three it is under 1%.
 
 ## Transformations
+- 2026-12-07: causes 23 to 26 fixed (`crates/omega-rst/src/project.rs`, `crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`). `scripts/check.sh` passes (1055 tests, 41 page tests).
 - 2026-12-07: the trip measured over real documents (`tools/md_parse_check.py cross`, with `--rows` and `--from-rst` added to `cross_probe`; `cross --self-test` checks the cause names on synthetic inputs).
 - 2026-12-07: cause 15 fixed (`crates/omega-rst/src/{carrier,project,embed}.rs`, README, `crates/omega-cli/tests/cross.rs`). Meaning changed over the spec examples: commonmark and gfm flavors 30 to 28, pandoc 50 to 48, on both specs; examples fixed: CommonMark 517, 533 (Pandoc 512, 517), GFM 525, 541 (Pandoc 520, 525); none newly changes.
 - 2026-12-07: causes 6 and 7 (part) and example 484 fixed (`crates/omega-rst/src/{project,embed}.rs`, README, `crates/omega-cli/tests/cross.rs`); Investigation 1 done. Meaning changed over the spec examples, both causes of this date's two commits together, CommonMark spec: commonmark flavor 34 to 30, gfm 34 to 30, pandoc 56 to 50; GFM spec: commonmark 33 to 30, gfm 33 to 30, pandoc 55 to 50. Compared list by list: no example newly changes meaning, and none panics. Over the repository's 135 tracked Markdown files, the trip's texts and meaning verdicts are the same before and after (CommonMark, GFM, Pandoc).
@@ -149,6 +158,8 @@ What an emitter needs:
 ## Next Actions
 - done 2026-12-06: causes 1, 2, 4, 5.
 - done 2026-12-07: causes 6, 8, 12 to 14, part of 7, and Investigation 1.
+- done 2026-12-07: measured over real documents; causes 23 to 26 fixed.
+- Waiting on the user: whether the info string, the cause of most real changes, gets an encoding (the proposal under "Real documents") or stays a named loss.
 - Waiting on the user: how losses are named (the questions above) for causes 3, 7 and 16 to 20 (cause 15 was given a carrier, 2026-12-07).
 - proposed: cause 21 as a small follow-on fix.
 - proposed: a known-mismatch list for the spec examples (Investigation 3) once the remaining causes are sized; whether the spec runs join `scripts/check.sh` was decided 2026-12-06 (print-back only; see `261204-spec-examples-as-oracle`).

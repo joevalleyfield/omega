@@ -524,3 +524,96 @@ fn an_rst_role_carried_to_markdown_is_read_back_in_every_flavor() {
         }
     }
 }
+
+/// Markdown → rST → Markdown keeps the meaning in `flavor`; returns the rST.
+fn keeps_meaning_through_rst(markdown: &str, flavor: Flavor) -> String {
+    let (rst, back) = there_and_back(markdown, flavor);
+    let read = Panache::new(flavor);
+    assert_eq!(
+        read.embed(&back).semantic(&back),
+        read.embed(markdown).semantic(markdown),
+        "{flavor:?} {markdown:?} -> {rst:?} -> {back:?}"
+    );
+    rst
+}
+
+#[test]
+fn a_block_quote_is_not_taken_by_the_role_declaration() {
+    // Found over harvested documents. The view declares its roles at the top,
+    // and an indented quote right after was the directive's content: docutils
+    // reports "no content permitted", and the quote came back as a comment.
+    for markdown in [
+        "> <i>q</i>\n",
+        "> q\n\n<i>a</i>\n",
+        "> `a` **`b`**\n\ntext\n",
+        "> > <i>q</i>\n",
+    ] {
+        for flavor in FLAVORS {
+            let rst = keeps_meaning_through_rst(markdown, flavor);
+            let after_roles = RstProjector.declarations(&rst).1;
+            // The separator goes with the declarations: a write through a
+            // view puts the quote alone in place.
+            assert!(after_roles.starts_with("    "), "{rst:?}");
+            assert!(rst.contains("\n\n..\n\n    "), "{rst:?}");
+        }
+    }
+}
+
+#[test]
+fn text_beginning_like_a_role_does_not_join_a_carried_role() {
+    // Found over harvested documents (tracebacks: `<stdin>:1: …`). rST reads
+    // `:a:`x`:b:` as one text with two roles, which docutils reports.
+    for markdown in [
+        "<i>:1: x\n",
+        "File <stdin>:12: y\n",
+        "<i>:a.b:c\n",
+        "*<i>:1:*\n",
+    ] {
+        for flavor in FLAVORS {
+            keeps_meaning_through_rst(markdown, flavor);
+        }
+    }
+    keeps_meaning_through_rst("$x$:b: y\n", Flavor::Pandoc);
+    // An rST default role's text, followed by the same.
+    let rst = "`a`\\ :b: c\n";
+    let tree = Rst.embed(rst);
+    let view = RstProjector.project(&tree, rst);
+    assert_eq!(
+        Rst.embed(&view).semantic(&view),
+        tree.semantic(rst),
+        "{view:?}"
+    );
+    // A colon that begins no role stays as it was.
+    let (rst, _) = there_and_back("<i>: x and <i>:b c\n", Flavor::CommonMark);
+    assert!(!rst.contains("\\ :"), "{rst:?}");
+}
+
+#[test]
+fn text_a_flavor_would_read_as_its_own_markup_is_escaped() {
+    // Found over docutils' own documents: `:name:` in text came back as an
+    // emoji from the GFM view, and `@name` as a citation from the Pandoc one.
+    for rst in [
+        "a :a: b\n",
+        "\":a:\" and ::b::\n",
+        "std::vector::x at 10:30: now\n",
+        "see @name, \"@x\", -@y and @@z\n",
+        "@{a b} and *x*\\ @y\n",
+    ] {
+        for flavor in FLAVORS {
+            let back = markdown_view(rst, flavor);
+            assert_eq!(
+                Panache::new(flavor).embed(&back).semantic(&back),
+                Rst.embed(rst).semantic(rst),
+                "{flavor:?} {rst:?} -> {back:?}"
+            );
+        }
+    }
+    // No backslash where the flavor reads plain text anyway.
+    for flavor in FLAVORS {
+        let rst = "a:b:c at 10:30:00, x.@y\n";
+        assert_eq!(markdown_view(rst, flavor), rst, "{flavor:?}");
+    }
+    // Nor in a flavor that has no such markup.
+    let rst = "a :a: @b\n";
+    assert_eq!(markdown_view(rst, Flavor::CommonMark), rst);
+}
