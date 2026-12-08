@@ -493,23 +493,26 @@ fn view(args: &[String]) -> ExitCode {
     }
     match std::fs::read_to_string(path) {
         Ok(source) => {
-            let text = match (format, target) {
+            let panache = Panache::new(flavor);
+            let (text, said) = match (format, target) {
                 // Pandoc and GFM read `$…$` as math, so they get math in it.
-                (Some(Format::Rst), "md") if flavor == Flavor::Gfm => {
-                    omega_core::Session::open(Rst, source).view(&omega_md::Gfm)
-                }
-                (Some(Format::Rst), "md") if flavor != Flavor::CommonMark => {
-                    omega_core::Session::open(Rst, source).view(&omega_md::Pandoc)
-                }
                 (Some(Format::Rst), "md") => {
-                    omega_core::Session::open(Rst, source).view(&omega_md::CommonMark)
+                    let markdown: &dyn omega_core::Project = match flavor {
+                        Flavor::CommonMark => &omega_md::CommonMark,
+                        Flavor::Gfm => &omega_md::Gfm,
+                        Flavor::Pandoc => &omega_md::Pandoc,
+                    };
+                    view_across(path, source, Rst, markdown, panache)
                 }
-                (Some(Format::Rst), _) => source,
-                (_, "rst") => omega_core::Session::open(Panache::new(flavor), source)
-                    .view(&omega_rst::RstProjector),
-                _ => source,
+                (Some(Format::Markdown), "rst") => {
+                    view_across(path, source, panache, &omega_rst::RstProjector, Rst)
+                }
+                _ => (source, Vec::new()),
             };
             print!("{text}");
+            for line in said {
+                eprintln!("{line}");
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -517,6 +520,90 @@ fn view(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// A document's view in the other format, and what to say that its text, read
+/// on its own with `reader`, loses (README, "Loss codes").
+fn view_across(
+    path: &str,
+    source: String,
+    embedder: impl omega_core::Embed,
+    writer: &dyn omega_core::Project,
+    reader: impl omega_core::Embed,
+) -> (String, Vec<String>) {
+    let session = omega_core::Session::open(embedder, source);
+    let text = session.view(writer);
+    let (tree, source) = (session.tree(), session.flush());
+    // A view shows a locked block's text under a marker, which another format
+    // reads as an opaque node of the same text: nothing is lost there.
+    let shown = |rows: Vec<(usize, omega_core::Kind, _)>| -> Vec<_> {
+        rows.into_iter()
+            .map(|(depth, kind, attrs)| match kind {
+                omega_core::Kind::Locked { format } => {
+                    let kind = "LOCKED".to_owned();
+                    (depth, omega_core::Kind::Opaque { format, kind }, attrs)
+                }
+                kind => (depth, kind, attrs),
+            })
+            .collect()
+    };
+    let meant = shown(tree.semantic(source));
+    let read = omega_core::Session::open(reader, text.clone());
+    let means = shown(read.tree().semantic(&text));
+    if meant == means {
+        return (text, Vec::new());
+    }
+    let nodes = tree.preorder();
+    let line_of = |node| {
+        let start = tree.node(node).extent().start;
+        1 + source.as_bytes()[..start]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count()
+    };
+    let known = if writer.format() == "rst" {
+        omega_rst::losses(tree)
+    } else {
+        Vec::new()
+    };
+    if known.is_empty() {
+        let at = meant
+            .iter()
+            .zip(&means)
+            .position(|(a, b)| a != b)
+            .unwrap_or(meant.len().min(means.len()));
+        let line = nodes.get(at).or(nodes.last()).map_or(1, |&n| line_of(n));
+        let said = format!(
+            "omega: {path}:{line}: {}/meaning-changed: the view read on its own \
+             means something else here",
+            writer.format()
+        );
+        return (text, vec![said]);
+    }
+    // One line a code, at its first place, in the order they first occur.
+    let mut codes: Vec<(omega_rst::Loss, usize)> = Vec::new();
+    for loss in known {
+        match codes.iter_mut().find(|(first, _)| first.code == loss.code) {
+            Some((_, more)) => *more += 1,
+            None => codes.push((loss, 0)),
+        }
+    }
+    let said = codes
+        .into_iter()
+        .map(|(loss, more)| {
+            let more = match more {
+                0 => String::new(),
+                n => format!(" (and {n} more)"),
+            };
+            format!(
+                "omega: {path}:{}: {}: {}{more}",
+                line_of(loss.node),
+                loss.code,
+                loss.message
+            )
+        })
+        .collect();
+    (text, said)
 }
 
 /// `get`, `put` and `put-insert`: one block of a document, through a view in

@@ -53,10 +53,10 @@ writes.
 
 - `sem FILE` and `tree FILE` show a `.md` or `.rst` file's semantic tree and
   lossless syntax tree;
-- `view --as md|rst FILE` prints it as viewed in the other format. It doesn't
-  check its output as a whole, and some cases are known where viewing that output
-  back changes the document with nothing reported: about 1% of 13,065 real
-  documents came back from rST with another meaning, most often a heading
+- `view --as md|rst FILE` prints it as viewed in the other format, and names on
+  standard error what the printed text, read on its own, loses
+  ([loss codes](#loss-codes)). It doesn't check the trip back: about 1% of 13,065
+  real documents came back from rST with another meaning, most often a heading
   over several lines or a hard line break (observed 2026-12-08). The rST view
   writes a code block's language as `.. code:: python`, which docutils without
   Pygments reports and shows as source. Also (observed
@@ -113,7 +113,8 @@ when the server ends is stopped (proposed;
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
-| Styles, loss codes | Specified below; not implemented. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
+| Loss codes | `view --as` reports them ([loss codes](#loss-codes)). |
+| Styles | Specified below; not implemented. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
 
 ## Vocabulary
 
@@ -1873,18 +1874,39 @@ mismatches.
 
 ## Loss codes
 
-*Proposed.*
-- **Form:** `<format>/<construct>-<what>`, lower-case and hyphenated. Examples:
-  `md/heading-depth-clamped` and `rst/nested-inline-flattened`.
+**Decided (user, 2026-12-08): losses are reported on view output**, the text
+`view --as` prints. Read on its own, with no document to refer back to, that
+text is a lossy view. A view held in a session, which writes go through, stays
+a partial view ([reading L3](#reading-l3-views-are-references)) and reports
+nothing.
+
+The rest of this section is *proposed*.
+
+- **When:** `view --as` reads its own output and compares it with the document.
+  If the two mean the same thing, nothing is reported. If they don't, at least
+  one code is, so a difference nobody has listed still shows.
+- **Where:** standard error, one line per code, with the line of the first place
+  and a count of the others. The view's text and the exit status don't change.
+
+  ```text
+  omega: notes.md:3: rst/hard-break-dropped: a hard line break is read as an ordinary line end
+  ```
+
+- **Which code:** a known cause has its own code. A difference with no known
+  cause in the document is `rst/meaning-changed` or `md/meaning-changed`, at
+  the first place where the two differ. When some known cause is found, an
+  unknown one beside it is not reported separately.
+- **Form:** `<format>/<construct>-<what>`, lower-case and hyphenated, where
+  `<format>` is the view's.
 - **Stability:** codes are stable once published; a code is retired, never
   repurposed.
-- **Registry:** a document listing each code, the view that emits it, and
-  an example (`docs/loss-codes.md`, to be created with the first lossy view).
-- **Where they occur:** only explicitly lossy views (e.g. a canonical view
-  that drops what its format can't carry) emit loss codes. L2 and L3 never
-  lose anything, so they never emit them.
+- **Registry:** [docs/loss-codes.md](docs/loss-codes.md) lists each code with an
+  example.
 - **Not these:** the [cause codes](#cause-codes-proposed) of locked blocks
   say why text is locked. Nothing is lost there.
+- **Limits:** the comparison is of Ω's meaning as Ω's own readers see it, so
+  what Ω does not hold, or another tool reads differently, is not reported.
+  `get`, which prints one block's view, reports nothing yet.
 - **Questioned:** do explicit releases (Q4) and docutils deviations share this
   vocabulary? Deviations are currently recorded in task files and patched
   into the oracle, not coded.

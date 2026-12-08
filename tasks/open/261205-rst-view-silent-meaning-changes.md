@@ -119,7 +119,7 @@ observed (2026-12-08):
 - The writes of `putget.rs`, Markdown into rST documents, compared one for one (548): 26 refused before are accepted, 10 go from `Untranslatable` to `Inexpressible` (inferred: refused for where they land, not traced), none accepted before is refused. Markdown documents' `Hidden` refusals fell from 24 to 2.
 - `scripts/check.sh`, outside the sandbox: 1059 passed, 0 failed, 41 page tests.
 
-Still open here: causes listed above, and where named losses are reported.
+Still open here: causes listed above.
 
 ## Causes 21 and 29 to 31 (fixed 2026-12-08)
 
@@ -143,9 +143,17 @@ Left, all observed 2026-12-08:
 - rST text that docutils reports as problematic (`a *a` / `**a`, 1 rST file) crosses to Markdown and returns as emphasis. Not nesting.
 - New, not looked into: a nested ordered list starting at 3 is written `1. 3. a` by the Pandoc view, and `pandoc` and Ω read the inner part as text (3 rST files).
 
-## proposed: what a first loss-code emitter needs
+## Loss reporting (built 2026-12-08)
 
-*proposed* (engineer, 2026-12-07). Nothing here is built, and no code is emitted.
+decided (user, 2026-12-08, answering "Where should named losses be reported?"): on view output. What `view --as` prints is a lossy view when read on its own. Built; the rules are README "Loss codes" and the codes `docs/loss-codes.md`. proposed (assistant): the names, the read-back gate with its `meaning-changed` fallback, standard error with an unchanged exit status, and that omissions a referent would keep (link title, hard break) are reported too, since the printed text has no referent.
+
+observed (2026-12-08), release `omega view --as rst` over 13,265 real documents (CommonMark / GFM / Pandoc): 117 / 101 / 93 report something; every one of them has rST that means something else, and no document whose rST differs is silent. `rst/meaning-changed` (no known cause) in 3 / 3 / 5. Another 25 / 44 / 27 keep their meaning in rST and change only in the Markdown view on the way back, which `view --as rst` does not check. Over 258 rST files viewed as Markdown, `md/meaning-changed` in 0 / 0 / 8; 3 other files are not UTF-8 and are refused as before.
+
+- Not verified: that each document's reported code names the actual difference; a document with a known cause and a second, unknown one reports only the first.
+
+## Earlier proposal: what a first loss-code emitter needs
+
+*proposed* (engineer, 2026-12-07), before anything was built. Question 1 was decided and an emitter built (above).
 
 Questions for the user:
 1. **Which output counts as lossy?** README "Loss codes" and L7 say only explicitly lossy views emit codes, and that L2 and L3 never lose anything. Under the stateful reading of L3, `view --as rst` is a partial view: the referent keeps what it does not show. So as written it emits no codes, which does not fit the 2026-12-06 decision that the remaining causes get named losses. Three ways out: treat a view's text read on its own (an export, or what `view --as` prints) as a lossy view; widen L7 so that partial views report what they do not show; or leave views silent and emit codes from a separate export operation.
@@ -172,6 +180,7 @@ What an emitter needs:
 - risk: the spec examples probe edge cases on purpose. observed (2026-12-07, superseding the earlier inference that the real-document rate is low): 5.6% of real documents change meaning, nearly all through the known info string and a few listed causes; outside the known three it is under 1%.
 
 ## Transformations
+- 2026-12-08: loss codes on `view --as` (`crates/omega-rst/src/losses.rs`, `crates/omega-cli/src/main.rs`, `Session::view` takes an unsized projector, README, `docs/loss-codes.md`, `crates/omega-cli/tests/losses.rs`).
 - 2026-12-08: causes 21, 29, 30 and 31 fixed (`crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`); evidence in "Causes 21 and 29 to 31".
 - 2026-12-07: causes 23 to 26 fixed (`crates/omega-rst/src/project.rs`, `crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`). `scripts/check.sh` passes (1055 tests, 41 page tests).
 - 2026-12-07: the trip measured over real documents (`tools/md_parse_check.py cross`, with `--rows` and `--from-rst` added to `cross_probe`; `cross --self-test` checks the cause names on synthetic inputs).
@@ -197,6 +206,7 @@ What an emitter needs:
 - done 2026-12-07: causes 6, 8, 12 to 14, part of 7, and Investigation 1.
 - done 2026-12-07: measured over real documents; causes 23 to 26 fixed.
 - Waiting on the user: whether the info string, the cause of most real changes, gets an encoding (the proposal under "Real documents") or stays a named loss.
-- Waiting on the user: how losses are named (the questions above) for causes 3, 7 and 16 to 20 (cause 15 was given a carrier, 2026-12-07).
+- done 2026-12-08: causes 3, 7 and 16 to 20 are reported on view output (cause 17 and any unlisted difference as `rst/meaning-changed`).
+- proposed: a code of its own for cause 17 and the other documents under the fallback, if they turn out to share a cause.
 - done 2026-12-08: causes 21 and 29 to 31.
 - proposed: a known-mismatch list for the spec examples (Investigation 3) once the remaining causes are sized; whether the spec runs join `scripts/check.sh` was decided 2026-12-06 (print-back only; see `261204-spec-examples-as-oracle`).

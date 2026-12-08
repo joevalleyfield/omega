@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*Assistant, 2026-12-08 (loss codes on view output).*
+
+**`omega view --as` now names on standard error what its printed text loses** (user's decision: on view output; README "Loss codes", `docs/loss-codes.md`; task `261205-rst-view-silent-meaning-changes` stays open). Over 13,265 real documents 93 to 117 report something, depending on the flavor, and none whose rST means something else is silent. The code names and the `meaning-changed` fallback are **proposed**. Not covered: changes made only by the Markdown view on the way back (25 to 44 documents), and `get`. **Next:** an idea of mine: cause 27 (a bare URL in GFM), which is one of those silent trips back. Not a scheduled cycle, so the maintenance count stays 1.
+
 *PM, 2026-12-08, scheduled cycle (Markdown view spellings).*
 
 **Four ways the Markdown view changed a document's meaning on the trip through rST are fixed** (nested or neighbouring emphasis, a multi-line code span or inline whose line opened a fence, and Pandoc list markers in text; omega `c72e719e`; task `261205-rst-view-silent-meaning-changes` stays open). Engineer's numbers over 13,065 real documents: meaning changed 130 / 129 / 126 to 127 / 125 / 111 (CommonMark / GFM / Pandoc), none newly changes by Ω's measure. One document reads worse in `cmark-gfm`, because a parser misreading of `**\\*\\*.*` was being cancelled by the old view (a parser lead, recorded in the task). To choose a spelling the view now reads a risky paragraph back with Ω's reader (**proposed**). Emphasis nested five or more deep is still misread. The PM reran `scripts/check.sh` in the sandbox (local pre-flight hook skipped): 1063 passed, 0 failed, 4 ignored, spec gate clean, stopping when Chrome didn't start; timed stress inputs (under half a second at worst); not the measurements. The parser fork did not move. **Next:** the user's answer on where named losses are reported. Without it, an idea of mine: cause 27 (a bare URL after an escape read differently in GFM, 11 real documents on 2026-12-07), ahead of the `[x]:)` definition fault named below, which no measured real document showed. Maintenance count: 1.
@@ -568,9 +572,6 @@ Markdown round trips).
 **Waiting on the user:**
 
 - **Open as of 2026-12-08**, in the order they hold up work:
-  - where named losses are reported, since a partial view emits no codes under
-    README "Loss codes" (`261205-rst-view-silent-meaning-changes`, "what a first
-    loss-code emitter needs"); causes 3, 7 and 16 to 20 wait on it;
   - which rule gives added lines their ending (`261201-line-ending-dialects`);
   - review of the style config drafts (`261129-stage-1-styles`,
     `docs/styles/drafts/`).
@@ -645,7 +646,7 @@ Markdown round trips).
 - **[`261016-section-moves`]** A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w...
 - **[`261018-block-view-skeleton`]** A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as...
 - **[`261101-math-expressions`]** An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N... ⚠️ Stale
-- **[`261108-harvest-conversation-examples`]** A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),...
+- **[`261108-harvest-conversation-examples`]** A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),... ⚠️ Stale
 - **[`261126-lossy-markdown-parses`]** No Markdown input loses or reorders bytes, and none that does can reach a write.
 - **[`261126-toas-omega-review`]** The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ...
 - **[`261129-foreign-view-writes`]** A caller can replace a block, named by session ID, with new content spelled   in the other format, and insert such content. The write is accepted only...

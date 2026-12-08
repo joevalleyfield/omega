@@ -373,7 +373,7 @@ fn shares_indentation(code: &str) -> bool {
 /// Whether `language` can be the argument of a `code` directive (README, "A
 /// code block's language in rST"). `math` can't, since a Markdown fence of
 /// that language reads as math.
-fn is_argument(language: &str) -> bool {
+pub(crate) fn is_argument(language: &str) -> bool {
     language.starts_with(|c: char| c.is_ascii_alphanumeric())
         && language != "math"
         && language

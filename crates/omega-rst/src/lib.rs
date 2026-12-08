@@ -23,6 +23,7 @@ mod carrier;
 mod embed;
 mod explicit;
 mod inline;
+mod losses;
 mod project;
 mod spelling;
 mod text;
@@ -33,6 +34,7 @@ pub mod table {
     pub use crate::block::table::{Cell, Table, structure};
 }
 
+pub use losses::{Loss, losses};
 pub use project::RstProjector;
 pub use spelling::spellings;
 

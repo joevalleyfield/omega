@@ -356,7 +356,7 @@ impl<E: Embed> Session<E> {
 
     /// The document viewed in `projector`'s format: the source itself when
     /// that's the document's own format (law L2), else a projection.
-    pub fn view(&self, projector: &impl Project) -> String {
+    pub fn view<P: Project + ?Sized>(&self, projector: &P) -> String {
         if projector.format() == self.embedder.format() {
             self.source.clone()
         } else {
