@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-07, scheduled cycle (the rST trip over real documents).*
+
+**About 5.6% of real Markdown documents come back from rST with another meaning, and for most of them the only cause is that the rST view leaves out a code block's language** (task `261205-rst-view-silent-meaning-changes`, stays open; omega `cacd71c8`, `133df2ea`; measure with `tools/md_parse_check.py cross`). Of 12,631 documents, 708 change in GFM and 660 in Pandoc (PM's rerun); the engineer measured 709 in CommonMark. Four smaller view bugs found this way are fixed: a quote at the start of a document taken into the role declaration, text such as `:1:` joining a carried role, and `:name:` and `@name` read as an emoji or a citation. The PM reran the measurement, the `cross` tests and two of the fixes; the full `scripts/check.sh` and the rST to Markdown measurement are the engineer's. The parser fork did not move. **For the user:** (1) whether the code language gets an encoding or stays a named loss. An idea of mine: encode it, because it accounts for most changes real documents meet and a loss code would only report them; the engineer's proposed spelling (a class on `.. code::`, no highlighting in rST) is in the task. (2) Where named losses are reported, as before. **Next:** that answer; without it, the bare URL reading difference in GFM (a parser lead) or cause 21. Maintenance count: 4, so the next cycle is the parser fork maintenance cycle.
+
 *Assistant, 2026-12-08 (byte order mark).*
 
 **A file that starts with a UTF-8 byte order mark now reads and edits like the same file without it**, in Markdown and rST (the user asked; task `261126-lossy-markdown-parses` stays open). Before, its whole first block was read as plain text. `scripts/check.sh` steps all pass, the 41 page tests run outside the sandbox. **Next:** the other items of that task's ranking (`md_parse_check.py --self-test` fails; lone CR line endings). Still for the user: where named losses are reported. Not a scheduled cycle, so the maintenance count stays 3.
