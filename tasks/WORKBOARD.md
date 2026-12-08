@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-08, scheduled cycle (Markdown view spellings).*
+
+**Four ways the Markdown view changed a document's meaning on the trip through rST are fixed** (nested or neighbouring emphasis, a multi-line code span or inline whose line opened a fence, and Pandoc list markers in text; omega `c72e719e`; task `261205-rst-view-silent-meaning-changes` stays open). Engineer's numbers over 13,065 real documents: meaning changed 130 / 129 / 126 to 127 / 125 / 111 (CommonMark / GFM / Pandoc), none newly changes by Ω's measure. One document reads worse in `cmark-gfm`, because a parser misreading of `**\\*\\*.*` was being cancelled by the old view (a parser lead, recorded in the task). To choose a spelling the view now reads a risky paragraph back with Ω's reader (**proposed**). Emphasis nested five or more deep is still misread. The PM reran `scripts/check.sh` in the sandbox (local pre-flight hook skipped): 1063 passed, 0 failed, 4 ignored, spec gate clean, stopping when Chrome didn't start; timed stress inputs (under half a second at worst); not the measurements. The parser fork did not move. **Next:** the user's answer on where named losses are reported. Without it, an idea of mine: cause 27 (a bare URL after an escape read differently in GFM, 11 real documents on 2026-12-07), ahead of the `[x]:)` definition fault named below, which no measured real document showed. Maintenance count: 1.
+
 *Assistant, 2026-12-08 (code language through rST).*
 
 **A code block's language now survives the trip through rST**, written as `.. code:: python` (user's decision; task `261205-rst-view-silent-meaning-changes` stays open). Real documents that come back with another meaning fell from about 5.6% to about 1.0% of 12,903, with none newly changed. The accepted cost: docutils without Pygments warns and shows the directive's source. **Next:** where named losses are reported, still for the user; the largest remaining cause is a heading over several lines. Not a scheduled cycle, so the maintenance count stays 0.
@@ -563,10 +567,13 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- Nothing is blocked on the user today. Answered on 2026-12-01 and no longer
-  waiting: kept tabs, code text still lost through rST (go ahead; the new tab
-  spelling and the remaining spellings are unreviewed but built on), and the
-  parser rebase (left to the maintenance cycle).
+- **Open as of 2026-12-08**, in the order they hold up work:
+  - where named losses are reported, since a partial view emits no codes under
+    README "Loss codes" (`261205-rst-view-silent-meaning-changes`, "what a first
+    loss-code emitter needs"); causes 3, 7 and 16 to 20 wait on it;
+  - which rule gives added lines their ending (`261201-line-ending-dialects`);
+  - review of the style config drafts (`261129-stage-1-styles`,
+    `docs/styles/drafts/`).
 - **Refusals backlog** (the user, 2026-12-01: refusals are undesirable, and
   should be transitional; keep a backlog and work through it as things become
   clear or unblocked). Entries:
