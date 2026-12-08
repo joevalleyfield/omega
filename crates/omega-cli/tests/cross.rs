@@ -83,53 +83,11 @@ fn survey() {
 /// document must keep its meaning, and these must still differ, so a fix
 /// (or a regression) shows up here. The dogfood documents change too often
 /// to list; `survey` covers them.
-const KNOWN: &[(&str, &str, &str)] = &[
-    (
-        "md→rst→md",
-        "corpus/md/adversarial/mixed-style-crlf.md",
-        "hard line break: rST has none",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/toas/operator-spike-runbook.md",
-        "code block language: an rST literal block has none",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/harvested/antigravity-01.md",
-        "code block language: an rST literal block has none",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/harvested/antigravity-02.md",
-        "code block language: an rST literal block has none",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/harvested/antigravity-03.md",
-        "code block language: an rST literal block has none",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/harvested/antigravity-04.md",
-        "code block language: an rST literal block has none",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/harvested/antigravity-05.md",
-        "code block language: an rST literal block has none",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/harvested/antigravity-06.md",
-        "code block language: an rST literal block has none",
-    ),
-    (
-        "md→rst→md",
-        "corpus/md/harvested/claude-01.md",
-        "code block language: an rST literal block has none",
-    ),
-];
+const KNOWN: &[(&str, &str, &str)] = &[(
+    "md→rst→md",
+    "corpus/md/adversarial/mixed-style-crlf.md",
+    "hard line break: rST has none",
+)];
 
 #[test]
 fn corpus_documents_keep_their_meaning_across_formats() {

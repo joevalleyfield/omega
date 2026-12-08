@@ -423,7 +423,17 @@ fn near_misses_of_tab_and_blank_end_directives_stay_opaque() {
 fn any_other_code_directive_stays_opaque_and_comes_back_exactly() {
     let cases = [
         ".. code::\n\n     a",
-        ".. code:: python\n   :class: omega-code\n\n     a",
+        ".. code:: python\n   :class: omega-code\n\n   a",
+        ".. code:: python\n\n    a",
+        ".. code:: python\n\n     a",
+        ".. code:: python\n   :number-lines:\n\n   a",
+        ".. code:: python\n\n\n   a",
+        ".. code:: python\n   a",
+        ".. code:: python",
+        ".. code::  python\n\n   a",
+        ".. code:: math\n\n   a",
+        ".. code:: {=html}\n\n   a",
+        ".. code:: a b\n\n   a",
         ".. code::\n   :class: other\n\n     a",
         ".. code::\n   :class: omega-code other\n\n     a",
         ".. code::\n   :class: omega-code\n   :name: x\n\n     a",
@@ -638,5 +648,75 @@ fn hand_written_trailing_whitespace_directives() {
         let source = format!("Intro.\n\n{directive}\n\nAfter.\n");
         assert!(code_texts(&source, &Rst).is_empty(), "{source:?}");
         assert_eq!(through_markdown(&source), source, "{directive:?}");
+    }
+}
+
+/// The language and code of each code block Ω reads in `source`.
+fn languages(source: &str, front: &dyn Embed) -> Vec<(Option<String>, String)> {
+    let tree = front.embed(source);
+    tree.preorder()
+        .into_iter()
+        .filter(|&id| tree.node(id).kind == Kind::CodeBlock)
+        .map(|id| {
+            let attrs = &tree.node(id).attrs;
+            (attrs.get("language").cloned(), attrs["value"].clone())
+        })
+        .collect()
+}
+
+/// README, "A code block's language in rST".
+#[test]
+fn a_code_blocks_language_is_the_directives_argument() {
+    for (md, rst) in [
+        (
+            "See:\n\n```python\nx = 1\n```\n",
+            "See:\n\n.. code:: python\n\n   x = 1\n",
+        ),
+        (
+            "```c++\n  a\n```\n",
+            ".. code:: c++\n   :class: omega-code\n\n     a\n",
+        ),
+        (
+            "```make\n\tcc\n\n```\n",
+            ".. code:: make\n        :class: omega-code omega-tabs-1 omega-blank-after-1\n\n        \tcc\n",
+        ),
+        (
+            "- ```sh\n  ls\n  ```\n\n> quoted\n",
+            "- .. code:: sh\n\n     ls\n\n..\n\n    quoted\n",
+        ),
+        (
+            "```sh\nls\n```\n\n> quoted\n",
+            ".. code:: sh\n\n   ls\n\n..\n\n    quoted\n",
+        ),
+    ] {
+        let view = view_rst(md);
+        assert_eq!(view, rst, "{md:?}");
+        assert_eq!(
+            languages(&view, &Rst),
+            languages(md, &Panache::default()),
+            "{md:?}"
+        );
+        assert!(languages(&view, &Rst)[0].0.is_some(), "{md:?}");
+    }
+}
+
+/// A hand-written directive of the view's own form is code, with its language.
+#[test]
+fn a_hand_written_directive_of_that_form_is_code() {
+    let source = "Intro.\n\n.. code:: python\n\n   def f():\n       pass\n\nAfter.\n";
+    assert_eq!(
+        languages(source, &Rst),
+        [(Some("python".to_owned()), "def f():\n    pass\n".to_owned())]
+    );
+    assert_eq!(through_markdown(source), source);
+}
+
+/// A language the directive can't take is left out; the code stays code.
+#[test]
+fn a_language_that_cannot_be_an_argument_is_left_out() {
+    for info in ["{=html}", ".net", ":x:"] {
+        let md = format!("```{info}\na\n```\n");
+        let view = view_rst(&md);
+        assert_eq!(view, "::\n\n    a\n", "{info:?}");
     }
 }

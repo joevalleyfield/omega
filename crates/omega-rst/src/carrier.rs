@@ -26,8 +26,8 @@
 //! - **Inline:** `` :omega-FORMAT:`KIND RAW` `` on one line, RAW escaped with
 //!   `\\`, `` \` ``, `\n`, `\r`, `\s` (a space) and `\u{HEX}`.
 //!
-//! rST's own `code` directive also has a use here, for code that a literal
-//! block can't hold (see [`code_directive`]).
+//! rST's own `code` directive also has a use here, for code that has a
+//! language or that a literal block can't hold (see [`code_directive`]).
 //!
 //! Neither form can be confused with anything else docutils parses: the
 //! comment's first line is `omega:...` with single colons (not a directive),
@@ -370,16 +370,29 @@ fn shares_indentation(code: &str) -> bool {
         .all(|l| l.trim().is_empty() || l.starts_with(' '))
 }
 
+/// Whether `language` can be the argument of a `code` directive (README, "A
+/// code block's language in rST"). `math` can't, since a Markdown fence of
+/// that language reads as math.
+fn is_argument(language: &str) -> bool {
+    language.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && language != "math"
+        && language
+            .chars()
+            .all(|c| !is_blank_char(c) && c != '`' && !is_line_special(c))
+}
+
 /// The lines (unindented) of the directive that holds `code`, or `None` if
 /// the rST view writes it as a literal block (or, with nothing but
 /// whitespace, not as one at all: see [`blank_code`]). It takes the directive
-/// where a literal block would lose shared indentation, tabs, whitespace at
-/// the end of a line or blank lines at an end of the code. Each line keeps its
+/// where there is a language to be its argument, or where a literal block
+/// would lose shared indentation, tabs, whitespace at the end of a line or
+/// blank lines at an end of the code. Each line keeps its
 /// whitespace, which docutils strips before it reads anything, so the classes
 /// count it. Form feeds and vertical tabs are written as spaces, and the other
 /// characters docutils ends a line at are dropped from the end of a line;
 /// they are lost.
-pub(crate) fn code_directive(code: &str) -> Option<Vec<String>> {
+pub(crate) fn code_directive(code: &str, language: Option<&str>) -> Option<Vec<String>> {
+    let language = language.filter(|l| is_argument(l));
     let body = code.strip_suffix('\n').unwrap_or(code);
     let content: Vec<String> = body
         .split('\n')
@@ -405,7 +418,8 @@ pub(crate) fn code_directive(code: &str) -> Option<Vec<String>> {
         .into_iter()
         .filter(|&(_, n)| (1..=MAX_BLANK_ENDS).contains(&n))
         .collect();
-    if tabs == 0 && trail == 0 && ends.is_empty() && !shares_indentation(code) {
+    let classes = tabs > 0 || trail > 0 || !ends.is_empty() || shares_indentation(code);
+    if !classes && language.is_none() {
         return None;
     }
     let pad = " ".repeat(if tabs > 0 { TABBED_INDENT } else { CODE_INDENT });
@@ -418,7 +432,14 @@ pub(crate) fn code_directive(code: &str) -> Option<Vec<String>> {
             option.push_str(&format!(" {class}{n}"));
         }
     }
-    let mut lines = vec![CODE_HEAD.to_owned(), option, String::new()];
+    let mut lines = vec![match language {
+        Some(language) => format!("{CODE_HEAD} {language}"),
+        None => CODE_HEAD.to_owned(),
+    }];
+    if classes {
+        lines.push(option);
+    }
+    lines.push(String::new());
     lines.extend(content.iter().map(|line| {
         if line.is_empty() {
             String::new()
@@ -429,17 +450,25 @@ pub(crate) fn code_directive(code: &str) -> Option<Vec<String>> {
     Some(lines)
 }
 
-/// The code, every line ending in `\n`, in `raw`: a directive's text as an
-/// opaque node would keep it. `None`, so that the directive stays opaque,
+/// The code, every line ending in `\n`, and language in `raw`: a directive's
+/// text as an opaque node would keep it. `None`, so that the directive stays opaque,
 /// unless [`code_directive`] would write exactly this text for that code. So a
 /// directive read as code comes back from another format as it was written.
-pub(crate) fn decode_code_directive(raw: &str) -> Option<String> {
+pub(crate) fn decode_code_directive(raw: &str) -> Option<(String, Option<String>)> {
     let lines: Vec<&str> = raw.split('\n').collect();
-    if lines.first() != Some(&CODE_HEAD) {
-        return None;
-    }
-    let option = lines.get(1)?;
-    let pad = &option[..option.len() - option.trim_start_matches(' ').len()];
+    let argument = lines.first()?.strip_prefix(CODE_HEAD)?;
+    let language = match argument {
+        "" => None,
+        _ => Some(argument.strip_prefix(' ')?),
+    };
+    // Without an option line the blank line follows the head.
+    let second = lines.get(1)?;
+    let (option, start, pad) = if second.is_empty() {
+        ("", 2, " ".repeat(CODE_INDENT))
+    } else {
+        let width = second.len() - second.trim_start_matches(' ').len();
+        (*second, 3, " ".repeat(width))
+    };
     // The blank lines at an end that a class counts; other faults in the
     // option line show when the code is written again.
     let ends = |class: &str| {
@@ -451,14 +480,14 @@ pub(crate) fn decode_code_directive(raw: &str) -> Option<String> {
             .unwrap_or(0)
     };
     let mut code = "\n".repeat(ends(BEFORE_CLASS));
-    for line in lines.get(3..)? {
+    for line in lines.get(start..)? {
         if !line.is_empty() {
-            code.push_str(line.strip_prefix(pad)?);
+            code.push_str(line.strip_prefix(&pad)?);
         }
         code.push('\n');
     }
     code.push_str(&"\n".repeat(ends(AFTER_CLASS)));
-    (code_directive(&code)? == lines).then_some(code)
+    (code_directive(&code, language)? == lines).then(|| (code, language.map(str::to_owned)))
 }
 
 /// The kind of the block carrier that holds code made of whitespace alone.
@@ -466,7 +495,7 @@ const BLANK_CODE_KIND: &str = "CODE_BLOCK";
 
 /// The Markdown fence for whitespace-only `code`, as the Markdown view writes
 /// it. A language that couldn't be an info string on a backtick fence isn't
-/// written, as for any code in rST (the languages are dropped).
+/// written.
 fn blank_code_fence(code: &str, language: Option<&str>) -> String {
     let language = language
         .filter(|l| !l.is_empty())

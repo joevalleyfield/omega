@@ -24,8 +24,9 @@
 //! - `InlineCode.value` is the literal's text as written (docutils keeps
 //!   backslashes there). `CodeBlock.value` is the literal block dedented,
 //!   every line ending in `\n`. One shape of the `code` directive is a code
-//!   block too, its value keeping indentation that the lines share, tabs and
-//!   blank lines at the ends (see [`carrier::decode_code_directive`]).
+//!   block too, with its argument as `language`, its value keeping indentation
+//!   that the lines share, tabs and blank lines at the ends (see
+//!   [`carrier::decode_code_directive`]).
 //! - `Link` only exists for links whose target is written inline: an
 //!   embedded URI (`` `text <uri>`_ ``), or a standalone URI or email
 //!   address. Other references need document-wide resolution and are opaque.
@@ -611,11 +612,16 @@ impl Embedder<'_> {
                 if carrier::is_role_declaration(&raw) {
                     return;
                 }
-                if let Some(value) = carrier::decode_code_directive(&raw)
-                    && !self.tab_past_column(&r)
+                if let Some((value, language)) = carrier::decode_code_directive(&raw)
+                    // With no option line it is ordinary rST, read as the
+                    // spaces docutils reads; with one it is Ω's spelling.
+                    && (raw.split('\n').nth(1) == Some("") || !self.tab_past_column(&r))
                 {
                     let id = self.tree.push(parent, Kind::CodeBlock, vec![r]);
                     self.tree.set_attr(id, "value", value);
+                    if let Some(language) = language {
+                        self.tree.set_attr(id, "language", language);
+                    }
                     return;
                 }
                 match math_directive_source(&raw) {

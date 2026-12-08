@@ -329,11 +329,11 @@ fn writing_markdown_through_a_view_of_rst_documents() {
     assert_eq!(refusals(&tally, "2"), pinned(&[]));
     assert_eq!(
         refusals(&tally, "3"),
-        pinned(&[("Inexpressible", 15), ("Untranslatable", 20)])
+        pinned(&[("Inexpressible", 20), ("Untranslatable", 2)])
     );
     assert_eq!(
         refusals(&tally, "4"),
-        pinned(&[("Inexpressible", 41), ("Untranslatable", 20)])
+        pinned(&[("Inexpressible", 46), ("Untranslatable", 2)])
     );
 }
 
@@ -351,7 +351,7 @@ fn writing_rst_through_a_view_of_markdown_documents() {
     tally.print("rST written into Markdown documents");
     assert_eq!(
         refusals(&tally, "2"),
-        pinned(&[("Hidden", 24), ("Inexpressible", 1), ("Untranslatable", 5)])
+        pinned(&[("Hidden", 2), ("Inexpressible", 1), ("Untranslatable", 5)])
     );
     assert_eq!(
         refusals(&tally, "3"),
@@ -486,9 +486,9 @@ fn content_that_means_the_same_changes_nothing() {
 
 #[test]
 fn a_view_that_hides_part_of_a_block_cannot_change_it() {
-    // The rST view of a fenced block drops its language, and of a titled
-    // link its title.
-    for source in ["```python\nx = 1\n```\n", "[a](http://b.c \"title\")\n"] {
+    // The rST view drops a fenced block's language where it can't be a
+    // directive argument, and a titled link's title.
+    for source in ["```.net\nx = 1\n```\n", "[a](http://b.c \"title\")\n"] {
         let mut doc = md(source);
         let kind = doc
             .tree()
@@ -507,6 +507,22 @@ fn a_view_that_hides_part_of_a_block_cannot_change_it() {
         );
         assert_eq!(doc.flush(), source);
     }
+}
+
+#[test]
+fn a_view_that_shows_a_code_language_can_change_the_block() {
+    let mut doc = md("```python\nx = 1\n```\n");
+    let id = nth(&doc, &Kind::CodeBlock, 0);
+    let shown = as_rst(|via| doc.view_blocks(&[id], via)).unwrap();
+    assert_eq!(shown, ".. code:: python\n\n   x = 1\n");
+    assert_eq!(
+        put_rst(&mut doc, &Kind::CodeBlock, 0, ".. code:: sh\n\n   ls\n"),
+        Ok(PutOutcome::Written {
+            exact: true,
+            declared: false
+        })
+    );
+    assert_eq!(doc.flush(), "```sh\nls\n```\n");
 }
 
 #[test]

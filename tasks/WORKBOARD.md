@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*Assistant, 2026-12-08 (code language through rST).*
+
+**A code block's language now survives the trip through rST**, written as `.. code:: python` (user's decision; task `261205-rst-view-silent-meaning-changes` stays open). Real documents that come back with another meaning fell from about 5.6% to about 1.0% of 12,903, with none newly changed. The accepted cost: docutils without Pygments warns and shows the directive's source. **Next:** where named losses are reported, still for the user; the largest remaining cause is a heading over several lines. Not a scheduled cycle, so the maintenance count stays 0.
+
 *PM, 2026-12-08, scheduled cycle (parser fork maintenance).*
 
 **`omega` in `../panache-omega` is now `af15a5fb`: upstream `ac0bd340` (55 commits on) plus our two patches, both still needed** (omega `8a3061c2`, `b36ab5a3`; old tip `omega-pre-ac0bd340`; run record `tasks/recurring/runs/261208-panache-fork-maintenance.md`). Pushed to the fork with `--force-with-lease` on `aa6c0807`, and the fork's `main` fast-forwarded to `ac0bd340`; its `Build and Test` and `Lint` runs passed, publishing jobs skipped, no release or pull request. The fork also runs upstream's scheduled workflows; the `Smoke Test` run of 2026-12-07 failed at a step that comments on issues (the fork has issues disabled). Engineer's numbers: fork tests 8049 passed; `scripts/check.sh` 1055 passed, the 41 page tests run outside the sandbox; over 12,776 real documents no CommonMark or GFM reading changes and 3 Pandoc documents now agree with `pandoc`. On generated inputs some CommonMark readings moved away from cmark-gfm, where upstream now treats `[^1]:` as an ordinary reference label and so meets older reference-definition faults. The PM verified tips, messages, the pushes, the `omega-md` tests (138 passed) and the spec gate, not the other numbers. **Next:** the questions for the user in the entry below still wait (the code language through rST first). Without an answer, an idea of mine: fix the parser accepting `[x]:)` as a definition, since the text disappears from Ω's views. Maintenance count: 0.

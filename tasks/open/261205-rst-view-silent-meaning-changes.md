@@ -107,6 +107,20 @@ Cause 21 occurs in CommonMark and GFM too (`_}*)*-_` comes back as `*}*)**`-like
 
 proposed (an idea of the engineer's, for the info string): write the language as a class on the `code` directive the view already uses, `.. code::` with `:class: omega-code language-python`. observed (docutils 0.23 without Pygments): that is accepted with no message, while `.. code:: python` is replaced by a warning and the directive's source. It would show no highlighting in rST, and a hand-written `.. code:: python` would still be opaque to Ω. Not built: the info string is a listed known mismatch, and the 2026-12-06 decision leaves the remaining causes to named losses, so a new encoding is the user's call.
 
+## The info string (built 2026-12-08)
+
+decided (user, 2026-12-08): encode the language, and as the native directive argument, `.. code:: python`, in place of the class proposed above (README, "A code block's language in rST"). Known cost, accepted with the choice: docutils without Pygments reports the directive and shows its source. proposed (engineer): which languages qualify (README, same section); the others are still dropped.
+
+observed (2026-12-08):
+- `tools/md_parse_check.py cross`, 12,903 documents, before and after: meaning changed 714 to 129 (CommonMark), 713 to 128 (GFM), 668 to 122 (Pandoc). No document changes that did not before, and none gains a cause.
+- The other direction over 2,655 rST files (docutils' own, the corpus, Homebrew's): 1, 1 and 8 changed, the same as before.
+- `tools/spec_examples.py cross`, CommonMark spec: 28 to 23 (CommonMark and GFM flavors), 48 to 44 (Pandoc).
+- A hand-written directive of the view's exact form is now code to Ω. With no option line it reads the same whether indented with tabs or spaces.
+- The writes of `putget.rs`, Markdown into rST documents, compared one for one (548): 26 refused before are accepted, 10 go from `Untranslatable` to `Inexpressible` (inferred: refused for where they land, not traced), none accepted before is refused. Markdown documents' `Hidden` refusals fell from 24 to 2.
+- `scripts/check.sh`, outside the sandbox: 1059 passed, 0 failed, 41 page tests.
+
+Still open here: causes listed above, and where named losses are reported.
+
 ## proposed: what a first loss-code emitter needs
 
 *proposed* (engineer, 2026-12-07). Nothing here is built, and no code is emitted.

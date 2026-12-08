@@ -55,10 +55,11 @@ writes.
   lossless syntax tree;
 - `view --as md|rst FILE` prints it as viewed in the other format. It doesn't
   check its output, and some cases are known where viewing that output back
-  changes the document with nothing reported. The one met most often in real
-  documents is the language of a fenced code block, which the rST view leaves
-  out: about 5.6% of 12,631 real documents came back from rST with another
-  meaning, mostly for this reason (observed 2026-12-07). Also (observed
+  changes the document with nothing reported: about 1% of 12,903 real
+  documents came back from rST with another meaning, most often a heading
+  over several lines or a hard line break (observed 2026-12-08). The rST view
+  writes a code block's language as `.. code:: python`, which docutils without
+  Pygments reports and shows as source. Also (observed
   2026-11-30 and 2026-12-01 and 2026-12-02), in a Markdown code block, whitespace on a line
   of its own at the start or end of the code is lost through rST
   (`tasks/open/261130-rst-code-text-lost.md`). Observed 2026-12-06, also
@@ -722,7 +723,7 @@ list item or quote can.
    the block already means, nothing changes. This is GetPut for one block.
 2. Otherwise the view must be **faithful** for this block: reading its own view
    gives back what the block means. If it doesn't, the view hides part of the
-   block (the rST view of a fenced code block drops its language), the caller
+   block (the rST view of a titled link drops its title), the caller
    wrote `g` without sight of that part, and the write is refused. This way a
    write doesn't drop meaning that the view can't show. Merging the hidden part back from the
    old block is not attempted.
@@ -832,7 +833,7 @@ text), and the titles of `enclose_section` and `insert_section`.
 | `Heading` | `g` holds a heading |
 | `LockedContent` | `g` restores locked text |
 | `Unparsed` | `g` holds markup that couldn't be parsed, and the block didn't hold it already |
-| `Untranslatable` | `F`'s projector can't say what `g` says (a code language or a hard line break into rST) |
+| `Untranslatable` | `F`'s projector can't say what `g` says (a hard line break into rST) |
 | `Inexpressible` | no way of putting the text there reads back as intended (a list in place of the paragraph that introduces a literal block) |
 | `Formats` | the view is not in the other format |
 | `Write` | as for any write: unknown ID, not a block, not one run of text, not a container, no such position, locked |
@@ -1470,6 +1471,41 @@ meaning something else with nothing reported.)
   a container's prefix are counted the same way, so a tab on a list marker's
   own line is read at its column too.
 
+**A code block's language in rST** (**decided**, user, 2026-12-08: encode it,
+as the native directive argument;
+`tasks/open/261205-rst-view-silent-meaning-changes.md`). The rST view writes
+a code block that has a language as docutils' `code` directive with the
+language as its argument, which is what an rST author would write:
+
+```rst
+.. code:: python
+
+   x = 1
+```
+
+- **How it is written:** the head, a blank line, then the code three spaces
+  in. Code that also needs the classes described below has its option line
+  under the head, as it would without a language.
+- **Which languages** (*proposed*, engineer, 2026-12-08): one word that
+  begins with an ASCII letter or digit, holds no backquote and no character
+  docutils ends a line at, and is not `math` (a Markdown `math` fence reads as
+  math). Other languages, such as a braced `{r}` that reaches Ω with its
+  braces, are not written, and are lost across formats as before.
+- **What is read as a code block:** as for the spelling below, a directive
+  whose text is, character for character, what the view writes. A hand-written
+  directive of this form is therefore code to Ω, with its language. One with
+  another indentation, an option such as `:number-lines:`, or the name
+  `code-block` stays opaque.
+- **Cost** (*observed*, 2026-12-08, docutils 0.23 without Pygments): docutils
+  then reports "Cannot analyze code. Pygments package not found." and shows
+  the directive's source in place of the code. Read in docutils' source, not
+  run: with Pygments, a language it has no lexer for is reported in the same
+  way. Sphinx highlights through Pygments.
+- **Passed over:** a class on a bare `.. code::` (`language-python`), which
+  docutils accepts with no message but never highlights.
+- **To remove it:** drop the argument from `carrier::code_directive` and
+  `carrier::decode_code_directive`.
+
 **Code with shared indentation in rST** (*proposed*, engineer, 2026-11-30,
 `tasks/closed/261130-rst-literal-shared-indent.md`). A literal block can't
 hold indentation that all of a code block's non-blank lines have: its reader
@@ -1509,7 +1545,8 @@ option, and to say that this is Ω's spelling of a code block.
   is the directive's own, without the indentation of whatever holds it, and
   with `\n` for line endings, as for any opaque rST block. Every other
   directive stays opaque, so it comes back from another format as it was: for
-  example one with a language, another option or another option indentation,
+  example one with an argument the view wouldn't write, another option or
+  another option indentation,
   with code that a literal block would hold, with an extra blank line, or with
   whitespace at the end of a line that no class counts.
 - **Where it isn't used:** other code keeps the literal block. A paragraph
@@ -1634,8 +1671,8 @@ whitespace, which includes an empty one, goes to the
 
 - **What is written:** the comment's raw text is the fence the Markdown view
   writes for the code, with its language if that is a single word that
-  can follow the backticks (otherwise, as for other code in rST, it is not
-  written), and the lines as the code has them. The carrier's own rules apply
+  can follow the backticks (otherwise it is not written), and the lines as the
+  code has them. The carrier's own rules apply
   (README, Ω flavors): `esc` for line-special characters, a tail.
 - **What is read as code:** a carrier of kind `CODE_BLOCK` for Markdown whose
   text is, character for character, what the view writes for whitespace-only
@@ -1755,11 +1792,12 @@ over real documents and not by the spec examples):
 
 **Observed results:**
 - Every rST projection of every Markdown document is accepted by docutils with
-  no errors (49/49).
+  no errors (49/49). Since code languages are written (2026-12-08), docutils
+  without Pygments warns about each (9 of 21 corpus views have such a warning,
+  and no other message).
 - Across formats, every corpus document keeps its meaning except the known
   mismatches listed in `crates/omega-cli/tests/cross.rs`:
   - hard breaks, which rST can't express;
-  - code-block languages, which a plain literal block can't carry;
   - one panache-parser nesting deviation.
 
   Nested inline markup is no longer on the list: it crosses as an
@@ -1779,7 +1817,7 @@ mismatches.
 | Section heading | ATX or setext; explicit levels 1–6 | adornment style; level by order of first use | → rST: native, choosing adornment styles per level is trivia. → MD: depth > 6 has no heading; a raw HTML block (`<p role="heading" aria-level="7">`). Open: is that idiomatic enough? Observed (2026-11-08, harvested conversations): Markdown from chat starts at `###` or `##`, and rST has no absolute level, so Markdown → rST → Markdown returned such a section at level 1. Built (2026-11-08): an rST comment `.. omega:level N` before a title whose level is not its depth plus one; the reader applies it to the title after it and consumes it, and a comment that precedes no title stays an opaque comment. |
 | Thematic break / transition | native, anywhere | native, but docutils' transitions transform reports one at the start or end of a document or section, or two without body between | → rST: an rST comment marker in disallowed positions |
 | Block quote | `>` | indentation | native. rST **attribution** → MD: a final paragraph, preceded by an HTML-comment marker |
-| Code block | fenced (info string) or indented | literal block (`::`, quoted or indented); `code` directive with a language | native for literal ↔ indented/fenced. Language: MD info string ↔ docutils `.. code:: lang`. Indentation shared by all lines, tabs, whitespace at the end of a line and blank lines at the ends: proposed above; code of whitespace alone goes to the md block carrier, [Code in rST](#carriers-implemented-v0) |
+| Code block | fenced (info string) or indented | literal block (`::`, quoted or indented); `code` directive with a language | native for literal ↔ indented/fenced. Language: MD info string ↔ docutils `.. code:: lang` ([built](#carriers-implemented-v0)). Indentation shared by all lines, tabs, whitespace at the end of a line and blank lines at the ends: proposed above; code of whitespace alone goes to the md block carrier, [Code in rST](#carriers-implemented-v0) |
 | Bullet list | `-` `+` `*` | `-` `+` `*` `•` `‣` `⁃` | native; the bullet character is trivia (and outside a style's fixed choices) |
 | Enumerated list | arabic; `.` or `)`; start number | arabic, alpha, roman; `.` `)` `()`; `#` auto | → MD: alpha/roman and `(1)` have no syntax; arabic list plus an HTML-comment marker naming the enumerator kind |
 | Definition list | none (Pandoc/MyST extension) | native, with classifiers | → MD: open. A raw HTML `<dl>` hides inner Markdown; a structured comment marker plus paragraphs is the leading candidate |
@@ -1944,7 +1982,6 @@ Observed, cases the operations refuse:
 
 - a list placed next to a list of the same kind (they would merge);
 - in rST, a quote or literal block directly after a list;
-- in rST, a code block with a language (no plain spelling exists);
 - in rST, a new heading level ahead of the first use of a shallower one;
 - moving the only block out of a list item, when the empty item left behind
   would read as something else;
