@@ -1,4 +1,4 @@
-From 72809355740d257877d5d3ed590aafbdb373c995 Mon Sep 17 00:00:00 2001
+From 13e3c8cfb8288c751765697ee09713f0add9d097 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Fri, 4 Dec 2026 20:34:04 -0500
 Subject: [PATCH] fix(parser): continue a GFM pipe table over a line without a
@@ -22,7 +22,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  2 files changed, 136 insertions(+), 1 deletion(-)
 
 diff --git a/crates/panache-parser/src/parser/blocks/tables.rs b/crates/panache-parser/src/parser/blocks/tables.rs
-index a0b094b7..fe45f3fb 100644
+index cf94ff8c..76522565 100644
 --- a/crates/panache-parser/src/parser/blocks/tables.rs
 +++ b/crates/panache-parser/src/parser/blocks/tables.rs
 @@ -1643,6 +1643,49 @@ fn emit_pipe_table_row_content(
@@ -75,7 +75,7 @@ index a0b094b7..fe45f3fb 100644
  /// Try to parse a pipe table starting at the given position.
  /// Returns the number of lines consumed if successful.
  #[cfg(test)]
-@@ -1773,7 +1816,7 @@ pub(crate) fn prepare_pipe_table(
+@@ -1782,7 +1825,7 @@ pub(crate) fn prepare_pipe_table(
              break;
          }
          let (row, text) = prepare_pipe_table_row(window, end_pos, config);

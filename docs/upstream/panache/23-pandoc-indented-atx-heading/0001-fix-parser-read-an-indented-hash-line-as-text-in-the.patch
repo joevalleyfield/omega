@@ -1,4 +1,4 @@
-From aa6c0807dc80cf73fbb288c4c2347acf4a96d30f Mon Sep 17 00:00:00 2001
+From af15a5fb3d312cef100d40c5ea2d121aef1627d2 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Mon, 7 Dec 2026 10:42:55 -0500
 Subject: [PATCH] fix(parser): read an indented hash line as text in the Pandoc
@@ -31,7 +31,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_atx_heading_indented_pandoc.snap
 
 diff --git a/crates/panache-parser/src/parser/blocks/html_blocks.rs b/crates/panache-parser/src/parser/blocks/html_blocks.rs
-index e020455a..873b89c0 100644
+index 60877c4c..aa171b8a 100644
 --- a/crates/panache-parser/src/parser/blocks/html_blocks.rs
 +++ b/crates/panache-parser/src/parser/blocks/html_blocks.rs
 @@ -859,6 +859,31 @@ impl HtmlBlockParse<'_> {
@@ -146,10 +146,10 @@ index 848b3faa..c5ed7f80 100644
  fn parses_atx_heading_with_multiple_hashes() {
      let node = parse_blocks("### Subheading\n");
 diff --git a/crates/panache-parser/src/parser/core.rs b/crates/panache-parser/src/parser/core.rs
-index 4330518f..8ea31d83 100644
+index bf983e4f..730acd68 100644
 --- a/crates/panache-parser/src/parser/core.rs
 +++ b/crates/panache-parser/src/parser/core.rs
-@@ -568,6 +568,7 @@ fn plan<'a>(
+@@ -580,6 +580,7 @@ fn plan<'a>(
              *blocks.last_mut().unwrap() = Block::Setext(range, pos);
          } else if indent < 4
              && marker == Some(b'#')
@@ -158,10 +158,10 @@ index 4330518f..8ea31d83 100644
              && let Some(level) = try_parse_atx_heading(line)
          {
 diff --git a/crates/panache-parser/src/parser/core/containers.rs b/crates/panache-parser/src/parser/core/containers.rs
-index fd783ad5..6d8826e8 100644
+index 8918b9c8..35a7e1ce 100644
 --- a/crates/panache-parser/src/parser/core/containers.rs
 +++ b/crates/panache-parser/src/parser/core/containers.rs
-@@ -979,6 +979,21 @@ pub(super) struct Scope<'c> {
+@@ -1029,6 +1029,21 @@ pub(super) struct Scope<'c> {
      pub(super) first_directive_open: Option<DirectiveOpen>,
  }
  
@@ -183,7 +183,7 @@ index fd783ad5..6d8826e8 100644
  pub(super) fn plan<'a>(
      source_lines: &'a [&'a str],
      start: usize,
-@@ -5194,6 +5209,22 @@ pub(super) fn plan<'a>(
+@@ -5394,6 +5409,22 @@ pub(super) fn plan<'a>(
              continue;
          } else if !note_opener
              && (!commonmark || commonmark_list_indent(line, list_frame_start, list_columns) < 4)
@@ -233,17 +233,17 @@ index 00000000..d1e82085
 +\newpage
 + ## after raw TeX
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index 3c5265bf..8ed11605 100644
+index 96a8317d..d64a86ce 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
-@@ -791,6 +791,7 @@ golden_test_cases!(
+@@ -792,6 +792,7 @@ golden_test_cases!(
      all_punctuation_escapes_pandoc,
      atx_closing_run_and_attributes,
      atx_empty_with_closing_fence,
 +    atx_heading_indented_pandoc,
-     atx_heading_in_quoted_list_item_commonmark,
-     atx_heading_in_quoted_list_item_pandoc,
-     atx_in_lazy_blockquote_paragraph_pandoc,
+     atx_inline_attributes_pandoc,
+     atx_heading_multiline_code,
+     atx_heading_multiline_title,
 diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_atx_heading_indented_pandoc.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_atx_heading_indented_pandoc.snap
 new file mode 100644
 index 00000000..02e1332a

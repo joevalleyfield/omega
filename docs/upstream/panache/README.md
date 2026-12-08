@@ -17,6 +17,8 @@ fail without them. The user decides what goes upstream, and when.
 
 **2026-12-06 (landed; `tasks/recurring/runs/261205-panache-fork-maintenance.md`):** Ω's `omega` is upstream `80c2e399` (the two-phase block parser, `b484c5b9`) plus one commit, draft 22 as `72809355`. Drafts 11 to 21 are **dropped, not offered**: upstream's parser alone reads every input of their tests, so no fork commit carries them (their folders, `pr.md` texts and saved patches stay as a record; the patches apply to `ce64d4e0` and no longer to upstream `main`). The old tip is `omega-pre-80c2e399` (`410947ca`). The one saved patch that is current is draft 22's, regenerated against `80c2e399`. PR and issue states, read with `gh` on 2026-12-05: #564 to #567 and #573 to #575 merged; none of ours is open; the only open upstream PR is the release PR #648. Where a draft's notes below say it is "landed on `omega`", that was true of the stack before this date.
 
+**2026-12-08 (`tasks/recurring/runs/261208-panache-fork-maintenance.md`):** Ω's `omega` is upstream `ac0bd340` plus drafts 22 (`13e3c8cf`) and 23 (`af15a5fb`), both still needed there. Their saved patches were regenerated, and each applies alone to `ac0bd340`. The hashes and bases in the notes on 22 and 23 below are those of the dates they were written. PR states, read with `gh`: as on 2026-12-05, with the release PR #648 still the only open upstream PR.
+
 Earlier status: the branches were published on the public fork,
 [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).
 Issues and PRs follow the plan the user approved: issues first for the larger
