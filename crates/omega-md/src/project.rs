@@ -10,7 +10,10 @@
 //!   or `<autolink>`, `\` hard breaks.
 //! - Lists are tight when every item is a single paragraph.
 //! - Text is escaped so it reads back as the same values, flavor markup
-//!   included (a GFM emoji's `:`, a Pandoc citation's `@`).
+//!   included (a GFM emoji's `:`, a Pandoc citation's `@`, and what Pandoc
+//!   would take for a list or definition marker).
+//! - A paragraph or title that the default spelling would get misread is
+//!   spelled another way (`respell`).
 //!
 //! - **Math:** [`CommonMark`] reads no math, so it carries a `Math` node (see
 //!   below). [`Pandoc`] writes `$…$` and `$$…$$`, which Pandoc and GFM read
@@ -50,10 +53,12 @@
 //!   alphabetic or Roman numbering (`loweralpha`, `upperalpha`,
 //!   `lowerroman`, `upperroman`).
 
-use omega_core::{Kind, NodeId, Project, Tree};
+use std::cell::{Cell, RefCell};
 
-use crate::base64;
+use omega_core::{Embed, Kind, NodeId, Project, Tree};
+
 use crate::math_layout;
+use crate::{Flavor, Panache, base64};
 
 /// The CommonMark projector.
 #[derive(Debug, Default, Clone, Copy)]
@@ -70,6 +75,13 @@ fn write(tree: &Tree, source: &str, dollars: bool, gfm: bool) -> String {
         source,
         dollars,
         gfm,
+        spelling: RefCell::default(),
+        depth: Cell::new(0),
+        mask: Cell::new(None),
+        items: Cell::new(0),
+        paragraph: Cell::new(false),
+        nesting: Cell::new(0),
+        follower: Cell::new(false),
     };
     let lines = writer.blocks(&tree.node(tree.root()).children);
     let mut out = lines.join("\n");
@@ -190,6 +202,9 @@ fn fitted_list(blocks: &str, replaced: &str) -> Vec<String> {
     }
 }
 
+/// One row of a tree's meaning.
+type Row = (usize, Kind, std::collections::BTreeMap<String, String>);
+
 struct Writer<'t> {
     tree: &'t Tree,
     source: &'t str,
@@ -197,7 +212,54 @@ struct Writer<'t> {
     dollars: bool,
     /// Hold a displayed equation to GFM's rules, not Pandoc's.
     gfm: bool,
+    /// How the paragraph or title being written is spelled.
+    spelling: RefCell<Spelling>,
+    /// How many emphasis and strong nodes hold what is being written.
+    depth: Cell<usize>,
+    /// The delimiters of the outermost of those, if they were chosen.
+    mask: Cell<Option<u8>>,
+    /// How many list items hold what is being written.
+    items: Cell<usize>,
+    /// Whether the inline content being written is a paragraph's.
+    paragraph: Cell<bool>,
+    /// How deep in nested inline content the writer is.
+    nesting: Cell<usize>,
+    /// Whether the node being written is right after an emphasis or strong.
+    follower: Cell<bool>,
 }
+
+/// The choices of spelling that leave a document's meaning alone and are made
+/// differently only where the default spelling is read otherwise.
+#[derive(Debug, Default, Clone)]
+struct Spelling {
+    /// A code span over several lines takes the shortest delimiter that holds
+    /// it, so that no line starts with the three backquotes of a fence.
+    short_code: bool,
+    /// A continuation line that would open a block is indented four columns,
+    /// where no block can start.
+    indent: bool,
+    /// For an outermost emphasis or strong: which depths of what it holds
+    /// (bits 0 to 3, bit 0 being itself) are written with underscores, and
+    /// whether ([`SWAP`]) one right after another takes the other delimiter.
+    underscores: Vec<(NodeId, u8)>,
+}
+
+/// One change to a [`Spelling`].
+#[derive(Clone, Copy)]
+enum Choice {
+    ShortCode,
+    Indent,
+    /// One pattern of underscores for every node that may need one.
+    All(u8),
+    Underscores(NodeId, u8),
+}
+
+/// The delimiter patterns tried for one, the likeliest first: underscores
+/// for the inner one, for the outer one, then alternating, then the rest.
+const MASKS: [u8; 15] = [2, 1, 10, 5, 4, 6, 3, 7, 8, 9, 11, 12, 13, 14, 15];
+
+/// The bit of a pattern that tells apart two nodes side by side.
+const SWAP: u8 = 16;
 
 impl Writer<'_> {
     fn attr(&self, id: NodeId, key: &str) -> Option<&str> {
@@ -231,11 +293,7 @@ impl Writer<'_> {
         let node = self.tree.node(id);
         match &node.kind {
             Kind::Section { level } => self.section(id, *level),
-            Kind::Paragraph => self
-                .inlines(&node.children)
-                .lines()
-                .map(str::to_owned)
-                .collect(),
+            Kind::Paragraph => self.respell(id, || self.paragraph_lines(id), |l| l.join("\n")),
             Kind::BlockQuote => {
                 let lines: Vec<String> = self
                     .blocks(&node.children)
@@ -292,7 +350,21 @@ impl Writer<'_> {
             .children
             .iter()
             .find(|&&c| self.tree.node(c).kind == Kind::Title)
-            .map(|&t| self.inlines(&self.tree.node(t).children))
+            .map(|&t| {
+                let render = || {
+                    let text = self.inlines(&self.tree.node(t).children);
+                    text.split('\n').map(str::to_owned).collect()
+                };
+                // Read back as a heading of the same form as the one written.
+                let document = |lines: &[String]| {
+                    if lines.len() > 1 && level <= 2 {
+                        format!("{}\n===\n", lines.join("\n"))
+                    } else {
+                        format!("# {}\n", self.keep_hashes(lines.join(" ")))
+                    }
+                };
+                self.respell(t, render, document).join("\n")
+            })
             .unwrap_or_default();
         let mut out = Vec::new();
         if title.contains('\n') && level <= 2 {
@@ -316,6 +388,153 @@ impl Writer<'_> {
         if !body.is_empty() {
             out.push(String::new());
             out.extend(body);
+        }
+        out
+    }
+
+    fn paragraph_lines(&self, id: NodeId) -> Vec<String> {
+        let was = self.paragraph.replace(true);
+        let text = self.inlines(&self.tree.node(id).children);
+        self.paragraph.set(was);
+        let indent = self.spelling.borrow().indent;
+        text.lines()
+            .enumerate()
+            .map(|(i, line)| {
+                if indent && i > 0 && opens_in_paragraph(line) {
+                    format!("    {line}")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect()
+    }
+
+    /// The lines of a paragraph or title (`id`), in the default spelling if
+    /// that is read back as `id` means. Where it can be misread (emphasis in
+    /// or against emphasis, a line that looks like the start of a block) it is
+    /// read, with `document` making a Markdown text of the lines, and other
+    /// spellings are tried one change at a time. One is kept if it brings back
+    /// everything, or more from one end of the block and no less from the
+    /// other.
+    fn respell(
+        &self,
+        id: NodeId,
+        render: impl Fn() -> Vec<String>,
+        document: impl Fn(&[String]) -> String,
+    ) -> Vec<String> {
+        let outer = self.spelling.take();
+        let mut lines = render();
+        let crowded = self.crowded(id);
+        if !crowded.is_empty() || lines.iter().any(|l| opens_in_paragraph(l)) {
+            let want = self.tree.semantic_subtree(self.source, id);
+            let mut best = self.agreement(&want, &document(&lines));
+            let mut kept = Spelling::default();
+            let patterns = || MASKS.into_iter().chain(MASKS.map(|m| m | SWAP));
+            let all = patterns().filter(|_| !crowded.is_empty()).map(Choice::All);
+            let each = crowded
+                .iter()
+                .flat_map(|&n| patterns().map(move |m| Choice::Underscores(n, m)));
+            // Each choice costs a reading of the block, so a long block with
+            // much that stays misread gets fewer.
+            let bytes: usize = lines.iter().map(String::len).sum();
+            let tries = 64 + 1_000_000 / (bytes + 1);
+            for choice in [Choice::ShortCode, Choice::Indent]
+                .into_iter()
+                .chain(all)
+                .chain(each)
+                .take(tries)
+            {
+                if best.0 == want.len() {
+                    break;
+                }
+                let mut trial = kept.clone();
+                match choice {
+                    Choice::ShortCode => trial.short_code = true,
+                    Choice::Indent => trial.indent = true,
+                    Choice::All(mask) => {
+                        trial.underscores = crowded.iter().map(|&n| (n, mask)).collect();
+                    }
+                    Choice::Underscores(node, mask) => {
+                        trial.underscores.retain(|&(n, _)| n != node);
+                        trial.underscores.push((node, mask));
+                    }
+                }
+                *self.spelling.borrow_mut() = trial.clone();
+                let spelled = render();
+                if spelled == lines {
+                    continue;
+                }
+                let found = self.agreement(&want, &document(&spelled));
+                let whole = found.0 == want.len();
+                if whole || (found != best && found.0 >= best.0 && found.1 >= best.1) {
+                    (best, kept, lines) = (found, trial, spelled);
+                }
+            }
+        }
+        *self.spelling.borrow_mut() = outer;
+        lines
+    }
+
+    /// How much of `want` the Markdown text `document` reads back as: how many
+    /// rows agree from the start and from the end, both `want.len()` if all do.
+    fn agreement(&self, want: &[Row], document: &str) -> (usize, usize) {
+        let flavor = match (self.dollars, self.gfm) {
+            (_, true) => Flavor::Gfm,
+            (true, false) => Flavor::Pandoc,
+            (false, false) => Flavor::CommonMark,
+        };
+        let tree = Panache::new(flavor).embed(document);
+        // The block itself: a title is inside its section.
+        let mut at = tree.root();
+        loop {
+            let [only] = tree.node(at).children[..] else {
+                return (0, 0);
+            };
+            at = only;
+            if !matches!(tree.node(at).kind, Kind::Section { .. }) {
+                break;
+            }
+        }
+        let got = tree.semantic_subtree(document, at);
+        if got == want {
+            return (want.len(), want.len());
+        }
+        let start = want.iter().zip(&got).take_while(|(a, b)| a == b).count();
+        let end = want
+            .iter()
+            .rev()
+            .zip(got.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        (start.min(want.len() - 1), end.min(want.len() - 1))
+    }
+
+    /// The emphasis and strong nodes under `id`, outside any other, whose
+    /// delimiters can run into another's: those that hold one, and those right
+    /// after one.
+    fn crowded(&self, id: NodeId) -> Vec<NodeId> {
+        let emphasis = |n: NodeId| matches!(self.tree.node(n).kind, Kind::Emphasis | Kind::Strong);
+        let mut out: Vec<NodeId> = Vec::new();
+        let mut stack = vec![(id, None)];
+        while let Some((n, holder)) = stack.pop() {
+            let children = &self.tree.node(n).children;
+            if holder.is_none() {
+                let after = children
+                    .windows(2)
+                    .filter(|w| emphasis(w[0]) && emphasis(w[1]));
+                out.extend(after.map(|w| w[1]));
+            }
+            let holder: Option<NodeId> = match holder {
+                Some(outer) if emphasis(n) => {
+                    if !out.contains(&outer) {
+                        out.push(outer);
+                    }
+                    holder
+                }
+                None if emphasis(n) => Some(n),
+                _ => holder,
+            };
+            stack.extend(children.iter().rev().map(|&c| (c, holder)));
         }
         out
     }
@@ -358,7 +577,9 @@ impl Writer<'_> {
             let children = &self.tree.node(item).children;
             // An item's first block starts on the marker's line, a block
             // carrier included (CommonMark starts an HTML block there).
+            self.items.set(self.items.get() + 1);
             let lines = self.blocks(children);
+            self.items.set(self.items.get() - 1);
             if lines.is_empty() {
                 out.push(marker);
                 continue;
@@ -429,6 +650,9 @@ impl Writer<'_> {
     /// node at a time, so what two neighbours would spell together is handled
     /// here.
     fn inlines(&self, children: &[NodeId]) -> String {
+        self.nesting.set(self.nesting.get() + 1);
+        // Only a paragraph's own text starts its lines.
+        let lists = self.dollars && !self.gfm && self.paragraph.get() && self.nesting.get() == 1;
         let mut out = String::new();
         // Where the latest node other than text started, if it is the latest
         // node written.
@@ -437,9 +661,18 @@ impl Writer<'_> {
             let at_line_start = out.is_empty() || out.ends_with('\n');
             if self.tree.node(child).kind == Kind::Text {
                 let value = self.attr(child, "value").unwrap_or("");
-                let text = self.text(value, at_line_start);
+                let mut text = self.text(value, at_line_start);
                 if text.is_empty() {
                     continue;
+                }
+                if lists {
+                    let start = LineStart {
+                        text: at_line_start,
+                        first: out.is_empty(),
+                        in_item: self.items.get() > 0,
+                        followed: i + 1 < children.len(),
+                    };
+                    text = escape_markers(&text, start);
                 }
                 if let Some(start) = markup.take()
                     && self.would_join(&out, start, &text)
@@ -449,6 +682,12 @@ impl Writer<'_> {
                 out.push_str(&text);
                 continue;
             }
+            self.follower.set(
+                i > 0 && {
+                    let before = &self.tree.node(children[i - 1]).kind;
+                    matches!(before, Kind::Emphasis | Kind::Strong)
+                },
+            );
             let piece = if self.tree.node(child).kind == Kind::Math {
                 // A closing `$` followed by a digit doesn't close.
                 let digit_next = children.get(i + 1).is_some_and(|&n| {
@@ -466,6 +705,47 @@ impl Writer<'_> {
             markup = Some(out.len());
             out.push_str(&piece);
         }
+        self.nesting.set(self.nesting.get() - 1);
+        out
+    }
+
+    /// Emphasis or strong, in the delimiters chosen for the nest it is in.
+    fn emphasis(&self, id: NodeId) -> String {
+        let node = self.tree.node(id);
+        let strong = node.kind == Kind::Strong;
+        let depth = self.depth.get();
+        let outer = self.mask.get();
+        let follower = self.follower.take();
+        if depth == 0 {
+            let spelling = self.spelling.borrow();
+            let chosen = spelling.underscores.iter().find(|&&(n, _)| n == id);
+            self.mask.set(chosen.map(|&(_, mask)| mask));
+        }
+        self.depth.set(depth + 1);
+        let width = if strong { 2 } else { 1 };
+        let out = match (self.mask.get(), &node.children[..]) {
+            (Some(mask), children) => {
+                let swap = follower && mask & SWAP != 0;
+                let mark = if (mask >> (depth % 4) & 1 == 1) != swap {
+                    "_"
+                } else {
+                    "*"
+                };
+                let mark = mark.repeat(width);
+                format!("{mark}{}{mark}", self.inlines(children))
+            }
+            // Emphasis that holds only emphasis would print `**…**`, which
+            // reads as strong; the inner one takes underscores (`*_a_*`).
+            (None, &[only]) if !strong && self.tree.node(only).kind == Kind::Emphasis => {
+                format!("*_{}_*", self.inlines(&self.tree.node(only).children))
+            }
+            (None, children) => {
+                let mark = "*".repeat(width);
+                format!("{mark}{}{mark}", self.inlines(children))
+            }
+        };
+        self.depth.set(depth);
+        self.mask.set(outer);
         out
     }
 
@@ -494,16 +774,11 @@ impl Writer<'_> {
         match &node.kind {
             Kind::Text => self.text(self.attr(id, "value").unwrap_or(""), false),
             Kind::Math => self.math_inline(id, false),
-            // Emphasis that holds only emphasis would print `**…**`, which
-            // reads as strong; the inner one takes underscores (`*_a_*`).
-            Kind::Emphasis => match node.children[..] {
-                [only] if self.tree.node(only).kind == Kind::Emphasis => {
-                    format!("*_{}_*", self.inlines(&self.tree.node(only).children))
-                }
-                _ => format!("*{}*", self.inlines(&node.children)),
-            },
-            Kind::Strong => format!("**{}**", self.inlines(&node.children)),
-            Kind::InlineCode => code_span(self.attr(id, "value").unwrap_or("")),
+            Kind::Emphasis | Kind::Strong => self.emphasis(id),
+            Kind::InlineCode => {
+                let short = self.spelling.borrow().short_code;
+                code_span(self.attr(id, "value").unwrap_or(""), short)
+            }
             Kind::HardBreak => "\\\n".to_owned(),
             Kind::Link => self.link(id),
             Kind::Opaque { format, kind } => {
@@ -608,9 +883,16 @@ fn longest_run(text: &str, c: char) -> usize {
     text.split(|x| x != c).map(str::len).max().unwrap_or(0)
 }
 
-/// A code span that reads back as `value`.
-fn code_span(value: &str) -> String {
-    let fence = "`".repeat(longest_run(value, '`') + 1);
+/// A code span that reads back as `value`. Its delimiter is longer than any
+/// run of backquotes in it, or, if `short` and the span has several lines, the
+/// shortest run that it doesn't hold.
+fn code_span(value: &str, short: bool) -> String {
+    let longest = longest_run(value, '`');
+    let width = (short && value.contains('\n'))
+        .then(|| (1..=longest).find(|&n| value.split(|c| c != '`').all(|run| run.len() != n)))
+        .flatten()
+        .unwrap_or(longest + 1);
+    let fence = "`".repeat(width);
     let pad = value.starts_with('`')
         || value.ends_with('`')
         || (value.starts_with(' ') && value.ends_with(' ') && value.trim() != "");
@@ -619,6 +901,117 @@ fn code_span(value: &str) -> String {
     } else {
         format!("{fence}{value}{fence}")
     }
+}
+
+/// Whether `line`, in a paragraph, looks like the start of a block.
+fn opens_in_paragraph(line: &str) -> bool {
+    let text = line.trim_start_matches(' ');
+    line.len() - text.len() < 4 && (opens_block(text) || text.starts_with(['|', ':']))
+}
+
+/// Where a text node stands, for [`escape_markers`].
+#[derive(Clone, Copy)]
+struct LineStart {
+    /// The text starts a line,
+    text: bool,
+    /// and that line is the paragraph's first.
+    first: bool,
+    in_item: bool,
+    /// Other markup follows the text, so its last line goes on.
+    followed: bool,
+}
+
+/// Escaped text with a backslash in each marker that Pandoc would take for the
+/// start of a list or a definition at the start of a line. A line after the
+/// paragraph's first starts a list only in a list item.
+fn escape_markers(text: &str, start: LineStart) -> String {
+    let last = text.matches('\n').count();
+    let lines: Vec<String> = text
+        .split('\n')
+        .enumerate()
+        .map(|(i, line)| {
+            let mut out = line.to_owned();
+            if i > 0 || start.text {
+                let list = (i == 0 && start.first) || start.in_item;
+                // A stand-in for what follows on the line.
+                let rest = if i == last && start.followed { "x" } else { "" };
+                if let Some(at) = pandoc_marker(&format!("{line}{rest}"), list) {
+                    out.insert(at, '\\');
+                }
+            }
+            out
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// Where a backslash stops `line` from starting with a Pandoc marker: `:` of a
+/// definition, and (if `list`) the markers of a fancy or an example list, such
+/// as `a)`, `iv.`, `(1)` or `(@)`. The decimal and `#` forms without a leading
+/// parenthesis are escaped by [`escape`] already.
+fn pandoc_marker(line: &str, list: bool) -> Option<usize> {
+    let ends = |rest: &str| rest.is_empty() || rest.starts_with([' ', '\t']);
+    if let Some(rest) = line.strip_prefix(':') {
+        return ends(rest).then_some(0);
+    }
+    if !list {
+        return None;
+    }
+    let example = |name: &str| {
+        name.strip_prefix('@').is_some_and(|label| {
+            label
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+        })
+    };
+    let letter =
+        |name: &str| name.len() == 1 && name.starts_with(|c: char| c.is_ascii_alphabetic());
+    if let Some(inner) = line.strip_prefix('(') {
+        let (name, rest) = inner.split_once(')')?;
+        let digits = !name.is_empty() && name.chars().all(|c| c.is_ascii_digit());
+        let marker = digits || name == "#" || letter(name) || roman(name) || example(name);
+        return (marker && ends(rest)).then_some(0);
+    }
+    let at = line.find(['.', ')'])?;
+    let (name, rest) = line.split_at(at);
+    let (delimiter, rest) = rest.split_at(1);
+    // A capital and a period are an initial unless two spaces follow.
+    let initial = delimiter == "." && name.len() == 1 && name.starts_with(char::is_uppercase);
+    let spaced = !initial || rest.is_empty() || rest.starts_with("  ");
+    ((letter(name) || roman(name) || example(name)) && ends(rest) && spaced).then_some(at)
+}
+
+/// Whether `name` is a Roman numeral as Pandoc reads one: in one case, with
+/// any number of `m`, `c`, `x` and `i` in their places.
+fn roman(name: &str) -> bool {
+    if name.chars().any(char::is_lowercase) && name.chars().any(char::is_uppercase) {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    for (numeral, repeats) in [
+        ("m", true),
+        ("cm", false),
+        ("d", false),
+        ("cd", false),
+        ("c", true),
+        ("xc", false),
+        ("l", false),
+        ("xl", false),
+        ("x", true),
+        ("ix", false),
+        ("v", false),
+        ("iv", false),
+        ("i", true),
+    ] {
+        while let Some(after) = rest.strip_prefix(numeral) {
+            rest = after;
+            if !repeats {
+                break;
+            }
+        }
+    }
+    !lower.is_empty() && rest.is_empty()
 }
 
 /// A link destination: bare if it's simple, else in angle brackets.

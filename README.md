@@ -54,8 +54,8 @@ writes.
 - `sem FILE` and `tree FILE` show a `.md` or `.rst` file's semantic tree and
   lossless syntax tree;
 - `view --as md|rst FILE` prints it as viewed in the other format. It doesn't
-  check its output, and some cases are known where viewing that output back
-  changes the document with nothing reported: about 1% of 12,903 real
+  check its output as a whole, and some cases are known where viewing that output
+  back changes the document with nothing reported: about 1% of 13,065 real
   documents came back from rST with another meaning, most often a heading
   over several lines or a hard line break (observed 2026-12-08). The rST view
   writes a code block's language as `.. code:: python`, which docutils without
@@ -1789,6 +1789,35 @@ over real documents and not by the spec examples):
   Pandoc view `\@` where `@name` would be read as a citation. Ω's readers take
   any name for an emoji, so the view can add a backslash that GitHub, which
   knows a fixed list of names, did not need (`10\:30: sharp`).
+
+**Spellings the Markdown view reads back** (*observed*, 2026-12-08, same task,
+causes 21 and 29 to 31). Which delimiter an emphasis takes, how long a code
+span's delimiter is and how a continuation line is indented are trivia, and the
+default choice is sometimes read as something else. The view (*proposed*,
+engineer) therefore reads a paragraph or heading with Ω's own reader for the
+flavor when it holds emphasis within or against emphasis, or a line that looks
+like the start of a block. Where the default spelling is not read as the
+document means, it tries these, and keeps what brings the meaning back:
+- underscores for some of the nested or neighbouring emphasis (`*(_a_)*`, which
+  `pandoc` needs; `*(*a*)*` stays where the reader takes it);
+- for a code span over several lines, the shortest run of backquotes that it
+  does not hold, so that no line starts with a fence's three;
+- four columns of indentation on a continuation line that would open a block
+  (a line of `~` inside a strikethrough).
+
+A paragraph that no spelling brings back keeps the default, or the spelling
+that brings back more from one end and no less from the other. The check is
+only as good as Ω's reader: where it differs from `cmark-gfm` or `pandoc`, the
+view follows Ω's reading of the document.
+
+**Pandoc's list markers** (*observed*, 2026-12-08, `pandoc` 3.14, cause 30).
+Pandoc numbers lists with letters, Roman numerals, parentheses and `@`, and
+reads `:` as a definition's marker. The Pandoc view escapes text of those
+shapes where it would start one: on a paragraph's first line (`p\. 5`, `\(1)`),
+on a later line inside a list item, and for `:` on any line. A capital and a
+period before a single space (`A. Lovelace`) is an initial to Pandoc and stays.
+A `:` followed by a space is escaped on a first line even with no term before
+it, which gains a backslash the reader did not need.
 
 **Observed results:**
 - Every rST projection of every Markdown document is accepted by docutils with

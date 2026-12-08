@@ -575,3 +575,122 @@ fn text_a_flavor_would_read_as_its_own_markup_is_escaped() {
     let rst = "a :a: @b\n";
     assert_eq!(markdown_view(rst, Flavor::CommonMark), rst);
 }
+
+#[test]
+fn nested_emphasis_is_respelled_where_one_delimiter_would_be_misread() {
+    // Found over real documents: the view wrote `*` for the outer and the
+    // inner emphasis alike, and the runs paired otherwise on the way back.
+    for markdown in [
+        "_(_a_)_\n",
+        "__,__a____\n",
+        "_a _a_._\n",
+        "_*a*\\b_\n",
+        "_____<_>______\n",
+        "x _(_a_)_ y, _(_b_)_ z\n",
+        "# _(_a_)_\n",
+        "> - [_(_a_)_](/u)\n",
+        "_*a*\\b_ and plain *c*\n",
+        // Two side by side: their delimiters make one run.
+        "*)*_a_\n",
+        "_*)*_a__\n",
+    ] {
+        for flavor in FLAVORS {
+            keeps_meaning_through_rst(markdown, flavor);
+        }
+    }
+    // Pandoc reads this one otherwise (a space inside emphasis, a known
+    // mismatch), so it is a case for the other two.
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        keeps_meaning_through_rst("_a _|___\n", flavor);
+    }
+    // Inside a word `_` neither opens nor closes, so there the outer one takes
+    // the underscores.
+    keeps_meaning_through_rst("_a*,*_\n", Flavor::Pandoc);
+    // A spelling the flavor already reads right stays as it was.
+    let (_, back) = there_and_back("**a *b* c** and *d **e** f*\n", Flavor::Pandoc);
+    assert_eq!(back, "**a *b* c** and *d **e** f*\n");
+    let (_, back) = there_and_back("_(_a_)_\n", Flavor::CommonMark);
+    assert_eq!(back, "*(*a*)*\n");
+}
+
+#[test]
+fn a_code_span_over_lines_does_not_open_a_fence() {
+    // Found over real documents (Pandoc): the delimiter, one longer than the
+    // longest run in the code, began a line with three backquotes.
+    for markdown in [
+        ":\n ````\n``\n````\n",
+        "````\n``\n````\n",
+        "a ```` b\n`` ```` c\n",
+        "- ````\n  ``\n  ````\n",
+    ] {
+        keeps_meaning_through_rst(markdown, Flavor::Pandoc);
+    }
+    // A span on one line keeps the longer delimiter.
+    let (_, back) = there_and_back("```` `` ````\n", Flavor::Pandoc);
+    assert_eq!(back, "``` `` ```\n");
+}
+
+#[test]
+fn a_continuation_line_of_an_inline_does_not_open_a_block() {
+    // Found over real documents (an indented caret line of a traceback): the
+    // text of a strikethrough over several lines is kept without the lines'
+    // indentation, and a line of tildes then opened a fence.
+    for markdown in [
+        "~~**a**\n    ~~~\n",
+        "~~a\n    ~~~^^^\nb\n",
+        "> - ~~**a**\n>     ~~~\n",
+    ] {
+        for flavor in [Flavor::Gfm, Flavor::Pandoc] {
+            keeps_meaning_through_rst(markdown, flavor);
+        }
+    }
+}
+
+#[test]
+fn text_pandoc_would_take_for_a_list_marker_is_escaped() {
+    // Pandoc numbers lists with letters, Roman numerals and parentheses too,
+    // and the view wrote such text bare.
+    for marker in [
+        "(1)", "(a)", "a)", "a.", "A)", "(A)", "i.", "iv)", "mix.", "(@)", "@)",
+    ] {
+        let delimiter = marker.len() - 1;
+        let text = if marker.starts_with('(') {
+            format!("\\{marker}")
+        } else {
+            format!("{}\\{}", &marker[..delimiter], &marker[delimiter..])
+        };
+        for markdown in [
+            format!("{text} b\n"),
+            format!("- {text} b\n"),
+            format!("- x\n  {text} b\n"),
+            format!("> {text}\n"),
+        ] {
+            keeps_meaning_through_rst(&markdown, Flavor::Pandoc);
+        }
+    }
+    for markdown in [
+        "\\(#) b\n",
+        "#\\) b\n",
+        "x\n\n\\: b\n",
+        "x\n\\: b\n",
+        "A\\.  b\n",
+    ] {
+        keeps_meaning_through_rst(markdown, Flavor::Pandoc);
+    }
+    // No backslash where Pandoc reads text, nor in a flavor without such lists.
+    for plain in [
+        "x\na) b\n",
+        "A. Smith\n",
+        "did. so\n",
+        "(see) this\n",
+        "a.b\n",
+        ":a\n",
+    ] {
+        let (_, back) = there_and_back(plain, Flavor::Pandoc);
+        assert_eq!(back, plain);
+    }
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        let (_, back) = there_and_back("a) b\n\n(1) c\n", flavor);
+        assert_eq!(back, "a) b\n\n(1) c\n");
+    }
+}

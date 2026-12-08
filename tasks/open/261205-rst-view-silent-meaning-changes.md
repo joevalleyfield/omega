@@ -52,7 +52,7 @@ Open causes from the reduction (all observed 2026-12-07; example numbers are the
 18. **A non-breaking space in a link destination** (507) becomes an ordinary space. docutils 0.23 deletes it even when escaped, so rST can't hold it.
 19. **A line break in a link destination** (Pandoc 490, 491) drops the link and leaves its text. rST can't hold the line break. proposed: write it as an escaped space, which keeps the link (docutils reads `\ ` in a URI as a space, and `pandoc` gives the same URL for a space as for the break).
 20. **Space at the inner edge of emphasis or strong** (Pandoc 158, 366, 367, 371, 391, 397, 409, 427, 470 to 472) moves outside it, and is dropped at a paragraph's end. rST markup can't begin or end with space. The rendered difference is slight.
-21. **Emphasis inside emphasis, strong inside strong, in the Pandoc view** (373, 389, 407, 425): rST carries them, and the Markdown view writes `*(*a*)*`, which Pandoc reads otherwise. A plain view bug, not fixed: proposed, spell the inner one with underscores where it is not inside a word.
+21. **Emphasis inside emphasis, strong inside strong, in the Pandoc view** (373, 389, 407, 425): rST carries them, and the Markdown view writes `*(*a*)*`, which Pandoc reads otherwise. A plain view bug, not fixed: proposed, spell the inner one with underscores where it is not inside a word. **Fixed 2026-12-08** ("Causes 21 and 29 to 31", below).
 22. **HTML comments in the Pandoc flavor** (177, 183): the Markdown view places a comment so that it is read as another kind of node. Not reduced further.
 
 Known mismatches, listed elsewhere and counted here: hard line break (16, 90, 226, 633 to 639, 644, 646), code block info string (24, 34, 142, 143, 146, 161), link title (22, 32, 482, 505, 506, 508 to 510). Cause 3 is 61, cause 7 is 81, 82, 95.
@@ -99,9 +99,9 @@ New causes still open (synthetic inputs, observed with `cross_probe`):
 
 27. **A bare URL after an escape** (GFM): in `a \"http://x.test\" b` Ω's reader makes no link, and the view writes `a "http://x.test" b`, which it reads as one. observed: `cmark-gfm` links both texts (the first with the backslash in the address), so the difference is in the reading of the source, in the parser, and a view that escaped the URL would take away a link GitHub shows. Not fixed; a lead for the parser fork (`261126-lossy-markdown-parses`, recurring fork maintenance).
 28. **A document with no final newline** that ends in an HTML comment, table or other opaque block: the view ends the file with a newline, which that block's raw text then holds. The rendering is the same. Not fixed.
-29. **A code span over several lines** (Pandoc, 2 documents): a line of it that starts with backquotes becomes a fence in the Markdown view.
-30. **Text that Pandoc takes for a list marker** (`\(1) a` at the start of a list item) is written bare by the Pandoc view.
-31. **An opaque inline over several lines** (`~~__a__` newline, four spaces, `~~~` in GFM): the view drops the continuation's indentation and the line opens a fence (1 document).
+29. **A code span over several lines** (Pandoc, 2 documents): a line of it that starts with backquotes becomes a fence in the Markdown view. **Fixed 2026-12-08.**
+30. **Text that Pandoc takes for a list marker** (`\(1) a` at the start of a list item) is written bare by the Pandoc view. **Fixed 2026-12-08.**
+31. **An opaque inline over several lines** (`~~__a__` newline, four spaces, `~~~` in GFM): the view drops the continuation's indentation and the line opens a fence (1 document). **Fixed 2026-12-08.**
 
 Cause 21 occurs in CommonMark and GFM too (`_}*)*-_` comes back as `*}*)**`-like text that reads otherwise), not only in Pandoc; the documents read are test output whose underscores pair up as emphasis.
 
@@ -120,6 +120,28 @@ observed (2026-12-08):
 - `scripts/check.sh`, outside the sandbox: 1059 passed, 0 failed, 41 page tests.
 
 Still open here: causes listed above, and where named losses are reported.
+
+## Causes 21 and 29 to 31 (fixed 2026-12-08)
+
+All four are choices of spelling in the Markdown view (`omega-md`, `project.rs`), with no carrier, loss code or new notation (README, "Spellings the Markdown view reads back" and "Pandoc's list markers"). Tests, red before the change: the four `a_code_span_over_lines…`, `a_continuation_line…`, `nested_emphasis…` and `text_pandoc_would_take…` in `crates/omega-cli/tests/cross.rs`.
+
+proposed (engineer): the view reads a paragraph or title back with Ω's own reader when it holds emphasis within or against emphasis, or a line that looks like the start of a block, and takes another spelling only where the default is read otherwise. This is a new thing for a view to do; the alternative, static flanking rules, would have had to restate each reader's delimiter pairing. The check is not the loss-code self-check proposed below: it reports nothing.
+
+observed (2026-12-08, before and after, document by document):
+- `md_parse_check.py cross`'s documents (13,065): meaning changed 130 to 127 (CommonMark), 129 to 125 (GFM), 126 to 111 (Pandoc). No document changes that did not before, none panics, none loses byte-exactness, and the locked counts are the same (0, 0, 3). One Pandoc document that changed before and still does (emphasis nested five deep) now counts under more cause names.
+- rST -> Markdown -> rST, 2,690 files: 1, 1 and 9 to 1, 1 and 8.
+- Spec examples: Pandoc 44 to 40 on each spec (CommonMark 373, 389, 407, 425); the other flavors unchanged.
+- About 480,000 generated trips (three alphabets of emphasis, block and marker pieces, three flavors): none newly changes meaning or panics; about 1,300 that changed before now keep it. In the Pandoc view some lose byte-exactness to a `\:` on a first line that has no term before it.
+- Against `pandoc` 3.14 and `cmark-gfm`, for the documents whose view text changed: the spec examples (8) now read as their sources do; no Pandoc document reads worse. One CommonMark/GFM document reads worse, for the first reader difference below.
+- Worst case: a 68 KB paragraph of 2,000 nests takes 0.5 s, as before; the number of readings is bounded by the paragraph's size.
+- `scripts/check.sh`, outside the sandbox (its target directory and Chrome both need that): 1063 passed, 0 failed, 41 page tests.
+
+Left, all observed 2026-12-08:
+- Emphasis nested five or more deep (2 real documents, test output whose underscores pair up) is still misread.
+- Reader difference: `**\\*\\*.*` is `**\`, emphasis, `.*` to `cmark-gfm`, and Ω's reader makes emphasis within emphasis of it. The old view happened to undo the misreading; the new one writes what Ω holds, which `cmark-gfm` reads as Ω does. A lead for the parser fork (`261126-lossy-markdown-parses`).
+- `^*^* *,*` (Pandoc, 1 document, counted as "emphasis respelled"): a superscript's raw `*` pairs with later text. Not nesting.
+- rST text that docutils reports as problematic (`a *a` / `**a`, 1 rST file) crosses to Markdown and returns as emphasis. Not nesting.
+- New, not looked into: a nested ordered list starting at 3 is written `1. 3. a` by the Pandoc view, and `pandoc` and Ω read the inner part as text (3 rST files).
 
 ## proposed: what a first loss-code emitter needs
 
@@ -150,6 +172,7 @@ What an emitter needs:
 - risk: the spec examples probe edge cases on purpose. observed (2026-12-07, superseding the earlier inference that the real-document rate is low): 5.6% of real documents change meaning, nearly all through the known info string and a few listed causes; outside the known three it is under 1%.
 
 ## Transformations
+- 2026-12-08: causes 21, 29, 30 and 31 fixed (`crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`); evidence in "Causes 21 and 29 to 31".
 - 2026-12-07: causes 23 to 26 fixed (`crates/omega-rst/src/project.rs`, `crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`). `scripts/check.sh` passes (1055 tests, 41 page tests).
 - 2026-12-07: the trip measured over real documents (`tools/md_parse_check.py cross`, with `--rows` and `--from-rst` added to `cross_probe`; `cross --self-test` checks the cause names on synthetic inputs).
 - 2026-12-07: cause 15 fixed (`crates/omega-rst/src/{carrier,project,embed}.rs`, README, `crates/omega-cli/tests/cross.rs`). Meaning changed over the spec examples: commonmark and gfm flavors 30 to 28, pandoc 50 to 48, on both specs; examples fixed: CommonMark 517, 533 (Pandoc 512, 517), GFM 525, 541 (Pandoc 520, 525); none newly changes.
@@ -175,5 +198,5 @@ What an emitter needs:
 - done 2026-12-07: measured over real documents; causes 23 to 26 fixed.
 - Waiting on the user: whether the info string, the cause of most real changes, gets an encoding (the proposal under "Real documents") or stays a named loss.
 - Waiting on the user: how losses are named (the questions above) for causes 3, 7 and 16 to 20 (cause 15 was given a carrier, 2026-12-07).
-- proposed: cause 21 as a small follow-on fix.
+- done 2026-12-08: causes 21 and 29 to 31.
 - proposed: a known-mismatch list for the spec examples (Investigation 3) once the remaining causes are sized; whether the spec runs join `scripts/check.sh` was decided 2026-12-06 (print-back only; see `261204-spec-examples-as-oracle`).
