@@ -12,7 +12,8 @@
 //! patch printed back every input of the specs' 1,324 examples, 127,550
 //! sequences of up to three lines, 600,000 random runs of up to nine lines
 //! and 10,706 real documents). Pandoc lists the inline-punctuation panics
-//! found by the same search. See `tasks/open/261204-spec-examples-as-oracle.md`.
+//! found by the same search, and a print-back failure found by a later one
+//! over block lines. See `tasks/open/261204-spec-examples-as-oracle.md`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -42,6 +43,11 @@ const KNOWN: &[Known] = &[
         source: "_**a*_a**_ _\n",
         flavor: Pandoc,
         note: "nested emphasis with text between; panics in inlines/core.rs",
+    },
+    Known {
+        source: ">a.\n:::x\n <div>",
+        flavor: Pandoc,
+        note: "a div tag in a fenced div in a quoted list item: the tree drops the space before it",
     },
 ];
 
