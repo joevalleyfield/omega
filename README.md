@@ -203,6 +203,18 @@ Reason: the two front ends already give lossless CSTs. Stage 0 turns them into
 Ω's trivia layer with no new representation to get wrong, and keeps the style
 machinery out of the critical path.
 
+### Byte order mark
+
+*Proposed* (assistant, 2026-12-08). A UTF-8 byte order mark at the start of a
+file is trivia of the document. It is no part of the first line's markup: Ω
+reads the text after it, as docutils, `pandoc` and cmark-gfm do, and no node or
+locked block covers it. Writes leave it at the start of the file. Replacing the
+document node's source replaces the whole file, mark included. A view in
+another format doesn't carry it, like the rest of the source's trivia
+([views as references](#reading-l3-views-are-references)). The concrete syntax
+tree dumps (`omega tree`) show the parser's own reading of the raw text, mark
+and all.
+
 ### Locked blocks
 
 *Built (observed, 2026-11-27): the four slices of

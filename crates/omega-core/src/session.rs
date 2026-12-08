@@ -338,6 +338,22 @@ impl<E: Embed> Session<E> {
         &self.source
     }
 
+    /// Run a write on the document without its byte order mark, if it has
+    /// one, and put the mark back (README, "Byte order mark"). Writes work
+    /// from line starts, and the mark is not part of the first line.
+    fn past_mark<T>(&mut self, write: impl FnOnce(&mut Self) -> T) -> T {
+        if !self.source.starts_with(lock::BYTE_ORDER_MARK) {
+            return write(self);
+        }
+        let len = lock::BYTE_ORDER_MARK.len();
+        self.source.drain(..len);
+        self.tree.unshift(len);
+        let result = write(self);
+        self.source.insert_str(0, lock::BYTE_ORDER_MARK);
+        self.tree.shift(len);
+        result
+    }
+
     /// The document viewed in `projector`'s format: the source itself when
     /// that's the document's own format (law L2), else a projection.
     pub fn view(&self, projector: &impl Project) -> String {
@@ -369,6 +385,15 @@ impl<E: Embed> Session<E> {
     /// passes. It keeps its ID only if a locked block covers exactly the text
     /// written.
     pub fn replace(&mut self, id: Id, source: &str) -> Result<(), WriteError> {
+        // The document node covers the byte order mark too, so replacing it
+        // replaces the file as it stands.
+        if self.node(id) == Some(self.tree.root()) {
+            return self.replace_in(id, source);
+        }
+        self.past_mark(|s| s.replace_in(id, source))
+    }
+
+    fn replace_in(&mut self, id: Id, source: &str) -> Result<(), WriteError> {
         let edit = self.single_span(id)?;
         let target = self.nodes[&id];
         let text = splice(&self.source, &edit, source);
@@ -402,6 +427,10 @@ impl<E: Embed> Session<E> {
     /// The deleted node and its descendants lose their IDs; every other node
     /// keeps its own.
     pub fn delete(&mut self, id: Id) -> Result<(), WriteError> {
+        self.past_mark(|s| s.delete_in(id))
+    }
+
+    fn delete_in(&mut self, id: Id) -> Result<(), WriteError> {
         let extent = self.single_span(id)?;
         let target = self.nodes[&id];
         if !self.is_block(target) {
@@ -469,6 +498,15 @@ impl<E: Embed> Session<E> {
         index: usize,
         source: &str,
     ) -> Result<Vec<Id>, WriteError> {
+        self.past_mark(|s| s.insert_source_in(parent, index, source))
+    }
+
+    fn insert_source_in(
+        &mut self,
+        parent: Id,
+        index: usize,
+        source: &str,
+    ) -> Result<Vec<Id>, WriteError> {
         self.unlocked(parent)?;
         let p = self.node(parent).ok_or(WriteError::UnknownId(parent))?;
         let kids = self.container_children(parent, p)?;
@@ -524,6 +562,16 @@ impl<E: Embed> Session<E> {
     /// escape, say), this returns [`WriteError::Inexpressible`] and nothing
     /// changes.
     pub fn insert_node(
+        &mut self,
+        parent: Id,
+        index: usize,
+        spec: &Spec,
+        projector: &impl Project,
+    ) -> Result<Id, WriteError> {
+        self.past_mark(|s| s.insert_node_in(parent, index, spec, projector))
+    }
+
+    fn insert_node_in(
         &mut self,
         parent: Id,
         index: usize,
@@ -586,6 +634,10 @@ impl<E: Embed> Session<E> {
     /// rST lines written as the spaces docutils reads it as, so a move
     /// succeeds wherever the same move of the text written with spaces does.
     pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
+        self.past_mark(|s| s.move_block_in(id, parent, index))
+    }
+
+    fn move_block_in(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
         self.with_tab_retry(|s| s.move_block_once(id, parent, index))
     }
 
@@ -1051,6 +1103,10 @@ impl<E: Embed> Session<E> {
     /// of a list has nothing to go into: [`WriteError::BadIndex`].
     /// [`Session::unnest_item`] undoes this.
     pub fn nest_item(&mut self, id: Id) -> Result<(), WriteError> {
+        self.past_mark(|s| s.nest_item_in(id))
+    }
+
+    fn nest_item_in(&mut self, id: Id) -> Result<(), WriteError> {
         self.with_tab_retry(|s| s.nest_item_once(id))
     }
 
@@ -1167,6 +1223,10 @@ impl<E: Embed> Session<E> {
     /// comes out as a sibling after the item), then nest the item and each of
     /// them again, in order.
     pub fn unnest_item(&mut self, id: Id) -> Result<(), WriteError> {
+        self.past_mark(|s| s.unnest_item_in(id))
+    }
+
+    fn unnest_item_in(&mut self, id: Id) -> Result<(), WriteError> {
         self.with_tab_retry(|s| s.unnest_item_once(id))
     }
 
@@ -1242,6 +1302,10 @@ impl<E: Embed> Session<E> {
     /// [`WriteError::Inexpressible`] otherwise). Other kinds of node:
     /// [`WriteError::NotABlock`].
     pub fn dissolve(&mut self, id: Id) -> Result<(), WriteError> {
+        self.past_mark(|s| s.dissolve_in(id))
+    }
+
+    fn dissolve_in(&mut self, id: Id) -> Result<(), WriteError> {
         self.with_tab_retry(|s| s.dissolve_once(id))
     }
 
@@ -1388,6 +1452,10 @@ impl<E: Embed> Session<E> {
     /// item can't hold a heading's content), and neither can a list item
     /// (it is already in a list). The result is checked like a move.
     pub fn enclose(&mut self, ids: &[Id], with: Enclose) -> Result<Id, WriteError> {
+        self.past_mark(|s| s.enclose_in(ids, with))
+    }
+
+    fn enclose_in(&mut self, ids: &[Id], with: Enclose) -> Result<Id, WriteError> {
         self.with_tab_retry(|s| s.enclose_once(ids, with))
     }
 
@@ -1572,6 +1640,10 @@ impl<E: Embed> Session<E> {
     /// result is checked like a move; a title the format reads as anything but
     /// plain text is refused.
     pub fn enclose_section(&mut self, ids: &[Id], title: &str) -> Result<Id, WriteError> {
+        self.past_mark(|s| s.enclose_section_in(ids, title))
+    }
+
+    fn enclose_section_in(&mut self, ids: &[Id], title: &str) -> Result<Id, WriteError> {
         let (nodes, parent) = self.run_to_enclose(ids)?;
         let (first_id, last_id) = (ids[0], ids[ids.len() - 1]);
         let title = title.trim();
@@ -1642,6 +1714,15 @@ impl<E: Embed> Session<E> {
     /// a line break, or that the format reads as anything but plain text is
     /// refused: a caller that needs a placeholder supplies one.
     pub fn insert_section(
+        &mut self,
+        parent: Id,
+        index: usize,
+        title: &str,
+    ) -> Result<Id, WriteError> {
+        self.past_mark(|s| s.insert_section_in(parent, index, title))
+    }
+
+    fn insert_section_in(
         &mut self,
         parent: Id,
         index: usize,
@@ -1750,6 +1831,10 @@ impl<E: Embed> Session<E> {
     /// it can't be written (in rST, for a level whose underline style the
     /// document doesn't have).
     pub fn section_out(&mut self, id: Id) -> Result<(), WriteError> {
+        self.past_mark(|s| s.section_out_in(id))
+    }
+
+    fn section_out_in(&mut self, id: Id) -> Result<(), WriteError> {
         self.unlocked(id)?;
         self.move_section(id, true)
     }
@@ -1760,6 +1845,10 @@ impl<E: Embed> Session<E> {
     /// changes only in that the section now follows the blocks of its new
     /// parent. Every node keeps its ID. See [`Session::section_out`].
     pub fn section_in(&mut self, id: Id) -> Result<(), WriteError> {
+        self.past_mark(|s| s.section_in_in(id))
+    }
+
+    fn section_in_in(&mut self, id: Id) -> Result<(), WriteError> {
         self.unlocked(id)?;
         self.move_section(id, false)
     }
@@ -2020,6 +2109,10 @@ impl<E: Embed> Session<E> {
     /// old tree with the heading moved past those blocks, else
     /// [`WriteError::Inexpressible`].
     pub fn shift_heading(&mut self, id: Id, by: isize) -> Result<(), WriteError> {
+        self.past_mark(|s| s.shift_heading_in(id, by))
+    }
+
+    fn shift_heading_in(&mut self, id: Id, by: isize) -> Result<(), WriteError> {
         self.unlocked(id)?;
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         if !matches!(self.tree.node(target).kind, Kind::Section { .. }) {
@@ -2092,6 +2185,10 @@ impl<E: Embed> Session<E> {
     /// document must equal the retyped tree, with the blocks a new heading
     /// takes moved into its section, else [`WriteError::Inexpressible`].
     pub fn retype(&mut self, id: Id, to: Retype) -> Result<Id, WriteError> {
+        self.past_mark(|s| s.retype_in(id, to))
+    }
+
+    fn retype_in(&mut self, id: Id, to: Retype) -> Result<Id, WriteError> {
         self.unlocked(id)?;
         let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
         let parent = self.tree.parent(target).ok_or(WriteError::NotABlock(id))?;
@@ -2237,6 +2334,10 @@ impl<E: Embed> Session<E> {
     /// whitespace, with no emphasis, link or code span cut in two. Else
     /// [`WriteError::Inexpressible`].
     pub fn split(&mut self, id: Id, at: usize) -> Result<Id, WriteError> {
+        self.past_mark(|s| s.split_in(id, at))
+    }
+
+    fn split_in(&mut self, id: Id, at: usize) -> Result<Id, WriteError> {
         self.with_tab_retry(|s| s.split_once(id, at))
     }
 
@@ -2312,6 +2413,10 @@ impl<E: Embed> Session<E> {
     /// what the two said: no emphasis, link or code span may form or break
     /// across the join. Else [`WriteError::Inexpressible`].
     pub fn merge(&mut self, first: Id, second: Id) -> Result<(), WriteError> {
+        self.past_mark(|s| s.merge_in(first, second))
+    }
+
+    fn merge_in(&mut self, first: Id, second: Id) -> Result<(), WriteError> {
         self.with_tab_retry(|s| s.merge_once(first, second))
     }
 

@@ -20,6 +20,11 @@ pub struct Reading {
     pub definitions: String,
 }
 
+/// The UTF-8 byte order mark, which some editors put at the start of a file.
+/// It is no part of the markup (README, "Byte order mark"): the front end reads
+/// what follows it, and the positions move past it.
+pub(crate) const BYTE_ORDER_MARK: &str = "\u{feff}";
+
 /// One top-level block of a concrete syntax tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
@@ -173,6 +178,18 @@ pub(crate) fn diagnose<E: Embed + ?Sized>(
     source: &str,
     locks: &[Range<usize>],
 ) -> Vec<Diagnosis> {
+    if let Some(rest) = source.strip_prefix(BYTE_ORDER_MARK) {
+        let len = BYTE_ORDER_MARK.len();
+        let locks: Vec<Range<usize>> = locks
+            .iter()
+            .map(|l| l.start.saturating_sub(len)..l.end.saturating_sub(len))
+            .collect();
+        let mut found = diagnose(embedder, rest, &locks);
+        for diagnosis in &mut found {
+            diagnosis.mismatch = diagnosis.mismatch.map(|at| at + len);
+        }
+        return found;
+    }
     if locks.is_empty() {
         return Vec::new();
     }
@@ -213,6 +230,9 @@ pub(crate) fn diagnose<E: Embed + ?Sized>(
 
 /// The tree of `source` if the front end reads all of it faithfully.
 pub(crate) fn strict<E: Embed + ?Sized>(embedder: &E, source: &str) -> Option<Tree> {
+    if let Some(rest) = source.strip_prefix(BYTE_ORDER_MARK) {
+        return strict(embedder, rest).map(shifted);
+    }
     attempt(embedder, source)
         .filter(|r| faithful(r, source))
         .map(|r| r.tree)
@@ -220,12 +240,18 @@ pub(crate) fn strict<E: Embed + ?Sized>(embedder: &E, source: &str) -> Option<Tr
 
 /// [`Embed::embed`].
 pub(crate) fn open<E: Embed + ?Sized>(embedder: &E, source: &str) -> Tree {
+    if let Some(rest) = source.strip_prefix(BYTE_ORDER_MARK) {
+        return shifted(open(embedder, rest));
+    }
     trial(embedder, source).unwrap_or_else(|| only_lock(embedder.format(), source, 0..source.len()))
 }
 
 /// [`open`] for a text that a write is only trying: `None` if reading it
 /// panicked, so that it is discarded instead of locked whole.
 pub(crate) fn trial<E: Embed + ?Sized>(embedder: &E, source: &str) -> Option<Tree> {
+    if let Some(rest) = source.strip_prefix(BYTE_ORDER_MARK) {
+        return trial(embedder, rest).map(shifted);
+    }
     let reading = attempt(embedder, source)?;
     if faithful(&reading, source) {
         return Some(reading.tree);
@@ -235,6 +261,12 @@ pub(crate) fn trial<E: Embed + ?Sized>(embedder: &E, source: &str) -> Option<Tre
         let extent = content(source);
         only_lock(embedder.format(), source, extent)
     }))
+}
+
+/// `tree`, read from the text after a byte order mark, as a tree of the file.
+fn shifted(mut tree: Tree) -> Tree {
+    tree.shift(BYTE_ORDER_MARK.len());
+    tree
 }
 
 /// A document whose one block is a lock over `extent`.

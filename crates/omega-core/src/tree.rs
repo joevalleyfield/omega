@@ -154,6 +154,24 @@ impl Tree {
     }
 
     /// Set an attribute on `id` (see the table on [`Kind`]).
+    /// Move every position `by` bytes later, for a text that has `by` more
+    /// bytes in front of it. The document still begins at 0.
+    pub(crate) fn shift(&mut self, by: usize) {
+        for span in self.nodes.iter_mut().flat_map(|n| &mut n.spans) {
+            *span = span.start + by..span.end + by;
+        }
+        if let Some(root) = self.nodes[0].spans.first_mut() {
+            root.start = 0;
+        }
+    }
+
+    /// The reverse of [`Tree::shift`].
+    pub(crate) fn unshift(&mut self, by: usize) {
+        for span in self.nodes.iter_mut().flat_map(|n| &mut n.spans) {
+            *span = span.start.saturating_sub(by)..span.end.saturating_sub(by);
+        }
+    }
+
     pub fn set_attr(&mut self, id: NodeId, key: &str, value: impl Into<String>) {
         self.nodes[id.0 as usize]
             .attrs

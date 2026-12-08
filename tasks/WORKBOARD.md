@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*Assistant, 2026-12-08 (byte order mark).*
+
+**A file that starts with a UTF-8 byte order mark now reads and edits like the same file without it**, in Markdown and rST (the user asked; task `261126-lossy-markdown-parses` stays open). Before, its whole first block was read as plain text. `scripts/check.sh` steps all pass, the 41 page tests run outside the sandbox. **Next:** the other items of that task's ranking (`md_parse_check.py --self-test` fails; lone CR line endings). Still for the user: where named losses are reported. Not a scheduled cycle, so the maintenance count stays 3.
+
 *Assistant, 2026-12-07 (linked badges through rST).*
 
 **A linked badge, and any image, footnote reference, reference link or equation inside emphasis, strong or link text, now survives the trip through rST** (user's decision: "Add a carrier"; task `261205-rst-view-silent-meaning-changes` stays open). The rST text shows the carrier's notation and no image. Spec examples whose meaning changes: 30 to 28, Pandoc 50 to 48, none new; `scripts/check.sh` steps all pass, the 41 page tests run outside the sandbox. **Next:** the byte order mark (entry below). Still for the user: where named losses are reported, for causes 3, 7 and 16 to 20. Not a scheduled cycle, so the maintenance count stays 3.

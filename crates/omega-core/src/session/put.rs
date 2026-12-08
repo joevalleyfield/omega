@@ -172,6 +172,16 @@ impl<E: Embed> Session<E> {
         via: Via<'_>,
         native: &dyn Project,
     ) -> Result<Vec<Id>, PutError> {
+        self.past_mark(|s| s.put_in(id, content, via, native))
+    }
+
+    fn put_in(
+        &mut self,
+        id: Id,
+        content: &str,
+        via: Via<'_>,
+        native: &dyn Project,
+    ) -> Result<Vec<Id>, PutError> {
         let target = self.writable(id)?;
         self.formats(via, Some(native))?;
         let shown = self.view_blocks(&[id], via)?;
@@ -244,6 +254,17 @@ impl<E: Embed> Session<E> {
     /// [`Session::insert_source`] with `content` spelled in the format of the
     /// view `via`. `native` is the projector for the document's own format.
     pub fn put_insert(
+        &mut self,
+        parent: Id,
+        index: usize,
+        content: &str,
+        via: Via<'_>,
+        native: &dyn Project,
+    ) -> Result<Vec<Id>, PutError> {
+        self.past_mark(|s| s.put_insert_in(parent, index, content, via, native))
+    }
+
+    fn put_insert_in(
         &mut self,
         parent: Id,
         index: usize,
