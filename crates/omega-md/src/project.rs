@@ -1128,10 +1128,22 @@ fn opens_emoji(_before: &str, after: &str) -> bool {
     name > 0 && !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Whether the `:` between `before` and `after` is that of a `scheme://domain`
-/// address, which the GFM reader links where it stands bare in text.
+/// Whether the `:` between `before` and `after` is that of an address which
+/// the GFM reader links where it stands bare in text: `http`, `https` or `ftp`
+/// before `//` and a domain, or `mailto:` or `xmpp:` before an email address.
 fn opens_address(before: &str, after: &str) -> bool {
-    before.ends_with(|c: char| c.is_ascii_alphanumeric())
+    let word = before.trim_end_matches(|c: char| c.is_ascii_alphanumeric());
+    let scheme = &before[word.len()..];
+    if ["mailto", "xmpp"].contains(&scheme) {
+        return after
+            .split(char::is_whitespace)
+            .next()
+            .and_then(|address| address.split_once('@'))
+            .is_some_and(|(_, domain)| domain.contains('.'));
+    }
+    ["http", "https", "ftp"]
+        .iter()
+        .any(|known| scheme.eq_ignore_ascii_case(known))
         && after
             .strip_prefix("//")
             .is_some_and(|rest| rest.starts_with(char::is_alphanumeric))

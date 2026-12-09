@@ -719,6 +719,41 @@ fn a_bare_url_after_an_escape_reads_as_github_reads_it() {
 }
 
 #[test]
+fn gfm_links_the_bare_schemes_cmark_gfm_links() {
+    let targets = |markdown: &str| -> Vec<String> {
+        Panache::new(Flavor::Gfm)
+            .embed(markdown)
+            .semantic(markdown)
+            .into_iter()
+            .filter(|(_, kind, _)| *kind == Kind::Link)
+            .map(|(_, _, attrs)| attrs["target"].clone())
+            .collect()
+    };
+    for text in [
+        "tag:x.test data:x doi:10.1/x tel:123 urn:a:b javascript:alert\n",
+        "ssh://x.test file:///etc/x git+ssh://x.test http:x\n",
+        "mailto:abc mailto:a@x MAILTO:a@x.test\n",
+    ] {
+        assert_eq!(targets(text), Vec::<String>::new(), "{text:?}");
+        keeps_meaning_through_rst(text, Flavor::Gfm);
+        let (_, back) = there_and_back(text, Flavor::Gfm);
+        assert_eq!(back, text);
+    }
+    let linked = "HTTP://x.test ftp://x.test mailto:a@x.test. xmpp:a@x.test/r\n";
+    assert_eq!(
+        targets(linked),
+        [
+            "HTTP://x.test",
+            "ftp://x.test",
+            "mailto:a@x.test",
+            "xmpp:a@x.test/r"
+        ]
+    );
+    keeps_meaning_through_rst(linked, Flavor::Gfm);
+    keeps_meaning_through_rst("mailto\\:a@x.test and xmpp\\:a@x.test\n", Flavor::Gfm);
+}
+
+#[test]
 fn a_block_without_a_final_newline_keeps_its_meaning() {
     // The view ends its last line, which the block's raw text then held and
     // the source's did not.

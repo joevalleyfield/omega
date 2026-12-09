@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*Assistant, 2026-12-08 (bare schemes in GFM).*
+
+**GFM now links the bare addresses `cmark-gfm` links and no others** (user's decision: "Match cmark-gfm"; fork `7ae17061`, draft 27, unposted). `ssh://` and `file://` are text too, which the question as asked did not say. `scripts/check.sh` passed (1073 tests, 41 page tests). `www.` and plain email addresses are still not linked. This answers the question in the entry below. Not a scheduled cycle, so the maintenance count stays 2.
+
 *PM, 2026-12-08, scheduled cycle (changes made on the way back from rST).*
 
 **Fewer documents now change meaning on the trip back from rST, which `view --as rst` does not check** (omega `cc29112a`, `4b25540e`, `68b155f6`; task `261205-rst-view-silent-meaning-changes` stays open). Fixed: a GFM bare URL read differently from `cmark-gfm` (cause 27), a final newline added after a carried block (28), and a link title or destination over lines taking in the `>` or list indentation. `omega` in `../panache-omega` is `301f02d1` (three new patches, drafts 24 to 26, unposted; old tip `omega-pre-gfm-bare-uri`), pushed to the fork by fast-forward from `af15a5fb`. Engineer's numbers over 13,531 documents with final newlines added: changed only on the way back 11 / 26 / 24 to 2 / 2 / 9 (CommonMark / GFM / Pandoc), none newly changes; `scripts/check.sh` passed. Trade: of 300,000 generated GFM inputs, 170 stop agreeing with `cmark-gfm` on link addresses and about 600 that differed differ more. The PM reran the `omega-md` and `omega-cli` tests (280 passed), the spec gate and a synthetic GFM trip, not the measurements. The GFM view writes an address that is text as `http\://` (**proposed**). **For the user:** whether GFM links bare `tag:`, `data:` and `doi:` as Ω does now, or as `cmark-gfm` does not (cause 33; the engineer proposes following `cmark-gfm`, which reverses an upstream choice). **Next:** an idea of mine: `261208-pandoc-fancy-lists-read-as-bullets`, since a lettered or Roman list silently becomes bullets (9 real documents). Maintenance count: 2.

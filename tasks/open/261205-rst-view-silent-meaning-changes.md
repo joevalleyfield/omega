@@ -170,7 +170,7 @@ Fixed (red tests in `crates/omega-cli/tests/cross.rs`, except where a fork golde
 - The line-break-in-destination documents were two faults: Ω's reader kept container prefixes and indentation in a link's destination and title, and the parser ended a Pandoc `<…>` destination at an escaped `>` (fork draft 26; `pandoc` 3.14 reads on).
 
 Open, parser differences from `cmark-gfm` seen on the way (observed, none counted among real documents except the first):
-- **33.** Ω links bare `tag:…`, `data:…`, `doi:…` in GFM; `cmark-gfm` links no scheme without `//` other than `mailto:` and `xmpp:`. *proposed* (engineer): the parser does the same in the CommonMark dialects. Not done: it undoes a choice upstream made on purpose (a list of known schemes).
+- **33.** Ω linked bare schemes in GFM that `cmark-gfm` leaves as text. **Fixed 2026-12-08**, decided (user: "Match cmark-gfm"; fork draft 27). observed: the proposal as put to the user ("only `://`, `mailto:` and `xmpp:`") misdescribed `cmark-gfm`, which of the `://` schemes links `http`, `https` and `ftp` alone, so `ssh://` and `file://` are text too. Test: `gfm_links_the_bare_schemes_cmark_gfm_links`. Over 6,000 generated lines no scheme outside those is linked by either; the differences left are where an address starts (after `.`, a digit or `-`) or ends (an underscore in the domain). Over 13,547 real documents the trip changes no document that it did not before, one GFM document is fixed, and everything prints back in CommonMark and GFM.
 - `>` and a backquote end an address; `]` and `}` are trimmed from it; a balanced `)` is trimmed; `www.` and email addresses are not linked; an underscore in the domain does not prevent a link; an open `[` outside the emphasis that holds the address is not seen.
 
 ## Loss reporting (built 2026-12-08)
@@ -248,5 +248,5 @@ What an emitter needs:
 - proposed: a code of its own for cause 17 and the other documents under the fallback, if they turn out to share a cause.
 - done 2026-12-08: causes 21 and 29 to 31.
 - done 2026-12-08: causes 27 and 28.
-- Left on the way back: causes 22 and 33, emphasis nested five deep, and cases that belong to `261201` and `261208`.
+- Left on the way back: cause 22, emphasis nested five deep, and cases that belong to `261201` and `261208`.
 - proposed: a known-mismatch list for the spec examples (Investigation 3) once the remaining causes are sized; whether the spec runs join `scripts/check.sh` was decided 2026-12-06 (print-back only; see `261204-spec-examples-as-oracle`).
