@@ -226,23 +226,31 @@ impl Embedder<'_> {
         // comment before it that gives the title's level.
         let mut starts: Vec<usize> = blocks.iter().map(|b| range(b).start).collect();
         let mut annotation = vec![false; blocks.len()];
+        let mut breaks: Vec<Option<Vec<usize>>> = vec![None; blocks.len()];
         for i in 0..blocks.len() {
             if levels[i].is_none() {
                 continue;
             }
-            let Some(j) = (0..i)
+            // The comments just before a title, each an annotation on it.
+            let mut j = i;
+            while let Some(k) = (0..j)
                 .rev()
-                .find(|&j| blocks[j].kind() != SyntaxKind::BLANK_LINE)
-            else {
-                continue;
-            };
-            if blocks[j].kind() != SyntaxKind::COMMENT {
-                continue;
-            }
-            if let Some(level) = carrier::decode_level(&self.raw_block(&blocks[j])) {
-                levels[i] = Some(level);
-                starts[i] = range(&blocks[j]).start;
-                annotation[j] = true;
+                .find(|&k| blocks[k].kind() != SyntaxKind::BLANK_LINE)
+            {
+                if blocks[k].kind() != SyntaxKind::COMMENT {
+                    break;
+                }
+                let raw = self.raw_block(&blocks[k]);
+                if let Some(level) = carrier::decode_level(&raw) {
+                    levels[i] = Some(level);
+                } else if let Some(list) = carrier::decode_breaks(&raw) {
+                    breaks[i] = Some(list);
+                } else {
+                    break;
+                }
+                starts[i] = range(&blocks[k]).start;
+                annotation[k] = true;
+                j = k;
             }
         }
         let len = self.source.len();
@@ -277,11 +285,45 @@ impl Embedder<'_> {
                 let node = self.tree.push(section, Kind::Title, vec![title]);
                 let elems = title_elements(block);
                 self.inline(node, &elems, true);
+                if let Some(list) = &breaks[i] {
+                    self.restore_breaks(node, list);
+                }
                 open.push((section, level));
             } else {
                 let parent = open.last().map_or(root, |&(id, _)| id);
                 self.block(parent, block);
             }
+        }
+    }
+
+    /// Turn the spaces a [`carrier::breaks_comment`] names back into line
+    /// breaks. A position that is not a space (the title was edited) is
+    /// left alone.
+    fn restore_breaks(&mut self, title: NodeId, positions: &[usize]) {
+        let children = self.tree.node(title).children.clone();
+        let mut offset = 0;
+        for slot in carrier::break_slots(&self.tree, &children) {
+            let value = self
+                .tree
+                .node(slot)
+                .attrs
+                .get("value")
+                .cloned()
+                .unwrap_or_default();
+            let width = value.chars().count();
+            let mut chars: Vec<char> = value.chars().collect();
+            let mut changed = false;
+            for &p in positions {
+                if p >= offset && p < offset + width && chars[p - offset] == ' ' {
+                    chars[p - offset] = '\n';
+                    changed = true;
+                }
+            }
+            if changed {
+                self.tree
+                    .set_attr(slot, "value", chars.into_iter().collect::<String>());
+            }
+            offset += width;
         }
     }
 

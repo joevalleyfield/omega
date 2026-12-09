@@ -9,7 +9,7 @@ The examples are Markdown, viewed as rST.
 | Code | What the view's text loses | Example |
 |---|---|---|
 | `rst/hard-break-dropped` | A hard line break is read as an ordinary line end. | `a\` then `b` |
-| `rst/title-line-break-joined` | A heading over several lines becomes one line. | `a`, `b`, `===` |
+| `rst/title-line-break-joined` | A hard break inside a heading over several lines becomes one line (plain line ends are carried by a comment). | `a\`, `b`, `===` |
 | `rst/transition-in-container` | A thematic break inside a list or quote becomes a paragraph of dashes. | `- ***` |
 | `rst/link-title-dropped` | A link's title is left out. | `[a](/u "T")` |
 | `rst/link-destination-changed` | A line break or non-breaking space in a link's destination. | `[a](/u&#160;v)` |

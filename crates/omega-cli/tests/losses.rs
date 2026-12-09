@@ -57,7 +57,6 @@ fn a_view_that_keeps_the_meaning_reports_nothing() {
 fn each_known_cause_has_its_code_and_line() {
     for (name, source, expected) in [
         ("hard", "x\n\na\\\nb\n", "3 rst/hard-break-dropped"),
-        ("title", "a\nb\n===\n", "1 rst/title-line-break-joined"),
         ("break", "- a\n- ***\n", "2 rst/transition-in-container"),
         ("link", "[a](/u \"T\")\n", "1 rst/link-title-dropped"),
         ("nbsp", "[a](/u&#160;v)\n", "1 rst/link-destination-changed"),
@@ -70,6 +69,17 @@ fn each_known_cause_has_its_code_and_line() {
     ] {
         assert_eq!(codes(name, source), [expected], "{name}");
     }
+}
+
+#[test]
+fn a_heading_over_lines_reports_only_a_hard_break_it_cannot_hold() {
+    // A plain line end in a heading is carried by a comment and lost
+    // nothing; a hard break inside one still becomes a space.
+    assert_eq!(codes("soft", "a\nb\n===\n"), Vec::<String>::new());
+    assert_eq!(
+        codes("hard", "a\\\nb\n===\n"),
+        ["1 rst/title-line-break-joined", "1 rst/hard-break-dropped"]
+    );
 }
 
 #[test]

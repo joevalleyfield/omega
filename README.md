@@ -56,15 +56,16 @@ writes.
 - `view --as md|rst FILE` prints it as viewed in the other format, and names on
   standard error what the printed text, read on its own, loses
   ([loss codes](#loss-codes)). It doesn't check the trip back: about 1% of 13,065
-  real documents came back from rST with another meaning, most often a heading
-  over several lines or a hard line break (observed 2026-12-08). The rST view
+  real documents came back from rST with another meaning, most often a hard
+  line break (a heading over several lines came back as one line until
+  2026-12-09). The rST view
   writes a code block's language as `.. code:: python`, which docutils without
   Pygments reports and shows as source. Also (observed
   2026-11-30 and 2026-12-01 and 2026-12-02), in a Markdown code block, whitespace on a line
   of its own at the start or end of the code is lost through rST
   (`tasks/open/261130-rst-code-text-lost.md`). Observed 2026-12-06, also
   through rST: a thematic break in a list item comes back as a paragraph of
-  dashes, and a setext title of several lines as one line
+  dashes
   (`tasks/open/261205-rst-view-silent-meaning-changes.md`, which lists the
   others);
 - `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
@@ -1692,6 +1693,36 @@ whitespace, which includes an empty one, goes to the
   other lines), and nothing reports this.
 - **To remove it:** drop `carrier::blank_code` from the projector and
   `carrier::decode_blank_code` from the reader.
+
+**Heading over several lines in rST** (*proposed*, engineer, 2026-12-09,
+`tasks/open/261205-rst-view-silent-meaning-changes.md`, cause 7; spec examples
+81, 82 and 95, and 61 of 13,640 real documents in the CommonMark flavor). A setext heading in
+Markdown can run over several lines; an rST title is one line, so the view
+joined the lines and the break became a space, in `a`, `b`, `===` and inside
+emphasis or link text alike. The ladder: no trivia choice holds a line end in
+a title (it is part of the text); docutils reads an explicit-markup block
+that is not a directive as a comment (*observed*, 0.23), and the view already
+puts such a comment, `.. omega:level N`, before a title to carry what the
+adornment cannot; so the break rides in the same kind of place:
+
+````rst
+.. omega:title-breaks 1
+
+a b
+===
+````
+
+- **What it says:** the positions, counted in characters over the title's
+  text and inline code values in document order, of the spaces that were line
+  ends. The reader consumes the comment and restores the breaks. A position
+  that is not a space (the title was edited) is ignored.
+- **Cost:** an rST reader sees a comment before the title; the title reads
+  as one line, as before. Editing the title's words may leave a stale
+  position, which is then ignored or moves a break to another space.
+- **Still lost:** a hard break inside a heading (it keeps
+  `rst/title-line-break-joined` and `rst/hard-break-dropped`).
+- **To remove it:** drop the `breaks_comment` lines from the projector and
+  the `decode_breaks` case from the reader.
 
 **Empty block quote in rST** (*proposed*, engineer, 2026-12-06,
 `tasks/open/261205-rst-view-silent-meaning-changes.md`, cause 4; found by the

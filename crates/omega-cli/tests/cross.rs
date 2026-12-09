@@ -428,24 +428,36 @@ fn an_ordered_list_with_an_empty_item_stays_a_list_through_rst() {
 }
 
 #[test]
-fn a_heading_with_markup_over_two_lines_stays_a_heading() {
-    // Found by the spec examples (CommonMark 81): a title is one line in rST,
-    // and the line break inside the emphasis stayed, which made a paragraph.
-    // The break itself still becomes a space (a known mismatch).
+fn a_heading_over_several_lines_keeps_its_line_breaks_through_rst() {
+    // Found by the spec examples (CommonMark 81, 82, 95): a title is one
+    // line in rST, so the view writes the line and a comment that says which
+    // spaces were line ends (README, "Heading over several lines in rST").
+    // Before, the break became a space, and with markup across it the
+    // heading became a paragraph.
     for markdown in [
+        "a\nb\n===\n",
         "Foo *bar\nbaz*\n====\n",
         "Foo **bar\nbaz**\n====\n",
         "[bar\nbaz](/u)\n====\n",
+        "a\n`x\ny`\nc\n---\n",
     ] {
         let (_, _, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
+        assert!(rst.contains(".. omega:title-breaks"), "{rst:?}");
         let tree = Rst.embed(&rst);
-        let joined = markdown.replacen("bar\nbaz", "bar baz", 1);
         assert_eq!(
             tree.semantic(&rst),
-            Panache::default().embed(&joined).semantic(&joined),
+            Panache::default().embed(markdown).semantic(markdown),
             "{markdown:?} -> {rst:?}"
         );
     }
+}
+
+#[test]
+fn an_edited_title_ignores_a_break_that_no_longer_names_a_space() {
+    let rst = ".. omega:title-breaks 1 2\n\nab\n==\n";
+    let tree = Rst.embed(rst);
+    let plain = Rst.embed("ab\n==\n");
+    assert_eq!(tree.semantic(rst), plain.semantic("ab\n==\n"));
 }
 
 #[test]

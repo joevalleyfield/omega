@@ -540,6 +540,23 @@ impl Projector<'_> {
             lines.push(carrier::level_comment(level));
             lines.push(String::new());
         }
+        // The title is one line; where it had several, the comment says
+        // which of its spaces were line ends.
+        let mut offset = 0;
+        let mut breaks = Vec::new();
+        for slot in carrier::break_slots(self.tree, &title_children) {
+            let value = self.attr(slot, "value").unwrap_or("");
+            for (at, c) in value.chars().enumerate() {
+                if c == '\n' {
+                    breaks.push(offset + at);
+                }
+            }
+            offset += value.chars().count();
+        }
+        if !breaks.is_empty() {
+            lines.push(carrier::breaks_comment(&breaks));
+            lines.push(String::new());
+        }
         if depth >= ADORNMENTS.len() {
             lines.push(rule.clone());
         }

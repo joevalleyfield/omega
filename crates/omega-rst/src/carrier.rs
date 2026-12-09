@@ -572,6 +572,51 @@ pub(crate) fn decode_level(text: &str) -> Option<usize> {
     digits.parse().ok().filter(|&n| n >= 1)
 }
 
+/// The comment that gives the title after it the line breaks its text had
+/// in Markdown, as the positions (counted in characters over the title's
+/// text and code values, in document order) of the spaces that were line
+/// ends. An rST title is one line, so the title shows a space, and this
+/// annotation, which the reader consumes like [`level_comment`], restores the
+/// break (README, "Heading over several lines in rST").
+pub(crate) fn breaks_comment(breaks: &[usize]) -> String {
+    let list: Vec<String> = breaks.iter().map(ToString::to_string).collect();
+    format!(".. omega:title-breaks {}", list.join(" "))
+}
+
+/// The positions a comment's text gives, if it is a [`breaks_comment`].
+pub(crate) fn decode_breaks(text: &str) -> Option<Vec<usize>> {
+    let rest = text.trim().strip_prefix(".. omega:title-breaks ")?;
+    let mut out = Vec::new();
+    for word in rest.split(' ') {
+        if word.is_empty() || !word.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        out.push(word.parse().ok()?);
+    }
+    Some(out)
+}
+
+/// The nodes of a title whose text can hold a line break, in document
+/// order: text and inline code.
+pub(crate) fn break_slots(
+    tree: &omega_core::Tree,
+    children: &[omega_core::NodeId],
+) -> Vec<omega_core::NodeId> {
+    let mut out = Vec::new();
+    let mut stack: Vec<omega_core::NodeId> = children.iter().rev().copied().collect();
+    while let Some(id) = stack.pop() {
+        let node = tree.node(id);
+        if matches!(
+            node.kind,
+            omega_core::Kind::Text | omega_core::Kind::InlineCode
+        ) {
+            out.push(id);
+        }
+        stack.extend(node.children.iter().rev().copied());
+    }
+    out
+}
+
 /// Decode a block carrier from a comment's text, positioned (its first line
 /// starts with `..`, later lines keep their relative indentation).
 pub(crate) fn decode_block(text: &str) -> Option<Carried> {
