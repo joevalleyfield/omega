@@ -25,12 +25,14 @@ In the Pandoc flavor Ω reads `a. x`, `A)`, `(a)`, `i.` and `#.` as bullet list 
 A Pandoc lettered, Roman or `#.` list is an `OrderedList` with the `enumtype` and `start` that `pandoc` gives it.
 
 ## Gap Analysis
-- Map the marker to `enumtype` and `start`, following `pandoc`'s rules for telling letters from Roman numerals (unknown, not checked here).
-- *proposed* (engineer): treat the delimiter (`.`, `)`, `(a)`) as trivia, as the rST reader does if that is what it does (unknown, not checked), and `#.` as an ordered list with no `enumtype`.
-- The Markdown view would then write a Pandoc source's `a.` list back as the annotation and `1.`. *proposed* (engineer): the Pandoc view writes the native marker instead, since the flavor has it. That changes what the view prints for rST sources too, so it is worth a look before building.
+- *observed* (2026-12-09, `pandoc` 3.14): the parser (`panache-parser`) already tells these lists apart (`LIST_MARKER` `a.`, `(a)`, `iv)`, `#.`); only `ordered` in `crates/omega-md/src/embed.rs` and the digit-only `start` read dropped them. `(1)` is a bullet to Ω for the same reason, and is a decimal list to `pandoc`.
+- *observed*: Pandoc's rule for the first marker: a lone `i` or `I` is Roman (1); any other lone letter is a letter (`v.` is the 22nd letter, `c.` the 3rd); two or more letters are Roman when they spell a numeral (`iv`, `XIV`); `#` is an ordered list of no style, starting at 1. The delimiter (`.`, `)`, `(a)`) is spelling. A capital letter with a period needs two spaces after it (`A.  x`); `A. x` is text.
+- *proposed* (engineer): map the first marker to `enumtype` and `start` by those rules; the delimiter stays trivia (nothing to record, as for `1)` today); `#.` and `(1)` become ordered lists with no `enumtype`.
+- *proposed* (engineer): the Pandoc Markdown view writes the native marker (`c.`, `iv.`) when every marker of the list reads back as the list's own `enumtype` and `start`, and the `<!-- omega:enumtype -->` annotation over decimal markers otherwise (a lone `i`, `v`, `x`, `l`, `c`, `d`, `m` start that Pandoc would read as the other kind, numbers past `z` or 4999). CommonMark and GFM keep the annotation, having no such lists.
 
 ## Evidence
-A test in `crates/omega-cli/tests/cross.rs` that a Pandoc lettered list is still lettered after the trip through rST, and a comparison against `pandoc` over generated markers.
+- A test in `crates/omega-cli/tests/cross.rs` that a Pandoc lettered list is still lettered after the trip through rST, and a comparison against `pandoc` over generated markers.
+- `tools/md_parse_check.py cross` before and after.
 
 ## Next Actions
-- Check how the rST reader records the delimiter and `#.`.
+- Implement the mapping and the native view, with unit tests for the marker rules and a read-back test over every kind and start.
