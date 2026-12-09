@@ -492,29 +492,30 @@ pub(crate) fn link_target(link: &SyntaxNode) -> Option<(String, Option<String>)>
     let url = dest
         .children()
         .find(|c| c.kind() == Md::LINK_DEST_URL)
-        .map(|u| {
-            let text: String = u
-                .descendants_with_tokens()
-                .filter_map(|e| e.into_token())
-                .filter(|t| t.kind() != Md::LINK_DEST_URL_MARKER)
-                .map(|t| t.text().to_owned())
-                .collect();
-            unescape(&text)
-        })
+        .map(|u| link_part(&u, Md::LINK_DEST_URL_MARKER))
         .unwrap_or_default();
     let title = dest
         .children()
         .find(|c| c.kind() == Md::LINK_DEST_TITLE)
-        .map(|t| {
-            let text: String = t
-                .descendants_with_tokens()
-                .filter_map(|e| e.into_token())
-                .filter(|t| t.kind() != Md::LINK_DEST_TITLE_MARKER)
-                .map(|t| t.text().to_owned())
-                .collect();
-            unescape(&text)
-        });
+        .map(|t| link_part(&t, Md::LINK_DEST_TITLE_MARKER));
     Some((url, title))
+}
+
+/// A destination or title without its delimiters. Over several lines, the
+/// container prefixes and the continuation lines' indentation are layout, as
+/// they are in text.
+fn link_part(node: &SyntaxNode, marker: Md) -> String {
+    let text: String = node
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() != marker && !is_prefix(t.kind()))
+        .map(|t| t.text().to_owned())
+        .collect();
+    let mut lines = text.split('\n');
+    let first = lines.next().unwrap_or_default().to_owned();
+    unescape(&lines.fold(first, |all, line| {
+        format!("{all}\n{}", line.trim_start_matches([' ', '\t']))
+    }))
 }
 
 /// The column `node` starts at on its first line, in bytes.

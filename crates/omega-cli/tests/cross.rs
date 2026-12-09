@@ -712,3 +712,43 @@ fn a_block_without_a_final_newline_keeps_its_meaning() {
         }
     }
 }
+
+#[test]
+fn a_link_over_lines_in_a_container_leaves_the_container_out() {
+    // The quote's `>` and a list item's indentation were part of the title and
+    // of the destination.
+    let attr = |markdown: &str, flavor, key: &str| {
+        let doc = Panache::new(flavor).embed(markdown);
+        doc.semantic(markdown)
+            .into_iter()
+            .find(|(_, kind, _)| *kind == Kind::Link)
+            .map(|(_, _, attrs)| attrs[key].clone())
+            .unwrap()
+    };
+    for flavor in [Flavor::CommonMark, Flavor::Gfm, Flavor::Pandoc] {
+        for markdown in ["> [a](/u \"t\n> v\")\n", "- [a](/u \"t\n  v\")\n"] {
+            assert_eq!(attr(markdown, flavor, "title"), "t\nv", "{markdown:?}");
+        }
+    }
+    for markdown in ["> [a](b\n> yz)\n", "- [a](b\n  yz)\n"] {
+        assert_eq!(
+            attr(markdown, Flavor::Pandoc, "target"),
+            "b\nyz",
+            "{markdown:?}"
+        );
+    }
+    // These cross in a carrier, which holds the destination's line break (a
+    // plain link's is still lost, cause 19).
+    for markdown in [
+        "1. **[a](b\n   yz)**\n",
+        "- [`a`](b\nyz)\n",
+        "> *[a](b\n> yz)*\n",
+    ] {
+        assert_eq!(
+            attr(markdown, Flavor::Pandoc, "target"),
+            "b\nyz",
+            "{markdown:?}"
+        );
+        keeps_meaning_through_rst(markdown, Flavor::Pandoc);
+    }
+}

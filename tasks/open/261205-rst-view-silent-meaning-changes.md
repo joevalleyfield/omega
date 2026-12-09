@@ -180,6 +180,7 @@ What an emitter needs:
 - risk: the spec examples probe edge cases on purpose. observed (2026-12-07, superseding the earlier inference that the real-document rate is low): 5.6% of real documents change meaning, nearly all through the known info string and a few listed causes; outside the known three it is under 1%.
 
 ## Transformations
+- 2026-12-08: a link's title and destination over lines no longer hold the container's prefix or indentation (`crates/omega-md/src/decode.rs`). Found while reducing the Pandoc cases of cause 19: `> [a](/u "t` / `> v")` had the title `t\n> v`, in every flavor. Test: `a_link_over_lines_in_a_container_leaves_the_container_out`.
 - 2026-12-08: cause 28 fixed (`crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`); numbers in "Changes only on the way back".
 - 2026-12-08: loss codes on `view --as` (`crates/omega-rst/src/losses.rs`, `crates/omega-cli/src/main.rs`, `Session::view` takes an unsized projector, README, `docs/loss-codes.md`, `crates/omega-cli/tests/losses.rs`).
 - 2026-12-08: causes 21, 29, 30 and 31 fixed (`crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`); evidence in "Causes 21 and 29 to 31".
