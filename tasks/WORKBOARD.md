@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-09, scheduled cycle (Pandoc lettered and Roman lists).*
+
+**Pandoc `a.`, `A)`, `(a)`, `i.`, `#.` and `(1)` lists are now ordered lists with `pandoc`'s `enumtype` and `start`, and `view --as rst` no longer writes bullets for them** (omega `a563f210`, `73f999c4`; task `261208-pandoc-fancy-lists-read-as-bullets` closed). The Pandoc Markdown view writes native markers where they read back, else the `omega:enumtype` annotation; the delimiter is trivia (both **decided** by the engineer within the task). Engineer's numbers: of 702 generated first markers, none Ω reads differs from `pandoc` 3.14 (28 are read as text, where `pandoc` reads a list); Pandoc cross-trip over 13,566 real documents changed 100 to 99, with the bullet-list cause gone and none new; `scripts/check.sh` passed outside the sandbox. The PM reran the `omega-md` tests (all passed), not the measurements. Left over, in new task `261209-pandoc-list-boundaries-in-parser` (parser level, low priority): a list starting on a lone `v`, `x`, `l` or `m` splits or joins differently from `pandoc`, and `iiii.` and `#)` are read as text. **For the user:** where named losses are reported, still unanswered. **Next:** the remaining causes in `261205-rst-view-silent-meaning-changes` (a heading over several lines is the largest). Maintenance count: 3.
+
 *Assistant, 2026-12-08 (bare schemes in GFM).*
 
 **GFM now links the bare addresses `cmark-gfm` links and no others** (user's decision: "Match cmark-gfm"; fork `7ae17061`, draft 27, unposted). `ssh://` and `file://` are text too, which the question as asked did not say. `scripts/check.sh` passed (1073 tests, 41 page tests). `www.` and plain email addresses are still not linked. This answers the question in the entry below. Not a scheduled cycle, so the maintenance count stays 2.
