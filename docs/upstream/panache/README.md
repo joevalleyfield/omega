@@ -19,6 +19,8 @@ fail without them. The user decides what goes upstream, and when.
 
 **2026-12-08 (`tasks/recurring/runs/261208-panache-fork-maintenance.md`):** Ω's `omega` is upstream `ac0bd340` plus drafts 22 (`13e3c8cf`) and 23 (`af15a5fb`), both still needed there. Their saved patches were regenerated, and each applies alone to `ac0bd340`. The hashes and bases in the notes on 22 and 23 below are those of the dates they were written. PR states, read with `gh`: as on 2026-12-05, with the release PR #648 still the only open upstream PR.
 
+**2026-12-08, later (`tasks/open/261205-rst-view-silent-meaning-changes.md`):** three drafts added and carried on `omega`, none offered upstream: 24 (`e7d2ae66`, GFM bare URL before a quote or backslash), 25 (`97ddde96`, GFM bare URL after an open `[`; needs 24) and 26 (`301f02d1`, escaped `>` in a Pandoc angle destination).
+
 Earlier status: the branches were published on the public fork,
 [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).
 Issues and PRs follow the plan the user approved: issues first for the larger

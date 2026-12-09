@@ -82,6 +82,7 @@ fn write(tree: &Tree, source: &str, dollars: bool, gfm: bool) -> String {
         paragraph: Cell::new(false),
         nesting: Cell::new(0),
         follower: Cell::new(false),
+        linked: Cell::new(false),
     };
     let lines = writer.blocks(&tree.node(tree.root()).children);
     let mut out = lines.join("\n");
@@ -236,6 +237,9 @@ struct Writer<'t> {
     nesting: Cell<usize>,
     /// Whether the node being written is right after an emphasis or strong.
     follower: Cell<bool>,
+    /// Whether what is being written is a link's text, where no flavor links
+    /// a bare address again.
+    linked: Cell<bool>,
 }
 
 /// The choices of spelling that leave a document's meaning alone and are made
@@ -642,13 +646,19 @@ impl Writer<'_> {
 
     /// Text as Markdown: escaped, and where the flavor has markup of its
     /// own, `$` where it would open math, `:` where it would open a GFM emoji
-    /// and `@` where it would open a Pandoc citation.
+    /// or a bare address that GFM links, and `@` where it would open a Pandoc
+    /// citation.
     fn text(&self, value: &str, at_line_start: bool) -> String {
         let mut out = escape(value, at_line_start);
         if self.dollars {
             out = out.replace('$', "\\$");
             out = if self.gfm {
-                escape_where(&out, ':', opens_emoji)
+                let out = escape_where(&out, ':', opens_emoji);
+                if self.linked.get() {
+                    out
+                } else {
+                    escape_where(&out, ':', opens_address)
+                }
             } else {
                 escape_where(&out, '@', opens_citation)
             };
@@ -863,7 +873,9 @@ impl Writer<'_> {
         if autolink {
             return format!("<{}>", text.unwrap_or(target));
         }
+        let linked = self.linked.replace(true);
         let mut out = format!("[{}](", self.inlines(&node.children));
+        self.linked.set(linked);
         out.push_str(&destination(target));
         if let Some(title) = title {
             out.push_str(&format!(
@@ -1114,6 +1126,15 @@ fn opens_emoji(_before: &str, after: &str) -> bool {
         return false;
     };
     name > 0 && !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Whether the `:` between `before` and `after` is that of a `scheme://domain`
+/// address, which the GFM reader links where it stands bare in text.
+fn opens_address(before: &str, after: &str) -> bool {
+    before.ends_with(|c: char| c.is_ascii_alphanumeric())
+        && after
+            .strip_prefix("//")
+            .is_some_and(|rest| rest.starts_with(char::is_alphanumeric))
 }
 
 /// Whether an `@` between `before` and `after` begins a citation, as the

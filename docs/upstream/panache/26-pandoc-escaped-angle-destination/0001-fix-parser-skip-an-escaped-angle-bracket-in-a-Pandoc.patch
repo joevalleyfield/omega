@@ -1,0 +1,163 @@
+From 301f02d1a0906d486c0d1cf5ca4c214139584382 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 8 Dec 2026 20:49:21 -0500
+Subject: [PATCH] fix(parser): skip an escaped angle bracket in a Pandoc link
+ destination
+
+[a](<b\>c>) ended the destination at the escaped bracket, reading the
+address as a backslash. pandoc and the CommonMark dialects take b>c.
+
+LLM-Model: claude-sonnet-5-5-medium
+LLM-Provider: Anthropic
+LLM-Agent: Claude Code
+LLM-Session: 881c39a9-a29d-449a-8ac0-fc9dd4ea65fc
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../src/parser/inlines/links.rs               | 12 +++-
+ .../input.md                                  |  4 ++
+ .../parser-options.toml                       |  1 +
+ .../tests/golden_parser_cases.rs              |  1 +
+ ...ngle_destination_escaped_close_pandoc.snap | 70 +++++++++++++++++++
+ 5 files changed, 87 insertions(+), 1 deletion(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/link_angle_destination_escaped_close_pandoc/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/link_angle_destination_escaped_close_pandoc/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_link_angle_destination_escaped_close_pandoc.snap
+
+diff --git a/crates/panache-parser/src/parser/inlines/links.rs b/crates/panache-parser/src/parser/inlines/links.rs
+index 3a65780b..b3774df0 100644
+--- a/crates/panache-parser/src/parser/inlines/links.rs
++++ b/crates/panache-parser/src/parser/inlines/links.rs
+@@ -956,6 +956,16 @@ fn parse_commonmark_destination_parts(
+     })
+ }
+ 
++/// Where the first `>` that no backslash escapes is.
++fn unescaped_angle_close(text: &str) -> Option<usize> {
++    let mut escape = false;
++    text.bytes().position(|byte| {
++        let close = !escape && byte == b'>';
++        escape = !escape && byte == b'\\';
++        close
++    })
++}
++
+ fn parse_pandoc_destination_parts(content: &str) -> ParsedLinkDestination<'_> {
+     let bytes = content.as_bytes();
+     let trimmed_start = link_ws_end(bytes, 0);
+@@ -975,7 +985,7 @@ fn parse_pandoc_destination_parts(content: &str) -> ParsedLinkDestination<'_> {
+     }
+ 
+     if bytes[trimmed_start] == b'<'
+-        && let Some(relative_end) = content[trimmed_start + 1..trimmed_end].find('>')
++        && let Some(relative_end) = unescaped_angle_close(&content[trimmed_start + 1..trimmed_end])
+     {
+         let close_index = trimmed_start + 1 + relative_end;
+         let after = link_ws_end(bytes, close_index + 1);
+diff --git a/crates/panache-parser/tests/fixtures/cases/link_angle_destination_escaped_close_pandoc/input.md b/crates/panache-parser/tests/fixtures/cases/link_angle_destination_escaped_close_pandoc/input.md
+new file mode 100644
+index 00000000..ebdb7831
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/link_angle_destination_escaped_close_pandoc/input.md
+@@ -0,0 +1,4 @@
++[a](<b\>c>) and ![d](<\>e> "t")
++
++[a](<\>
++b>) then [f](<g\\>)
+diff --git a/crates/panache-parser/tests/fixtures/cases/link_angle_destination_escaped_close_pandoc/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/link_angle_destination_escaped_close_pandoc/parser-options.toml
+new file mode 100644
+index 00000000..888ec226
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/link_angle_destination_escaped_close_pandoc/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "pandoc"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index 0214eb7b..a8a9b4d4 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -819,6 +819,7 @@ golden_test_cases!(
+     gfm_bare_uri_trailing_delimiters,
+     gfm_bare_uri_backslash_and_quotes,
+     gfm_bare_uri_after_open_bracket,
++    link_angle_destination_escaped_close_pandoc,
+     blankline_concatenation,
+     blockquote_after_list_commonmark,
+     blockquote_after_list_item_commonmark,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_link_angle_destination_escaped_close_pandoc.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_link_angle_destination_escaped_close_pandoc.snap
+new file mode 100644
+index 00000000..4ca9603a
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_link_angle_destination_escaped_close_pandoc.snap
+@@ -0,0 +1,70 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..61
++  PARAGRAPH@0..32
++    LINK@0..11
++      LINK_START@0..1
++        LINK_START@0..1 "["
++      LINK_TEXT@1..2
++        TEXT@1..2 "a"
++      LINK_TEXT_END@2..3 "]"
++      LINK_DEST_START@3..4 "("
++      LINK_DEST@4..10
++        LINK_DEST_URL@4..10
++          LINK_DEST_URL_MARKER@4..5 "<"
++          TEXT@5..9 "b\\>c"
++          LINK_DEST_URL_MARKER@9..10 ">"
++      LINK_DEST_END@10..11 ")"
++    TEXT@11..16 " and "
++    IMAGE_LINK@16..31
++      IMAGE_LINK_START@16..18
++        IMAGE_LINK_START@16..18 "!["
++      IMAGE_ALT@18..19
++        TEXT@18..19 "d"
++      IMAGE_ALT_END@19..20 "]"
++      IMAGE_DEST_START@20..21 "("
++      LINK_DEST@21..30
++        LINK_DEST_URL@21..26
++          LINK_DEST_URL_MARKER@21..22 "<"
++          TEXT@22..25 "\\>e"
++          LINK_DEST_URL_MARKER@25..26 ">"
++        TEXT@26..27 " "
++        LINK_DEST_TITLE@27..30
++          LINK_DEST_TITLE_MARKER@27..28 "\""
++          TEXT@28..29 "t"
++          LINK_DEST_TITLE_MARKER@29..30 "\""
++      IMAGE_DEST_END@30..31 ")"
++    NEWLINE@31..32 "\n"
++  BLANK_LINE@32..33
++    BLANK_LINE@32..33 "\n"
++  PARAGRAPH@33..61
++    LINK@33..44
++      LINK_START@33..34
++        LINK_START@33..34 "["
++      LINK_TEXT@34..35
++        TEXT@34..35 "a"
++      LINK_TEXT_END@35..36 "]"
++      LINK_DEST_START@36..37 "("
++      LINK_DEST@37..43
++        LINK_DEST_URL@37..43
++          LINK_DEST_URL_MARKER@37..38 "<"
++          TEXT@38..42 "\\>\nb"
++          LINK_DEST_URL_MARKER@42..43 ">"
++      LINK_DEST_END@43..44 ")"
++    TEXT@44..50 " then "
++    LINK@50..60
++      LINK_START@50..51
++        LINK_START@50..51 "["
++      LINK_TEXT@51..52
++        TEXT@51..52 "f"
++      LINK_TEXT_END@52..53 "]"
++      LINK_DEST_START@53..54 "("
++      LINK_DEST@54..59
++        LINK_DEST_URL@54..59
++          LINK_DEST_URL_MARKER@54..55 "<"
++          TEXT@55..58 "g\\\\"
++          LINK_DEST_URL_MARKER@58..59 ">"
++      LINK_DEST_END@59..60 ")"
++    NEWLINE@60..61 "\n"
+-- 
+2.56.1
+

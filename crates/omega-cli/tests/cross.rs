@@ -696,6 +696,29 @@ fn text_pandoc_would_take_for_a_list_marker_is_escaped() {
 }
 
 #[test]
+fn a_bare_url_after_an_escape_reads_as_github_reads_it() {
+    // cmark-gfm takes the backslash before the closing quote into the address;
+    // Ω read no link there, and the view's plain quotes then made one.
+    let markdown = "a \\\"http://x.test\\\" b\n";
+    let doc = Panache::new(Flavor::Gfm).embed(markdown);
+    let links: Vec<_> = doc
+        .semantic(markdown)
+        .into_iter()
+        .filter(|(_, kind, _)| *kind == Kind::Link)
+        .map(|(_, _, attrs)| attrs["target"].clone())
+        .collect();
+    assert_eq!(links, ["http://x.test\\"]);
+    for markdown in [
+        markdown,
+        "see http://x.test\\\nnext\n",
+        "{\\\"u\\\":\\\"http://x.test/p\\\",\\\"v\\\":1}\n",
+        "http://x.test\\\n",
+    ] {
+        keeps_meaning_through_rst(markdown, Flavor::Gfm);
+    }
+}
+
+#[test]
 fn a_block_without_a_final_newline_keeps_its_meaning() {
     // The view ends its last line, which the block's raw text then held and
     // the source's did not.
@@ -751,4 +774,22 @@ fn a_link_over_lines_in_a_container_leaves_the_container_out() {
         );
         keeps_meaning_through_rst(markdown, Flavor::Pandoc);
     }
+}
+
+#[test]
+fn a_url_that_is_text_stays_text_in_the_gfm_view() {
+    // GitHub links no address after an open `[`, and the view escapes that
+    // bracket, so a bare address after it was linked on the way back.
+    for markdown in [
+        "[http://x.test]\n",
+        "see [ http://x.test ] now\n",
+        "[{\"a\":\"http://x.test\"}]\n",
+        "http\\://x.test and ssh\\://x.test\n",
+    ] {
+        for flavor in FLAVORS {
+            keeps_meaning_through_rst(markdown, flavor);
+        }
+    }
+    let (_, back) = there_and_back("[see http://x.test](/u)\n", Flavor::Gfm);
+    assert_eq!(back, "[see http://x.test](/u)\n");
 }

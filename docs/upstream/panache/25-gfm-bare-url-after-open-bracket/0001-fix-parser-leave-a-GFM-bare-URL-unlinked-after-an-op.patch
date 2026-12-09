@@ -1,0 +1,148 @@
+From 97ddde968be0ccded5923016ba047f8967feecc1 Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 8 Dec 2026 20:46:30 -0500
+Subject: [PATCH] fix(parser): leave a GFM bare URL unlinked after an open
+ bracket
+
+In the CommonMark dialects a scheme://domain address written after a [ that
+is still open ([see http://x.test]) is text, as cmark-gfm reads it.
+
+LLM-Model: claude-sonnet-5-5-medium
+LLM-Provider: Anthropic
+LLM-Agent: Claude Code
+LLM-Session: 881c39a9-a29d-449a-8ac0-fc9dd4ea65fc
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../panache-parser/src/parser/inlines/core.rs | 15 +++---
+ .../gfm_bare_uri_after_open_bracket/input.md  |  9 ++++
+ .../parser-options.toml                       |  1 +
+ .../tests/golden_parser_cases.rs              |  1 +
+ ...r_cst_gfm_bare_uri_after_open_bracket.snap | 47 +++++++++++++++++++
+ 5 files changed, 67 insertions(+), 6 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_after_open_bracket/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_after_open_bracket/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_gfm_bare_uri_after_open_bracket.snap
+
+diff --git a/crates/panache-parser/src/parser/inlines/core.rs b/crates/panache-parser/src/parser/inlines/core.rs
+index 10d24732..57468e61 100644
+--- a/crates/panache-parser/src/parser/inlines/core.rs
++++ b/crates/panache-parser/src/parser/inlines/core.rs
+@@ -1387,6 +1387,11 @@ fn parse_inline_range_impl(
+                 config.extensions.hugo_shortcodes,
+                 config.dialect == Dialect::CommonMark,
+             )
++            // cmark-gfm links no `scheme://` address after a `[` that is
++            // still open.
++            && !(bracket_depth > 0
++                && config.dialect == Dialect::CommonMark
++                && url.contains("://"))
+         {
+             if pos > text_start {
+                 builder.token(SyntaxKind::TEXT.into(), &text[text_start..pos]);
+@@ -1667,12 +1672,10 @@ fn parse_inline_range_impl(
+             continue;
+         }
+ 
+-        if stop_at_bracket {
+-            match byte {
+-                b'[' => bracket_depth += 1,
+-                b']' => bracket_depth -= 1,
+-                _ => {}
+-            }
++        match byte {
++            b'[' => bracket_depth += 1,
++            b']' if bracket_depth > 0 => bracket_depth -= 1,
++            _ => {}
+         }
+         pos = advance_char_boundary(text, pos, end);
+     }
+diff --git a/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_after_open_bracket/input.md b/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_after_open_bracket/input.md
+new file mode 100644
+index 00000000..01bf1593
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_after_open_bracket/input.md
+@@ -0,0 +1,9 @@
++see [ http://x.test ] and [http://x.test]
++
++[1] http://x.test then [[ a] http://x.test
++
++![ http://x.test
++
++[ a
++
++http://x.test and [a](/u) http://x.test
+diff --git a/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_after_open_bracket/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_after_open_bracket/parser-options.toml
+new file mode 100644
+index 00000000..639a7dad
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_after_open_bracket/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "gfm"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index bb2a5642..0214eb7b 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -818,6 +818,7 @@ golden_test_cases!(
+     bare_uri_autolink_gfm,
+     gfm_bare_uri_trailing_delimiters,
+     gfm_bare_uri_backslash_and_quotes,
++    gfm_bare_uri_after_open_bracket,
+     blankline_concatenation,
+     blockquote_after_list_commonmark,
+     blockquote_after_list_item_commonmark,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_gfm_bare_uri_after_open_bracket.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_gfm_bare_uri_after_open_bracket.snap
+new file mode 100644
+index 00000000..88f0a627
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_gfm_bare_uri_after_open_bracket.snap
+@@ -0,0 +1,47 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..150
++  PARAGRAPH@0..42
++    TEXT@0..41 "see [ http://x.test ] ..."
++    NEWLINE@41..42 "\n"
++  BLANK_LINE@42..43
++    BLANK_LINE@42..43 "\n"
++  PARAGRAPH@43..86
++    TEXT@43..47 "[1] "
++    AUTO_LINK@47..60
++      TEXT@47..60 "http://x.test"
++    TEXT@60..85 " then [[ a] http://x. ..."
++    NEWLINE@85..86 "\n"
++  BLANK_LINE@86..87
++    BLANK_LINE@86..87 "\n"
++  PARAGRAPH@87..104
++    TEXT@87..103 "![ http://x.test"
++    NEWLINE@103..104 "\n"
++  BLANK_LINE@104..105
++    BLANK_LINE@104..105 "\n"
++  PARAGRAPH@105..109
++    TEXT@105..108 "[ a"
++    NEWLINE@108..109 "\n"
++  BLANK_LINE@109..110
++    BLANK_LINE@109..110 "\n"
++  PARAGRAPH@110..150
++    AUTO_LINK@110..123
++      TEXT@110..123 "http://x.test"
++    TEXT@123..128 " and "
++    LINK@128..135
++      LINK_START@128..129
++        LINK_START@128..129 "["
++      LINK_TEXT@129..130
++        TEXT@129..130 "a"
++      LINK_TEXT_END@130..131 "]"
++      LINK_DEST_START@131..132 "("
++      LINK_DEST@132..134
++        LINK_DEST_URL@132..134
++          TEXT@132..134 "/u"
++      LINK_DEST_END@134..135 ")"
++    TEXT@135..136 " "
++    AUTO_LINK@136..149
++      TEXT@136..149 "http://x.test"
++    NEWLINE@149..150 "\n"
+-- 
+2.56.1
+

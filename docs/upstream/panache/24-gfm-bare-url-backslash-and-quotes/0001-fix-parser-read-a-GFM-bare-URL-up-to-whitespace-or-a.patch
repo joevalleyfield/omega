@@ -1,0 +1,229 @@
+From e7d2ae66b04da53b2d55163fc6fa32cd510f90df Mon Sep 17 00:00:00 2001
+From: Tim Myers <tim@jvsw.com>
+Date: Tue, 8 Dec 2026 20:37:49 -0500
+Subject: [PATCH] fix(parser): read a GFM bare URL up to whitespace or a
+ less-than sign
+
+In the CommonMark dialects a scheme://domain address now keeps a quote
+inside it and a backslash at its end, and drops a trailing quote or entity
+reference, as cmark-gfm does. Before, an escaped quote after an address
+(a \"http://x.test\" b) left it unlinked, although cmark-gfm links it.
+The Pandoc dialect and the public try_parse_bare_uri are unchanged.
+
+LLM-Model: claude-sonnet-5-5-medium
+LLM-Provider: Anthropic
+LLM-Agent: Claude Code
+LLM-Session: 881c39a9-a29d-449a-8ac0-fc9dd4ea65fc
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../panache-parser/src/parser/inlines/core.rs |  7 ++-
+ .../src/parser/inlines/links.rs               | 26 ++++++--
+ .../input.md                                  | 12 ++++
+ .../parser-options.toml                       |  1 +
+ .../tests/golden_parser_cases.rs              |  1 +
+ ...cst_gfm_bare_uri_backslash_and_quotes.snap | 63 +++++++++++++++++++
+ 6 files changed, 104 insertions(+), 6 deletions(-)
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_backslash_and_quotes/input.md
+ create mode 100644 crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_backslash_and_quotes/parser-options.toml
+ create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_gfm_bare_uri_backslash_and_quotes.snap
+
+diff --git a/crates/panache-parser/src/parser/inlines/core.rs b/crates/panache-parser/src/parser/inlines/core.rs
+index eec05b33..10d24732 100644
+--- a/crates/panache-parser/src/parser/inlines/core.rs
++++ b/crates/panache-parser/src/parser/inlines/core.rs
+@@ -1382,8 +1382,11 @@ fn parse_inline_range_impl(
+         if !suppress_bare_uris
+             && config.extensions.autolink_bare_uris
+             && bare_uri_has_left_boundary(text, pos)
+-            && let Some((len, url)) =
+-                try_parse_bare_uri_with_hugo(&text[pos..end], config.extensions.hugo_shortcodes)
++            && let Some((len, url)) = try_parse_bare_uri_with_hugo(
++                &text[pos..end],
++                config.extensions.hugo_shortcodes,
++                config.dialect == Dialect::CommonMark,
++            )
+         {
+             if pos > text_start {
+                 builder.token(SyntaxKind::TEXT.into(), &text[text_start..pos]);
+diff --git a/crates/panache-parser/src/parser/inlines/links.rs b/crates/panache-parser/src/parser/inlines/links.rs
+index c4567d3f..3a65780b 100644
+--- a/crates/panache-parser/src/parser/inlines/links.rs
++++ b/crates/panache-parser/src/parser/inlines/links.rs
+@@ -613,12 +613,13 @@ fn is_known_bare_uri_scheme(scheme: &str) -> bool {
+ }
+ 
+ pub fn try_parse_bare_uri(text: &str) -> Option<(usize, &str)> {
+-    try_parse_bare_uri_with_hugo(text, false)
++    try_parse_bare_uri_with_hugo(text, false, false)
+ }
+ 
+ pub(super) fn try_parse_bare_uri_with_hugo(
+     text: &str,
+     hugo_shortcodes: bool,
++    commonmark: bool,
+ ) -> Option<(usize, &str)> {
+     let mut chars = text.char_indices();
+     let (_, first) = chars.next()?;
+@@ -645,6 +646,14 @@ pub(super) fn try_parse_bare_uri_with_hugo(
+         return None;
+     }
+ 
++    // In the CommonMark dialects `scheme://domain` is GFM's extended
++    // autolink, which runs to whitespace or `<`: a quote inside it, and a
++    // backslash at its end, belong to the address, as in cmark-gfm.
++    let extended = commonmark
++        && text[scheme_end + 1..]
++            .strip_prefix("//")
++            .is_some_and(|rest| rest.starts_with(char::is_alphanumeric));
++
+     let mut end = scheme_end + 1;
+     let bytes = text.as_bytes();
+     while end < text.len() {
+@@ -662,7 +671,7 @@ pub(super) fn try_parse_bare_uri_with_hugo(
+         if b.is_ascii_whitespace() {
+             break;
+         }
+-        if matches!(b, b'<' | b'>' | b'`' | b'"' | b'\'') {
++        if matches!(b, b'<' | b'>' | b'`') || (!extended && matches!(b, b'"' | b'\'')) {
+             break;
+         }
+         end += 1;
+@@ -675,10 +684,19 @@ pub(super) fn try_parse_bare_uri_with_hugo(
+     let mut trimmed = end;
+     while trimmed > scheme_end + 1 {
+         let ch = text[..trimmed].chars().last().unwrap();
++        // A trailing entity reference such as `&quot;` leaves as a whole.
++        if extended && ch == ';' {
++            let head = text[..trimmed - 1].trim_end_matches(|c: char| c.is_ascii_alphabetic());
++            if head.len() < trimmed - 1 && head.ends_with('&') {
++                trimmed = head.len() - 1;
++                continue;
++            }
++        }
+         if matches!(
+             ch,
+             '.' | ',' | ';' | ':' | '?' | '!' | '*' | '_' | '~' | ')' | ']' | '}'
+-        ) {
++        ) || (extended && matches!(ch, '"' | '\''))
++        {
+             trimmed -= ch.len_utf8();
+         } else {
+             break;
+@@ -689,7 +707,7 @@ pub(super) fn try_parse_bare_uri_with_hugo(
+         return None;
+     }
+ 
+-    if text[..trimmed].ends_with('\\') {
++    if !extended && text[..trimmed].ends_with('\\') {
+         return None;
+     }
+ 
+diff --git a/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_backslash_and_quotes/input.md b/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_backslash_and_quotes/input.md
+new file mode 100644
+index 00000000..de706338
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_backslash_and_quotes/input.md
+@@ -0,0 +1,12 @@
++a \"http://x.test\" b
++
++see http://x.test\
++and http://x.test\. more
++
++{\"u\":\"http://x.test/p\",\"v\":1}
++
++'http://x.test/it's' and "http://x.test".
++
++http://x.test"&quot; http://x.test&amp;.
++
++data:"x" data:\ http:\
+diff --git a/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_backslash_and_quotes/parser-options.toml b/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_backslash_and_quotes/parser-options.toml
+new file mode 100644
+index 00000000..639a7dad
+--- /dev/null
++++ b/crates/panache-parser/tests/fixtures/cases/gfm_bare_uri_backslash_and_quotes/parser-options.toml
+@@ -0,0 +1 @@
++flavor = "gfm"
+diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
+index d64a86ce..bb2a5642 100644
+--- a/crates/panache-parser/tests/golden_parser_cases.rs
++++ b/crates/panache-parser/tests/golden_parser_cases.rs
+@@ -817,6 +817,7 @@ golden_test_cases!(
+     autolink_strict_validation_pandoc,
+     bare_uri_autolink_gfm,
+     gfm_bare_uri_trailing_delimiters,
++    gfm_bare_uri_backslash_and_quotes,
+     blankline_concatenation,
+     blockquote_after_list_commonmark,
+     blockquote_after_list_item_commonmark,
+diff --git a/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_gfm_bare_uri_backslash_and_quotes.snap b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_gfm_bare_uri_backslash_and_quotes.snap
+new file mode 100644
+index 00000000..de4f322a
+--- /dev/null
++++ b/crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_gfm_bare_uri_backslash_and_quotes.snap
+@@ -0,0 +1,63 @@
++---
++source: crates/panache-parser/tests/golden_parser_cases.rs
++expression: cst_output
++---
++DOCUMENT@0..213
++  PARAGRAPH@0..22
++    TEXT@0..2 "a "
++    ESCAPED_CHAR@2..4 "\\\""
++    AUTO_LINK@4..18
++      TEXT@4..18 "http://x.test\\"
++    TEXT@18..21 "\" b"
++    NEWLINE@21..22 "\n"
++  BLANK_LINE@22..23
++    BLANK_LINE@22..23 "\n"
++  PARAGRAPH@23..67
++    TEXT@23..27 "see "
++    AUTO_LINK@27..41
++      TEXT@27..41 "http://x.test\\"
++    NEWLINE@41..42 "\n"
++    TEXT@42..46 "and "
++    AUTO_LINK@46..60
++      TEXT@46..60 "http://x.test\\"
++    TEXT@60..66 ". more"
++    NEWLINE@66..67 "\n"
++  BLANK_LINE@67..68
++    BLANK_LINE@67..68 "\n"
++  PARAGRAPH@68..104
++    TEXT@68..69 "{"
++    ESCAPED_CHAR@69..71 "\\\""
++    TEXT@71..72 "u"
++    ESCAPED_CHAR@72..74 "\\\""
++    TEXT@74..75 ":"
++    ESCAPED_CHAR@75..77 "\\\""
++    AUTO_LINK@77..102
++      TEXT@77..102 "http://x.test/p\\\",\\\"v ..."
++    TEXT@102..103 "}"
++    NEWLINE@103..104 "\n"
++  BLANK_LINE@104..105
++    BLANK_LINE@104..105 "\n"
++  PARAGRAPH@105..147
++    TEXT@105..106 "'"
++    AUTO_LINK@106..124
++      TEXT@106..124 "http://x.test/it's"
++    TEXT@124..131 "' and \""
++    AUTO_LINK@131..144
++      TEXT@131..144 "http://x.test"
++    TEXT@144..146 "\"."
++    NEWLINE@146..147 "\n"
++  BLANK_LINE@147..148
++    BLANK_LINE@147..148 "\n"
++  PARAGRAPH@148..189
++    AUTO_LINK@148..161
++      TEXT@148..161 "http://x.test"
++    TEXT@161..169 "\"&quot; "
++    AUTO_LINK@169..182
++      TEXT@169..182 "http://x.test"
++    TEXT@182..188 "&amp;."
++    NEWLINE@188..189 "\n"
++  BLANK_LINE@189..190
++    BLANK_LINE@189..190 "\n"
++  PARAGRAPH@190..213
++    TEXT@190..212 "data:\"x\" data:\\ http:\\"
++    NEWLINE@212..213 "\n"
+-- 
+2.56.1
+

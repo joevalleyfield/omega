@@ -1791,7 +1791,11 @@ over real documents and not by the spec examples):
   any name for an emoji, so the view can add a backslash that GitHub, which
   knows a fixed list of names, did not need (`10\:30: sharp`).
 
-**Block ends** (*observed*, 2026-12-08, same task, cause 28):
+**Bare addresses and block ends** (*observed*, 2026-12-08, same task, causes
+27 and 28):
+- GFM links a bare `scheme://` address in running text. Where the document
+  holds such an address as text, the GFM view writes `http\://x.test`. A link's
+  own text is left as it is.
 - A Markdown block carried through another format (an HTML block, a table) that
   had no final line ending gets none back when it ends the document, as for a
   locked part: a line ending written there would be read as part of the block.

@@ -97,7 +97,7 @@ observed, after the fixes: Markdown -> rST -> Markdown, meaning changed 714 to 7
 
 New causes still open (synthetic inputs, observed with `cross_probe`):
 
-27. **A bare URL after an escape** (GFM): in `a \"http://x.test\" b` Ω's reader makes no link, and the view writes `a "http://x.test" b`, which it reads as one. observed: `cmark-gfm` links both texts (the first with the backslash in the address), so the difference is in the reading of the source, in the parser, and a view that escaped the URL would take away a link GitHub shows. Not fixed; a lead for the parser fork (`261126-lossy-markdown-parses`, recurring fork maintenance).
+27. **A bare URL after an escape** (GFM): in `a \"http://x.test\" b` Ω's reader makes no link, and the view writes `a "http://x.test" b`, which it reads as one. observed: `cmark-gfm` links both texts (the first with the backslash in the address), so the difference is in the reading of the source, in the parser, and a view that escaped the URL would take away a link GitHub shows. Not fixed; a lead for the parser fork (`261126-lossy-markdown-parses`, recurring fork maintenance). **Fixed 2026-12-08** (parser fork and `omega-md`'s GFM view; "Changes only on the way back").
 28. **A document with no final newline** that ends in an HTML comment, table or other opaque block: the view ends the file with a newline, which that block's raw text then holds. The rendering is the same. **Fixed 2026-12-08** (`omega-md` view: no line ending after such a block, as for a locked part). Test: `a_block_without_a_final_newline_keeps_its_meaning`.
 29. **A code span over several lines** (Pandoc, 2 documents): a line of it that starts with backquotes becomes a fence in the Markdown view. **Fixed 2026-12-08.**
 30. **Text that Pandoc takes for a list marker** (`\(1) a` at the start of a list item) is written bare by the Pandoc view. **Fixed 2026-12-08.**
@@ -143,6 +143,36 @@ Left, all observed 2026-12-08:
 - rST text that docutils reports as problematic (`a *a` / `**a`, 1 rST file) crosses to Markdown and returns as emphasis. Not nesting.
 - New, not looked into: a nested ordered list starting at 3 is written `1. 3. a` by the Pandoc view, and `pandoc` and Ω read the inner part as text (3 rST files).
 
+## Changes only on the way back (2026-12-08, second slice)
+
+These are the documents whose rST means what the Markdown meant, so `view --as rst` reports nothing, and whose Markdown view on return means something else. observed: the 25 / 44 / 27 under "Loss reporting" reproduce with `md_parse_check.py cross --no-newline` (messages as harvested, no final newline added); with the tool's default they were 11 / 26 / 24.
+
+By cause before the fixes (CommonMark / GFM / Pandoc, as harvested):
+
+| cause | CM | GFM | Pandoc |
+|---|---|---|---|
+| final line ending gained by a carried block (28) | 23 | 30 | 15 |
+| bare URL (27) | 0 | 12 | 0 |
+| non-`//` address linked by Ω (33, below) | 0 | 1 | 0 |
+| line break in a link destination in a carrier | 0 | 0 | 3 |
+| raw HTML (22) | 0 | 0 | 3 |
+| carriage return in a code span (`261201`) | 0 | 0 | 2 |
+| emphasis nested five deep | 2 | 1 | 1 |
+| emphasis with several other differences, one document | 0 | 0 | 1 |
+| lettered list after an empty item (`261208-pandoc-fancy-lists-read-as-bullets`) | 0 | 0 | 1 |
+| code span over lines in a heading | 0 | 0 | 1 |
+
+Fixed (red tests in `crates/omega-cli/tests/cross.rs`, except where a fork golden case is named):
+- **27.** observed: `cmark-gfm` 0.29 links `http://x.test\` in `a \"http://x.test\" b`. The parser ended the address at the quote and then refused it for the backslash. It now takes a `scheme://` address to whitespace or `<`, keeping quotes inside and a final backslash (fork draft 24).
+- Doing that showed that the parser also linked an address after a `[` still open, which `cmark-gfm` leaves as text (`[see http://x.test]`); without that rule, 5 real documents would newly have had a link `cmark-gfm` does not make (fork draft 25).
+- With the reading right, the GFM view had to keep such an address as text, since it escapes the bracket: it writes `http\://`. *proposed* (engineer): that spelling.
+- **28.** The Markdown view writes no line ending after a carried block that had none.
+- The line-break-in-destination documents were two faults: Ω's reader kept container prefixes and indentation in a link's destination and title, and the parser ended a Pandoc `<…>` destination at an escaped `>` (fork draft 26; `pandoc` 3.14 reads on).
+
+Open, parser differences from `cmark-gfm` seen on the way (observed, none counted among real documents except the first):
+- **33.** Ω links bare `tag:…`, `data:…`, `doi:…` in GFM; `cmark-gfm` links no scheme without `//` other than `mailto:` and `xmpp:`. *proposed* (engineer): the parser does the same in the CommonMark dialects. Not done: it undoes a choice upstream made on purpose (a list of known schemes).
+- `>` and a backquote end an address; `]` and `}` are trimmed from it; a balanced `)` is trimmed; `www.` and email addresses are not linked; an underscore in the domain does not prevent a link; an open `[` outside the emphasis that holds the address is not seen.
+
 ## Loss reporting (built 2026-12-08)
 
 decided (user, 2026-12-08, answering "Where should named losses be reported?"): on view output. What `view --as` prints is a lossy view when read on its own. Built; the rules are README "Loss codes" and the codes `docs/loss-codes.md`. proposed (assistant): the names, the read-back gate with its `meaning-changed` fallback, standard error with an unchanged exit status, and that omissions a referent would keep (link title, hard break) are reported too, since the printed text has no referent.
@@ -180,6 +210,7 @@ What an emitter needs:
 - risk: the spec examples probe edge cases on purpose. observed (2026-12-07, superseding the earlier inference that the real-document rate is low): 5.6% of real documents change meaning, nearly all through the known info string and a few listed causes; outside the known three it is under 1%.
 
 ## Transformations
+- 2026-12-08: cause 27 fixed, with the open-bracket rule and the Pandoc angle destination (parser fork `omega` `af15a5fb` to `301f02d1`, drafts 24 to 26 under `docs/upstream/panache/`; `crates/omega-md/src/project.rs`, README). One case of `md_parse_check.py cross --self-test`, stale since the info string was encoded, uses a language rST still can't name.
 - 2026-12-08: a link's title and destination over lines no longer hold the container's prefix or indentation (`crates/omega-md/src/decode.rs`). Found while reducing the Pandoc cases of cause 19: `> [a](/u "t` / `> v")` had the title `t\n> v`, in every flavor. Test: `a_link_over_lines_in_a_container_leaves_the_container_out`.
 - 2026-12-08: cause 28 fixed (`crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`); numbers in "Changes only on the way back".
 - 2026-12-08: loss codes on `view --as` (`crates/omega-rst/src/losses.rs`, `crates/omega-cli/src/main.rs`, `Session::view` takes an unsized projector, README, `docs/loss-codes.md`, `crates/omega-cli/tests/losses.rs`).
@@ -194,6 +225,11 @@ What an emitter needs:
 - 2026-12-06: causes 4 and 5 fixed (`crates/omega-rst/src/{project,embed,carrier}.rs`, `crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`). Meaning changed over the spec examples, CommonMark spec: commonmark flavor 52 to 46, gfm 52 to 46, pandoc 79 to 73; GFM spec: commonmark 50 to 45, gfm 50 to 45, pandoc 77 to 72.
 
 ## Evidence
+- observed (2026-12-08, second slice), old and new binaries document by document over the harvest and this repository, 13,531 documents with final newlines added: meaning changed 129 to 120 (CommonMark), 128 to 104 (GFM), 115 to 100 (Pandoc); changed only on the way back 11 to 2, 26 to 2, 24 to 9. As harvested (13,537): 143 to 120, 146 to 104, 118 to 100; way back only 25 to 2, 44 to 2, 27 to 9. No document newly changes, loses byte-exactness or panics. The rST -> Markdown -> rST trip over 2,690 files and the spec examples' `cross` lists are unchanged.
+- observed: old and new parser trees over 13,520 real documents: CommonMark and Pandoc identical; 20 GFM trees differ and all 20 now have `cmark-gfm`'s link addresses. `md_parse_check.py run` (release and debug) lists the same failing and differing documents as before.
+- observed: 300,000 generated GFM inputs around addresses, release and debug: no panic or print-back failure before or after; of about 69,800 changed trees about 67,200 go from differing from `cmark-gfm` in link addresses to agreeing 170 stop agreeing and about 600 that differed before differ in more addresses (a wrong address where there was none), by the differences listed above. Pandoc and CommonMark trees identical there. 200,000 generated inputs around angle destinations: 1 Pandoc tree changes, none newly fails.
+- observed: `scripts/check.sh` passes (1072 tests, 41 page tests); the fork's tests 8052 passed, 10 ignored, with check, clippy and fmt clean.
+- Not verified: how github.com itself renders the addresses; only `cmark-gfm` was consulted.
 - observed (2026-12-06): the pinned refusal counts in `crates/omega-cli/tests/putget.rs` moved with the code-span change: Markdown written into rST documents, `Untranslatable` 21 to 20 (over a paragraph and inserted); rST written into Markdown documents, `Hidden` 25 to 24, and `Inexpressible` 11 to 13 (over a paragraph and inserted). Read: one Markdown paragraph whose view hid its code span (`Hidden`, `Untranslatable`) now shows it, so one more paragraph hosts hand-written content and the spread of the hand-written blocks over hosts (`hosts[(i * 7) % len]`) shifts; the two extra `Inexpressible` are rST constructs (targets, tables, directives) that Markdown can't hold, landing on other hosts, so the change is in which paragraph is chosen. inferred, not traced block by block.
 `tools/spec_examples.py cross` and `show SPEC NUMBER [--flavor F]` print the counts and the three texts of any example. Minimal inputs above were run through `cross_probe`.
 
@@ -211,4 +247,6 @@ What an emitter needs:
 - done 2026-12-08: causes 3, 7 and 16 to 20 are reported on view output (cause 17 and any unlisted difference as `rst/meaning-changed`).
 - proposed: a code of its own for cause 17 and the other documents under the fallback, if they turn out to share a cause.
 - done 2026-12-08: causes 21 and 29 to 31.
+- done 2026-12-08: causes 27 and 28.
+- Left on the way back: causes 22 and 33, emphasis nested five deep, and cases that belong to `261201` and `261208`.
 - proposed: a known-mismatch list for the spec examples (Investigation 3) once the remaining causes are sized; whether the spec runs join `scripts/check.sh` was decided 2026-12-06 (print-back only; see `261204-spec-examples-as-oracle`).
