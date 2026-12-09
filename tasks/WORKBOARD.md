@@ -656,6 +656,7 @@ Markdown round trips).
 - **[`261201-line-ending-dialects`]** A written line ending follows the surrounding spelling, within a section where that is local, and a style or config can say which. Whether a line endi...
 - **[`261204-spec-examples-as-oracle`]** Every example's input round trips through `omega-md`, and is a case for `md_parse_check.py`, without the text being committed to the MIT tree unless t...
 - **[`261205-rst-view-silent-meaning-changes`]** Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor...
+- **[`261208-pandoc-fancy-lists-read-as-bullets`]** A Pandoc lettered, Roman or `#.` list is an `OrderedList` with the `enumtype` and `start` that `pandoc` gives it.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -682,6 +683,7 @@ Markdown round trips).
   - `261201-line-ending-dialects`: A written line ending follows the surrounding spelling, within a section where that is local, and a style or config can say which. Whether a line endi... (related `261129-stage-1-styles`, `261129-foreign-view-writes`, `261011-style-scope-policy`, `261127-crlf-structural-writes`)
   - `261204-spec-examples-as-oracle`: Every example's input round trips through `omega-md`, and is a case for `md_parse_check.py`, without the text being committed to the MIT tree unless t... (related `261205-rst-view-silent-meaning-changes`, `261126-lossy-markdown-parses`, `261129-stage-1-styles`, `261013-panache-local-fixes`, `261108-harvest-conversation-examples`)
   - `261205-rst-view-silent-meaning-changes`: Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor... (depends on `261012-cross-format-projection`; related `261204-spec-examples-as-oracle`, `261129-foreign-view-writes`, `261130-rst-code-text-lost`, `261126-lossy-markdown-parses`)
+  - `261208-pandoc-fancy-lists-read-as-bullets`: A Pandoc lettered, Roman or `#.` list is an `OrderedList` with the `enumtype` and `start` that `pandoc` gives it. (related `261205-rst-view-silent-meaning-changes`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
