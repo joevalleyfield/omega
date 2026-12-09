@@ -1791,6 +1791,11 @@ over real documents and not by the spec examples):
   any name for an emoji, so the view can add a backslash that GitHub, which
   knows a fixed list of names, did not need (`10\:30: sharp`).
 
+**Block ends** (*observed*, 2026-12-08, same task, cause 28):
+- A Markdown block carried through another format (an HTML block, a table) that
+  had no final line ending gets none back when it ends the document, as for a
+  locked part: a line ending written there would be read as part of the block.
+
 **Spellings the Markdown view reads back** (*observed*, 2026-12-08, same task,
 causes 21 and 29 to 31). Which delimiter an emphasis takes, how long a code
 span's delimiter is and how a continuation line is indented are trivia, and the

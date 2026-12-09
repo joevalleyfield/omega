@@ -85,23 +85,33 @@ fn write(tree: &Tree, source: &str, dollars: bool, gfm: bool) -> String {
     };
     let lines = writer.blocks(&tree.node(tree.root()).children);
     let mut out = lines.join("\n");
-    if !out.is_empty() && !ends_in_unterminated_lock(tree, source) {
+    if !out.is_empty() && !ends_in_unterminated_text(tree, source) {
         out.push('\n');
     }
     out
 }
 
-/// Whether the document's last block is locked Markdown text, restored from
-/// another format's view, that had no final line ending: it gets none.
-fn ends_in_unterminated_lock(tree: &Tree, source: &str) -> bool {
+/// Whether the document's last block, in whatever container, is Markdown
+/// text restored from another format's view (a locked part, an HTML block, a
+/// table) that had no final line ending: it gets none, since a line ending
+/// written there would be read as part of the block.
+fn ends_in_unterminated_text(tree: &Tree, source: &str) -> bool {
     let mut last = tree.root();
-    while matches!(tree.node(last).kind, Kind::Document | Kind::Section { .. }) {
+    while matches!(
+        tree.node(last).kind,
+        Kind::Document
+            | Kind::Section { .. }
+            | Kind::BlockQuote
+            | Kind::BulletList
+            | Kind::OrderedList
+            | Kind::ListItem
+    ) {
         match tree.node(last).children.last() {
             Some(&child) => last = child,
             None => return false,
         }
     }
-    matches!(&tree.node(last).kind, Kind::Opaque { format: "md", kind } if kind == "LOCKED")
+    matches!(tree.node(last).kind, Kind::Opaque { format: "md", .. })
         && !tree.raw(last, source).ends_with('\n')
 }
 

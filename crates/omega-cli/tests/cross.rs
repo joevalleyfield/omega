@@ -694,3 +694,21 @@ fn text_pandoc_would_take_for_a_list_marker_is_escaped() {
         assert_eq!(back, "a) b\n\n(1) c\n");
     }
 }
+
+#[test]
+fn a_block_without_a_final_newline_keeps_its_meaning() {
+    // The view ends its last line, which the block's raw text then held and
+    // the source's did not.
+    for markdown in [
+        "<!-- c -->",
+        "a\n\n<div>\nb\n</div>",
+        "> <!-- c -->",
+        "- <!-- c -->",
+        "| a |\n|---|\n| b |",
+        "a\r\n\r\n<!-- c -->",
+    ] {
+        for flavor in [Flavor::CommonMark, Flavor::Gfm, Flavor::Pandoc] {
+            keeps_meaning_through_rst(markdown, flavor);
+        }
+    }
+}

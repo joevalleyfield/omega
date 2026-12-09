@@ -98,7 +98,7 @@ observed, after the fixes: Markdown -> rST -> Markdown, meaning changed 714 to 7
 New causes still open (synthetic inputs, observed with `cross_probe`):
 
 27. **A bare URL after an escape** (GFM): in `a \"http://x.test\" b` Ω's reader makes no link, and the view writes `a "http://x.test" b`, which it reads as one. observed: `cmark-gfm` links both texts (the first with the backslash in the address), so the difference is in the reading of the source, in the parser, and a view that escaped the URL would take away a link GitHub shows. Not fixed; a lead for the parser fork (`261126-lossy-markdown-parses`, recurring fork maintenance).
-28. **A document with no final newline** that ends in an HTML comment, table or other opaque block: the view ends the file with a newline, which that block's raw text then holds. The rendering is the same. Not fixed.
+28. **A document with no final newline** that ends in an HTML comment, table or other opaque block: the view ends the file with a newline, which that block's raw text then holds. The rendering is the same. **Fixed 2026-12-08** (`omega-md` view: no line ending after such a block, as for a locked part). Test: `a_block_without_a_final_newline_keeps_its_meaning`.
 29. **A code span over several lines** (Pandoc, 2 documents): a line of it that starts with backquotes becomes a fence in the Markdown view. **Fixed 2026-12-08.**
 30. **Text that Pandoc takes for a list marker** (`\(1) a` at the start of a list item) is written bare by the Pandoc view. **Fixed 2026-12-08.**
 31. **An opaque inline over several lines** (`~~__a__` newline, four spaces, `~~~` in GFM): the view drops the continuation's indentation and the line opens a fence (1 document). **Fixed 2026-12-08.**
@@ -180,6 +180,7 @@ What an emitter needs:
 - risk: the spec examples probe edge cases on purpose. observed (2026-12-07, superseding the earlier inference that the real-document rate is low): 5.6% of real documents change meaning, nearly all through the known info string and a few listed causes; outside the known three it is under 1%.
 
 ## Transformations
+- 2026-12-08: cause 28 fixed (`crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`); numbers in "Changes only on the way back".
 - 2026-12-08: loss codes on `view --as` (`crates/omega-rst/src/losses.rs`, `crates/omega-cli/src/main.rs`, `Session::view` takes an unsized projector, README, `docs/loss-codes.md`, `crates/omega-cli/tests/losses.rs`).
 - 2026-12-08: causes 21, 29, 30 and 31 fixed (`crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`); evidence in "Causes 21 and 29 to 31".
 - 2026-12-07: causes 23 to 26 fixed (`crates/omega-rst/src/project.rs`, `crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`). `scripts/check.sh` passes (1055 tests, 41 page tests).
