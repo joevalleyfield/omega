@@ -243,7 +243,7 @@ What an emitter needs:
 - done 2026-12-06: causes 1, 2, 4, 5.
 - done 2026-12-07: causes 6, 8, 12 to 14, part of 7, and Investigation 1.
 - done 2026-12-07: measured over real documents; causes 23 to 26 fixed.
-- Waiting on the user: whether the info string, the cause of most real changes, gets an encoding (the proposal under "Real documents") or stays a named loss.
+- done 2026-12-08: the info string has an encoding, by decision of the user ("The info string", above).
 - done 2026-12-08: causes 3, 7 and 16 to 20 are reported on view output (cause 17 and any unlisted difference as `rst/meaning-changed`).
 - proposed: a code of its own for cause 17 and the other documents under the fallback, if they turn out to share a cause.
 - done 2026-12-08: causes 21 and 29 to 31.
