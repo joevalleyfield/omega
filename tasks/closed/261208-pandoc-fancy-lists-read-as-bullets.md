@@ -9,7 +9,7 @@ Parent: `261011-omega-requirements`
 Depends on:
 Blocks:
 Blocked by:
-Related: `261205-rst-view-silent-meaning-changes`
+Related: `261205-rst-view-silent-meaning-changes`, `261209-pandoc-list-boundaries-in-parser`
 
 # Pandoc's lettered and Roman lists are read as bullet lists
 
@@ -34,5 +34,12 @@ A Pandoc lettered, Roman or `#.` list is an `OrderedList` with the `enumtype` an
 - A test in `crates/omega-cli/tests/cross.rs` that a Pandoc lettered list is still lettered after the trip through rST, and a comparison against `pandoc` over generated markers.
 - `tools/md_parse_check.py cross` before and after.
 
-## Next Actions
-- Implement the mapping and the native view, with unit tests for the marker rules and a read-back test over every kind and start.
+## Decisions
+- *decided* (engineer, 2026-12-09): both proposals above, as built in `decode::list_numbering` and `project.rs` `native_markers`. A capital with a period is written with two spaces (`A.  x`); the marker of an empty item is written without the trailing space.
+- `(@)` example lists are left as bullets (unchanged; not part of this task).
+
+## Closed 2026-12-09
+Acceptance met: every list the parser reads with a lettered, Roman, `#` or parenthesized first marker is an `OrderedList` with the `enumtype` and `start` `pandoc` gives it (702 generated first markers against `pandoc` 3.14: 0 differences among the lists the parser reads; 28 differences are where the parser reads text, recorded in `261209-pandoc-list-boundaries-in-parser`, with a list-boundary difference for `v.` then `w.`).
+- `omega view --as rst` on `a.  x`, `b.  y` / `(c) z` / `I.  p`, `II. q` writes `a. x`, `b. y` / `c. z` / `I. p`, `II. q` (no bullets); `--as md` of an unedited source is its bytes.
+- `python3 tools/md_parse_check.py cross` over 13,566 documents, Pandoc flavor: changed 100 to 99, exact 5,895 to 5,899; the cause `other: lost [BulletList] gained []` is gone.
+- Tests: `decode.rs` unit tests (marker rules; every enumerator reads back), `cross.rs` `a_pandoc_lettered_list_stays_lettered_through_rst` and `the_pandoc_view_numbers_every_list_the_way_it_reads_back`; `scripts/check.sh` passed (spec print-back gate included, 41 page tests, outside the sandbox).

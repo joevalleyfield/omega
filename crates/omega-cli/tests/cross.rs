@@ -828,3 +828,55 @@ fn a_url_that_is_text_stays_text_in_the_gfm_view() {
     let (_, back) = there_and_back("[see http://x.test](/u)\n", Flavor::Gfm);
     assert_eq!(back, "[see http://x.test](/u)\n");
 }
+
+#[test]
+fn a_pandoc_lettered_list_stays_lettered_through_rst() {
+    // Pandoc numbers lists in letters and Roman numerals; Ω read them as
+    // bullets, and the rST view wrote bullets.
+    for (markdown, rst_marker) in [
+        ("a.  x\nb.  y\n", "a. x\nb. y"),
+        ("A)  x\nB)  y\n", "A. x\nB. y"),
+        ("(c) x\n(d) y\n", "c. x\nd. y"),
+        ("ii. x\niii. y\n", "ii. x\niii. y"),
+        ("I.  x\nII. y\n", "I. x\nII. y"),
+        ("#. x\n#. y\n", "1. x\n2. y"),
+        ("(3) x\n(4) y\n", "3. x\n4. y"),
+    ] {
+        let rst = keeps_meaning_through_rst(markdown, Flavor::Pandoc);
+        assert!(rst.contains(rst_marker), "{markdown:?} -> {rst:?}");
+        assert!(!rst.contains("- x"), "{markdown:?} -> {rst:?}");
+    }
+    // Back in Markdown the Pandoc view writes the native markers; the
+    // flavors without such lists get an annotation over decimal ones.
+    let (_, back) = there_and_back("(c) x\n(d) y\n", Flavor::Pandoc);
+    assert_eq!(back, "c. x\nd. y\n");
+    let rst = "c. x\nd. y\n";
+    assert_eq!(
+        markdown_view(rst, Flavor::CommonMark),
+        "<!-- omega:enumtype loweralpha -->\n\n3. x\n4. y\n"
+    );
+}
+
+#[test]
+fn the_pandoc_view_numbers_every_list_the_way_it_reads_back() {
+    // Every kind from every start, with the markers where Pandoc would read
+    // the list differently (a lone `v` is a letter, `i` is a numeral, a
+    // capital with a period needs two spaces) falling back to the annotation.
+    // One item each: the parser ends a list that starts on a letter that is
+    // also a numeral (`v.`, then `w.`) at its second item, which Pandoc does
+    // not (`tasks/open/261208-pandoc-fancy-lists-read-as-bullets.md`).
+    let pandoc = Panache::new(Flavor::Pandoc);
+    for kind in ["loweralpha", "upperalpha", "lowerroman", "upperroman"] {
+        for start in [1, 2, 4, 5, 9, 10, 22, 26, 27, 50, 100, 1000, 4998] {
+            let source = format!("<!-- omega:enumtype {kind} -->\n\n{start}. x\n");
+            let tree = pandoc.embed(&source);
+            let view = Pandoc.project(&tree, &source);
+            let again = pandoc.embed(&view);
+            assert_eq!(
+                again.semantic(&view),
+                tree.semantic(&source),
+                "{kind} {start}: {view:?}"
+            );
+        }
+    }
+}

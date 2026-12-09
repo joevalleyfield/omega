@@ -715,6 +715,108 @@ pub(crate) fn decode_annotation(comment: &str) -> Option<Annotation> {
 /// The non-decimal enumerator kinds an ordered list can have.
 pub(crate) const ENUMTYPES: [&str; 4] = ["loweralpha", "upperalpha", "lowerroman", "upperroman"];
 
+/// What an ordered list's first marker says: the `enumtype` (`None` for
+/// decimal and for Pandoc's `#`) and the number it starts at.
+pub(crate) type Numbering = (Option<&'static str>, u64);
+
+const ROMAN: [(u64, &str); 13] = [
+    (1000, "m"),
+    (900, "cm"),
+    (500, "d"),
+    (400, "cd"),
+    (100, "c"),
+    (90, "xc"),
+    (50, "l"),
+    (40, "xl"),
+    (10, "x"),
+    (9, "ix"),
+    (5, "v"),
+    (4, "iv"),
+    (1, "i"),
+];
+
+/// A list marker as the numbering it gives (`None`: a bullet, or a marker
+/// Ω does not read as numbering). Pandoc's rules (`fancy_lists`): the
+/// delimiter and parentheses are spelling; `#` is an unnumbered ordered
+/// list; a lone `i` or `I` is Roman and any other lone letter, `v` and `c`
+/// included, is a letter; two or more letters are Roman if they spell a
+/// numeral and otherwise no list marker.
+pub(crate) fn list_numbering(marker: &str) -> Option<Numbering> {
+    let body = marker.strip_prefix('(').unwrap_or(marker);
+    let body = body.strip_suffix(['.', ')'])?;
+    if body == "#" {
+        return Some((None, 1));
+    }
+    if !body.is_empty() && body.bytes().all(|b| b.is_ascii_digit()) {
+        return Some((None, body.parse().unwrap_or(u64::MAX)));
+    }
+    let upper = body.bytes().all(|b| b.is_ascii_uppercase());
+    if !upper && !body.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    let kinds = if upper {
+        ("upperalpha", "upperroman")
+    } else {
+        ("loweralpha", "lowerroman")
+    };
+    let lower = body.to_ascii_lowercase();
+    let mut chars = lower.bytes();
+    if let (Some(letter), None) = (chars.next(), chars.next()) {
+        return Some(if letter == b'i' {
+            (Some(kinds.1), 1)
+        } else {
+            (Some(kinds.0), u64::from(letter - b'a' + 1))
+        });
+    }
+    let n = roman_value(&lower)?;
+    Some((Some(kinds.1), n))
+}
+
+/// The value of a canonical lowercase Roman numeral.
+fn roman_value(text: &str) -> Option<u64> {
+    let mut rest = text;
+    let mut n = 0;
+    for (value, digits) in ROMAN {
+        while let Some(tail) = rest.strip_prefix(digits) {
+            n += value;
+            rest = tail;
+        }
+    }
+    (rest.is_empty() && n < 5000 && enumerator(Some("lowerroman"), n).as_deref() == Some(text))
+        .then_some(n)
+}
+
+/// The enumerator text, without punctuation, for `n` in the list kind
+/// `enumtype` names (`None`: past `z` or 4999, or not a kind).
+pub(crate) fn enumerator(enumtype: Option<&str>, n: u64) -> Option<String> {
+    let roman = |n: u64| {
+        if !(1..5000).contains(&n) {
+            return None;
+        }
+        let mut n = n;
+        let mut out = String::new();
+        for (value, digits) in ROMAN {
+            while n >= value {
+                out.push_str(digits);
+                n -= value;
+            }
+        }
+        Some(out)
+    };
+    let alpha = |n: u64| {
+        (1..=26)
+            .contains(&n)
+            .then(|| char::from(b'a' + (n - 1) as u8).to_string())
+    };
+    match enumtype? {
+        "loweralpha" => alpha(n),
+        "upperalpha" => alpha(n).map(|s| s.to_uppercase()),
+        "lowerroman" => roman(n),
+        "upperroman" => roman(n).map(|s| s.to_uppercase()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,5 +882,44 @@ mod tests {
             Some(Annotation::Enumtype("upperroman"))
         );
         assert_eq!(decode_annotation("<!-- omega:enumtype greek -->"), None);
+    }
+
+    #[test]
+    fn list_markers_are_numbered_as_pandoc_numbers_them() {
+        let n = |m: &str| list_numbering(m);
+        assert_eq!(n("1."), Some((None, 1)));
+        assert_eq!(n("(7)"), Some((None, 7)));
+        assert_eq!(n("#."), Some((None, 1)));
+        assert_eq!(n("a."), Some((Some("loweralpha"), 1)));
+        assert_eq!(n("(c)"), Some((Some("loweralpha"), 3)));
+        assert_eq!(n("A)"), Some((Some("upperalpha"), 1)));
+        // A lone `i` is Roman and every other lone letter is a letter.
+        assert_eq!(n("i."), Some((Some("lowerroman"), 1)));
+        assert_eq!(n("I)"), Some((Some("upperroman"), 1)));
+        assert_eq!(n("v."), Some((Some("loweralpha"), 22)));
+        assert_eq!(n("C."), Some((Some("upperalpha"), 3)));
+        assert_eq!(n("iv)"), Some((Some("lowerroman"), 4)));
+        assert_eq!(n("(XIV)"), Some((Some("upperroman"), 14)));
+        // Not numerals, not mixed case, not markers.
+        for text in ["ab.", "iiii.", "iI.", "-", "*", "+", "(@)", "a", "."] {
+            assert_eq!(n(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn enumerators_read_back_as_their_number() {
+        for kind in ENUMTYPES {
+            for k in 1..=4999 {
+                let Some(text) = enumerator(Some(kind), k) else {
+                    continue;
+                };
+                let (named, value) = list_numbering(&format!("{text}.")).unwrap();
+                // Only a lone letter changes kind: `i` reads as Roman and
+                // `v`, `x` and the rest as letters.
+                if text.len() > 1 || text.eq_ignore_ascii_case("i") == kind.ends_with("roman") {
+                    assert_eq!((named, value), (Some(kind), k), "{kind} {k}");
+                }
+            }
+        }
     }
 }

@@ -194,9 +194,10 @@ fn role(node: &SyntaxNode) -> Role {
     }
 }
 
-/// Whether a `LIST`'s first marker is a number (`1.`, `1)`).
+/// Whether a `LIST`'s first marker numbers it (`1.`, `1)`, and in Pandoc
+/// `a.`, `(i)`, `#.`).
 fn ordered(list: &SyntaxNode) -> bool {
-    first_marker(list).is_some_and(|m| m.starts_with(|c: char| c.is_ascii_digit()))
+    first_marker(list).is_some_and(|m| decode::list_numbering(&m).is_some())
 }
 
 fn first_marker(list: &SyntaxNode) -> Option<String> {
@@ -283,13 +284,19 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree) {
             }
         }
         Kind::OrderedList => {
-            let digits: String = first_marker(node)
-                .unwrap_or_default()
-                .chars()
-                .take_while(char::is_ascii_digit)
-                .collect();
-            let start = digits.parse::<u64>().map_or(digits, |n| n.to_string());
+            let marker = first_marker(node).unwrap_or_default();
+            let (enumtype, start) = decode::list_numbering(&marker).unwrap_or((None, 1));
+            // A decimal start too long for a number keeps its digits.
+            let start = if enumtype.is_none() && marker.bytes().any(|b| b.is_ascii_digit()) {
+                let digits: String = marker.chars().filter(char::is_ascii_digit).collect();
+                digits.parse::<u64>().map_or(digits, |n| n.to_string())
+            } else {
+                start.to_string()
+            };
             tree.set_attr(id, "start", start);
+            if let Some(kind) = enumtype {
+                tree.set_attr(id, "enumtype", kind);
+            }
             walk(node, id, tree);
         }
         Kind::Link if node.kind() == Md::AUTO_LINK => {

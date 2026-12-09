@@ -51,18 +51,46 @@
 //!   `<!-- omega:level N -->` before an `######` heading gives it level
 //!   N > 6; `<!-- omega:enumtype KIND -->` before an ordered list gives it
 //!   alphabetic or Roman numbering (`loweralpha`, `upperalpha`,
-//!   `lowerroman`, `upperroman`).
+//!   `lowerroman`, `upperroman`). The Pandoc view writes such a list with its
+//!   own markers (`c.`, `iv)`) where they read back as the same list.
 
 use std::cell::{Cell, RefCell};
 
 use omega_core::{Embed, Kind, NodeId, Project, Tree};
 
-use crate::math_layout;
 use crate::{Flavor, Panache, base64};
+use crate::{decode, math_layout};
 
 /// The CommonMark projector.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CommonMark;
+
+/// The markers of an ordered list in Pandoc's own letters or Roman
+/// numerals, or `None` when they would not read back as that list: a lone
+/// `i` starts a Roman list and any other lone letter a lettered one, a
+/// capital with a period needs two spaces after it, and numbers have no
+/// spelling past `z` or 4999.
+fn native_markers(
+    kind: &str,
+    start: u64,
+    count: usize,
+    delimiter: &str,
+) -> Option<impl Fn(usize) -> String> {
+    let spell = |i: usize| decode::enumerator(Some(kind), start.checked_add(i as u64)?);
+    let first = format!("{}{delimiter}", spell(0)?);
+    spell(count.saturating_sub(1))?;
+    let (named, _) = decode::list_numbering(&first)?;
+    if named != Some(kind) || decode::list_numbering(&first)?.1 != start {
+        return None;
+    }
+    let capital_period = kind.starts_with("upper") && delimiter == ".";
+    let (kind, delimiter) = (kind.to_owned(), delimiter.to_owned());
+    Some(move |i: usize| {
+        let text = decode::enumerator(Some(&kind), start + i as u64).unwrap_or_default();
+        let gap = if capital_period { " " } else { "" };
+        format!("{text}{delimiter}{gap}")
+    })
+}
 
 /// The projector for the flavors that read `$…$` and `$$…$$` as math (Pandoc
 /// and GFM). Everything else is spelled as [`CommonMark`] spells it.
@@ -334,10 +362,21 @@ impl Writer<'_> {
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(1);
                 let delimiter = if alternate { ")" } else { "." };
+                let kind = self.attr(id, "enumtype");
+                let count = self.tree.node(id).children.len();
+                // Pandoc numbers in letters and Roman numerals as written
+                // when every marker reads back as the list's own numbering;
+                // otherwise, and in the flavors without such lists, the
+                // numbering travels in an annotation over decimal markers.
+                if let Some(kind) = kind
+                    && self.dollars
+                    && !self.gfm
+                    && let Some(marker) = native_markers(kind, start, count, delimiter)
+                {
+                    return self.list(id, marker);
+                }
                 let mut out = Vec::new();
-                // Markdown numbers only in decimal; other numbering travels
-                // in an annotation.
-                if let Some(kind) = self.attr(id, "enumtype") {
+                if let Some(kind) = kind {
                     // A blank line after it, so it reads as its own block.
                     out.push(format!("<!-- omega:enumtype {kind} -->"));
                     out.push(String::new());
@@ -595,7 +634,7 @@ impl Writer<'_> {
             let lines = self.blocks(children);
             self.items.set(self.items.get() - 1);
             if lines.is_empty() {
-                out.push(marker);
+                out.push(marker.trim_end().to_owned());
                 continue;
             }
             for (k, line) in lines.into_iter().enumerate() {

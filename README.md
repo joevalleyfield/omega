@@ -1346,7 +1346,11 @@ carrier choices, written so later styles can offer others.*
   - `<!-- omega:level N -->` before an `######` heading gives section depth
     past six;
   - `<!-- omega:enumtype KIND -->` before an ordered list gives alphabetic or
-    Roman numbering.
+    Roman numbering. Pandoc has such lists itself (`a.`, `(i)`, `#.`), and
+    Ω reads them as ordered lists with that `enumtype` and `start`; its
+    Markdown view writes the native markers where each reads back as the
+    same list, and the annotation over decimal markers where not (a lone
+    `v` is a letter to Pandoc, a lone `i` a numeral).
 
 **rST+Ω** (`omega-rst`, `carrier.rs`; designed by the Sonnet session).
 Docutils accepts every carrier with no warnings. Markdown's
