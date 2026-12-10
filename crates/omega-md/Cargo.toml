@@ -9,11 +9,11 @@ publish.workspace = true
 [dependencies]
 omega-core.workspace = true
 omega-roundtrip.workspace = true
-# Ω's Panache fork: upstream `80c2e399` (the two-phase block parser) plus two
+# Ω's Panache fork: upstream `8dd5c511` (`panache-parser` 0.37.1) plus six
 # fixes, tasks/open/261013-panache-local-fixes.md, from the `omega` branch of the
 # sibling repository ../panache-omega. Exact version: the README says the API "is still early and
 # may change between releases". See docs/dependencies.md.
-panache-parser = { version = "=0.37.0", path = "../../../panache-omega/crates/panache-parser" }
+panache-parser = { version = "=0.37.1", path = "../../../panache-omega/crates/panache-parser" }
 
 [features]
 # Makes the front end fail on request, for tests of locked blocks

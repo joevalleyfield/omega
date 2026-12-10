@@ -1,4 +1,4 @@
-From 97ddde968be0ccded5923016ba047f8967feecc1 Mon Sep 17 00:00:00 2001
+From 1ff8f88819ac1ad245d1f99d33baaf31681b8fb7 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 20:46:30 -0500
 Subject: [PATCH] fix(parser): leave a GFM bare URL unlinked after an open
@@ -24,10 +24,10 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_gfm_bare_uri_after_open_bracket.snap
 
 diff --git a/crates/panache-parser/src/parser/inlines/core.rs b/crates/panache-parser/src/parser/inlines/core.rs
-index 10d24732..57468e61 100644
+index 1c0faa43..1d4fe7e2 100644
 --- a/crates/panache-parser/src/parser/inlines/core.rs
 +++ b/crates/panache-parser/src/parser/inlines/core.rs
-@@ -1387,6 +1387,11 @@ fn parse_inline_range_impl(
+@@ -1397,6 +1397,11 @@ fn parse_inline_range_impl(
                  config.extensions.hugo_shortcodes,
                  config.dialect == Dialect::CommonMark,
              )
@@ -39,7 +39,7 @@ index 10d24732..57468e61 100644
          {
              if pos > text_start {
                  builder.token(SyntaxKind::TEXT.into(), &text[text_start..pos]);
-@@ -1667,12 +1672,10 @@ fn parse_inline_range_impl(
+@@ -1623,12 +1628,10 @@ fn parse_inline_range_impl(
              continue;
          }
  
@@ -79,7 +79,7 @@ index 00000000..639a7dad
 @@ -0,0 +1 @@
 +flavor = "gfm"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index bb2a5642..0214eb7b 100644
+index 6060099a..8f8a806f 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
 @@ -818,6 +818,7 @@ golden_test_cases!(
@@ -143,6 +143,3 @@ index 00000000..88f0a627
 +    AUTO_LINK@136..149
 +      TEXT@136..149 "http://x.test"
 +    NEWLINE@149..150 "\n"
--- 
-2.56.1
-

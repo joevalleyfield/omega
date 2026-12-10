@@ -1,4 +1,4 @@
-From 13e3c8cfb8288c751765697ee09713f0add9d097 Mon Sep 17 00:00:00 2001
+From 7a992c045d9793439541a97d2512e58e40d32c84 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Fri, 4 Dec 2026 20:34:04 -0500
 Subject: [PATCH] fix(parser): continue a GFM pipe table over a line without a
@@ -22,10 +22,10 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  2 files changed, 136 insertions(+), 1 deletion(-)
 
 diff --git a/crates/panache-parser/src/parser/blocks/tables.rs b/crates/panache-parser/src/parser/blocks/tables.rs
-index cf94ff8c..76522565 100644
+index 6c459d41..5c9959fe 100644
 --- a/crates/panache-parser/src/parser/blocks/tables.rs
 +++ b/crates/panache-parser/src/parser/blocks/tables.rs
-@@ -1643,6 +1643,49 @@ fn emit_pipe_table_row_content(
+@@ -1656,6 +1656,49 @@ fn emit_pipe_table_row_content(
      }
  }
  
@@ -75,7 +75,7 @@ index cf94ff8c..76522565 100644
  /// Try to parse a pipe table starting at the given position.
  /// Returns the number of lines consumed if successful.
  #[cfg(test)]
-@@ -1782,7 +1825,7 @@ pub(crate) fn prepare_pipe_table(
+@@ -1795,7 +1838,7 @@ pub(crate) fn prepare_pipe_table(
              break;
          }
          let (row, text) = prepare_pipe_table_row(window, end_pos, config);
@@ -85,10 +85,10 @@ index cf94ff8c..76522565 100644
          }
          end_pos = row.end;
 diff --git a/crates/panache-parser/src/parser/blocks/tests/tables.rs b/crates/panache-parser/src/parser/blocks/tests/tables.rs
-index 4e8fbbb0..5f7264aa 100644
+index 37001985..65b751c0 100644
 --- a/crates/panache-parser/src/parser/blocks/tests/tables.rs
 +++ b/crates/panache-parser/src/parser/blocks/tests/tables.rs
-@@ -2087,3 +2087,95 @@ fn marker_shaped_delimiter_row_may_be_narrower_than_its_header() {
+@@ -2097,3 +2097,95 @@ fn marker_shaped_delimiter_row_may_be_narrower_than_its_header() {
          "the delimiter row declares one column: {native}"
      );
  }
@@ -184,6 +184,3 @@ index 4e8fbbb0..5f7264aa 100644
 +        vec![SyntaxKind::PIPE_TABLE, SyntaxKind::PARAGRAPH]
 +    );
 +}
--- 
-2.56.1
-

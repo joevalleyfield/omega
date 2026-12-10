@@ -1,4 +1,4 @@
-From 7ae1706154b7e99f97d61b8b49b88792202770a0 Mon Sep 17 00:00:00 2001
+From 3eebbae4cc66cf12aa0a3037c11405b7faa21ea3 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 21:51:30 -0500
 Subject: [PATCH] fix(parser): link only the bare schemes cmark-gfm links in
@@ -117,7 +117,7 @@ index 00000000..639a7dad
 @@ -0,0 +1 @@
 +flavor = "gfm"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index a8a9b4d4..9c4e6bbe 100644
+index 7ade0b23..bc75fbc6 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
 @@ -819,6 +819,7 @@ golden_test_cases!(
@@ -172,6 +172,3 @@ index 00000000..4697a730
 +      TEXT@193..208 "xmpp:a@x.test/r"
 +    TEXT@208..246 " mailto:abc mailto:a@ ..."
 +    NEWLINE@246..247 "\n"
--- 
-2.56.1
-

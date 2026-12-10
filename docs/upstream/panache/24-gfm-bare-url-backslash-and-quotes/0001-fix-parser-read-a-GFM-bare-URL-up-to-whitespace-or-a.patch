@@ -1,4 +1,4 @@
-From e7d2ae66b04da53b2d55163fc6fa32cd510f90df Mon Sep 17 00:00:00 2001
+From 4e7b627b451fe537414804923454be70ac6395ef Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 20:37:49 -0500
 Subject: [PATCH] fix(parser): read a GFM bare URL up to whitespace or a
@@ -28,10 +28,10 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  create mode 100644 crates/panache-parser/tests/snapshots/golden_parser_cases__parser_cst_gfm_bare_uri_backslash_and_quotes.snap
 
 diff --git a/crates/panache-parser/src/parser/inlines/core.rs b/crates/panache-parser/src/parser/inlines/core.rs
-index eec05b33..10d24732 100644
+index e8a2758d..1c0faa43 100644
 --- a/crates/panache-parser/src/parser/inlines/core.rs
 +++ b/crates/panache-parser/src/parser/inlines/core.rs
-@@ -1382,8 +1382,11 @@ fn parse_inline_range_impl(
+@@ -1392,8 +1392,11 @@ fn parse_inline_range_impl(
          if !suppress_bare_uris
              && config.extensions.autolink_bare_uris
              && bare_uri_has_left_boundary(text, pos)
@@ -144,7 +144,7 @@ index 00000000..639a7dad
 @@ -0,0 +1 @@
 +flavor = "gfm"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index d64a86ce..bb2a5642 100644
+index 21f48cb2..6060099a 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
 @@ -817,6 +817,7 @@ golden_test_cases!(
@@ -224,6 +224,3 @@ index 00000000..de4f322a
 +  PARAGRAPH@190..213
 +    TEXT@190..212 "data:\"x\" data:\\ http:\\"
 +    NEWLINE@212..213 "\n"
--- 
-2.56.1
-

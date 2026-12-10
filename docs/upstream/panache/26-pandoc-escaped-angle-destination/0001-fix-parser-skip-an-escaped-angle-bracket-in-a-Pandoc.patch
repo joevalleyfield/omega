@@ -1,4 +1,4 @@
-From 301f02d1a0906d486c0d1cf5ca4c214139584382 Mon Sep 17 00:00:00 2001
+From fe67c26d8d3e9b25a8778995312376a342a591c8 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 20:49:21 -0500
 Subject: [PATCH] fix(parser): skip an escaped angle bracket in a Pandoc link
@@ -71,7 +71,7 @@ index 00000000..888ec226
 @@ -0,0 +1 @@
 +flavor = "pandoc"
 diff --git a/crates/panache-parser/tests/golden_parser_cases.rs b/crates/panache-parser/tests/golden_parser_cases.rs
-index 0214eb7b..a8a9b4d4 100644
+index 8f8a806f..7ade0b23 100644
 --- a/crates/panache-parser/tests/golden_parser_cases.rs
 +++ b/crates/panache-parser/tests/golden_parser_cases.rs
 @@ -819,6 +819,7 @@ golden_test_cases!(
@@ -158,6 +158,3 @@ index 00000000..4ca9603a
 +          LINK_DEST_URL_MARKER@58..59 ">"
 +      LINK_DEST_END@59..60 ")"
 +    NEWLINE@60..61 "\n"
--- 
-2.56.1
-

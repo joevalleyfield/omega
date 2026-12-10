@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*Engineer, 2026-12-09, scheduled maintenance cycle (parser fork).*
+
+**`omega` in `../panache-omega` is now `3eebbae4`: upstream `8dd5c511` (38 commits on, `panache-parser` 0.37.1) plus our six patches, all still needed** (old tip `omega-pre-8dd5c511` at `7ae17061`; run record `tasks/recurring/runs/261209-panache-fork-maintenance.md`; task `261013-panache-local-fixes`). Not pushed: the fork's `omega` (`--force-with-lease` on `7ae17061`) and `main` (a fast-forward from `ac0bd340`) wait for the PM. Fork tests 8117 passed; `scripts/check.sh` 1079 passed, 41 page tests; over 13,974 real documents nothing newly fails to print back or panics, and 3 documents now agree with `cmark-gfm`; over 919,660 generated inputs nothing newly fails, CommonMark and GFM readings only move toward the references, and Pandoc moves toward `pandoc` in most (1,906 and 127 of 2,500 sampled) with 22 of the sample to a different mismatch (footnote definition before a `<div>`). The `omega-md` pin is now `=0.37.1`. Maintenance count: 0.
+
 *PM, 2026-12-09, second scheduled cycle (heading over several lines through rST).*
 
 **A line break inside a heading now survives the trip through rST** (omega `f4b4aac8`; task `261205-rst-view-silent-meaning-changes` stays open). The rST view writes a `.. omega:title-breaks N...` comment above a one-line title; the name was accepted by the user on 2026-12-09, the format is **proposed** (README "Heading over several lines in rST"). Engineer's numbers over 13,640 real documents, meaning changed: CommonMark 117 to 57, GFM 100 to 56, Pandoc 104 to 104 (one document still shows the heading cause, not looked into). The PM reran the `cross` and `losses` tests, not the measurements; the engineer ran `scripts/check.sh` outside the sandbox (passed). **Next:** hard line break (44 to 48 documents, already reported on standard error), tab in text, and in Pandoc a space at the inner edge of emphasis (34). Maintenance count: 4, so the next cycle is the parser fork maintenance cycle.
