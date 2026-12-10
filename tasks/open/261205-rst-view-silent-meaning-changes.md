@@ -210,6 +210,7 @@ What an emitter needs:
 - risk: the spec examples probe edge cases on purpose. observed (2026-12-07, superseding the earlier inference that the real-document rate is low): 5.6% of real documents change meaning, nearly all through the known info string and a few listed causes; outside the known three it is under 1%.
 
 ## Transformations
+- 2026-12-10: the hard line break carried by `.. omega:hard-breaks` (`crates/omega-rst/src/{carrier,project,embed}.rs`, README, `docs/loss-codes.md`, `crates/omega-cli/tests/{cross,losses}.rs`).
 - 2026-12-08: cause 27 fixed, with the open-bracket rule and the Pandoc angle destination (parser fork `omega` `af15a5fb` to `301f02d1`, drafts 24 to 26 under `docs/upstream/panache/`; `crates/omega-md/src/project.rs`, README). One case of `md_parse_check.py cross --self-test`, stale since the info string was encoded, uses a language rST still can't name.
 - 2026-12-08: a link's title and destination over lines no longer hold the container's prefix or indentation (`crates/omega-md/src/decode.rs`). Found while reducing the Pandoc cases of cause 19: `> [a](/u "t` / `> v")` had the title `t\n> v`, in every flavor. Test: `a_link_over_lines_in_a_container_leaves_the_container_out`.
 - 2026-12-08: cause 28 fixed (`crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`); numbers in "Changes only on the way back".
@@ -223,6 +224,18 @@ What an emitter needs:
 - 2026-12-05: cause 9 fixed (`crates/omega-md/src/project.rs`, `crates/omega-cli/tests/cross.rs`).
 - 2026-12-06: causes 1 and 2 fixed (`crates/omega-rst/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`). Meaning changed, CommonMark spec: commonmark 46 to 33, gfm 46 to 33, pandoc 73 to 58; GFM spec: commonmark 45 to 32, gfm 45 to 32, pandoc 72 to 57. No code-span example remains in the lists.
 - 2026-12-06: causes 4 and 5 fixed (`crates/omega-rst/src/{project,embed,carrier}.rs`, `crates/omega-md/src/project.rs`, README, `crates/omega-cli/tests/cross.rs`). Meaning changed over the spec examples, CommonMark spec: commonmark flavor 52 to 46, gfm 52 to 46, pandoc 79 to 73; GFM spec: commonmark 50 to 45, gfm 50 to 45, pandoc 77 to 72.
+
+## The hard line break (built 2026-12-10)
+
+proposed (engineer, 2026-12-10): carry it in a comment before the paragraph, `.. omega:hard-breaks 0 2`, which numbers the paragraph's line ends that were hard (README, "Hard line breaks in rST"). Escape ladder, as worked: no trivia choice (a break that renders as a break is not trivia); a line block would show the break to rST readers, but Ω reads a line block as an opaque block (observed: `omega sem` on a `| a` / `| b` block gives `Opaque:rst:LINE_BLOCK`), so the paragraph would return as a locked comment, and reading line blocks as paragraphs is a new reading not tried; then the heading's own kind of place, a comment. Cost named in the README: docutils renders the paragraph with a space where the break was, so the rendering loses it although Ω does not; the view reports nothing now where it carried.
+
+observed (2026-12-10), `tools/md_parse_check.py cross`, 14,058 documents, before and after (meaning changed because of a hard break, CommonMark / GFM / Pandoc): 44 / 44 / 48 to 2 / 2 / 4. The 2 are a hard break in a setext heading (pytest output; `rst/title-line-break-joined` and `rst/hard-break-dropped` stay); the Pandoc 4 are those two and two paragraphs holding an unresolved reference whose raw text spans lines (the count does not follow it). Byte-exact counts unchanged (GFM 5272 to 5272, Pandoc 5931 to 5931). No document newly changes meaning. rST -> Markdown -> rST over 2,685 files: 1 / 1 / 8, the same as before. Spec examples (CommonMark spec, CommonMark flavor): meaning changed 20 to 13 (Pandoc 40 to 32); the hard-break examples left (CommonMark 636, 637) are a leading space on the line after the break, which docutils trims and Ω's Markdown reader keeps: a different cause.
+
+Tests: `a_hard_break_in_a_paragraph_keeps_its_place_through_rst` and `an_edited_hard_break_comment_ignores_a_line_end_that_is_not_there` (`crates/omega-cli/tests/cross.rs`), `a_hard_break_in_a_paragraph_is_carried_and_reports_nothing` (`losses.rs`).
+
+The pinned refusal counts in `putget.rs` moved: Markdown written into rST documents, `Untranslatable` 2 to 1 (over a paragraph, and inserted); rST written into Markdown documents, `Hidden` 2 to 1 and `Inexpressible` 13 to 12 (over a paragraph, and inserted); a hard break was one cause of those refusals. The `each_refusal_has_its_name` example for `Untranslatable` is now a link title. `scripts/check.sh`: all checks passed (41 page tests), run outside the sandbox.
+
+Open here: a hard break in a heading (the title-breaks comment could name it; 2 documents); spaces after a break (CommonMark 636, 637).
 
 ## Evidence
 - observed (2026-12-08, second slice), old and new binaries document by document over the harvest and this repository, 13,531 documents with final newlines added: meaning changed 129 to 120 (CommonMark), 128 to 104 (GFM), 115 to 100 (Pandoc); changed only on the way back 11 to 2, 26 to 2, 24 to 9. As harvested (13,537): 143 to 120, 146 to 104, 118 to 100; way back only 25 to 2, 44 to 2, 27 to 9. No document newly changes, loses byte-exactness or panics. The rST -> Markdown -> rST trip over 2,690 files and the spec examples' `cross` lists are unchanged.
@@ -248,5 +261,6 @@ What an emitter needs:
 - proposed: a code of its own for cause 17 and the other documents under the fallback, if they turn out to share a cause.
 - done 2026-12-08: causes 21 and 29 to 31.
 - done 2026-12-08: causes 27 and 28.
+- done 2026-12-10: the hard line break in a paragraph, by a comment ("The hard line break"); proposed, awaiting the user's view of the rendering cost.
 - Left on the way back: cause 22, emphasis nested five deep, and cases that belong to `261201` and `261208`.
 - proposed: a known-mismatch list for the spec examples (Investigation 3) once the remaining causes are sized; whether the spec runs join `scripts/check.sh` was decided 2026-12-06 (print-back only; see `261204-spec-examples-as-oracle`).

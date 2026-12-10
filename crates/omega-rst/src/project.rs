@@ -75,6 +75,7 @@ impl Project for RstProjector {
             uses_role: false,
             uses_math_role: false,
             uses_nest_role: false,
+            carried_line_end: false,
         };
         let children = tree.node(tree.root()).children.clone();
         let mut lines = projector.blocks(
@@ -216,6 +217,9 @@ struct Projector<'a> {
     uses_math_role: bool,
     /// Nested inline markup was carried, so the document declares `omega-nest`.
     uses_nest_role: bool,
+    /// A carrier written for the paragraph in hand holds a line end, which
+    /// the hard-breaks comment's count of line ends can't follow.
+    carried_line_end: bool,
 }
 
 /// Whether `:math:` can hold `source` so that it reads back as the same text:
@@ -626,6 +630,7 @@ impl Projector<'_> {
 
     /// A paragraph's lines, and how it can introduce a literal block.
     fn paragraph(&mut self, children: &[NodeId]) -> (Vec<String>, Prev) {
+        self.carried_line_end = false;
         let pieces = self.pieces(children);
         let tail = tail_of(&pieces);
         let text = assemble(&pieces);
@@ -652,7 +657,44 @@ impl Projector<'_> {
         } else {
             tail
         };
+        // Which line ends were hard breaks. rST has no such thing inside a
+        // paragraph, so a comment before it says so (README, "Hard line
+        // breaks in rST"). It names them by their number among the line
+        // ends, which holds only if the lines are the ones the nodes give.
+        if let Some((ends, hard)) = self.line_ends(children)
+            && !hard.is_empty()
+            && ends == lines.len() - 1
+            && !self.carried_line_end
+        {
+            lines.splice(0..0, [carrier::hard_breaks_comment(&hard), String::new()]);
+        }
         (lines, Prev::Paragraph(tail))
+    }
+
+    /// How many line ends the text of `ids` has, and which of them (from 0,
+    /// in document order) are hard breaks. `None` if something holds a line
+    /// end that is not text, which the count does not follow.
+    fn line_ends(&self, ids: &[NodeId]) -> Option<(usize, Vec<usize>)> {
+        let mut ends = 0;
+        let mut hard = Vec::new();
+        let mut stack: Vec<NodeId> = ids.iter().rev().copied().collect();
+        while let Some(id) = stack.pop() {
+            let node = self.tree.node(id);
+            match &node.kind {
+                Kind::HardBreak => {
+                    hard.push(ends);
+                    ends += 1;
+                }
+                Kind::Text => ends += self.attr(id, "value").unwrap_or("").matches('\n').count(),
+                Kind::InlineCode | Kind::Math | Kind::Opaque { .. } => {
+                    if self.plain(id).contains('\n') {
+                        return None;
+                    }
+                }
+                _ => stack.extend(node.children.iter().rev()),
+            }
+        }
+        Some((ends, hard))
     }
 
     /// A section title: one line, line breaks inside markup included.
@@ -784,6 +826,7 @@ impl Projector<'_> {
         }
         self.uses_nest_role = true;
         let raw = carrier::encode_nest(&[frag]);
+        self.carried_line_end |= raw.contains('\n');
         out.push(Piece::Markup(
             carrier::encode_inline("nest", "INLINE", &raw),
             None,

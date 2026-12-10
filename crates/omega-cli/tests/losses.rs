@@ -56,7 +56,6 @@ fn a_view_that_keeps_the_meaning_reports_nothing() {
 #[test]
 fn each_known_cause_has_its_code_and_line() {
     for (name, source, expected) in [
-        ("hard", "x\n\na\\\nb\n", "3 rst/hard-break-dropped"),
         ("break", "- a\n- ***\n", "2 rst/transition-in-container"),
         ("link", "[a](/u \"T\")\n", "1 rst/link-title-dropped"),
         ("nbsp", "[a](/u&#160;v)\n", "1 rst/link-destination-changed"),
@@ -83,12 +82,22 @@ fn a_heading_over_lines_reports_only_a_hard_break_it_cannot_hold() {
 }
 
 #[test]
+fn a_hard_break_in_a_paragraph_is_carried_and_reports_nothing() {
+    assert_eq!(
+        codes("carried", "x\n\na\\\nb\nc  \nd\n"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
 fn a_cause_found_twice_is_one_line_with_a_count() {
-    let (text, said) = view("twice.md", "a\\\nb\n\nc\\\nd\n");
+    let (text, said) = view("twice.md", "a\\\nb\n===\n\nc\\\nd\n---\n");
     assert!(text.contains('a'), "{text}");
     assert_eq!(
         said,
-        "omega: FILE:1: rst/hard-break-dropped: \
+        "omega: FILE:1: rst/title-line-break-joined: \
+         a heading over several lines becomes one line (and 1 more)\n\
+         omega: FILE:1: rst/hard-break-dropped: \
          a hard line break is read as an ordinary line end (and 1 more)\n"
     );
 }

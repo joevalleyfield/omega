@@ -596,6 +596,30 @@ pub(crate) fn decode_breaks(text: &str) -> Option<Vec<usize>> {
     Some(out)
 }
 
+/// The comment that gives the paragraph after it the hard line breaks its
+/// text had in Markdown, as the numbers (from 0) of its line ends that were
+/// hard. An rST paragraph has only plain line ends, so the paragraph shows
+/// them as such, and this annotation, which the reader consumes like
+/// [`level_comment`], restores the breaks (README, "Hard line breaks in
+/// rST").
+pub(crate) fn hard_breaks_comment(ends: &[usize]) -> String {
+    let list: Vec<String> = ends.iter().map(ToString::to_string).collect();
+    format!(".. omega:hard-breaks {}", list.join(" "))
+}
+
+/// The line ends a comment's text gives, if it is a [`hard_breaks_comment`].
+pub(crate) fn decode_hard_breaks(text: &str) -> Option<Vec<usize>> {
+    let rest = text.trim().strip_prefix(".. omega:hard-breaks ")?;
+    let mut out = Vec::new();
+    for word in rest.split(' ') {
+        if word.is_empty() || !word.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        out.push(word.parse().ok()?);
+    }
+    Some(out)
+}
+
 /// The nodes of a title whose text can hold a line break, in document
 /// order: text and inline code.
 pub(crate) fn break_slots(

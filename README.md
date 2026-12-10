@@ -1372,7 +1372,8 @@ literal block, so that a reader sees it.
   (`<rst …>` likewise) for an opaque node's exact source, so a linked badge is
   `` :omega-nest:`INLINE <a href="ci"><md kind="IMAGE_LINK">![build](b.svg)</md></a>` ``
   (the spelling is proposed). A reader of rST sees the notation and no image.
-  Markup that holds a hard break is still flattened.
+  A hard break inside such markup still flattens the nesting (the break
+  itself is carried by the paragraph's comment, "Hard line breaks in rST").
 - **Preamble:** if any inline carrier occurs, the document starts with
   `.. role:: omega-md`, declaring a role with no base. Docutils renders such
   text as a plain `inline` element, and the embedder drops exactly this
@@ -1724,6 +1725,49 @@ a b
 - **To remove it:** drop the `breaks_comment` lines from the projector and
   the `decode_breaks` case from the reader.
 
+**Hard line breaks in rST** (*proposed*, engineer, 2026-12-10,
+`tasks/open/261205-rst-view-silent-meaning-changes.md`, the hard break among
+the known mismatches; 44 of 14,058 real documents in the CommonMark flavor
+changed meaning on the trip through it). A Markdown hard line break (a
+backslash or two spaces at the end of a line) has no spelling in an rST
+paragraph, whose line ends are all plain; the view wrote the line ends and
+the break became a soft one, reported as `rst/hard-break-dropped`. The ladder:
+no trivia choice holds it, since a break that renders as a break is not
+trivia; a line block (`| a`) would show the break to every rST reader, but Ω
+reads a line block as an opaque block, so the paragraph it holds would not be
+a paragraph on return (*inferred*; making the reader take line blocks for
+paragraphs is a new reading with its own round-trip questions, not tried);
+the same kind of inert place as the heading's, a comment, is still there, so
+the break rides in one before the paragraph:
+
+````rst
+.. omega:hard-breaks 0 2
+
+first line
+second line
+third
+fourth
+````
+
+- **What it says:** the numbers, from 0, of the paragraph's line ends that
+  were hard breaks, counted over its text in document order (so inside
+  emphasis and link text too). The reader consumes the comment and restores
+  the breaks. A number with no line end is ignored.
+- **Where it goes:** before any paragraph, in a list item, quote or at the top.
+  In a list item it follows the marker (`- .. omega:hard-breaks 0`, then the
+  item's paragraph under it). Such a list gets blank lines between its items
+  in rST, which it reads back as the same list.
+- **Cost:** an rST reader sees a comment, and the paragraph renders with a
+  space where the break was: the rendering still loses it. The view is complete
+  for Ω (nothing is reported) and not for what docutils renders. Editing the
+  paragraph's lines may leave a stale number, which is ignored or moves a break
+  to another line end.
+- **Still lost, and reported** (`rst/hard-break-dropped`): a hard break in a
+  heading, and in a paragraph whose line ends are not all text the count can
+  follow (an inline literal, math or an opaque node with a line end inside).
+- **To remove it:** drop `hard_breaks_comment` and the `line_ends` lines from
+  the projector and `decode_hard_breaks` from the reader.
+
 **Empty block quote in rST** (*proposed*, engineer, 2026-12-06,
 `tasks/open/261205-rst-view-silent-meaning-changes.md`, cause 4; found by the
 CommonMark spec examples 239 and 240). A Markdown `>` with nothing after it is
@@ -1875,7 +1919,8 @@ it, which gains a backslash the reader did not need.
   and no other message).
 - Across formats, every corpus document keeps its meaning except the known
   mismatches listed in `crates/omega-cli/tests/cross.rs`:
-  - hard breaks, which rST can't express;
+  - hard breaks in a heading, which rST can't express (those in a paragraph
+    travel in a comment);
   - one panache-parser nesting deviation.
 
   Nested inline markup is no longer on the list: it crosses as an
@@ -1913,7 +1958,7 @@ mismatches.
 | Emphasis, strong, code span | native, **nestable** | native, **not nestable** | → rST: nested inline markup has no syntax (a classic rST limit; docutils and Sphinx both read `**`x`**` as a strong holding the backquotes). The nested span travels as an `omega-nest` role holding it in a small HTML-like notation (built 2026-11-08) |
 | Link | inline, reference, autolink | phrase reference, embedded URI, standalone URI | native |
 | Image | inline | only via `image` directive or a substitution | → rST: a substitution definition (`\|x\| image:: url`) plus a reference, the rST idiom |
-| Hard line break | backslash or two spaces | none inside a paragraph | → rST: a `\|br\|` substitution defined as raw HTML `<br />`, a common rST idiom |
+| Hard line break | backslash or two spaces | none inside a paragraph | → rST: built (2026-12-10) as a comment before the paragraph that numbers its hard line ends ("Hard line breaks in rST"); candidate still open for rendering the break: a `\|br\|` substitution defined as raw HTML `<br />`, a common rST idiom |
 | Interpreted text / role | none (MyST: `` {role}`text` ``) | native (roles are semantic; opaque in v0) | → MD: MyST role syntax, readable as text plus a code span to CommonMark readers |
 | Inline math | `$…$` in the Pandoc and GFM flavors, none in CommonMark | `:math:` role | *Built (M7).* → either: native as a `Math` node. → CommonMark flavor: a carrier |
 | Display math | `$$…$$` in the Pandoc and GFM flavors, a ```` ```math ```` fence in GFM | `.. math::` directive | *Built (M7).* → either: native as a `Math` node when the directive has one equation and no options |

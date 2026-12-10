@@ -132,6 +132,7 @@ impl Embed for Rst {
         let mut embedder = Embedder {
             source,
             tree: Tree::new(source.len()),
+            hard: None,
         };
         embedder.document(&cst);
         embedder.respell_tabs();
@@ -215,6 +216,10 @@ enum Seg {
 struct Embedder<'a> {
     source: &'a str,
     tree: Tree,
+    /// While a paragraph with a [`carrier::hard_breaks_comment`] is read:
+    /// the line ends that were hard, and how many line ends of its text have
+    /// been read.
+    hard: Option<(Vec<usize>, usize)>,
 }
 
 impl Embedder<'_> {
@@ -525,6 +530,52 @@ impl Embedder<'_> {
         Some((marker.restore(&shown)?, r.end))
     }
 
+    /// The next block after `comment`, with only blank lines between, if it
+    /// is a paragraph.
+    fn paragraph_after(comment: &SyntaxNode) -> Option<SyntaxNode> {
+        let mut next = comment.next_sibling_or_token();
+        while let Some(element) = next {
+            match element {
+                NodeOrToken::Node(node) if node.kind() == SyntaxKind::BLANK_LINE => {
+                    next = node.next_sibling_or_token();
+                }
+                NodeOrToken::Node(node) if node.kind() == SyntaxKind::PARAGRAPH => {
+                    return Some(node);
+                }
+                NodeOrToken::Node(_) => return None,
+                NodeOrToken::Token(token) => next = token.next_sibling_or_token(),
+            }
+        }
+        None
+    }
+
+    /// The comment before `paragraph`, with only blank lines between, if it
+    /// is a [`carrier::hard_breaks_comment`]: where it starts, and the line
+    /// ends it names.
+    fn hard_breaks_before(&self, paragraph: &SyntaxNode) -> Option<(usize, Vec<usize>)> {
+        let mut before = paragraph.prev_sibling_or_token();
+        while let Some(element) = before {
+            match element {
+                NodeOrToken::Node(node) if node.kind() == SyntaxKind::BLANK_LINE => {
+                    before = node.prev_sibling_or_token();
+                }
+                NodeOrToken::Node(node) if node.kind() == SyntaxKind::COMMENT => {
+                    let ends = carrier::decode_hard_breaks(&self.raw_block(&node))?;
+                    return Some((range(&node).start, ends));
+                }
+                NodeOrToken::Node(_) => return None,
+                NodeOrToken::Token(token) => before = token.prev_sibling_or_token(),
+            }
+        }
+        None
+    }
+
+    /// Whether the hard-breaks comment `comment` is read with the paragraph
+    /// after it.
+    fn hard_breaks_apply(&self, comment: &SyntaxNode) -> bool {
+        Self::paragraph_after(comment).is_some()
+    }
+
     /// Whether `block`, a literal block, is the one a marker before it shows,
     /// and so already read with the marker.
     fn shown_by_a_marker(&self, block: &SyntaxNode) -> bool {
@@ -589,9 +640,15 @@ impl Embedder<'_> {
         match node.kind() {
             BLANK_LINE => {}
             PARAGRAPH => {
-                let id = self.tree.push(parent, Kind::Paragraph, vec![r]);
+                let (start, ends) = match self.hard_breaks_before(node) {
+                    Some((start, ends)) => (start, Some(ends)),
+                    None => (r.start, None),
+                };
+                let id = self.tree.push(parent, Kind::Paragraph, vec![start..r.end]);
                 let elems: Vec<Element> = node.children_with_tokens().collect();
+                self.hard = ends.map(|ends| (ends, 0));
                 self.inline(id, &elems, true);
+                self.hard = None;
             }
             BLOCK_QUOTE | BULLET_LIST | LIST_ITEM => {
                 let kind = match node.kind() {
@@ -639,6 +696,10 @@ impl Embedder<'_> {
                 if text.trim() == ".." {
                     return;
                 }
+                if carrier::decode_hard_breaks(&text).is_some() && self.hard_breaks_apply(node) {
+                    // An annotation on the paragraph after it.
+                    return;
+                }
                 if let Some((carried, end)) = self.verbatim(node) {
                     self.carried(parent, carried, r.start..end);
                 } else if !self.tab_past_column(&r)
@@ -683,16 +744,69 @@ impl Embedder<'_> {
         }
     }
 
+    /// A text run under `parent`; in a paragraph with a
+    /// [`carrier::hard_breaks_comment`], cut into text and hard breaks at the
+    /// line ends the comment names.
+    fn text(&mut self, parent: NodeId, value: String, span: Range<usize>) {
+        let ends = value.matches('\n').count();
+        let Some((hard, seen)) = self.hard.as_mut() else {
+            return self.plain_text(parent, value, span);
+        };
+        let first = *seen;
+        *seen += ends;
+        let named: Vec<usize> = (0..ends).filter(|k| hard.contains(&(first + k))).collect();
+        // The source's line ends in the run, to give the pieces their bytes.
+        let at: Vec<usize> = self.source[span.clone()]
+            .match_indices('\n')
+            .map(|(i, _)| span.start + i)
+            .take(ends)
+            .collect();
+        if named.is_empty() || at.len() != ends {
+            return self.plain_text(parent, value, span);
+        }
+        let mut from = span.start;
+        let mut rest = value.as_str();
+        let mut done = 0;
+        for k in named {
+            // The text up to this line end, with the soft ones before it.
+            let skip = k - done;
+            let cut = rest
+                .match_indices('\n')
+                .nth(skip)
+                .map_or(rest.len(), |(i, _)| i);
+            let end = at[k];
+            let nl_start = if end > from && self.source.as_bytes()[end - 1] == b'\r' {
+                end - 1
+            } else {
+                end
+            };
+            let piece = &rest[..cut];
+            if !piece.is_empty() {
+                self.plain_text(parent, piece.to_owned(), from..nl_start.max(from));
+            }
+            self.tree
+                .push(parent, Kind::HardBreak, vec![nl_start.max(from)..end + 1]);
+            from = end + 1;
+            rest = &rest[cut + 1..];
+            done = k + 1;
+        }
+        if !rest.is_empty() {
+            self.plain_text(parent, rest.to_owned(), from..span.end);
+        }
+    }
+
+    fn plain_text(&mut self, parent: NodeId, value: String, span: Range<usize>) {
+        let id = self.tree.push(parent, Kind::Text, vec![span]);
+        self.tree.set_attr(id, "value", value);
+    }
+
     /// Turn the elements of an inline container into `Text` and inline
     /// nodes under `parent`. `edges` trims the value at the start and end of
     /// a paragraph or title.
     fn inline(&mut self, parent: NodeId, elems: &[Element], edges: bool) {
         for seg in self.segments(elems, true, edges) {
             match seg {
-                Seg::Text(value, span) => {
-                    let id = self.tree.push(parent, Kind::Text, vec![span]);
-                    self.tree.set_attr(id, "value", value);
-                }
+                Seg::Text(value, span) => self.text(parent, value, span),
                 Seg::Node(node) => self.inline_node(parent, &node),
             }
         }

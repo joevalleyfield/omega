@@ -453,6 +453,49 @@ fn a_heading_over_several_lines_keeps_its_line_breaks_through_rst() {
 }
 
 #[test]
+fn a_hard_break_in_a_paragraph_keeps_its_place_through_rst() {
+    // rST has no hard break inside a paragraph, so the view writes plain line
+    // ends and a comment that numbers the hard ones (README, "Hard line
+    // breaks in rST"). Before, every one came back as a soft line end.
+    for markdown in [
+        "a\\\nb\n",
+        "a  \nb\n",
+        "a\\\nb\nc  \nd\ne\n",
+        "*a\\\nb* c\n",
+        "**a**\\\nb\n",
+        "[a](/u)\\\nb\n",
+        "x `c` y\\\nz\n",
+        "- a\\\n  b\n\n> c\\\n> d\n",
+        "1. a\\\n   b\n2. c\\\n   d\n",
+        "# t\n\na\\\nb\n",
+        "*a*\\\n**b**\n",
+    ] {
+        let (_, _, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
+        assert!(rst.contains(".. omega:hard-breaks"), "{rst:?}");
+        let tree = Rst.embed(&rst);
+        assert_eq!(
+            tree.semantic(&rst),
+            Panache::default().embed(markdown).semantic(markdown),
+            "{markdown:?} -> {rst:?}"
+        );
+        tree.check(rst.len()).unwrap();
+    }
+}
+
+#[test]
+fn an_edited_hard_break_comment_ignores_a_line_end_that_is_not_there() {
+    let rst = ".. omega:hard-breaks 0 5\n\nab\ncd\n";
+    let tree = Rst.embed(rst);
+    let kinds: Vec<Kind> = tree
+        .preorder()
+        .iter()
+        .map(|&id| tree.node(id).kind.clone())
+        .collect();
+    assert_eq!(kinds.iter().filter(|k| **k == Kind::HardBreak).count(), 1);
+    tree.check(rst.len()).unwrap();
+}
+
+#[test]
 fn an_edited_title_ignores_a_break_that_no_longer_names_a_space() {
     let rst = ".. omega:title-breaks 1 2\n\nab\n==\n";
     let tree = Rst.embed(rst);

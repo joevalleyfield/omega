@@ -329,11 +329,11 @@ fn writing_markdown_through_a_view_of_rst_documents() {
     assert_eq!(refusals(&tally, "2"), pinned(&[]));
     assert_eq!(
         refusals(&tally, "3"),
-        pinned(&[("Inexpressible", 20), ("Untranslatable", 2)])
+        pinned(&[("Inexpressible", 20), ("Untranslatable", 1)])
     );
     assert_eq!(
         refusals(&tally, "4"),
-        pinned(&[("Inexpressible", 46), ("Untranslatable", 2)])
+        pinned(&[("Inexpressible", 46), ("Untranslatable", 1)])
     );
 }
 
@@ -351,15 +351,15 @@ fn writing_rst_through_a_view_of_markdown_documents() {
     tally.print("rST written into Markdown documents");
     assert_eq!(
         refusals(&tally, "2"),
-        pinned(&[("Hidden", 2), ("Inexpressible", 1), ("Untranslatable", 5)])
+        pinned(&[("Hidden", 1), ("Inexpressible", 1), ("Untranslatable", 5)])
     );
     assert_eq!(
         refusals(&tally, "3"),
-        pinned(&[("Inexpressible", 13), ("Unparsed", 1)])
+        pinned(&[("Inexpressible", 12), ("Unparsed", 1)])
     );
     assert_eq!(
         refusals(&tally, "4"),
-        pinned(&[("Inexpressible", 13), ("Unparsed", 1)])
+        pinned(&[("Inexpressible", 12), ("Unparsed", 1)])
     );
 }
 
@@ -551,9 +551,9 @@ fn each_refusal_has_its_name() {
         put_md(&mut doc, &Kind::Paragraph, 0, "# Heading\n"),
         Err(PutError::Heading)
     );
-    // rST has no hard line break.
+    // rST has no spelling of a link's title.
     assert_eq!(
-        put_md(&mut doc, &Kind::Paragraph, 0, "a\\\nb\n"),
+        put_md(&mut doc, &Kind::Paragraph, 0, "[a](/u \"T\")\n"),
         Err(PutError::Untranslatable)
     );
     // A view in the document's own format is not a foreign view.
