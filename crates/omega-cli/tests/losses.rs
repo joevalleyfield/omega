@@ -71,14 +71,10 @@ fn each_known_cause_has_its_code_and_line() {
 }
 
 #[test]
-fn a_heading_over_lines_reports_only_a_hard_break_it_cannot_hold() {
-    // A plain line end in a heading is carried by a comment and lost
-    // nothing; a hard break inside one still becomes a space.
+fn a_heading_over_lines_reports_nothing() {
+    // A line end in a heading, plain or hard, is carried by a comment.
     assert_eq!(codes("soft", "a\nb\n===\n"), Vec::<String>::new());
-    assert_eq!(
-        codes("hard", "a\\\nb\n===\n"),
-        ["1 rst/title-line-break-joined", "1 rst/hard-break-dropped"]
-    );
+    assert_eq!(codes("hard", "a\\\nb\n===\n"), Vec::<String>::new());
 }
 
 #[test]
@@ -91,13 +87,13 @@ fn a_hard_break_in_a_paragraph_is_carried_and_reports_nothing() {
 
 #[test]
 fn a_cause_found_twice_is_one_line_with_a_count() {
-    let (text, said) = view("twice.md", "a\\\nb\n===\n\nc\\\nd\n---\n");
+    // A hard break beside a line end inside an inline literal, which the
+    // paragraph's comment can't count.
+    let (text, said) = view("twice.md", "a\\\n`x\ny`\n\nb\\\n`x\ny`\n");
     assert!(text.contains('a'), "{text}");
     assert_eq!(
         said,
-        "omega: FILE:1: rst/title-line-break-joined: \
-         a heading over several lines becomes one line (and 1 more)\n\
-         omega: FILE:1: rst/hard-break-dropped: \
+        "omega: FILE:1: rst/hard-break-dropped: \
          a hard line break is read as an ordinary line end (and 1 more)\n"
     );
 }

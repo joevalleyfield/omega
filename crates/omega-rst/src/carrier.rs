@@ -574,26 +574,43 @@ pub(crate) fn decode_level(text: &str) -> Option<usize> {
 
 /// The comment that gives the title after it the line breaks its text had
 /// in Markdown, as the positions (counted in characters over the title's
-/// text and code values, in document order) of the spaces that were line
-/// ends. An rST title is one line, so the title shows a space, and this
+/// text and code values and one for each hard break, in document order) of
+/// the spaces that were line ends; a hard break's position is followed by
+/// `h`. An rST title is one line, so the title shows a space, and this
 /// annotation, which the reader consumes like [`level_comment`], restores the
 /// break (README, "Heading over several lines in rST").
-pub(crate) fn breaks_comment(breaks: &[usize]) -> String {
-    let list: Vec<String> = breaks.iter().map(ToString::to_string).collect();
+pub(crate) fn breaks_comment(soft: &[usize], hard: &[usize]) -> String {
+    let mut all: Vec<(usize, bool)> = soft.iter().map(|&p| (p, false)).collect();
+    all.extend(hard.iter().map(|&p| (p, true)));
+    all.sort_unstable();
+    let list: Vec<String> = all
+        .iter()
+        .map(|&(p, h)| format!("{p}{}", if h { "h" } else { "" }))
+        .collect();
     format!(".. omega:title-breaks {}", list.join(" "))
 }
 
-/// The positions a comment's text gives, if it is a [`breaks_comment`].
-pub(crate) fn decode_breaks(text: &str) -> Option<Vec<usize>> {
+/// The soft and the hard positions a comment's text gives, if it is a
+/// [`breaks_comment`].
+pub(crate) fn decode_breaks(text: &str) -> Option<(Vec<usize>, Vec<usize>)> {
     let rest = text.trim().strip_prefix(".. omega:title-breaks ")?;
-    let mut out = Vec::new();
+    let (mut soft, mut hard) = (Vec::new(), Vec::new());
     for word in rest.split(' ') {
-        if word.is_empty() || !word.bytes().all(|b| b.is_ascii_digit()) {
+        let (digits, is_hard) = match word.strip_suffix('h') {
+            Some(digits) => (digits, true),
+            None => (word, false),
+        };
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        out.push(word.parse().ok()?);
+        let n = digits.parse().ok()?;
+        if is_hard {
+            hard.push(n);
+        } else {
+            soft.push(n);
+        }
     }
-    Some(out)
+    Some((soft, hard))
 }
 
 /// The comment that gives the paragraph after it the hard line breaks its
@@ -621,7 +638,7 @@ pub(crate) fn decode_hard_breaks(text: &str) -> Option<Vec<usize>> {
 }
 
 /// The nodes of a title whose text can hold a line break, in document
-/// order: text and inline code.
+/// order: text and inline code, and a hard break (one character wide).
 pub(crate) fn break_slots(
     tree: &omega_core::Tree,
     children: &[omega_core::NodeId],
@@ -632,7 +649,7 @@ pub(crate) fn break_slots(
         let node = tree.node(id);
         if matches!(
             node.kind,
-            omega_core::Kind::Text | omega_core::Kind::InlineCode
+            omega_core::Kind::Text | omega_core::Kind::InlineCode | omega_core::Kind::HardBreak
         ) {
             out.push(id);
         }

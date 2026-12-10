@@ -547,18 +547,23 @@ impl Projector<'_> {
         // The title is one line; where it had several, the comment says
         // which of its spaces were line ends.
         let mut offset = 0;
-        let mut breaks = Vec::new();
+        let (mut soft, mut hard) = (Vec::new(), Vec::new());
         for slot in carrier::break_slots(self.tree, &title_children) {
+            if self.tree.node(slot).kind == Kind::HardBreak {
+                hard.push(offset);
+                offset += 1;
+                continue;
+            }
             let value = self.attr(slot, "value").unwrap_or("");
             for (at, c) in value.chars().enumerate() {
                 if c == '\n' {
-                    breaks.push(offset + at);
+                    soft.push(offset + at);
                 }
             }
             offset += value.chars().count();
         }
-        if !breaks.is_empty() {
-            lines.push(carrier::breaks_comment(&breaks));
+        if !soft.is_empty() || !hard.is_empty() {
+            lines.push(carrier::breaks_comment(&soft, &hard));
             lines.push(String::new());
         }
         if depth >= ADORNMENTS.len() {
@@ -821,7 +826,17 @@ impl Projector<'_> {
         // (docutils reports an embedded `<>` as an error), so it travels in
         // the carrier even when it holds only text.
         let no_destination = matches!(&frag, carrier::Frag::Link(target, _) if target.is_empty());
-        if !no_destination && inner.iter().all(|f| matches!(f, carrier::Frag::Text(_))) {
+        // rST markup can't begin or end with whitespace, so emphasis with a
+        // space at an edge of its text goes the same way (README, "Space at
+        // the inner edge of emphasis in rST").
+        let edge_space = matches!(&frag, carrier::Frag::Em(_) | carrier::Frag::Strong(_)) && {
+            let plain = self.plain(id);
+            plain.starts_with([' ', '\n']) || plain.ends_with([' ', '\n'])
+        };
+        if !no_destination
+            && !edge_space
+            && inner.iter().all(|f| matches!(f, carrier::Frag::Text(_)))
+        {
             return false;
         }
         self.uses_nest_role = true;

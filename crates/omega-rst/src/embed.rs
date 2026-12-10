@@ -133,6 +133,7 @@ impl Embed for Rst {
             source,
             tree: Tree::new(source.len()),
             hard: None,
+            title_hard: None,
         };
         embedder.document(&cst);
         embedder.respell_tabs();
@@ -220,6 +221,10 @@ struct Embedder<'a> {
     /// the line ends that were hard, and how many line ends of its text have
     /// been read.
     hard: Option<(Vec<usize>, usize)>,
+    /// While a title with a [`carrier::breaks_comment`] is read: the
+    /// positions of the spaces that were hard breaks, and how many
+    /// characters of its text have been read.
+    title_hard: Option<(Vec<usize>, usize)>,
 }
 
 impl Embedder<'_> {
@@ -231,7 +236,7 @@ impl Embedder<'_> {
         // comment before it that gives the title's level.
         let mut starts: Vec<usize> = blocks.iter().map(|b| range(b).start).collect();
         let mut annotation = vec![false; blocks.len()];
-        let mut breaks: Vec<Option<Vec<usize>>> = vec![None; blocks.len()];
+        let mut breaks: Vec<Option<(Vec<usize>, Vec<usize>)>> = vec![None; blocks.len()];
         for i in 0..blocks.len() {
             if levels[i].is_none() {
                 continue;
@@ -289,9 +294,11 @@ impl Embedder<'_> {
                         .push(parent, Kind::Section { level }, vec![starts[i]..ends[i]]);
                 let node = self.tree.push(section, Kind::Title, vec![title]);
                 let elems = title_elements(block);
+                self.title_hard = breaks[i].as_ref().map(|(_, hard)| (hard.clone(), 0));
                 self.inline(node, &elems, true);
-                if let Some(list) = &breaks[i] {
-                    self.restore_breaks(node, list);
+                self.title_hard = None;
+                if let Some((soft, _)) = &breaks[i] {
+                    self.restore_breaks(node, soft);
                 }
                 open.push((section, level));
             } else {
@@ -308,6 +315,10 @@ impl Embedder<'_> {
         let children = self.tree.node(title).children.clone();
         let mut offset = 0;
         for slot in carrier::break_slots(&self.tree, &children) {
+            if self.tree.node(slot).kind == Kind::HardBreak {
+                offset += 1;
+                continue;
+            }
             let value = self
                 .tree
                 .node(slot)
@@ -460,8 +471,17 @@ impl Embedder<'_> {
                 self.tree.set_attr(id, "raw", raw.as_str());
                 return;
             }
-            Frag::Text(t) => (Kind::Text, Some(t), &[]),
-            Frag::Code(t) => (Kind::InlineCode, Some(t), &[]),
+            Frag::Text(t) | Frag::Code(t) => {
+                if let Some((_, seen)) = self.title_hard.as_mut() {
+                    *seen += t.chars().count();
+                }
+                let kind = if matches!(frag, Frag::Text(_)) {
+                    Kind::Text
+                } else {
+                    Kind::InlineCode
+                };
+                (kind, Some(t), &[])
+            }
             Frag::Em(k) => (Kind::Emphasis, None, k),
             Frag::Strong(k) => (Kind::Strong, None, k),
             Frag::Link(_, k) => (Kind::Link, None, k),
@@ -748,6 +768,9 @@ impl Embedder<'_> {
     /// [`carrier::hard_breaks_comment`], cut into text and hard breaks at the
     /// line ends the comment names.
     fn text(&mut self, parent: NodeId, value: String, span: Range<usize>) {
+        if self.title_hard.is_some() {
+            return self.title_text(parent, value, span);
+        }
         let ends = value.matches('\n').count();
         let Some((hard, seen)) = self.hard.as_mut() else {
             return self.plain_text(parent, value, span);
@@ -792,6 +815,57 @@ impl Embedder<'_> {
         }
         if !rest.is_empty() {
             self.plain_text(parent, rest.to_owned(), from..span.end);
+        }
+    }
+
+    /// A text run in a title whose comment names hard breaks: cut at the
+    /// spaces that were hard breaks. A run whose source is not the text
+    /// itself (an escape in it) is cut only where the source's unescaped
+    /// spaces line up with the text's.
+    fn title_text(&mut self, parent: NodeId, value: String, span: Range<usize>) {
+        let (hard, seen) = self.title_hard.as_mut().expect("in a title");
+        let first = *seen;
+        let width = value.chars().count();
+        *seen += width;
+        let chars: Vec<char> = value.chars().collect();
+        let named: Vec<usize> = hard
+            .iter()
+            .filter(|&&p| p >= first && p < first + width && chars[p - first] == ' ')
+            .map(|&p| p - first)
+            .collect();
+        // The byte offset in the source of each unescaped space, in order.
+        let source = &self.source[span.clone()];
+        let mut spaces = Vec::new();
+        let mut it = source.char_indices();
+        while let Some((i, c)) = it.next() {
+            match c {
+                '\\' => {
+                    it.next();
+                }
+                ' ' => spaces.push(span.start + i),
+                _ => {}
+            }
+        }
+        let in_value: Vec<usize> = (0..width).filter(|&k| chars[k] == ' ').collect();
+        if named.is_empty() || spaces.len() != in_value.len() {
+            return self.plain_text(parent, value, span);
+        }
+        let mut from = span.start;
+        let mut done = 0;
+        for k in named {
+            let nth = in_value.iter().position(|&p| p == k).expect("a space");
+            let at = spaces[nth];
+            let piece: String = chars[done..k].iter().collect();
+            if !piece.is_empty() {
+                self.plain_text(parent, piece, from..at);
+            }
+            self.tree.push(parent, Kind::HardBreak, vec![at..at + 1]);
+            from = at + 1;
+            done = k + 1;
+        }
+        let rest: String = chars[done..].iter().collect();
+        if !rest.is_empty() {
+            self.plain_text(parent, rest, from..span.end);
         }
     }
 
@@ -929,6 +1003,9 @@ impl Embedder<'_> {
                         Seg::Node(_) => None,
                     })
                     .collect();
+                if let Some((_, seen)) = self.title_hard.as_mut() {
+                    *seen += value.chars().count();
+                }
                 let id = self.tree.push(parent, Kind::InlineCode, vec![r]);
                 self.tree.set_attr(id, "value", value);
             }

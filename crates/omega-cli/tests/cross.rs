@@ -483,6 +483,63 @@ fn a_hard_break_in_a_paragraph_keeps_its_place_through_rst() {
 }
 
 #[test]
+fn space_at_the_inner_edge_of_emphasis_crosses_through_rst_as_a_carrier() {
+    // The Pandoc flavor reads `*x * y` as emphasis holding `x ` (so does
+    // `pandoc`), but rST markup can't begin or end with whitespace. The view
+    // moved the space outside the markup, or dropped it at a paragraph's
+    // end; now the span is a carrier (README, "Space at the inner edge of
+    // emphasis in rST").
+    for markdown in [
+        "a *x * y\n",
+        "**(a or {}), **b\n",
+        "**z **\n",
+        "# t *a *\n",
+        "- *a * b\n",
+    ] {
+        let (rst, _) = there_and_back(markdown, Flavor::Pandoc);
+        assert!(rst.contains("omega-nest"), "{markdown:?} -> {rst:?}");
+    }
+}
+
+#[test]
+fn spaces_after_a_hard_break_are_not_text() {
+    // CommonMark spec 636 and 637: the next line's leading spaces are
+    // ignored, as after a soft break. The reader kept them, and rST, which
+    // can't hold them, trimmed them.
+    for flavor in FLAVORS {
+        for markdown in ["foo\\\n     bar\n", "foo  \n     bar\n", "*foo\\\n  bar*\n"] {
+            let tree = Panache::new(flavor).embed(markdown);
+            assert!(
+                tree.semantic(markdown)
+                    .iter()
+                    .all(|(_, _, a)| !a.get("value").is_some_and(|v| v.starts_with(' '))),
+                "{flavor:?} {markdown:?}"
+            );
+            there_and_back(markdown, flavor);
+        }
+    }
+}
+
+#[test]
+fn a_hard_break_in_a_heading_keeps_its_place_through_rst() {
+    // The title-breaks comment names a hard break by its position and an `h`
+    // (README, "Heading over several lines in rST").
+    // (Pandoc has no heading over several lines.)
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        for markdown in [
+            "a\\\nb\n===\n",
+            "a  \nb\n---\n",
+            "x\\\ny c\nz\n===\n",
+            "*e\\\nf* `c\nd` g\\\nh\n===\n",
+            "a\\\nb \\* c\n===\n",
+        ] {
+            let (rst, _) = there_and_back(markdown, flavor);
+            assert!(rst.contains("title-breaks"), "{markdown:?} -> {rst:?}");
+        }
+    }
+}
+
+#[test]
 fn an_edited_hard_break_comment_ignores_a_line_end_that_is_not_there() {
     let rst = ".. omega:hard-breaks 0 5\n\nab\ncd\n";
     let tree = Rst.embed(rst);

@@ -73,10 +73,6 @@ pub fn losses(tree: &Tree) -> Vec<Loss> {
                     );
                 }
             }
-            Kind::Emphasis | Kind::Strong if edge_space(tree, id) => lose(
-                "rst/emphasis-edge-space-moved",
-                "space just inside emphasis moves outside it",
-            ),
             _ => {}
         }
         let top = matches!(node.kind, Kind::Document | Kind::Section { .. });
@@ -91,15 +87,4 @@ fn has_line_break(tree: &Tree, id: NodeId) -> bool {
     node.kind == Kind::HardBreak
         || (node.kind == Kind::Text && node.attrs.get("value").is_some_and(|v| v.contains('\n')))
         || node.children.iter().any(|&c| has_line_break(tree, c))
-}
-
-/// Whether emphasis of plain text starts or ends with space.
-fn edge_space(tree: &Tree, id: NodeId) -> bool {
-    let children = &tree.node(id).children;
-    if children.iter().any(|&c| tree.node(c).kind != Kind::Text) {
-        return false;
-    }
-    let value = |c: Option<&NodeId>| c.and_then(|&c| tree.node(c).attrs.get("value"));
-    value(children.first()).is_some_and(|v| v.starts_with([' ', '\n']))
-        || value(children.last()).is_some_and(|v| v.ends_with([' ', '\n']))
 }

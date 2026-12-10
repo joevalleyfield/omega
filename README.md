@@ -1714,14 +1714,19 @@ a b
 ````
 
 - **What it says:** the positions, counted in characters over the title's
-  text and inline code values in document order, of the spaces that were line
-  ends. The reader consumes the comment and restores the breaks. A position
-  that is not a space (the title was edited) is ignored.
+  text and inline code values in document order (a hard break counts as one
+  character, the space the title shows for it), of the spaces that were line
+  ends. A position followed by `h` (`.. omega:title-breaks 1 4h`) was a hard
+  break (*proposed*, 2026-12-10; before, it became a space and was reported
+  as `rst/title-line-break-joined` and `rst/hard-break-dropped`). The reader
+  consumes the comment and restores the breaks. A position that is not a
+  space (the title was edited) is ignored.
 - **Cost:** an rST reader sees a comment before the title; the title reads
   as one line, as before. Editing the title's words may leave a stale
   position, which is then ignored or moves a break to another space.
-- **Still lost:** a hard break inside a heading (it keeps
-  `rst/title-line-break-joined` and `rst/hard-break-dropped`).
+- **Still lost:** nothing known. A hard break in a title whose text could not
+  be matched to its source (an escape before it that the reader cannot
+  account for) stays a space, and the view reports it.
 - **To remove it:** drop the `breaks_comment` lines from the projector and
   the `decode_breaks` case from the reader.
 
@@ -1763,10 +1768,55 @@ fourth
   paragraph's lines may leave a stale number, which is ignored or moves a break
   to another line end.
 - **Still lost, and reported** (`rst/hard-break-dropped`): a hard break in a
-  heading, and in a paragraph whose line ends are not all text the count can
-  follow (an inline literal, math or an opaque node with a line end inside).
+  paragraph whose line ends are not all text the count can follow (an inline
+  literal, math or an opaque node with a line end inside). A hard break in a
+  heading is carried by the heading's own comment (see above).
+- **Spaces after the break** (*proposed*, 2026-12-10, CommonMark spec 636 and
+  637): the spaces that begin the line after a hard break are not text, as
+  after a soft break; the Markdown reader kept them in the next `Text` and
+  rST, whose lines have no indentation inside a paragraph, could not.
+  The reader now drops them from the value (the source span still covers
+  them, and the Markdown view writes the line start without them).
 - **To remove it:** drop `hard_breaks_comment` and the `line_ends` lines from
   the projector and `decode_hard_breaks` from the reader.
+
+**Space at the inner edge of emphasis in rST** (*proposed*, engineer,
+2026-12-10, `tasks/open/261205-rst-view-silent-meaning-changes.md`, cause 20;
+27 to 34 of 14,384 real documents in the Pandoc flavor, the Markdown flavors
+read such a span as text). panache's Pandoc reading takes `**(a or {}), **b`
+as strong text with a trailing space, and `*x * y` as emphasis `x ` followed by
+` y` (*observed*: `pandoc` itself reads both so). rST inline markup cannot begin or end with whitespace (*observed*,
+docutils 0.23: `**a\ **` and a no-break space before the closing `**` both
+leave the start-string unmatched, and `** a**` is plain text), so the view
+wrote the space outside the markup (`*x*  y`), which Ω reads as a different
+tree, and dropped it at a paragraph's end, reporting
+`rst/emphasis-edge-space-moved`. The ladder: no trivia choice holds it (the
+space is inside the node); no inert place inside an inline run (a comment is a
+block, and a paragraph-level comment would have to number the spans, as the
+hard-breaks comment numbers line ends, and would not serve headings, link text
+or table cells); so the span goes to the `omega-nest` carrier that already
+holds what rST's inline markup cannot:
+
+```rst
+:omega-nest:`INLINE <strong>(a or {}), </strong>`\ b
+```
+
+- **What is written as a carrier:** emphasis or strong whose text begins or
+  ends with a space or line end. The carrier's text is the span as the carrier
+  notation writes it, with the edge spaces in place.
+- **What is read:** nothing new. The reader already restores an `omega-nest`
+  carrier's markup, spaces included.
+- **Cost:** an rST reader sees an interpreted-text role instead of bold or
+  italic text, so the rendering loses the emphasis (docutils shows the
+  declared role as plain text). The old spelling kept the emphasis and moved
+  the space, which no rST reader would notice. Spans with a space at the edge
+  are rare in prose, and in real documents mostly a misreading of code
+  (`**(a or {}), **b`).
+- **Still lost:** nothing known. The loss code `rst/emphasis-edge-space-moved`
+  is retired (it was reported when the view moved the space; nothing moves
+  now). One real document in the Pandoc flavor still changes meaning with an
+  edge space beside another cause (a code fragment misread as markup).
+- **To remove it:** drop the edge-space test in `Projector::nested`.
 
 **Empty block quote in rST** (*proposed*, engineer, 2026-12-06,
 `tasks/open/261205-rst-view-silent-meaning-changes.md`, cause 4; found by the

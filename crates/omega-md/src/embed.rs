@@ -338,11 +338,19 @@ fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool) 
     let transparent = |kind: Md| matches!(kind, Md::HEADING_CONTENT | Md::LINK_TEXT);
     let pieces = decode::pieces(container, &transparent);
     let n = pieces.len();
+    let mut after_break = false;
     for (i, piece) in pieces.into_iter().enumerate() {
+        let broke = std::mem::take(&mut after_break);
         match piece {
             Piece::Text(value, span) => {
                 let (first, last) = (edges && i == 0, edges && i + 1 == n);
                 let mut value = decode::normalize(&value, first, last);
+                if broke {
+                    // The spaces that begin the line after a hard break are
+                    // not part of the text (CommonMark spec 636 and 637; a
+                    // soft break's are dropped by `normalize`).
+                    value = value.trim_start_matches([' ', '\t']).to_owned();
+                }
                 if first {
                     value = value.trim_start_matches([' ', '\t', '\n']).to_owned();
                 }
@@ -355,6 +363,7 @@ fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool) 
                 }
             }
             Piece::HardBreak(span) => {
+                after_break = true;
                 tree.push(parent, Kind::HardBreak, vec![span]);
             }
             Piece::Node(node) => place(&node, parent, tree),

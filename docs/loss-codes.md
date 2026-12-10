@@ -15,6 +15,5 @@ The examples are Markdown, viewed as rST.
 | `rst/link-destination-changed` | A line break or non-breaking space in a link's destination. | `[a](/u&#160;v)` |
 | `rst/tab-expanded` | A tab in running text becomes spaces. | `a`, a tab, `b` |
 | `rst/code-language-dropped` | A code block's language is one the `code` directive can't name. | a fence opened with `{r}` |
-| `rst/emphasis-edge-space-moved` | Space just inside emphasis moves outside it. | Pandoc: `a* b *c` read as emphasis |
 | `rst/meaning-changed` | The text means something else, and no cause above is in the document. | |
 | `md/meaning-changed` | The same, for a Markdown view. | |
