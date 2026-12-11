@@ -120,7 +120,9 @@ One more observation (inferred, not verified against a reference reader):
 gamma\n`, one title in Panache's reading, but CommonMark counts a lone CR as
 a line end, so a reader would see a heading and a paragraph. Pandoc's
 CommonMark reader drops the CR and cannot arbitrate. Lone CR is absent from
-all samples; it is noted for the escape-ladder step (1), a trivia choice.
+all samples of the survey above; it is noted for the escape-ladder step (1), a trivia choice.
+
+Update 2026-12-10 (observed): `omega-md` (CommonMark, GFM) and `omega-rst` already read a lone CR as a line end, and the lone-CR documents seen in harness traces (2) agree with both references once the measuring tool numbers lines the same way; Pandoc's reader doesn't end a line there and neither does Ω's Pandoc flavor (see `261126-lossy-markdown-parses`, "Lone CR and the self-test"). What is still open for lone CR is only the writing side.
 
 ## Next Actions
 - Decide with the user which added-line rule to propose (options (a) to (d)

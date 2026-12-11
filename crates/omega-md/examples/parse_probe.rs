@@ -117,8 +117,13 @@ fn json(text: &str) -> String {
 }
 
 fn outline(cst: &SyntaxNode, source: &str) -> String {
+    // A line ends at LF, CRLF or a lone CR, as the references read them.
+    let bytes = source.as_bytes();
     let starts: Vec<usize> = std::iter::once(0)
-        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+        .chain(bytes.iter().enumerate().filter_map(|(i, &b)| {
+            let ends = b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n'));
+            ends.then_some(i + 1)
+        }))
         .collect();
     children(cst, &starts).join(",")
 }

@@ -96,3 +96,24 @@ fn replace_and_mixed_documents_are_written_as_before() {
     session.insert_source(root, 2, "New.\n").unwrap();
     assert_eq!(session.flush(), format!("{mixed}\nNew.\n"));
 }
+
+/// A lone CR ends a line, as CommonMark's references read it (observed
+/// 2026-12-10: `md_parse_check.py` had called two harness traces misread, and
+/// the cause was its own line numbering). In CommonMark and GFM each block of
+/// the document is the block of the same text in LF. Pandoc's reader doesn't
+/// end a line at a lone CR (it reads this document as one heading, and so
+/// does Ω's Pandoc flavor), so there the text only has to print back.
+#[test]
+fn a_lone_cr_ends_a_line_as_an_lf_does() {
+    let lf = "# H\npara\nmore\n\n- a\n- b\n\n> q\n> r\n\n```\ncode\n```\n\n    ind\n\ntail\n";
+    let cr = lf.replace('\n', "\r");
+    for flavor in FLAVORS {
+        let lone = omega_md::parse(&cr, flavor);
+        assert_eq!(lone.to_string(), cr, "{flavor:?}");
+        if flavor == Flavor::Pandoc {
+            continue;
+        }
+        let same = format!("{:#?}", omega_md::parse(lf, flavor)).replace("\\n", "\\r");
+        assert_eq!(format!("{lone:#?}"), same, "{flavor:?}");
+    }
+}

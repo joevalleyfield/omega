@@ -54,3 +54,15 @@ fn the_line_ending_law_holds_on_the_corpus() {
         "{documents} documents, {written} writes"
     );
 }
+
+/// A lone CR ends a line, as it does in docutils (checked by the oracle on
+/// 2026-12-10): the document reads as the same text in LF, and prints back.
+#[test]
+fn a_lone_cr_ends_a_line_as_an_lf_does() {
+    let lf = "Title\n=====\n\npara one\npara two\n\n- a\n- b\n\n.. code:: py\n\n   x = 1\n\nend\n";
+    let cr = lf.replace('\n', "\r");
+    let lone = omega_rst::parse(&cr);
+    assert_eq!(lone.to_string(), cr);
+    let same = format!("{:#?}", omega_rst::parse(lf)).replace("\\n", "\\r");
+    assert_eq!(format!("{lone:#?}"), same);
+}

@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import concurrent.futures
 import difflib
 import json
@@ -59,6 +60,10 @@ OUT = "harvest/md-check"
 # Leaf kinds of Ω's parser that the references have no counterpart for. A
 # document holding one is counted apart: it differs by dialect.
 SHARED = {"p", "code", "hr", "html", "table", "quote", "ul", "ol", "li"}
+
+
+# LF, CRLF and a lone CR each end a line, in both references and in Ω.
+LINE_END = re.compile(r"\r\n|\r|\n")
 
 
 def build(debug: bool) -> str:
@@ -159,7 +164,7 @@ def outline_markdown_it(md, source: str) -> list:
     task lists, alerts or footnotes), and neither reference reads front
     matter or math. Only block kinds, nesting and leaf lines are compared:
     nothing inline, no list tightness, no code or HTML content."""
-    lines = source.split("\n")
+    lines = LINE_END.split(source)
     names = {"blockquote_open": "quote", "bullet_list_open": "ul",
              "ordered_list_open": "ol", "list_item_open": "li"}
     leaves = {"paragraph_open": "p", "fence": "code", "code_block": "code", "hr": "hr",
@@ -192,7 +197,7 @@ def outline_cmark(source: str, gfm: bool) -> list:
     done = subprocess.run(cmd, input=source.encode("utf-8", "replace"),
                           capture_output=True, check=True, timeout=60)
     root = ET.fromstring(done.stdout)
-    lines = source.split("\n")
+    lines = LINE_END.split(source)
     names = {"paragraph": "p", "code_block": "code", "thematic_break": "hr",
              "html_block": "html", "table": "table"}
 
@@ -298,7 +303,7 @@ def shape(source: str, ours: list, theirs: list) -> str:
     """A name for the first place Ω's blocks part from a reference's, where it
     is one of the shapes the task describes; ``other`` where it isn't. It is a
     label for counting, judged from the first difference alone."""
-    lines = source.split("\n")
+    lines = LINE_END.split(source)
     mine, their = leaves(ours), leaves(theirs)
     at = next((i for i, (a, b) in enumerate(zip(mine, their)) if a != b),
               min(len(mine), len(their)))
@@ -896,21 +901,29 @@ def cmd_reduce(args) -> int:
 
 # ----------------------------------------------------------------------------
 
-# (flavors, input, whether it must fail). The failing ones are the task's table
-# of shapes and its GFM math fence; the passing ones are ordinary Markdown.
+# Inputs the parser really fails on: its tree doesn't print them back, or it
+# panics. These are the canary's entries (crates/omega-md/tests/canary.rs), so
+# a parser fix removes one here as there. CommonMark and GFM have none today:
+# the earlier shapes of this list (`- - ` and the others in the task's table)
+# print back since the 2026-12-06 rebase. Only Pandoc is left.
 GOOD = ("# H\n\nA *b* [c](d) `e`.\n\n- one\n- two\n\n  more\n\n1. x\n   - y\n\n"
         "> q\n> r\n\n> - a\n>   b\n\n> s\n> - c\n\n```py\nx\n```\n\n    code\n\n***\n\n"
         "- a\n-\n- b\n\n1.\n\nTitle\n-----\n\nlast\n")
 EVERY = FLAVORS
 FAILING = [
-    (EVERY, "- - \n  q\n"),
-    (EVERY, "- - \n  p\n  > q\n"),
-    (EVERY, "> - - \n>   pre\n>\n>     # h\n\nafter\n"),
-    (("gfm",), "> - item\n>   [!NOTE]\n>   x\n\nafter\n"),
-    (("pandoc",), "> \\begin{x}\n> a\n> \\end{x}\n\nafter\n"),
-    (("pandoc",), "- > ::: note\n  > x\n  > :::\n\nafter\n"),
-    (("pandoc",), "- > - | a\n  >   | b\n\nafter\n"),
-    (("gfm",), "> ```math\n> a\n> b\n> ```\n"),
+    (("pandoc",), "__*_*___\n"),
+    (("pandoc",), "**_*_***\n"),
+    (("pandoc",), ">a.\n:::x\n <div>"),
+]
+# With no real failure left to find in CommonMark and GFM, the tool's reporting
+# of a failure is checked against one made on request: `omega-md`'s
+# `test-failures` hook (OMEGA_TEST_FAILURES, src/failures.rs) fails the block
+# holding this mark. The hook is compiled into the probe (a dev-dependency
+# turns it on for examples).
+MARK = "QQQ"
+INJECTED = [
+    (EVERY, "a\n\nQQQ one\n\nb\n", "swap"),
+    (EVERY, "a\n\nQQQ one\n\nb\n", "panic"),
 ]
 # Lossless and misread: no check but a reference sees it. Each is a text, a
 # wrong outline of it (what a parser has made of it, written out here so that
@@ -940,6 +953,20 @@ CROSS = [
 ]
 
 
+@contextlib.contextmanager
+def failing_on_request(how: str):
+    """Make the probe fail the block holding :data:`MARK` (``swap`` or ``panic``)."""
+    old = os.environ.get("OMEGA_TEST_FAILURES")
+    os.environ["OMEGA_TEST_FAILURES"] = f"{how}:{MARK}"
+    try:
+        yield
+    finally:
+        if old is None:
+            del os.environ["OMEGA_TEST_FAILURES"]
+        else:
+            os.environ["OMEGA_TEST_FAILURES"] = old
+
+
 def cmd_self_test(args) -> int:
     binary = build(args.debug)
     refs = references()
@@ -949,6 +976,12 @@ def cmd_self_test(args) -> int:
             r = probe(binary, flavor, [text])[0]
             if not (r["locks"] and (r["panic"] or not r["lossless"])):
                 wrong.append(f"{flavor}: not reported as failing: {text!r}")
+    for flavors, text, how in INJECTED:
+        for flavor in flavors:
+            with failing_on_request(how):
+                r = probe(binary, flavor, [text])[0]
+            if not (r["locks"] and failed(r)):
+                wrong.append(f"{flavor}: a requested {how} not reported: {r}")
     for flavor in FLAVORS:
         crlf = GOOD.replace("\n", "\r\n")
         for text in (GOOD, crlf):
@@ -972,14 +1005,16 @@ def cmd_self_test(args) -> int:
     got = probe(binary, "commonmark", ["a\n", deep, "b\n"])
     if [bool(r.get("abort")) for r in got] != [False, True, False]:
         wrong.append(f"a stack overflow was not pinned on its document: {got}")
-    shape = reduce_text("one\n\ntwo\n\n- - \n  quoted\n\nthree\n",
-                        signature(binary, "commonmark", refs, "print-back"))
-    if "- - " not in shape or len(shape) > 12:
+    with failing_on_request("swap"):
+        shape = reduce_text("one\n\ntwo\n\nQQQ quoted\n\nthree\n",
+                            signature(binary, "commonmark", refs, "lock"))
+    if MARK not in shape or len(shape) > 12:
         wrong.append(f"reduction gave {shape!r}")
     for problem in wrong:
         print(problem)
     print(f"self-test: {'FAILED' if wrong else 'passed'} "
-          f"({sum(len(f) for f, _ in FAILING)} failing cases, "
+          f"({sum(len(f) for f, _ in FAILING)} real and "
+          f"{sum(len(f) for f, _, _ in INJECTED)} requested failures, "
           f"{'debug' if args.debug else 'release'})")
     return 1 if wrong else 0
 
