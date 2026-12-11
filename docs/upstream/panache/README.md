@@ -23,6 +23,8 @@ fail without them. The user decides what goes upstream, and when.
 
 **2026-12-09 (`tasks/recurring/runs/261209-panache-fork-maintenance.md`):** Ω's `omega` is upstream `8dd5c511` (`panache-parser` 0.37.1) plus drafts 22 to 27, all still needed there (with upstream's parser alone, 4 unit tests and 5 golden cases of theirs fail). Their saved patches were regenerated: 22 and 23 each apply alone to `8dd5c511`; 24, 25, 26 and 27 apply in that order (the golden case list in `golden_parser_cases.rs` makes each depend on its predecessors' context). PR states: none of ours is open or new; read with `gh`, all seven earlier ones are merged.
 
+**2026-12-11 (`tasks/recurring/runs/261211-panache-fork-maintenance.md`):** `omega` is upstream `b4b86f13` plus drafts 22 to 27 (one upstream commit on, a lock file only); the six remain needed. The saved patches were regenerated against it (only their commit hashes and index lines changed).
+
 Earlier status: the branches were published on the public fork,
 [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).
 Issues and PRs follow the plan the user approved: issues first for the larger

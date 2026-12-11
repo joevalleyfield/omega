@@ -1,4 +1,4 @@
-From 4e7b627b451fe537414804923454be70ac6395ef Mon Sep 17 00:00:00 2001
+From cc03287d753ae415f15282b2bd18c321a46557fe Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 20:37:49 -0500
 Subject: [PATCH] fix(parser): read a GFM bare URL up to whitespace or a
@@ -224,3 +224,6 @@ index 00000000..de4f322a
 +  PARAGRAPH@190..213
 +    TEXT@190..212 "data:\"x\" data:\\ http:\\"
 +    NEWLINE@212..213 "\n"
+-- 
+2.56.1
+

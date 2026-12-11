@@ -1,4 +1,4 @@
-From 3eebbae4cc66cf12aa0a3037c11405b7faa21ea3 Mon Sep 17 00:00:00 2001
+From fbc91a41b519e05a4000f24ba20a7d116f3628af Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 21:51:30 -0500
 Subject: [PATCH] fix(parser): link only the bare schemes cmark-gfm links in
@@ -172,3 +172,6 @@ index 00000000..4697a730
 +      TEXT@193..208 "xmpp:a@x.test/r"
 +    TEXT@208..246 " mailto:abc mailto:a@ ..."
 +    NEWLINE@246..247 "\n"
+-- 
+2.56.1
+
