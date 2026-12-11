@@ -1,7 +1,7 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes and cross-format views are built; styles and loss codes are not
-> **Last Sync:** 2026-12-10
+> **Last Sync:** 2026-12-11
 
 ## Current Focus (manual triage)
 

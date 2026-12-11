@@ -1768,8 +1768,12 @@ fourth
   paragraph's lines may leave a stale number, which is ignored or moves a break
   to another line end.
 - **Still lost, and reported** (`rst/hard-break-dropped`): a hard break in a
-  paragraph whose line ends are not all text the count can follow (an inline
-  literal, math or an opaque node with a line end inside). A hard break in a
+  paragraph whose lines are not the ones the text gives: an inline literal,
+  math or an opaque node that is written with a physical line end inside.
+  *proposed* (engineer, 2026-12-11): a line end inside such a node that is
+  written on one line (a carrier, which escapes it) is not a line end of the
+  text, so the count skips it and the break is carried; before, any such node
+  dropped the comment. A hard break in a
   heading is carried by the heading's own comment (see above).
 - **Spaces after the break** (*proposed*, 2026-12-10, CommonMark spec 636 and
   637): the spaces that begin the line after a hard break are not text, as

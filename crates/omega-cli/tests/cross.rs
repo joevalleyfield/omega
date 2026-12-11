@@ -483,6 +483,24 @@ fn a_hard_break_in_a_paragraph_keeps_its_place_through_rst() {
 }
 
 #[test]
+fn a_hard_break_next_to_a_carried_line_end_keeps_its_place_through_rst() {
+    // In the Pandoc flavor emphasis can end in a line end (a fence line that
+    // opens a code span makes one). The view writes that emphasis as a
+    // carrier, which escapes the line end, so it is not a line end of the
+    // rST text and the comment that numbers a hard break is still written;
+    // before, any such carrier dropped it.
+    for markdown in [
+        "In **a**, x.\n- The preview and ended with:  \n  ```yaml\n  - Identified `t`.",
+        "a *b\n* c  \nd\n",
+    ] {
+        let flavor = Panache::new(Flavor::Pandoc);
+        let (before, after, rst) = trip(markdown, &flavor, &RstProjector, &Rst);
+        assert!(rst.contains(".. omega:hard-breaks"), "{rst:?}");
+        assert_eq!(before, after, "{rst:?}");
+    }
+}
+
+#[test]
 fn space_at_the_inner_edge_of_emphasis_crosses_through_rst_as_a_carrier() {
     // The Pandoc flavor reads `*x * y` as emphasis holding `x ` (so does
     // `pandoc`), but rST markup can't begin or end with whitespace. The view

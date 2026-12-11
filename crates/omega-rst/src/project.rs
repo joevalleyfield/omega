@@ -75,7 +75,7 @@ impl Project for RstProjector {
             uses_role: false,
             uses_math_role: false,
             uses_nest_role: false,
-            carried_line_end: false,
+            carried: Vec::new(),
         };
         let children = tree.node(tree.root()).children.clone();
         let mut lines = projector.blocks(
@@ -217,9 +217,10 @@ struct Projector<'a> {
     uses_math_role: bool,
     /// Nested inline markup was carried, so the document declares `omega-nest`.
     uses_nest_role: bool,
-    /// A carrier written for the paragraph in hand holds a line end, which
-    /// the hard-breaks comment's count of line ends can't follow.
-    carried_line_end: bool,
+    /// The nodes of the paragraph in hand that were written as a `nest`
+    /// carrier. The carrier escapes their line ends, so they are not line
+    /// ends of the rST text, which the hard-breaks comment counts.
+    carried: Vec<NodeId>,
 }
 
 /// Whether `:math:` can hold `source` so that it reads back as the same text:
@@ -635,7 +636,7 @@ impl Projector<'_> {
 
     /// A paragraph's lines, and how it can introduce a literal block.
     fn paragraph(&mut self, children: &[NodeId]) -> (Vec<String>, Prev) {
-        self.carried_line_end = false;
+        self.carried.clear();
         let pieces = self.pieces(children);
         let tail = tail_of(&pieces);
         let text = assemble(&pieces);
@@ -669,7 +670,6 @@ impl Projector<'_> {
         if let Some((ends, hard)) = self.line_ends(children)
             && !hard.is_empty()
             && ends == lines.len() - 1
-            && !self.carried_line_end
         {
             lines.splice(0..0, [carrier::hard_breaks_comment(&hard), String::new()]);
         }
@@ -685,17 +685,25 @@ impl Projector<'_> {
         let mut stack: Vec<NodeId> = ids.iter().rev().copied().collect();
         while let Some(id) = stack.pop() {
             let node = self.tree.node(id);
+            if self.carried.contains(&id) {
+                // Its line ends are escaped in the carrier; a hard break
+                // inside it has no line end to number.
+                if self.plain_has_hard_break(id) {
+                    return None;
+                }
+                continue;
+            }
             match &node.kind {
                 Kind::HardBreak => {
                     hard.push(ends);
                     ends += 1;
                 }
                 Kind::Text => ends += self.attr(id, "value").unwrap_or("").matches('\n').count(),
-                Kind::InlineCode | Kind::Math | Kind::Opaque { .. } => {
-                    if self.plain(id).contains('\n') {
-                        return None;
-                    }
-                }
+                // Code, math and opaque inlines are not text runs, so the
+                // reader does not count line ends in them. If the projection
+                // writes one as a physical line end, the caller's check of
+                // the count against the lines finds it.
+                Kind::InlineCode | Kind::Math | Kind::Opaque { .. } => {}
                 _ => stack.extend(node.children.iter().rev()),
             }
         }
@@ -799,6 +807,12 @@ impl Projector<'_> {
         out
     }
 
+    /// Whether a hard break is somewhere inside `id`.
+    fn plain_has_hard_break(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        node.kind == Kind::HardBreak || node.children.iter().any(|&c| self.plain_has_hard_break(c))
+    }
+
     /// The plain text of an inline node and everything inside it.
     fn plain(&self, id: NodeId) -> String {
         let node = self.tree.node(id);
@@ -841,7 +855,7 @@ impl Projector<'_> {
         }
         self.uses_nest_role = true;
         let raw = carrier::encode_nest(&[frag]);
-        self.carried_line_end |= raw.contains('\n');
+        self.carried.push(id);
         out.push(Piece::Markup(
             carrier::encode_inline("nest", "INLINE", &raw),
             None,
