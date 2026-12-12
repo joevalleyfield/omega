@@ -280,6 +280,7 @@ Left over the real documents (Pandoc 30): tab in text 15 (user-pending, `rst/tab
 `tools/spec_examples.py cross` and `show SPEC NUMBER [--flavor F]` print the counts and the three texts of any example. Minimal inputs above were run through `cross_probe`.
 
 ## Decisions
+- decided (user, 2026-12-11, confirming the standing preference for carriers over named losses): the link title (cause 10) rides the `omega-nest` carrier as `<a href="…" title="…">`, and `rst/link-title-dropped` is retired once built. Next: a README section labelled **proposed**, then `Frag::Link` carries the title. Tab in text (cause 16) is not covered: no rST spelling holds a tab, so it stays with the user.
 - decided (user, 2026-12-07: "Add a carrier"): cause 15 gets a carrier, as an exception to the 2026-12-06 decision that the causes after 5 get named losses. The notation (`<math>`, `<md kind="…">`) is proposed (assistant).
 - decided (user, 2026-12-06, taking the PM's proposal; ratified after causes 1, 2, 4 and 5 were already carried by an earlier cycle of the same date, `eeda616ea18b`, `8ed78e19fd59`): escape hatches go first to code spans rST can't hold (causes 1, 2), then to the cases where a whole node vanishes (4, 5); the other causes get named losses. Fits the escape ladder (README; AGENTS.md).
 
