@@ -46,6 +46,8 @@ fn a_view_that_keeps_the_meaning_reports_nothing() {
         ),
         // A tab and a break that rST's own spelling can hold are not losses.
         ("code.md", "```\n\tx\n```\n\n---\n\nafter\n"),
+        // A tab in text rides the carrier (README, "Tab in text, in rST").
+        ("tab.md", "a\tb *c\td*\n\n# H\tx\n"),
         ("plain.rst", "A\n=\n\ntext *em*\n"),
         ("empty.md", ""),
     ] {
@@ -58,7 +60,6 @@ fn each_known_cause_has_its_code_and_line() {
     for (name, source, expected) in [
         ("break", "- a\n- ***\n", "2 rst/transition-in-container"),
         ("nbsp", "[a](/u&#160;v)\n", "1 rst/link-destination-changed"),
-        ("tab", "a\tb\n", "1 rst/tab-expanded"),
         (
             "language",
             "```{r}\nx\n```\n",

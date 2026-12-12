@@ -544,9 +544,9 @@ fn each_refusal_has_its_name() {
         put_md(&mut doc, &Kind::Paragraph, 0, "# Heading\n"),
         Err(PutError::Heading)
     );
-    // rST has no spelling of a tab in text.
+    // rST has no spelling of a line end or odd space in a destination.
     assert_eq!(
-        put_md(&mut doc, &Kind::Paragraph, 0, "a\tb\n"),
+        put_md(&mut doc, &Kind::Paragraph, 0, "[a](/u&#160;v)\n"),
         Err(PutError::Untranslatable)
     );
     // A view in the document's own format is not a foreign view.

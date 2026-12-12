@@ -750,7 +750,19 @@ impl Projector<'_> {
             match self.tree.node(id).kind.clone() {
                 Kind::Text => {
                     let value = self.attr(id, "value").unwrap_or("").to_owned();
-                    push_text(&mut out, &value);
+                    // docutils expands a tab wherever it is, so each tab
+                    // rides the carrier (README, "Tab in text, in rST").
+                    for (n, part) in value.split('\t').enumerate() {
+                        if n > 0 {
+                            self.uses_nest_role = true;
+                            let raw = carrier::encode_nest(&[carrier::Frag::Tab]);
+                            out.push(Piece::Markup(
+                                carrier::encode_inline("nest", "INLINE", &raw),
+                                None,
+                            ));
+                        }
+                        push_text(&mut out, part);
+                    }
                 }
                 Kind::HardBreak => push_text(&mut out, "\n"),
                 Kind::Emphasis => self.wrapped(&mut out, id, "*"),
@@ -850,9 +862,13 @@ impl Projector<'_> {
             let plain = self.plain(id);
             plain.starts_with([' ', '\n']) || plain.ends_with([' ', '\n'])
         };
+        // docutils expands a tab inside the markup as well (README, "Tab in
+        // text, in rST").
+        let tab = self.plain(id).contains('\t');
         if !no_destination
             && !titled
             && !edge_space
+            && !tab
             && inner
                 .iter()
                 .all(|f| matches!(f, carrier::Frag::Text(_) | carrier::Frag::Break))

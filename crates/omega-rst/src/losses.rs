@@ -22,10 +22,9 @@ pub struct Loss {
 /// Every known cause in `tree`, in document order.
 pub fn losses(tree: &Tree) -> Vec<Loss> {
     let mut found = Vec::new();
-    // (node, whether its parent holds a document's or a section's blocks,
-    // whether it is part of a title)
-    let mut stack = vec![(tree.root(), false, false)];
-    while let Some((id, top, titled)) = stack.pop() {
+    // (node, whether its parent holds a document's or a section's blocks)
+    let mut stack = vec![(tree.root(), false)];
+    while let Some((id, top)) = stack.pop() {
         let node = tree.node(id);
         let attr = |key: &str| node.attrs.get(key).map(String::as_str);
         let mut lose = |code, message| {
@@ -48,9 +47,6 @@ pub fn losses(tree: &Tree) -> Vec<Loss> {
                 "rst/title-line-break-joined",
                 "a heading over several lines becomes one line",
             ),
-            Kind::Text if !titled && attr("value").is_some_and(|v| v.contains('\t')) => {
-                lose("rst/tab-expanded", "a tab in running text becomes spaces");
-            }
             Kind::CodeBlock
                 if attr("language").is_some_and(|l| !carrier::is_argument(l))
                     && attr("value").is_some_and(|v| !v.trim().is_empty()) =>
@@ -73,8 +69,7 @@ pub fn losses(tree: &Tree) -> Vec<Loss> {
             _ => {}
         }
         let top = matches!(node.kind, Kind::Document | Kind::Section { .. });
-        let titled = titled || node.kind == Kind::Title;
-        stack.extend(node.children.iter().rev().map(|&c| (c, top, titled)));
+        stack.extend(node.children.iter().rev().map(|&c| (c, top)));
     }
     found
 }

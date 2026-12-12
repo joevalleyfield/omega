@@ -134,6 +134,7 @@ impl Embed for Rst {
             tree: Tree::new(source.len()),
             hard: None,
             title_hard: None,
+            tab_text: None,
         };
         embedder.document(&cst);
         embedder.respell_tabs();
@@ -225,6 +226,9 @@ struct Embedder<'a> {
     /// positions of the spaces that were hard breaks, and how many
     /// characters of its text have been read.
     title_hard: Option<(Vec<usize>, usize)>,
+    /// The text node that a carried tab was last added to, so the text
+    /// beside the tab joins it: `a`, a tab and `b` are one run of text.
+    tab_text: Option<NodeId>,
 }
 
 impl Embedder<'_> {
@@ -456,6 +460,13 @@ impl Embedder<'_> {
         let (kind, value, kids): (Kind, Option<&str>, &[Frag]) = match frag {
             Frag::Break => {
                 self.tree.push(parent, Kind::HardBreak, vec![at.clone()]);
+                return;
+            }
+            Frag::Tab => {
+                if let Some((_, seen)) = self.title_hard.as_mut() {
+                    *seen += 1;
+                }
+                self.add_text(parent, "\t", at.clone(), true);
                 return;
             }
             Frag::Math { source, display } => {
@@ -877,8 +888,27 @@ impl Embedder<'_> {
     }
 
     fn plain_text(&mut self, parent: NodeId, value: String, span: Range<usize>) {
+        self.add_text(parent, &value, span, false);
+    }
+
+    /// Text under `parent`: joined to the text node before it if that holds
+    /// a carried tab (or `tab` says this is one), else a node of its own.
+    fn add_text(&mut self, parent: NodeId, value: &str, span: Range<usize>, tab: bool) {
+        let last = self.tree.node(parent).children.last().copied();
+        let joins = last.filter(|&l| {
+            self.tree.node(l).kind == Kind::Text
+                && (tab || self.tab_text == Some(l))
+                && self.tree.node(l).attrs.contains_key("value")
+        });
+        if let Some(id) = joins {
+            let joined = format!("{}{value}", self.tree.node(id).attrs["value"]);
+            self.tree.set_attr(id, "value", joined);
+            self.tab_text = tab.then_some(id);
+            return;
+        }
         let id = self.tree.push(parent, Kind::Text, vec![span]);
         self.tree.set_attr(id, "value", value);
+        self.tab_text = tab.then_some(id);
     }
 
     /// Turn the elements of an inline container into `Text` and inline

@@ -1892,6 +1892,40 @@ carrier without a title reads as before.
 - **Retired:** `rst/link-title-dropped` (the codes list). The rule that no
   view gives meaning away unnamed still applies: only the cause is gone.
 
+**Tab in text, in rST** (*decided (cycle)*, 2026-12-12, that a tab rides a
+carrier and `rst/tab-expanded` is retired; the notation is *proposed*, engineer,
+same task, cause 16). docutils expands every tab to spaces before it parses,
+everywhere: *observed* (0.23) after a backslash and inside `**...**` as well,
+so no spelling in rST text holds one. The view used to write the tab character
+into the text, where Ω's own reader, reading it as docutils does, got spaces
+back, and reported `rst/tab-expanded`. The tab now rides the `omega-nest`
+carrier, the escape ladder's carrier rung (no trivia choice and no inert place
+in rST text holds it; the carrier already keeps a tab in its text, and a
+`<br/>` already stands for a hard break there):
+- **Notation:** a tab in a paragraph's or heading's text is written as its own
+  carrier, `` :omega-nest:`INLINE <tab/>` ``, one per tab, with the text
+  before and after it as ordinary rST text. `<tab/>` is a new piece of the
+  notation beside `<br/>`; text still escapes `<`, so nothing else spells it.
+  A carrier of whitespace alone would not be interpreted text (docutils needs
+  a character after the opening mark), hence the visible name. Emphasis,
+  strong and link whose text holds a tab go to the carrier whole, as for edge
+  space, with the tab as a tab character inside the notation's text (it was
+  kept there already).
+- **Cost:** an rST reader sees `<tab/>` where the tab was, in the text of a
+  role (docutils renders the role as plain text), so a pasted `git ls-tree`
+  line reads `100644 blob abc<tab/>README.md`. Where the view used to leave
+  the tab for docutils to expand, the line now looks different but means the
+  same.
+- **Editing:** the carrier holds the only copy of the tab. Typing spaces
+  instead is ordinary text, as for any carrier.
+- **Reading:** unchanged. A tab in rST text is still read as docutils reads
+  it, so rST to rST stays byte for byte. The reader restores a `<tab/>` as a
+  tab in the text.
+- **To remove it:** drop the `Tab` piece of `Frag`, the splitting of text at
+  tabs in `Projector::pieces` and the tab case in `Projector::nested`; the
+  check in `losses.rs` returns.
+- **Retired:** `rst/tab-expanded` (the codes list).
+
 **Spellings the rST view chooses so the text reads back** (*observed*,
 2026-12-07, same task; each is native rST, checked with docutils 0.23):
 - **Link with a destination and no text** (`[](./a.md)`, spec example 484):

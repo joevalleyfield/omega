@@ -759,6 +759,9 @@ pub(crate) enum Frag {
     /// A hard line break, written `<br/>`. Text and raw source escape `<`,
     /// so no other piece can spell it.
     Break,
+    /// A tab character, written `<tab/>` (docutils expands a tab in rST text,
+    /// so a tab among text has no other spelling).
+    Tab,
     Code(String),
     Em(Vec<Frag>),
     Strong(Vec<Frag>),
@@ -821,6 +824,7 @@ pub(crate) fn encode_nest(frags: &[Frag]) -> String {
         match frag {
             Frag::Text(t) => out.push_str(&escape_markup(t)),
             Frag::Break => out.push_str("<br/>"),
+            Frag::Tab => out.push_str("<tab/>"),
             Frag::Code(t) => out.push_str(&format!("<code>{}</code>", escape_markup(t))),
             Frag::Em(k) => out.push_str(&format!("<em>{}</em>", encode_nest(k))),
             Frag::Strong(k) => out.push_str(&format!("<strong>{}</strong>", encode_nest(k))),
@@ -902,6 +906,9 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
             rest = &after[end + "</code>".len()..];
         } else if let Some(after) = rest.strip_prefix("<br/>") {
             stack.last_mut()?.1.push(Frag::Break);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("<tab/>") {
+            stack.last_mut()?.1.push(Frag::Tab);
             rest = after;
         } else if let Some((frag, after)) = decode_math(rest).or_else(|| decode_opaque(rest)) {
             stack.last_mut()?.1.push(frag);
@@ -987,6 +994,8 @@ mod tests {
             ]),
             Frag::Text(" tail".into()),
             Frag::Break,
+            Frag::Tab,
+            Frag::Text("a\tb".into()),
             Frag::Math {
                 source: "a<b </math>".into(),
                 display: false,

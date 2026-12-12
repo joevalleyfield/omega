@@ -269,6 +269,35 @@ fn a_link_title_crosses_through_rst_as_a_carrier() {
 }
 
 #[test]
+fn a_tab_in_text_crosses_through_rst_as_a_carrier() {
+    // Cause 16 of `261205-rst-view-silent-meaning-changes`: docutils expands
+    // a tab wherever it is, so the view's tab came back as spaces
+    // (`rst/tab-expanded`). A tab in text now rides the `omega-nest` carrier.
+    for markdown in [
+        "a\tb\n",
+        "100644 blob abc\tREADME.md\n100644 blob def\tsrc/main.rs\n",
+        "x\t\ty z\n",
+        "*a\tb* and **c\td** and [e\tf](/u)\n",
+        "# A\tb\n",
+        "- x\ty\n- > p\tq\n",
+    ] {
+        for flavor in FLAVORS {
+            let (rst, _) = there_and_back(markdown, flavor);
+            assert!(rst.contains("omega-nest"), "{markdown:?} -> {rst}");
+            assert!(rst.contains("<tab/>") || rst.contains('\t'), "{rst}");
+        }
+    }
+    let (_, _, rst) = trip("a\tb\n", &Panache::default(), &RstProjector, &Rst);
+    assert!(
+        rst.contains("a\\ :omega-nest:`INLINE <tab/>`\\ b"),
+        "{rst:?}"
+    );
+    // A tab the rST text holds natively (code, a literal block) is no carrier.
+    let (_, _, rst) = trip("```\n\tx\n```\n", &Panache::default(), &RstProjector, &Rst);
+    assert!(!rst.contains("omega-nest"), "{rst:?}");
+}
+
+#[test]
 fn a_code_span_rst_cannot_hold_crosses_as_a_carrier_and_not_as_text() {
     // Found by the spec examples (CommonMark 17, 121, 138, 330 to 338, 640):
     // a code span ending in a backslash, one with a space at the edge of a
