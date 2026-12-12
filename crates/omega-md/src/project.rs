@@ -455,6 +455,11 @@ impl Writer<'_> {
             .map(|(i, line)| {
                 if indent && i > 0 && opens_in_paragraph(line) {
                     format!("    {line}")
+                } else if indent && i == 0 && line.starts_with("<") && opens_in_paragraph(line) {
+                    // One space ends an HTML construct Pandoc reads as a
+                    // block (a comment) when it starts the line; four would
+                    // make code.
+                    format!(" {line}")
                 } else {
                     line.to_owned()
                 }

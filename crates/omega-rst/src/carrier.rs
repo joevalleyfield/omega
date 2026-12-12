@@ -756,6 +756,9 @@ pub(crate) fn decode_inline(role: &str, content: &str) -> Option<Carried> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Frag {
     Text(String),
+    /// A hard line break, written `<br/>`. Text and raw source escape `<`,
+    /// so no other piece can spell it.
+    Break,
     Code(String),
     Em(Vec<Frag>),
     Strong(Vec<Frag>),
@@ -816,6 +819,7 @@ pub(crate) fn encode_nest(frags: &[Frag]) -> String {
     for frag in frags {
         match frag {
             Frag::Text(t) => out.push_str(&escape_markup(t)),
+            Frag::Break => out.push_str("<br/>"),
             Frag::Code(t) => out.push_str(&format!("<code>{}</code>", escape_markup(t))),
             Frag::Em(k) => out.push_str(&format!("<em>{}</em>", encode_nest(k))),
             Frag::Strong(k) => out.push_str(&format!("<strong>{}</strong>", encode_nest(k))),
@@ -892,6 +896,9 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
             let code = unescape_markup(&after[..end])?;
             stack.last_mut()?.1.push(Frag::Code(code));
             rest = &after[end + "</code>".len()..];
+        } else if let Some(after) = rest.strip_prefix("<br/>") {
+            stack.last_mut()?.1.push(Frag::Break);
+            rest = after;
         } else if let Some((frag, after)) = decode_math(rest).or_else(|| decode_opaque(rest)) {
             stack.last_mut()?.1.push(frag);
             rest = after;
@@ -967,6 +974,7 @@ mod tests {
                 )]),
             ]),
             Frag::Text(" tail".into()),
+            Frag::Break,
             Frag::Math {
                 source: "a<b </math>".into(),
                 display: false,

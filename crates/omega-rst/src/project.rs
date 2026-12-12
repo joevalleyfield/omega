@@ -849,7 +849,9 @@ impl Projector<'_> {
         };
         if !no_destination
             && !edge_space
-            && inner.iter().all(|f| matches!(f, carrier::Frag::Text(_)))
+            && inner
+                .iter()
+                .all(|f| matches!(f, carrier::Frag::Text(_) | carrier::Frag::Break))
         {
             return false;
         }
@@ -871,6 +873,7 @@ impl Projector<'_> {
         };
         Some(match node.kind {
             Kind::Text => Frag::Text(self.attr(id, "value")?.to_owned()),
+            Kind::HardBreak => Frag::Break,
             Kind::InlineCode => Frag::Code(self.attr(id, "value")?.to_owned()),
             Kind::Emphasis => Frag::Em(kids(self)?),
             Kind::Strong => Frag::Strong(kids(self)?),

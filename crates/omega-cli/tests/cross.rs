@@ -1010,3 +1010,52 @@ fn the_pandoc_view_numbers_every_list_the_way_it_reads_back() {
         }
     }
 }
+
+#[test]
+fn an_indented_html_comment_stays_inline_through_rst() {
+    // Found over harvested documents (`tasks/open/261205`). Pandoc reads a
+    // comment, or another `<!` or `<?` construct, at the start of a line as
+    // a block, and with a space before it as inline HTML in a paragraph. The
+    // rST view holds the node alone in its paragraph, and the Markdown view
+    // wrote it flush left, which reads as a block. One space of the first
+    // line is trivia that rST does not hold, and the Markdown view picks it
+    // again where the flush spelling reads differently.
+    for markdown in [
+        " <!-- c -->\n",
+        "   <!-- c --> tail\n",
+        " <?php x ?>\n",
+        "> <!-- c -->\n",
+        "- <!-- c -->\n",
+    ] {
+        let flavor = Flavor::Pandoc;
+        let (_, back) = there_and_back(markdown, flavor);
+        let read = Panache::new(flavor);
+        assert_eq!(
+            read.embed(&back).semantic(&back),
+            read.embed(markdown).semantic(markdown),
+            "{markdown:?} -> {back:?}"
+        );
+    }
+}
+
+#[test]
+fn a_hard_break_in_emphasis_with_raw_html_keeps_both_through_rst() {
+    // Found over harvested documents (`tasks/open/261205`): pytest output with
+    // `*` pairing a hard break and `<locals>` inside one emphasis. The rST
+    // view flattened the emphasis to text, so the inline HTML became text.
+    // The `omega-nest` carrier now holds a hard break (`<br/>`), so such an
+    // emphasis travels in it; emphasis holding only text and a hard break is
+    // still plain rST emphasis with the hard-breaks comment.
+    for flavor in [Flavor::Pandoc] {
+        for markdown in [
+            "*a  \nb <i> c*\n",
+            "*a  \nb <i> c*\nd\n",
+            "**a\\\n`x` <i>**\n",
+        ] {
+            let rst = keeps_meaning_through_rst(markdown, flavor);
+            assert!(rst.contains("omega-nest"), "{markdown:?} -> {rst:?}");
+        }
+        let rst = keeps_meaning_through_rst("*a  \nb*\n", flavor);
+        assert!(!rst.contains("omega-nest"), "{rst:?}");
+    }
+}

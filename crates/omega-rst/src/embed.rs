@@ -454,6 +454,10 @@ impl Embedder<'_> {
     fn fragment(&mut self, parent: NodeId, frag: &carrier::Frag, at: &Range<usize>) {
         use carrier::Frag;
         let (kind, value, kids): (Kind, Option<&str>, &[Frag]) = match frag {
+            Frag::Break => {
+                self.tree.push(parent, Kind::HardBreak, vec![at.clone()]);
+                return;
+            }
             Frag::Math { source, display } => {
                 let id = self.tree.push(parent, Kind::Math, vec![at.clone()]);
                 self.tree.set_attr(id, "source", source.as_str());

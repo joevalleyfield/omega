@@ -1775,6 +1775,15 @@ fourth
   text, so the count skips it and the break is carried; before, any such node
   dropped the comment. A hard break in a
   heading is carried by the heading's own comment (see above).
+- **A hard break in a span that goes to a carrier** (*proposed*, engineer,
+  2026-12-11, one real Pandoc document: an emphasis holding a hard break and
+  an inline `<locals>`): the span could not be carried, since the `omega-nest`
+  notation had no hard break, so it was written as plain emphasis and the
+  inline HTML became text. The notation now holds a hard break as `<br/>`
+  (no other piece can spell it, since `<` is escaped in text and in raw
+  source); a span with nothing else that needs the carrier stays plain rST
+  with the comment. The comment is not written for a break inside a carried
+  span (it has no line end to number); the carrier holds the break.
 - **Spaces after the break** (*proposed*, 2026-12-10, CommonMark spec 636 and
   637): the spaces that begin the line after a hard break are not text, as
   after a soft break; the Markdown reader kept them in the next `Text` and
@@ -1950,7 +1959,12 @@ document means, it tries these, and keeps what brings the meaning back:
 - for a code span over several lines, the shortest run of backquotes that it
   does not hold, so that no line starts with a fence's three;
 - four columns of indentation on a continuation line that would open a block
-  (a line of `~` inside a strikethrough).
+  (a line of `~` inside a strikethrough);
+- one space before the first line when it starts with `<!`, `<?` or a tag
+  (*proposed*, engineer, 2026-12-11, cause 22): Pandoc reads a comment flush
+  left as an HTML block and one after a space as inline HTML in a paragraph,
+  and the rST view holds a paragraph that starts with such a node without the
+  space (leading indentation is trivia in both).
 
 A paragraph that no spelling brings back keeps the default, or the spelling
 that brings back more from one end and no less from the other. The check is
