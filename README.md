@@ -1793,7 +1793,8 @@ fourth
 - **To remove it:** drop `hard_breaks_comment` and the `line_ends` lines from
   the projector and `decode_hard_breaks` from the reader.
 
-**Space at the inner edge of emphasis in rST** (*proposed*, engineer,
+**Space at the inner edge of emphasis in rST** (*decided*, user, 2026-12-12, kept
+after weighing the carrier's rendering cost; first *proposed* by the engineer,
 2026-12-10, `tasks/open/261205-rst-view-silent-meaning-changes.md`, cause 20;
 27 to 34 of 14,384 real documents in the Pandoc flavor, the Markdown flavors
 read such a span as text). panache's Pandoc reading takes `**(a or {}), **b`
@@ -1870,8 +1871,8 @@ only for links that hold more than text. The Markdown view writes the
 destination as `<>`.
 
 **Link title in rST** (*decided*, user, 2026-12-11, confirming the standing
-preference for carriers over named losses; the notation below is *proposed*,
-engineer, same task, cause 10). A link's title (`[a](/u "T")`) has no rST
+preference for carriers over named losses; the notation below is *decided*,
+user, 2026-12-12, ratified; first proposed by the engineer, same task, cause 10). A link's title (`[a](/u "T")`) has no rST
 spelling: a hyperlink is its text and its address. The view used to leave it
 out and report `rst/link-title-dropped`. It now rides the `omega-nest` carrier,
 which holds the link as `<a href="/u" title="T">a</a>`

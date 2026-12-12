@@ -290,6 +290,8 @@ Cause 10, by the decision of 2026-12-11 ("Decisions"). *proposed* (engineer): th
 `tools/spec_examples.py cross` and `show SPEC NUMBER [--flavor F]` print the counts and the three texts of any example. Minimal inputs above were run through `cross_probe`.
 
 ## Decisions
+- decided (user, 2026-12-12): the link title notation (cause 10) is ratified, and the edge-space carrier (cause 20) is kept. The README labels now read *decided*. The user also set the escalation threshold (AGENTS.md, "Escalation threshold and reports").
+- decided (cycle, 2026-12-12; the user delegated cause 16 to the PM's judgment): a tab in text rides a carrier, not the named loss `rst/tab-expanded`. Reason: the standing preference for carriers over named losses (the escape ladder: no trivia choice or inert slot in rST text holds a tab, since docutils expands it everywhere, and the carrier already keeps a tab inside it), and keeping the loss would add a named loss, which the threshold forbids settling the other way. Not built: the form (an `omega:tabs`-style comment, or the substitution carrier the user endorsed on 2026-12-10, or `omega-nest`) is for the engineer to choose in the next slice, README first, labelled *proposed*. Rejected: changing Ω's rST reader to keep a tab, since it would depart from docutils' reading.
 - decided (user, 2026-12-11, confirming the standing preference for carriers over named losses): the link title (cause 10) rides the `omega-nest` carrier as `<a href="…" title="…">`, and `rst/link-title-dropped` is retired once built. Next: a README section labelled **proposed**, then `Frag::Link` carries the title. Tab in text (cause 16) is not covered: no rST spelling holds a tab, so it stays with the user.
 - decided (user, 2026-12-07: "Add a carrier"): cause 15 gets a carrier, as an exception to the 2026-12-06 decision that the causes after 5 get named losses. The notation (`<math>`, `<md kind="…">`) is proposed (assistant).
 - decided (user, 2026-12-06, taking the PM's proposal; ratified after causes 1, 2, 4 and 5 were already carried by an earlier cycle of the same date, `eeda616ea18b`, `8ed78e19fd59`): escape hatches go first to code spans rST can't hold (causes 1, 2), then to the cases where a whole node vanishes (4, 5); the other causes get named losses. Fits the escape ladder (README; AGENTS.md).
@@ -297,6 +299,7 @@ Cause 10, by the decision of 2026-12-11 ("Decisions"). *proposed* (engineer): th
 ## Open Fronts
 
 ## Next Actions
+- proposed (cycle): build cause 16 as a carrier, README section first (see Decisions, 2026-12-12).
 - done 2026-12-06: causes 1, 2, 4, 5.
 - done 2026-12-07: causes 6, 8, 12 to 14, part of 7, and Investigation 1.
 - done 2026-12-07: measured over real documents; causes 23 to 26 fixed.

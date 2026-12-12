@@ -138,6 +138,23 @@ distinction matters: **observed**, **decided**, **proposed**, **inferred**,
 build on it; revisit on evidence or cost), **questioned**, **rejected**, **superseded**. Don't let a
 proposal harden into a fact by being restated without its label.
 
+### Escalation threshold and reports (user, 2026-12-12)
+
+- **Settle in the cycle** a choice that follows cleanly from the Architectural
+  Invariants, the escape ladder and the standing preferences (such as
+  replacing a named loss by a generic carrier when a reasonable carrier path
+  exists), provided it doesn't weaken an invariant, add a named loss, change a
+  public or CLI contract, or force an irreversible UX tradeoff. Keep moving.
+- **Label it `decided (cycle)`**, with a link to the README section and the
+  test, so it isn't mistaken for a decision the user made and doesn't wait as
+  *proposed* for a rubber stamp. The user may overturn it later.
+- **Escalate real tradeoffs only:** invariants that genuinely conflict, options
+  that all need a named loss or dropped semantics, a changed public contract,
+  or a user-facing formatting choice the existing rules don't settle.
+- **Links in "For you":** when something does need the user, link directly to
+  the README section, task text or transcript it concerns, and state the
+  recommended resolution with the invariant it rests on.
+
 ## Task & Commit Discipline
 
 - **Task Naming**: `tasks/open/YYMMDD-short-intent.md` (see [tasks/README.md](tasks/README.md) for taxonomy, template, and lifecycle).
