@@ -327,14 +327,8 @@ fn writing_markdown_through_a_view_of_rst_documents() {
     );
     tally.print("Markdown written into rST documents");
     assert_eq!(refusals(&tally, "2"), pinned(&[]));
-    assert_eq!(
-        refusals(&tally, "3"),
-        pinned(&[("Inexpressible", 20), ("Untranslatable", 1)])
-    );
-    assert_eq!(
-        refusals(&tally, "4"),
-        pinned(&[("Inexpressible", 46), ("Untranslatable", 1)])
-    );
+    assert_eq!(refusals(&tally, "3"), pinned(&[("Inexpressible", 20)]));
+    assert_eq!(refusals(&tally, "4"), pinned(&[("Inexpressible", 46)]));
 }
 
 #[test]
@@ -351,15 +345,15 @@ fn writing_rst_through_a_view_of_markdown_documents() {
     tally.print("rST written into Markdown documents");
     assert_eq!(
         refusals(&tally, "2"),
-        pinned(&[("Hidden", 1), ("Inexpressible", 1), ("Untranslatable", 5)])
+        pinned(&[("Inexpressible", 1), ("Untranslatable", 6)])
     );
     assert_eq!(
         refusals(&tally, "3"),
-        pinned(&[("Inexpressible", 12), ("Unparsed", 1)])
+        pinned(&[("Inexpressible", 19), ("Unparsed", 1)])
     );
     assert_eq!(
         refusals(&tally, "4"),
-        pinned(&[("Inexpressible", 12), ("Unparsed", 1)])
+        pinned(&[("Inexpressible", 19), ("Unparsed", 1)])
     );
 }
 
@@ -487,26 +481,25 @@ fn content_that_means_the_same_changes_nothing() {
 #[test]
 fn a_view_that_hides_part_of_a_block_cannot_change_it() {
     // The rST view drops a fenced block's language where it can't be a
-    // directive argument, and a titled link's title.
-    for source in ["```.net\nx = 1\n```\n", "[a](http://b.c \"title\")\n"] {
-        let mut doc = md(source);
-        let kind = doc
-            .tree()
-            .node(doc.tree().node(doc.tree().root()).children[0])
-            .kind
-            .clone();
-        let id = nth(&doc, &kind, 0);
-        let shown = as_rst(|via| doc.view_blocks(&[id], via)).unwrap();
-        assert_eq!(
-            put_rst(&mut doc, &kind, 0, &shown),
-            Ok(PutOutcome::Unchanged)
-        );
-        assert_eq!(
-            put_rst(&mut doc, &kind, 0, "changed\n"),
-            Err(PutError::Hidden(id))
-        );
-        assert_eq!(doc.flush(), source);
-    }
+    // directive argument.
+    let source = "```.net\nx = 1\n```\n";
+    let mut doc = md(source);
+    let kind = doc
+        .tree()
+        .node(doc.tree().node(doc.tree().root()).children[0])
+        .kind
+        .clone();
+    let id = nth(&doc, &kind, 0);
+    let shown = as_rst(|via| doc.view_blocks(&[id], via)).unwrap();
+    assert_eq!(
+        put_rst(&mut doc, &kind, 0, &shown),
+        Ok(PutOutcome::Unchanged)
+    );
+    assert_eq!(
+        put_rst(&mut doc, &kind, 0, "changed\n"),
+        Err(PutError::Hidden(id))
+    );
+    assert_eq!(doc.flush(), source);
 }
 
 #[test]
@@ -551,9 +544,9 @@ fn each_refusal_has_its_name() {
         put_md(&mut doc, &Kind::Paragraph, 0, "# Heading\n"),
         Err(PutError::Heading)
     );
-    // rST has no spelling of a link's title.
+    // rST has no spelling of a tab in text.
     assert_eq!(
-        put_md(&mut doc, &Kind::Paragraph, 0, "[a](/u \"T\")\n"),
+        put_md(&mut doc, &Kind::Paragraph, 0, "a\tb\n"),
         Err(PutError::Untranslatable)
     );
     // A view in the document's own format is not a foreign view.

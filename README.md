@@ -725,7 +725,7 @@ list item or quote can.
    the block already means, nothing changes. This is GetPut for one block.
 2. Otherwise the view must be **faithful** for this block: reading its own view
    gives back what the block means. If it doesn't, the view hides part of the
-   block (the rST view of a titled link drops its title), the caller
+   block (the rST view of a code block drops a language that can't be a directive argument), the caller
    wrote `g` without sight of that part, and the write is refused. This way a
    write doesn't drop meaning that the view can't show. Merging the hidden part back from the
    old block is not attempted.
@@ -1358,8 +1358,8 @@ Docutils accepts every carrier with no warnings. Markdown's
 [locked text](#locked-blocks-in-rst-proposed) has its own form, a marker and a
 literal block, so that a reader sees it.
 - **Nested inline markup:** an emphasis, strong or link that holds anything
-  but text (code in strong, a link in emphasis, code in a link), or a link
-  with no destination (`[a]()`), is written as
+  but text (code in strong, a link in emphasis, code in a link), a link
+  with no destination (`[a]()`), or a link with a title, is written as
   one `` :omega-nest:`INLINE <strong>bold <code>x</code></strong>` ``, the
   construct in `<em>`, `<strong>`, `<code>` and `<a href="…">`, with `&amp;`,
   `&lt;`, `&gt;` and `&quot;` escaped, and the role declared in the preamble
@@ -1869,6 +1869,28 @@ link as `<a href="…">`, so a link with an empty destination takes it
 only for links that hold more than text. The Markdown view writes the
 destination as `<>`.
 
+**Link title in rST** (*decided*, user, 2026-12-11, confirming the standing
+preference for carriers over named losses; the notation below is *proposed*,
+engineer, same task, cause 10). A link's title (`[a](/u "T")`) has no rST
+spelling: a hyperlink is its text and its address. The view used to leave it
+out and report `rst/link-title-dropped`. It now rides the `omega-nest` carrier,
+which holds the link as `<a href="/u" title="T">a</a>`
+(`` :omega-nest:`INLINE <a href="/u" title="T">a</a>` ``), the title escaped
+like the destination (`&amp;`, `&lt;`, `&gt;`, `&quot;`) and after it, so a
+carrier without a title reads as before.
+- **Cost:** every titled link, authored or not, shows in rST as an
+  interpreted-text role holding the notation, and no longer as a hyperlink. An
+  rST reader sees the text, the address and the title, in HTML's own words,
+  and no link.
+- **Editing:** the carrier holds the only copy of the title; an edit that
+  leaves the notation well formed is read back, and one that breaks it is read
+  as the role's text, as for any carrier.
+- **To remove it:** drop the `titled` case in `Projector::nested` and the
+  `title` part of `Frag::Link`; the loss code returns with the check in
+  `losses.rs`.
+- **Retired:** `rst/link-title-dropped` (the codes list). The rule that no
+  view gives meaning away unnamed still applies: only the cause is gone.
+
 **Spellings the rST view chooses so the text reads back** (*observed*,
 2026-12-07, same task; each is native rST, checked with docutils 0.23):
 - **Link with a destination and no text** (`[](./a.md)`, spec example 484):
@@ -2024,7 +2046,7 @@ mismatches.
 | Hyperlink target | link reference definition | `.. _name: url`, anonymous `__`, internal targets | native for named external targets; internal and anonymous targets → MD: inline HTML anchor (`<a id>`) |
 | Raw HTML | native | `raw` directive and role (role must be declared) | → rST: `.. raw:: html`; inline needs a declared `raw-html` role, a common rST idiom |
 | Emphasis, strong, code span | native, **nestable** | native, **not nestable** | → rST: nested inline markup has no syntax (a classic rST limit; docutils and Sphinx both read `**`x`**` as a strong holding the backquotes). The nested span travels as an `omega-nest` role holding it in a small HTML-like notation (built 2026-11-08) |
-| Link | inline, reference, autolink | phrase reference, embedded URI, standalone URI | native |
+| Link | inline, reference, autolink, with an optional title | phrase reference, embedded URI, standalone URI (no title) | native; a titled link, or one with no destination, takes the `omega-nest` carrier ("Link title in rST") |
 | Image | inline | only via `image` directive or a substitution | → rST: a substitution definition (`\|x\| image:: url`) plus a reference, the rST idiom |
 | Hard line break | backslash or two spaces | none inside a paragraph | → rST: built (2026-12-10) as a comment before the paragraph that numbers its hard line ends ("Hard line breaks in rST"); candidate still open for rendering the break: a `\|br\|` substitution defined as raw HTML `<br />`, a common rST idiom |
 | Interpreted text / role | none (MyST: `` {role}`text` ``) | native (roles are semantic; opaque in v0) | → MD: MyST role syntax, readable as text plus a code span to CommonMark readers |

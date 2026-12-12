@@ -83,11 +83,7 @@ fn survey() {
 /// document must keep its meaning, and these must still differ, so a fix
 /// (or a regression) shows up here. The dogfood documents change too often
 /// to list; `survey` covers them.
-const KNOWN: &[(&str, &str, &str)] = &[(
-    "md→rst→md",
-    "corpus/md/adversarial/mixed-style-crlf.md",
-    "hard line break: rST has none",
-)];
+const KNOWN: &[(&str, &str, &str)] = &[];
 
 #[test]
 fn corpus_documents_keep_their_meaning_across_formats() {
@@ -246,6 +242,33 @@ fn a_link_with_no_destination_crosses_through_rst_as_a_carrier() {
 }
 
 #[test]
+fn a_link_title_crosses_through_rst_as_a_carrier() {
+    // Cause 10 of `261205-rst-view-silent-meaning-changes`: rST's hyperlink
+    // has no title, so the view dropped it. A titled link takes the carrier,
+    // and one without a title stays an rST hyperlink.
+    for markdown in [
+        "[a](/u \"T\") and [c](/d)\n",
+        "[a](</u v> \"a \\\"q\\\" <&>\")\n",
+        "[*a*](/u 'T')\n",
+        "# A [h](/u \"T\")\n",
+        "- [x](/u (T))\n",
+    ] {
+        for flavor in FLAVORS {
+            let (rst, _) = there_and_back(markdown, flavor);
+            assert!(rst.contains(":omega-nest:`INLINE <a href="), "{rst}");
+            assert!(rst.contains(" title=\""), "{rst}");
+        }
+    }
+    let (_, _, rst) = trip(
+        "[a](/u \"T\") and [c](/d)\n",
+        &Panache::default(),
+        &RstProjector,
+        &Rst,
+    );
+    assert!(rst.contains("`c </d>`__"), "{rst}");
+}
+
+#[test]
 fn a_code_span_rst_cannot_hold_crosses_as_a_carrier_and_not_as_text() {
     // Found by the spec examples (CommonMark 17, 121, 138, 330 to 338, 640):
     // a code span ending in a backslash, one with a space at the edge of a
@@ -321,15 +344,7 @@ fn an_exclamation_mark_before_a_link_does_not_become_an_image() {
             "> - wow\\![a](/u)\n",
             "\\![foo]\n\n[foo]: /url\n",
         ] {
-            // A title is dropped by the rST view, a known mismatch, so only
-            // the Markdown view is checked for it.
-            if markdown.contains('"') {
-                let tree = Panache::new(flavor).embed(markdown);
-                let back = CommonMark.project(&tree, markdown);
-                assert_eq!(back, markdown, "{flavor:?}");
-            } else {
-                there_and_back(markdown, flavor);
-            }
+            there_and_back(markdown, flavor);
         }
     }
     // Written in rST, where `\ ` separates the mark from what follows. Each of

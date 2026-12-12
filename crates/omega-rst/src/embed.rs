@@ -488,14 +488,17 @@ impl Embedder<'_> {
             }
             Frag::Em(k) => (Kind::Emphasis, None, k),
             Frag::Strong(k) => (Kind::Strong, None, k),
-            Frag::Link(_, k) => (Kind::Link, None, k),
+            Frag::Link(_, _, k) => (Kind::Link, None, k),
         };
         let id = self.tree.push(parent, kind, vec![at.clone()]);
         if let Some(value) = value {
             self.tree.set_attr(id, "value", value);
         }
-        if let Frag::Link(target, _) = frag {
+        if let Frag::Link(target, title, _) = frag {
             self.tree.set_attr(id, "target", target.as_str());
+            if let Some(title) = title {
+                self.tree.set_attr(id, "title", title.as_str());
+            }
         }
         for kid in kids {
             self.fragment(id, kid, at);

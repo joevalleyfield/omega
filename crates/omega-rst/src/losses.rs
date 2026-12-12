@@ -61,9 +61,6 @@ pub fn losses(tree: &Tree) -> Vec<Loss> {
                 );
             }
             Kind::Link => {
-                if attr("title").is_some() {
-                    lose("rst/link-title-dropped", "a link's title is left out");
-                }
                 let odd =
                     |c: char| matches!(c, '\n' | '\r') || (c.is_whitespace() && !c.is_ascii());
                 if attr("target").is_some_and(|t| t.trim().contains(odd)) {

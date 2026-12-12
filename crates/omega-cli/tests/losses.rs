@@ -42,7 +42,7 @@ fn a_view_that_keeps_the_meaning_reports_nothing() {
     for (name, source) in [
         (
             "plain.md",
-            "# A\n\ntext *em* [a](/u)\n\n```python\nx\n```\n",
+            "# A\n\ntext *em* [a](/u) [b](/u \"T\")\n\n```python\nx\n```\n",
         ),
         // A tab and a break that rST's own spelling can hold are not losses.
         ("code.md", "```\n\tx\n```\n\n---\n\nafter\n"),
@@ -57,7 +57,6 @@ fn a_view_that_keeps_the_meaning_reports_nothing() {
 fn each_known_cause_has_its_code_and_line() {
     for (name, source, expected) in [
         ("break", "- a\n- ***\n", "2 rst/transition-in-container"),
-        ("link", "[a](/u \"T\")\n", "1 rst/link-title-dropped"),
         ("nbsp", "[a](/u&#160;v)\n", "1 rst/link-destination-changed"),
         ("tab", "a\tb\n", "1 rst/tab-expanded"),
         (

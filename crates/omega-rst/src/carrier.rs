@@ -762,7 +762,8 @@ pub(crate) enum Frag {
     Code(String),
     Em(Vec<Frag>),
     Strong(Vec<Frag>),
-    Link(String, Vec<Frag>),
+    /// A link: its destination, its title if it has one, what it shows.
+    Link(String, Option<String>, Vec<Frag>),
     Math {
         source: String,
         display: bool,
@@ -823,9 +824,12 @@ pub(crate) fn encode_nest(frags: &[Frag]) -> String {
             Frag::Code(t) => out.push_str(&format!("<code>{}</code>", escape_markup(t))),
             Frag::Em(k) => out.push_str(&format!("<em>{}</em>", encode_nest(k))),
             Frag::Strong(k) => out.push_str(&format!("<strong>{}</strong>", encode_nest(k))),
-            Frag::Link(target, k) => out.push_str(&format!(
-                "<a href=\"{}\">{}</a>",
+            Frag::Link(target, title, k) => out.push_str(&format!(
+                "<a href=\"{}\"{}>{}</a>",
                 escape_markup(target),
+                title
+                    .as_ref()
+                    .map_or_else(String::new, |t| format!(" title=\"{}\"", escape_markup(t))),
                 encode_nest(k)
             )),
             Frag::Math { source, display } => out.push_str(&format!(
@@ -875,7 +879,7 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
     enum Open {
         Em,
         Strong,
-        Link(String),
+        Link(String, Option<String>),
     }
     let mut stack: Vec<(Option<Open>, Vec<Frag>)> = vec![(None, Vec::new())];
     let mut rest = raw;
@@ -909,15 +913,22 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
             stack.push((Some(Open::Strong), Vec::new()));
             rest = after;
         } else if let Some(after) = rest.strip_prefix("<a href=\"") {
-            let end = after.find("\">")?;
+            let end = after.find('"')?;
             let target = unescape_markup(&after[..end])?;
-            stack.push((Some(Open::Link(target)), Vec::new()));
-            rest = &after[end + 2..];
+            let after = &after[end + 1..];
+            let (title, after) = if let Some(after) = after.strip_prefix(" title=\"") {
+                let end = after.find("\">")?;
+                (Some(unescape_markup(&after[..end])?), &after[end + 2..])
+            } else {
+                (None, after.strip_prefix('>')?)
+            };
+            stack.push((Some(Open::Link(target, title)), Vec::new()));
+            rest = after;
         } else {
             let (closer, is): (&str, fn(&Open) -> bool) = [
                 ("</em>", (|o| matches!(o, Open::Em)) as fn(&Open) -> bool),
                 ("</strong>", |o| matches!(o, Open::Strong)),
-                ("</a>", |o| matches!(o, Open::Link(_))),
+                ("</a>", |o| matches!(o, Open::Link(..))),
             ]
             .into_iter()
             .find(|(c, _)| rest.starts_with(c))?;
@@ -926,7 +937,7 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
             let frag = match open {
                 Open::Em => Frag::Em(kids),
                 Open::Strong => Frag::Strong(kids),
-                Open::Link(target) => Frag::Link(target, kids),
+                Open::Link(target, title) => Frag::Link(target, title, kids),
             };
             stack.last_mut()?.1.push(frag);
             rest = &rest[closer.len()..];
@@ -970,6 +981,7 @@ mod tests {
                 Frag::Code("x`y".into()),
                 Frag::Em(vec![Frag::Link(
                     "http://a/?b=1&c=\"2\"".into(),
+                    Some("a \"title\" <&>".into()),
                     vec![Frag::Code("l".into())],
                 )]),
             ]),

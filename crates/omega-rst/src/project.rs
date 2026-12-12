@@ -833,13 +833,16 @@ impl Projector<'_> {
             return false;
         };
         let inner = match &frag {
-            carrier::Frag::Em(k) | carrier::Frag::Strong(k) | carrier::Frag::Link(_, k) => k,
+            carrier::Frag::Em(k) | carrier::Frag::Strong(k) | carrier::Frag::Link(_, _, k) => k,
             _ => return false,
         };
         // A link with no destination (`[a]()`) has no rST spelling at all
         // (docutils reports an embedded `<>` as an error), so it travels in
         // the carrier even when it holds only text.
-        let no_destination = matches!(&frag, carrier::Frag::Link(target, _) if target.is_empty());
+        let no_destination =
+            matches!(&frag, carrier::Frag::Link(target, _, _) if target.is_empty());
+        // rST's own hyperlink has no title, so a titled link travels too.
+        let titled = matches!(&frag, carrier::Frag::Link(_, Some(_), _));
         // rST markup can't begin or end with whitespace, so emphasis with a
         // space at an edge of its text goes the same way (README, "Space at
         // the inner edge of emphasis in rST").
@@ -848,6 +851,7 @@ impl Projector<'_> {
             plain.starts_with([' ', '\n']) || plain.ends_with([' ', '\n'])
         };
         if !no_destination
+            && !titled
             && !edge_space
             && inner
                 .iter()
@@ -879,7 +883,8 @@ impl Projector<'_> {
             Kind::Strong => Frag::Strong(kids(self)?),
             Kind::Link => {
                 let target = self.attr(id, "target")?.trim();
-                Frag::Link(target.to_owned(), kids(self)?)
+                let title = self.attr(id, "title").map(str::to_owned);
+                Frag::Link(target.to_owned(), title, kids(self)?)
             }
             Kind::Math => Frag::Math {
                 source: self.attr(id, "source")?.to_owned(),
