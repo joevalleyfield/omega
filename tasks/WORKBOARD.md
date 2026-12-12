@@ -709,6 +709,7 @@ Markdown round trips).
 - **[`261204-spec-examples-as-oracle`]** Every example's input round trips through `omega-md`, and is a case for `md_parse_check.py`, without the text being committed to the MIT tree unless t...
 - **[`261205-rst-view-silent-meaning-changes`]** Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor...
 - **[`261209-pandoc-list-boundaries-in-parser`]** The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one.
+- **[`261212-docutils-oracle-refresh`]** A monthly refresh (user, 2026-12-12), defined in `tasks/recurring/templates/docutils-oracle-refresh.md`, with the first run done.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
