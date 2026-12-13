@@ -1,7 +1,7 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes and cross-format views are built; styles and loss codes are not
-> **Last Sync:** 2026-12-12
+> **Last Sync:** 2026-12-13
 
 ## Current Focus (manual triage)
 
@@ -24,6 +24,10 @@
 *PM, 2026-12-11, scheduled cycle (hard break beside a carrier).*
 
 **A hard line break next to a carried line end now survives rST** (omega `f13c197c`; task `261205-rst-view-silent-meaning-changes` stays open). The `.. omega:hard-breaks` comment was dropped when the paragraph held a carrier, literal, math or opaque node with a line end; it is kept now, with no new encoding (README "Hard line breaks in rST", **proposed**). Engineer's numbers over 14,231 real documents: Pandoc meaning changed 34 to 30, CommonMark 19 and GFM 18 unchanged, none newly changes; `scripts/check.sh` passed outside the sandbox. The PM reran the new test (passed), not the measurements. Largest remainder in every flavor: tab in text (15), still the named loss `rst/tab-expanded`; Pandoc-only: raw HTML 6 (not examined), lone CR 4, link title 3. The parser fork did not move; nothing pushed. **For the user:** the earlier questions stand (edge-space carrier; tab in text). Maintenance count: 4, so the next cycle is the parser fork maintenance cycle.
+
+*Engineer, 2026-12-13, scheduled maintenance cycle (parser fork).*
+
+**`omega` in `../panache-omega` is now `fce08a02`: upstream `e65ecf1c` (one commit past `b4b86f13`, npm lock files only) plus our six patches, all still needed** (old tip `omega-pre-e65ecf1c` at `fbc91a41`, which is also the fork's `omega`: the push of 2026-12-11 landed, and so did the fast-forward of `main` to `b4b86f13`; run record `tasks/recurring/runs/261213-panache-fork-maintenance.md`; task `261013-panache-local-fixes`). The parser sources are identical to the last two cycles, so no real-document comparison was needed. Fork tests 8117 passed; check, clippy and fmt clean; `scripts/check.sh` passed outside the sandbox, 41 page tests. Not pushed: the fork's `omega` (`--force-with-lease` on `fbc91a41`) and `main` (a fast-forward from `b4b86f13`) wait for the PM. Maintenance count: 0.
 
 *PM, 2026-12-10, third scheduled cycle (lone CR, parse-check self-test).*
 

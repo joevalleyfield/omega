@@ -1,4 +1,4 @@
-From 9fda128539b46661d6bbc20042967ebcd244cc4a Mon Sep 17 00:00:00 2001
+From 101f529218d544afd5c01b47b9222adadb821583 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Mon, 7 Dec 2026 10:42:55 -0500
 Subject: [PATCH] fix(parser): read an indented hash line as text in the Pandoc
