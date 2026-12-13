@@ -19,10 +19,10 @@ use more than one in different places.
 - decided (user, 2026-12-01): line endings are mostly not meaning. They are
   spelling, and could easily be a dialect local to a section of a document.
 - observed: Ω handles whole-file CRLF (closed `261127-text-pane-crlf`,
-  `261127-crlf-structural-writes`); documents with mixed endings still get LF
-  on lines a structured write adds; `261129-foreign-view-writes` refuses 11
+  `261127-crlf-structural-writes`); documents with mixed endings used to get LF
+  on lines a structured write adds (fixed 2026-12-13, below); `261129-foreign-view-writes` refuses 11
   writes over line endings inside carried text.
-- The README, "Line endings", is proposed and unreviewed.
+- The README, "Line endings", is proposed and unreviewed apart from the cycle decisions below.
 
 ## Desired Reality
 A written line ending follows the surrounding spelling, within a section where
@@ -144,11 +144,62 @@ Update 2026-12-10 (observed): `omega-md` (CommonMark, GFM) and `omega-rst` alrea
   text handed in, a text-edit rule; `move` adds a blank line in `\n`, an
   added-line choice that waits for the rule. Both depend on options (a)-(d).
 
+## Cycle 2026-12-13 (added-line rule chosen: option (c))
+- decided (cycle): a line a structured write only adds takes the ending of the
+  line before it, or of the document's first line when none precedes it, and
+  `\n` when the document has no line ending
+  ([README, "Line endings"](../../README.md#line-endings)). That is option (c),
+  the Text pane's own rule, so one rule covers both surfaces. Read against the
+  invariants: no named loss, no change to a public or CLI contract, nothing
+  dropped (Ω holds the endings as trivia as before); a uniform LF file, a
+  uniform CRLF file and a file with no line break are written exactly as
+  before (guard tests below). Option (d) was compared on `m.md`/`m.rst`: (c)
+  and (d) agree on every write tried (split, insert mid-section and at the end
+  of a section, move into and out of each section, both section orders), since
+  the line before an added line is in the same section as the place. They can
+  differ only where a new line's predecessor lies in the other section, the
+  first line of a section (a section's heading is its own predecessor, so an
+  insert after the heading is in-dialect; a moved or inserted heading line
+  would take the dialect of the line before it, not of the section it joins).
+  That edge was not found to give a worse result on the two documents, so
+  nothing escalates.
+- Built in `Session::insertions_as` and `Session::ending_before`
+  (`crates/omega-core/src/session.rs`): `split`'s blank line takes the ending
+  of the line it cut; the blank line `move` adds (and a section move's) takes
+  the ending before the place; the lines of `insert_source`, `put_insert` and
+  a new section heading take it too (source with its own CR is passed as
+  given, and a moved block keeps its own endings, so a LF paragraph moved into
+  a CRLF section stays LF, and the added blank line is CRLF). Tests (red
+  before, green after): `split_in_a_crlf_section_of_a_mixed_document_*`
+  (expectation changed), `insert_in_each_section_of_a_mixed_document_*`,
+  `move_adds_its_blank_line_in_the_dialect_of_the_place`, and the guard
+  `the_added_line_rule_changes_nothing_in_a_document_that_does_not_mix`, in
+  `crates/omega-md/tests/crlf.rs` and `crates/omega-rst/tests/crlf.rs`.
+- observed (first try, then fixed): added lines in CRLF made two
+  `put-insert` writes of foreign text into the CRLF part of
+  `corpus/md/adversarial/fence-in-quoted-list.md` come back refused
+  (`tests/putget.rs` counted 21 `Inexpressible`, not 19), because a carrier
+  comment with CRLF doesn't decode (`decode_carrier` keeps the CR in its
+  header; the known carried-text refusals of `261129-foreign-view-writes`).
+  `Session::added_insertions` therefore tries the ending-of-the-line-before
+  candidates first and the old `\n` ones after, so the rule is a preference
+  and never turns a write the document took before into a refusal; the
+  count is back at 19. Teaching the decoder CRLF carriers is that task's.
+- observed on the built binary, `m.md`/`m.rst` (CRLF section "One", LF
+  "Two") and `r.md` (LF first): before, `split` gave `alpha\r\n\n`, `insert`
+  in One gave `New one\n\n`, and `insert` at the end of the CRLF section of
+  `r.md` gave `- x\r\n\nNew one\n`; after, the same writes give `\r\n` lines
+  in One and `\n` lines in Two, and `move` of `delta\nepsilon\n` into One
+  leaves its LF lines and adds a CRLF blank line.
+- Finding 2: `move` is done (above); `put` of several lines stays a text-edit
+  rule (it writes the text it is given), out of scope here.
+
 ## Next Actions
-- Decide with the user which added-line rule to propose (options (a) to (d)
-  above) after reading it against the style config drafts
-  (`261129-stage-1-styles`); no code change is made here.
-- Finding 1 is done (cycle 2026-12-12, above); it did not depend on the rule.
-  Remaining: finding 2 and the added-line rule (a) to (d).
-- Then consider line-ending harmony together with the spelling inventory and
-  the style config drafts (`261129-stage-1-styles`), not alone.
+- Open on a remainder only: writing a lone CR as an added line's ending (the
+  writing side of lone CR; no sample in any survey has one), and whether a
+  style or config should be able to say which ending a document or section
+  uses (`261129-stage-1-styles`); the cycle's rule is the default until a style
+  says otherwise. Close when the user decides those two are not wanted, or
+  split them out as their own tasks.
+- Finding 1 done (cycle 2026-12-12); the added-line rule and finding 2's
+  `move` done (cycle 2026-12-13).

@@ -302,7 +302,9 @@ impl<E: Embed> Session<E> {
         let texts = self
             .bodies(outer, &new.body, "", native)
             .iter()
-            .flat_map(|body| self.insertions(&kids, index, &ensure_newline(body), &cont, false))
+            .flat_map(|body| {
+                self.added_insertions(&kids, index, &ensure_newline(body), &cont, false)
+            })
             .map(|(pos, text)| {
                 let written = splice(&self.source, &(pos..pos), &text);
                 self.declared(written, &new.declarations, pos)

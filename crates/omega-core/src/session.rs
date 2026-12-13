@@ -540,7 +540,7 @@ impl<E: Embed> Session<E> {
         expected.splice(at..at, added);
         let cont = self.continuation(&kids);
         let texts = self
-            .insertions(&kids, index, &src, &cont, false)
+            .added_insertions(&kids, index, &src, &cont, false)
             .into_iter()
             .map(|(pos, text)| splice(&self.source, &(pos..pos), &text))
             .collect();
@@ -1770,7 +1770,7 @@ impl<E: Embed> Session<E> {
                 } else {
                     format!("{spelled}\n")
                 };
-                self.insertions(&kids, index, &src, "", false)
+                self.insertions_as(&kids, index, &src, "", false, true, None)
                     .into_iter()
                     .map(|(at, text)| splice(&self.source, &(at..at), &text))
                     .collect::<Vec<_>>()
@@ -2401,9 +2401,9 @@ impl<E: Embed> Session<E> {
         expected.extend(second.into_iter().map(|r| (r, None)));
         expected.extend(rows[row + len..].iter().map(|(r, n)| (r.clone(), Some(*n))));
         // The first half ends the line it was cut from, so it keeps that
-        // line's ending; the blank line the split adds takes `\n`.
+        // line's ending, and the blank line the split adds takes the same one.
         let cut_ending = first_line_ending(&dedent.plain[a.len()..]);
-        let written = indent_after_first(&format!("{a}{cut_ending}\n{b}"), &cont);
+        let written = indent_after_first(&format!("{a}{cut_ending}{cut_ending}{b}"), &cont);
         let texts = vec![splice(
             &self.source,
             &(dedent.visible..extent.end),
@@ -2677,13 +2677,65 @@ impl<E: Embed> Session<E> {
         cont: &str,
         tight: bool,
     ) -> Vec<(usize, String)> {
+        self.insertions_as(kids, index, src, cont, tight, false, None)
+    }
+
+    /// The insertions of source a write adds: those that end its lines as
+    /// the line before does ([`Self::insertions_as`]), then the same ones
+    /// with `\n`, which is what a mixed document got before the rule. The
+    /// second kind is the fallback for text the CRLF spelling can't hold (a
+    /// carrier of foreign text reads only with `\n` endings), so the rule
+    /// never makes a write the document took before come back refused.
+    fn added_insertions(
+        &self,
+        kids: &[NodeId],
+        index: usize,
+        src: &str,
+        cont: &str,
+        tight: bool,
+    ) -> Vec<(usize, String)> {
+        let mut out = self.insertions_as(kids, index, src, cont, tight, true, None);
+        for put in self.insertions_as(kids, index, src, cont, tight, true, Some("\n")) {
+            if !out.contains(&put) {
+                out.push(put);
+            }
+        }
+        out
+    }
+
+    /// [`Self::insertions`] with the endings a write chooses. The blank line
+    /// it adds, and for source the write adds (`added`) the lines too, end as
+    /// the line before them does (README, "Line endings"), a bare `\n` in a
+    /// document that mixes endings included; the lines a move carries keep
+    /// their own. `fixed` says to use that ending instead.
+    #[allow(clippy::too_many_arguments)]
+    fn insertions_as(
+        &self,
+        kids: &[NodeId],
+        index: usize,
+        src: &str,
+        cont: &str,
+        tight: bool,
+        added: bool,
+        fixed: Option<&'static str>,
+    ) -> Vec<(usize, String)> {
         let bytes = self.source.as_bytes();
-        let body = indent(src, cont);
-        // A blank line at this depth (`>` inside a quote).
-        let gap = format!("{}\n", cont.trim_end());
+        // The block and the blank line at this depth (`>` inside a quote), as
+        // they end when put where `at` is.
+        let shape = |at: usize| {
+            let ending = fixed.unwrap_or_else(|| self.ending_before(at));
+            let body = indent(src, cont);
+            let body = if added {
+                with_line_ending(&body, ending)
+            } else {
+                body
+            };
+            (body, format!("{}{ending}", cont.trim_end()), ending)
+        };
         if let Some(&next) = kids.get(index) {
             let start = self.tree.node(next).extent().start;
             let at = line_start(bytes, start);
+            let (body, gap, _) = shape(at);
             if !bytes[at..start]
                 .iter()
                 .all(|b| matches!(b, b' ' | b'\t' | b'>'))
@@ -2749,8 +2801,9 @@ impl<E: Embed> Session<E> {
                 _ => base,
             }
         };
+        let (body, gap, ending) = shape(end);
         let lead = if end > 0 && bytes[end - 1] != b'\n' {
-            "\n"
+            ending
         } else {
             ""
         };
@@ -3431,6 +3484,21 @@ fn first_line_ending(text: &str) -> &'static str {
     match text.find('\n') {
         Some(i) if text[..i].ends_with('\r') => "\r\n",
         _ => "\n",
+    }
+}
+
+impl<E: Embed> Session<E> {
+    /// The ending a line added at byte `at` takes: that of the line before it
+    /// (CRLF or `\n`), or of the document's first line when it has none. A
+    /// document with no line break yet gets `\n`. A lone CR is not written
+    /// (task `261201-line-ending-dialects`).
+    fn ending_before(&self, at: usize) -> &'static str {
+        let before = &self.source[..at.min(self.source.len())];
+        match before.rfind('\n') {
+            Some(i) if before[..i].ends_with('\r') => "\r\n",
+            Some(_) => "\n",
+            None => first_line_ending(&self.source),
+        }
     }
 }
 

@@ -2467,18 +2467,29 @@ ending is CRLF, each line a structured write adds or respells ends in CRLF too,
 the lines of source handed to `insert_source` included. So the write does there
 what it does on the same document with `\n` endings. That is a property of the
 session, so it holds for every surface. `replace` is a text edit and writes
-what it is given. In a document that mixes endings, or has no line ending yet,
-structured writes still end new lines in `\n`; the lines they leave alone keep
-their own. A write that rewrites a block in place ends the lines it rewrites as
-the block's own line ended: `split` ends the first half with the ending of the
-line it cut, and `retype` ends the heading, or the paragraph, with the ending of
+what it is given. In a document that mixes endings, or has no line ending yet, a line a write
+only adds takes the ending of the line before it, or of the document's first
+line when there is none before it, and `\n` when the document has no line
+ending yet (*decided (cycle)*, 2026-12-13: it is the Text pane's rule above, so
+one rule covers both surfaces, and a document with a single ending is written
+as before; tests `insert_in_each_section_of_a_mixed_document_*`,
+`move_adds_its_blank_line_in_the_dialect_of_the_place` and
+`the_added_line_rule_changes_nothing_in_a_document_that_does_not_mix` in
+`crates/omega-md/tests/crlf.rs` and `crates/omega-rst/tests/crlf.rs`). So a
+write in a CRLF section of a mixed document adds CRLF lines, and one in an LF
+section adds LF lines. Lines of source handed to `insert_source` or
+`put_insert` that carry no CR take that ending, and a source that has CRs of
+its own is written as given; a block a `move` carries keeps its own endings,
+and only the blank line the move adds takes the ending of the place. Where text with the ending of the place can't be read (a carrier of foreign text with CRLF), the write falls back to `\n` rather than refuse. The lines
+they leave alone keep their own. A write that rewrites a block in place ends the
+lines it rewrites as the block's own line ended: `split` ends the first half
+with the ending of the line it cut, and the blank line it adds takes that
+ending too, and `retype` ends the heading, or the paragraph, with the ending of
 the block's last line (*decided (cycle)*, 2026-12-12, because the README's rule
 that a line the edit leaves alone keeps its ending is the same rule for a
 structured write; tests `split_in_a_crlf_section_of_a_mixed_document_*` and
-`retype_in_a_crlf_section_of_a_mixed_document_*` in
-`crates/omega-md/tests/crlf.rs` and `crates/omega-rst/tests/crlf.rs`). The
-ending of a line a write only adds, the blank line a split adds among them, is
-still `\n` in a mixed document; that choice is open
+`retype_in_a_crlf_section_of_a_mixed_document_*` in the same files). Writing a
+lone CR as an added line's ending is not done
 (`tasks/open/261201-line-ending-dialects.md`).
 
 ### How new text is written

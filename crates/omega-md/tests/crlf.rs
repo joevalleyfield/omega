@@ -141,7 +141,7 @@ fn split_in_a_crlf_section_of_a_mixed_document_keeps_the_ending_of_the_cut_line(
         session.split(id, 7).unwrap();
         assert_eq!(
             session.flush(),
-            "# One\r\n\r\nalpha\r\n\nbeta gamma\r\n\r\n- x\r\n\r\n# Two\n\ndelta\nepsilon\n",
+            "# One\r\n\r\nalpha\r\n\r\nbeta gamma\r\n\r\n- x\r\n\r\n# Two\n\ndelta\nepsilon\n",
             "{flavor:?}"
         );
     }
@@ -177,5 +177,143 @@ fn retype_in_a_crlf_section_of_a_mixed_document_ends_the_heading_like_the_paragr
             "# One\r\n\r\n## alpha beta gamma\r\n\r\n- x\r\n\r\n# Two\n\ndelta\nepsilon\n",
             "{flavor:?}"
         );
+    }
+}
+
+// A line a write only adds takes the ending of the line before it (README,
+// "Line endings"; decided (cycle) 2026-12-13, task
+// `261201-line-ending-dialects`), so each section of a mixed document is
+// written in its own dialect.
+
+/// The `nth` block of kind `want` (by preorder).
+fn nth_of(session: &Session<Panache>, nth: usize, want: fn(&Kind) -> bool) -> omega_core::Id {
+    let tree = session.tree();
+    let node = tree
+        .preorder()
+        .into_iter()
+        .filter(|&n| want(&tree.node(n).kind))
+        .nth(nth)
+        .unwrap();
+    session.id(node)
+}
+
+fn is_section(k: &Kind) -> bool {
+    matches!(k, Kind::Section { .. })
+}
+
+fn is_paragraph(k: &Kind) -> bool {
+    matches!(k, Kind::Paragraph)
+}
+
+const MIXED_LF_FIRST: &str =
+    "# Two\n\ndelta\nepsilon\n\n# One\r\n\r\nalpha\r\nbeta gamma\r\n\r\n- x\r\n";
+
+#[test]
+fn insert_in_each_section_of_a_mixed_document_takes_that_sections_ending() {
+    for flavor in FLAVORS {
+        let open = |text: &str| Session::open(Panache::new(flavor), text.to_owned());
+        // CRLF section first, in the middle of it.
+        let mut session = open(MIXED);
+        let one = nth_of(&session, 0, is_section);
+        session
+            .insert_source(one, 2, "New one\nover two.\n")
+            .unwrap();
+        assert_eq!(
+            session.flush(),
+            "# One\r\n\r\nalpha\r\nbeta gamma\r\n\r\nNew one\r\nover two.\r\n\r\n- x\r\n\r\n# Two\n\ndelta\nepsilon\n",
+            "{flavor:?}"
+        );
+        // The LF section, at its end.
+        let mut session = open(MIXED);
+        let two = nth_of(&session, 1, is_section);
+        session
+            .insert_source(two, 2, "New two\nover two.\n")
+            .unwrap();
+        assert_eq!(
+            session.flush(),
+            format!("{MIXED}\nNew two\nover two.\n"),
+            "{flavor:?}"
+        );
+        // The other order: LF section first, CRLF section at its end.
+        let mut session = open(MIXED_LF_FIRST);
+        let one = nth_of(&session, 1, is_section);
+        session.insert_source(one, 3, "New one\n").unwrap();
+        assert_eq!(
+            session.flush(),
+            format!("{MIXED_LF_FIRST}\r\nNew one\r\n"),
+            "{flavor:?}"
+        );
+        // LF section first, in the middle of it.
+        let mut session = open(MIXED_LF_FIRST);
+        let two = nth_of(&session, 0, is_section);
+        session.insert_source(two, 1, "New two\n").unwrap();
+        assert!(
+            session
+                .flush()
+                .starts_with("# Two\n\nNew two\n\ndelta\nepsilon\n\n# One\r\n"),
+            "{flavor:?}: {:?}",
+            session.flush()
+        );
+    }
+}
+
+#[test]
+fn move_adds_its_blank_line_in_the_dialect_of_the_place() {
+    for flavor in FLAVORS {
+        let open = |text: &str| Session::open(Panache::new(flavor), text.to_owned());
+        // An LF paragraph into the CRLF section: its lines keep `\n`, the
+        // blank line the move adds ends as the line before it.
+        let mut session = open(MIXED);
+        let delta = nth_of(&session, 2, is_paragraph);
+        let one = nth_of(&session, 0, is_section);
+        session.move_block(delta, one, 1).unwrap();
+        assert_eq!(
+            session.flush(),
+            "# One\r\n\r\ndelta\nepsilon\n\r\nalpha\r\nbeta gamma\r\n\r\n- x\r\n\r\n# Two\n",
+            "{flavor:?}"
+        );
+        // A CRLF paragraph into the LF section.
+        let mut session = open(MIXED);
+        let alpha = nth_of(&session, 0, is_paragraph);
+        let two = nth_of(&session, 1, is_section);
+        session.move_block(alpha, two, 1).unwrap();
+        let out = session.flush();
+        assert!(
+            out.ends_with("# Two\n\nalpha\r\nbeta gamma\r\n\ndelta\nepsilon\n"),
+            "{flavor:?}: {out:?}"
+        );
+    }
+}
+
+/// Documents that don't mix are written as before: the rule gives them the
+/// one ending they have, or `\n` when they have none yet.
+#[test]
+fn the_added_line_rule_changes_nothing_in_a_document_that_does_not_mix() {
+    for flavor in FLAVORS {
+        for (text, ending) in [
+            ("One.\n\nTwo.\n", "\n"),
+            ("One.\r\n\r\nTwo.\r\n", "\r\n"),
+            ("One.", "\n"),
+        ] {
+            let mut session = Session::open(Panache::new(flavor), text.to_owned());
+            let root = session.id(session.tree().root());
+            session.insert_source(root, 1, "New\nline.\n").unwrap();
+            let out = session.flush();
+            let new = format!("New{ending}line.{ending}");
+            assert!(out.contains(&new), "{flavor:?}: {text:?} -> {out:?}");
+            if text.contains('\r') {
+                assert_eq!(out.matches("\r\n").count(), out.matches('\n').count());
+            } else {
+                assert!(!out.contains('\r'));
+            }
+            let first = nth_of(&session, 0, is_paragraph);
+            session.split(first, 2).ok();
+            let out = session.flush();
+            assert_eq!(
+                out.matches("\r\n").count() == out.matches('\n').count(),
+                text.contains('\r'),
+                "{flavor:?}: {out:?}"
+            );
+        }
     }
 }
