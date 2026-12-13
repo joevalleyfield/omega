@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-12, scheduled cycle (line endings in mixed documents).*
+
+**`split` and `retype` in a CRLF section of a mixed document now keep the ending of the lines they rewrite** (omega `f6983e16`; task `261201-line-ending-dialects` stays open). The README rule that a line an edit leaves alone keeps its ending now holds for these writes, in Markdown and rST (**decided (cycle)**, README "Line endings"). The engineer ran `scripts/check.sh` outside the sandbox (passed) and showed the bytes before and after; the PM reran the six new CRLF tests (passed). Left: the ending of an added line (the blank line `split` or `move` adds) is still `\n` in a mixed document, which waits on options (a) to (d) in the task; `put` of several lines is a text-edit rule, not a bug. Nothing waits on the user beyond that existing choice. The parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle is the parser fork maintenance cycle.
+
 *PM, 2026-12-12, scheduled cycle (tab in text through rST).*
 
 **A tab in paragraph or heading text now survives rST in the `omega-nest` carrier (`<tab/>`), and the named loss `rst/tab-expanded` is retired** (omega `1c392f30`; task `261205-rst-view-silent-meaning-changes` stays open). This carries out the decided (cycle) choice of earlier today; the notation is **proposed** (README "Tab in text, in rST"). Engineer's numbers over 15,145 real documents, meaning changed (CommonMark / GFM / Pandoc): 14 / 13 / 24 to 3 / 2 / 13, tab cause 11 each to 0, byte-exact unchanged, no panic. `scripts/check.sh` passed (engineer, outside the sandbox); the PM reran only the `cross` tests (passed), not the measurements. The rST-only reader sees a literal `<tab/>` where the tab was; the README section says how to back it out. Left: lone CR (`261201`), Pandoc-only raw HTML and link-title residue, emphasis respelled, a few compound documents. Nothing waits on the user. The parser fork did not move; nothing pushed. Maintenance count: 3.
