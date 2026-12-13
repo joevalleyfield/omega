@@ -124,12 +124,31 @@ all samples of the survey above; it is noted for the escape-ladder step (1), a t
 
 Update 2026-12-10 (observed): `omega-md` (CommonMark, GFM) and `omega-rst` already read a lone CR as a line end, and the lone-CR documents seen in harness traces (2) agree with both references once the measuring tool numbers lines the same way; Pandoc's reader doesn't end a line there and neither does Ω's Pandoc flavor (see `261126-lossy-markdown-parses`, "Lone CR and the self-test"). What is still open for lone CR is only the writing side.
 
+## Cycle 2026-12-12 (finding 1 fixed, rule choice still open)
+- decided (cycle): lines a structured write leaves alone keep their own ending
+  ([README, "Line endings"](../../README.md#line-endings)). `split` ends the
+  first half with the ending of the line it cut (before: `alpha\r\n` became
+  `alpha\n\n`, now `alpha\r\n\n`); `retype` (both directions) ends the
+  rewritten lines with the ending of the block's last line (before:
+  `## alpha beta gamma\n`, now `\r\n`; in rST the underline too). The added
+  blank line still takes `\n`, so options (a) to (d) are untouched.
+  Tests: `split_in_a_crlf_section_of_a_mixed_document_*`,
+  `retype_in_a_crlf_section_of_a_mixed_document_*`
+  (`crates/omega-md/tests/crlf.rs`, `crates/omega-rst/tests/crlf.rs`; the
+  split and retype ones were red before the fix, the LF-section ones guard
+  against regression). Observed on the binary with `m.md`/`m.rst`.
+- Retype folding two CRLF lines into one is a merged line and keeps one
+  ending of the block; not a loss.
+- Finding 2 not done: `put` writes the text it is given (`a\nb`) with the
+  block's own trailing ending, so two endings in one block follow from the
+  text handed in, a text-edit rule; `move` adds a blank line in `\n`, an
+  added-line choice that waits for the rule. Both depend on options (a)-(d).
+
 ## Next Actions
 - Decide with the user which added-line rule to propose (options (a) to (d)
   above) after reading it against the style config drafts
   (`261129-stage-1-styles`); no code change is made here.
-- Consider a narrow follow-on for finding 1 (a structured write must not
-  re-spell a line it leaves alone: `split`, `retype` in a CRLF section of a
-  mixed document), once the rule above is chosen, since the fix depends on it.
+- Finding 1 is done (cycle 2026-12-12, above); it did not depend on the rule.
+  Remaining: finding 2 and the added-line rule (a) to (d).
 - Then consider line-ending harmony together with the spelling inventory and
   the style config drafts (`261129-stage-1-styles`), not alone.

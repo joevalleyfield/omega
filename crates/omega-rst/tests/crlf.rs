@@ -66,3 +66,53 @@ fn a_lone_cr_ends_a_line_as_an_lf_does() {
     let same = format!("{:#?}", omega_rst::parse(lf)).replace("\\n", "\\r");
     assert_eq!(format!("{lone:#?}"), same);
 }
+
+const MIXED: &str =
+    "One\r\n===\r\n\r\nalpha\r\nbeta gamma\r\n\r\n- x\r\n\r\nTwo\n===\n\ndelta\nepsilon\n";
+
+fn paragraph(session: &omega_core::Session<Rst>, nth: usize) -> omega_core::Id {
+    let tree = session.tree();
+    let node = tree
+        .preorder()
+        .into_iter()
+        .filter(|&n| matches!(tree.node(n).kind, omega_core::Kind::Paragraph))
+        .nth(nth)
+        .unwrap();
+    session.id(node)
+}
+
+/// A write in a CRLF section of a mixed document leaves the lines it doesn't
+/// touch with their own endings (README, "Line endings"; task
+/// `261201-line-ending-dialects`, finding 1).
+#[test]
+fn split_in_a_crlf_section_of_a_mixed_document_keeps_the_ending_of_the_cut_line() {
+    let mut session = omega_core::Session::open(Rst, MIXED.to_owned());
+    let id = paragraph(&session, 0);
+    session.split(id, 7).unwrap();
+    assert_eq!(
+        session.flush(),
+        "One\r\n===\r\n\r\nalpha\r\n\nbeta gamma\r\n\r\n- x\r\n\r\nTwo\n===\n\ndelta\nepsilon\n"
+    );
+}
+
+#[test]
+fn split_in_an_lf_section_of_a_mixed_document_stays_lf() {
+    let mut session = omega_core::Session::open(Rst, MIXED.to_owned());
+    let id = paragraph(&session, 2);
+    session.split(id, 6).unwrap();
+    assert!(session.flush().ends_with("Two\n===\n\ndelta\n\nepsilon\n"));
+}
+
+#[test]
+fn retype_in_a_crlf_section_of_a_mixed_document_ends_the_heading_like_the_paragraph() {
+    let mut session = omega_core::Session::open(Rst, MIXED.to_owned());
+    let id = paragraph(&session, 0);
+    session
+        .retype(id, omega_core::Retype::Heading { level: 2 })
+        .unwrap();
+    let out = session.flush();
+    assert!(
+        out.starts_with("One\r\n===\r\n\r\nalpha beta gamma\r\n----------------\r\n\r\n- x"),
+        "{out:?}"
+    );
+}

@@ -2231,7 +2231,13 @@ impl<E: Embed> Session<E> {
             .embedder
             .heading_spellings(&self.tree, &self.source, level, &title)
             .into_iter()
-            .map(|spelled| splice(&self.source, &(dedent.visible..extent.end), &spelled))
+            .map(|spelled| {
+                // The heading is the paragraph rewritten, so it ends its
+                // lines as the paragraph's last line did.
+                let ending = last_line_ending(&self.source, extent.end);
+                let spelled = with_line_ending(&spelled, ending);
+                splice(&self.source, &(dedent.visible..extent.end), &spelled)
+            })
             .collect();
 
         let rows = self.rows();
@@ -2282,7 +2288,12 @@ impl<E: Embed> Session<E> {
         let words =
             &self.source[self.tree.node(first).extent().start..self.tree.node(last).extent().end];
         let edit = self.tree.node(title).extent();
-        let texts = vec![splice(&self.source, &edit, &format!("{}\n", words.trim()))];
+        let ending = last_line_ending(&self.source, edit.end);
+        let texts = vec![splice(
+            &self.source,
+            &edit,
+            &format!("{}{ending}", words.trim()),
+        )];
 
         let rows = self.rows();
         let mut items = outline_items(&rows);
@@ -2389,7 +2400,10 @@ impl<E: Embed> Session<E> {
         );
         expected.extend(second.into_iter().map(|r| (r, None)));
         expected.extend(rows[row + len..].iter().map(|(r, n)| (r.clone(), Some(*n))));
-        let written = indent_after_first(&format!("{a}\n\n{b}"), &cont);
+        // The first half ends the line it was cut from, so it keeps that
+        // line's ending; the blank line the split adds takes `\n`.
+        let cut_ending = first_line_ending(&dedent.plain[a.len()..]);
+        let written = indent_after_first(&format!("{a}{cut_ending}\n{b}"), &cont);
         let texts = vec![splice(
             &self.source,
             &(dedent.visible..extent.end),
@@ -3409,6 +3423,35 @@ fn with_marker_word(text: &str, to: &str) -> String {
         .map(char::len_utf8)
         .sum();
     format!("{}{to}{}", &text[..from], &text[from + len..])
+}
+
+/// The ending of the first line of `text`: `"\r\n"` if that line ends so,
+/// else `"\n"` (also when `text` has no line ending).
+fn first_line_ending(text: &str) -> &'static str {
+    match text.find('\n') {
+        Some(i) if text[..i].ends_with('\r') => "\r\n",
+        _ => "\n",
+    }
+}
+
+/// The ending of the last line of `source[..end]`: `"\r\n"` if it ends so,
+/// else `"\n"`.
+fn last_line_ending(source: &str, end: usize) -> &'static str {
+    if source[..end].ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// `text`, which is spelled with `\n` alone, with each line ending changed to
+/// `ending`: a block rewritten in place ends its lines as the block did.
+fn with_line_ending(text: &str, ending: &str) -> String {
+    if ending == "\n" || text.contains('\r') {
+        text.to_owned()
+    } else {
+        text.replace('\n', ending)
+    }
 }
 
 fn ensure_newline(text: &str) -> String {

@@ -117,3 +117,65 @@ fn a_lone_cr_ends_a_line_as_an_lf_does() {
         assert_eq!(format!("{lone:#?}"), same, "{flavor:?}");
     }
 }
+
+/// A write in a CRLF section of a mixed document leaves the lines it doesn't
+/// touch with their own endings (README, "Line endings"; task
+/// `261201-line-ending-dialects`, finding 1).
+fn first_paragraph(session: &Session<Panache>) -> omega_core::Id {
+    let tree = session.tree();
+    let node = tree
+        .preorder()
+        .into_iter()
+        .find(|&n| matches!(tree.node(n).kind, Kind::Paragraph))
+        .unwrap();
+    session.id(node)
+}
+
+const MIXED: &str = "# One\r\n\r\nalpha\r\nbeta gamma\r\n\r\n- x\r\n\r\n# Two\n\ndelta\nepsilon\n";
+
+#[test]
+fn split_in_a_crlf_section_of_a_mixed_document_keeps_the_ending_of_the_cut_line() {
+    for flavor in FLAVORS {
+        let mut session = Session::open(Panache::new(flavor), MIXED.to_owned());
+        let id = first_paragraph(&session);
+        session.split(id, 7).unwrap();
+        assert_eq!(
+            session.flush(),
+            "# One\r\n\r\nalpha\r\n\nbeta gamma\r\n\r\n- x\r\n\r\n# Two\n\ndelta\nepsilon\n",
+            "{flavor:?}"
+        );
+    }
+}
+
+/// The LF section is unchanged, and a cut mid-line gives the first half the
+/// ending of the line it was cut from.
+#[test]
+fn split_in_an_lf_section_of_a_mixed_document_stays_lf() {
+    let mut session = Session::open(Panache::default(), MIXED.to_owned());
+    let tree = session.tree();
+    let node = tree
+        .preorder()
+        .into_iter()
+        .filter(|&n| matches!(tree.node(n).kind, Kind::Paragraph))
+        .nth(2)
+        .unwrap();
+    let id = session.id(node);
+    session.split(id, 6).unwrap();
+    assert!(session.flush().ends_with("# Two\n\ndelta\n\nepsilon\n"));
+}
+
+#[test]
+fn retype_in_a_crlf_section_of_a_mixed_document_ends_the_heading_like_the_paragraph() {
+    for flavor in FLAVORS {
+        let mut session = Session::open(Panache::new(flavor), MIXED.to_owned());
+        let id = first_paragraph(&session);
+        session
+            .retype(id, omega_core::Retype::Heading { level: 2 })
+            .unwrap();
+        assert_eq!(
+            session.flush(),
+            "# One\r\n\r\n## alpha beta gamma\r\n\r\n- x\r\n\r\n# Two\n\ndelta\nepsilon\n",
+            "{flavor:?}"
+        );
+    }
+}
