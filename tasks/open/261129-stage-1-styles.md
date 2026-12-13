@@ -214,6 +214,11 @@ Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-sc
   were to keep the default until a canon is recorded, and to wait for the style
   that `auto` infers. The user answered "Copy the document".
 
+### Line endings as a style dimension (tentative, from `261201-line-ending-dialects`, closed 2026-12-13)
+
+- **tentatively decided (user, 2026-12-13):** the default for a line a write adds in a mixed document is to copy the line before it (README, "Line endings"). Letting a style say which ending a document or section uses is a later dimension, wanted only for a deliberate change such as normalizing a mixed file to LF, which is a release of trivia and belongs here. Not built; no slice depends on it.
+- Writing a bare carriage return (classic Mac OS, 1980s and 1990s) as an added line's ending is not done. No sample in any survey has one; a real document that does becomes the test.
+
 ### Still needed from the user
 
 - **Before slice 3's code:** review of the drafted schema, hash rule and values,

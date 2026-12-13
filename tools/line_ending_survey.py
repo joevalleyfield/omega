@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Survey line endings (LF, CRLF, lone CR) by file and by section.
 
-Experiment for tasks/open/261201-line-ending-dialects.md. Not part of
+Experiment for tasks/closed/261201-line-ending-dialects.md. Not part of
 scripts/check.sh. Read-only.
 
   python3 tools/line_ending_survey.py files NAME=DIR ...

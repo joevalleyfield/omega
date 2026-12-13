@@ -2489,8 +2489,9 @@ the block's last line (*decided (cycle)*, 2026-12-12, because the README's rule
 that a line the edit leaves alone keeps its ending is the same rule for a
 structured write; tests `split_in_a_crlf_section_of_a_mixed_document_*` and
 `retype_in_a_crlf_section_of_a_mixed_document_*` in the same files). Writing a
-lone CR as an added line's ending is not done
-(`tasks/open/261201-line-ending-dialects.md`).
+lone CR (the classic Mac ending) as an added line's ending is not done, for want of
+a sample; a style that names a document's ending is a later dimension
+(`tasks/open/261129-stage-1-styles.md`).
 
 ### How new text is written
 

@@ -194,12 +194,8 @@ Update 2026-12-10 (observed): `omega-md` (CommonMark, GFM) and `omega-rst` alrea
 - Finding 2: `move` is done (above); `put` of several lines stays a text-edit
   rule (it writes the text it is given), out of scope here.
 
+## Evidence
+Closed 2026-12-13: finding 1 (cycle 2026-12-12, omega `f6983e16`) and the added-line rule with finding 2's `move` (cycle 2026-12-13, omega `26aa4f47`), with the tests and the bytes recorded above; `scripts/check.sh` passed.
+
 ## Next Actions
-- Open on a remainder only: writing a lone CR as an added line's ending (the
-  writing side of lone CR; no sample in any survey has one), and whether a
-  style or config should be able to say which ending a document or section
-  uses (`261129-stage-1-styles`); the cycle's rule is the default until a style
-  says otherwise. Close when the user decides those two are not wanted, or
-  split them out as their own tasks.
-- Finding 1 done (cycle 2026-12-12); the added-line rule and finding 2's
-  `move` done (cycle 2026-12-13).
+- None here. The two remainders moved to `261129-stage-1-styles` ("Line endings as a style dimension"): a style that names the ending, and a bare CR as an added line's ending. decided (user, 2026-12-13): close this task rather than keep it open for them; `put` of several lines stays a text-edit rule.
