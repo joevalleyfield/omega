@@ -906,8 +906,19 @@ differences written, or a refusal that changes nothing.
    - no old, some edited: `put_insert` after the same item before the hunk
      (at the start of its section, or of the document, if none);
    - some old, no edited: `delete` each;
-   - anything else (several old blocks, a different number of edited ones):
-     refused, since which edited block stands for which old one is a guess.
+   - several old blocks and a different number of edited ones: *paired by
+     similarity* (`decided (cycle)`, 2026-12-14; see below), or refused.
+
+   **Pairing** (`decided (cycle)`: it only chooses which old block's bytes a
+   `put` replaces, the text saved is the edited text either way, and it
+   refuses where it would guess). Two blocks are *similar* if they are the
+   same kind of block and share at least half of their words (distinct
+   whitespace-separated words, intersection over union). The old and edited
+   blocks of the hunk are aligned in order, each block in at most one pair,
+   pairs only between similar blocks, maximizing the total similarity. The
+   pairs are `put`, an old block left unpaired is deleted, an edited block
+   left unpaired is inserted. The hunk is refused as ambiguous when no
+   pair exists, or when more than one alignment has the best total (a tie).
 4. A heading that differs, is added or removed refuses the save (sections
    can't be written through a view). Any write the hunks make being refused
    (the `PutError`s above: a block whose view hides part of it, locked text,
@@ -936,7 +947,9 @@ measures how much of the text changed would keep this slot.
 
 **Known limits** (*observed*): a moved block is a delete and an insert, so it
 is respelled; a run of several changed blocks that changes in count is refused
-(this includes a split of one old block together with an edit of its neighbor);
+unless the pairing above finds a unique alignment (an edit of one block and
+the deletion or addition of its neighbor does; two edits that leave the
+blocks dissimilar, or a tie, do not);
 and the headings can only be edited in the document's own format.
 
 ### Sessions

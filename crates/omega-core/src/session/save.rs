@@ -21,9 +21,9 @@ pub enum SaveError {
     /// A heading was added, removed or changed. Sections can't be written
     /// through a view.
     Heading,
-    /// A run of old blocks and a run of edited blocks of different lengths,
-    /// both not empty and the old run holding more than one block, replace
-    /// each other: which edited block stands for which old one is a guess.
+    /// A run of several old blocks and a run of edited blocks of another
+    /// length replace each other, and no unique pairing by similarity (no
+    /// pair, or a tie) says which edited block stands for which old one.
     Ambiguous { old: usize, new: usize },
     /// More than half of at least four blocks would be replaced or deleted:
     /// treated as a rewrite, which this save doesn't make (README Q6).
@@ -46,7 +46,7 @@ impl fmt::Display for SaveError {
             ),
             Self::Ambiguous { old, new } => write!(
                 f,
-                "{old} blocks became {new} blocks in one place, and which edited block stands \
+                "in one place {old} old and {new} edited blocks replace each other, and which edited block stands \
                  for which old one can't be told; change fewer blocks together"
             ),
             Self::Rewrite { changed, total } => write!(
@@ -216,6 +216,86 @@ fn hunks(old: &[Item], new: &[Item]) -> Vec<Hunk> {
     out
 }
 
+/// One place in a paired hunk, indexes relative to the hunk's runs.
+enum Op {
+    Pair(usize, usize),
+    Delete(usize),
+    /// Edited items `from..to` are added.
+    Insert(usize, usize),
+}
+
+/// How similar two blocks are, 0 if they are not of one kind or share
+/// fewer than half of their words: the share, in thousandths.
+fn similarity(a: &Item, b: &Item) -> u32 {
+    if a.rows.first().map(|r| &r.1) != b.rows.first().map(|r| &r.1) {
+        return 0;
+    }
+    let words = |item: &Item| -> std::collections::BTreeSet<String> {
+        item.text.split_whitespace().map(str::to_owned).collect()
+    };
+    let (x, y) = (words(a), words(b));
+    let shared = x.intersection(&y).count();
+    let all = x.union(&y).count();
+    if all == 0 || shared * 2 < all {
+        return 0;
+    }
+    u32::try_from(shared * 1000 / all).unwrap_or(0)
+}
+
+/// The in-order pairing of `olds` with `news` that maximizes total
+/// similarity, or `None` when no block is paired or two pairings tie
+/// (README, "Saving a whole edited view").
+fn pairing(olds: &[Item], news: &[Item]) -> Option<Vec<Op>> {
+    let (m, n) = (olds.len(), news.len());
+    let sim: Vec<Vec<u32>> = olds
+        .iter()
+        .map(|o| news.iter().map(|w| similarity(o, w)).collect())
+        .collect();
+    // best[i][j]: (total, number of pair sets reaching it) for olds[i..] and
+    // news[j..]; an old block is unpaired or paired with one later edited.
+    let mut best = vec![vec![(0u32, 1u32); n + 1]; m + 1];
+    for i in (0..m).rev() {
+        for j in 0..=n {
+            let mut top = best[i + 1][j];
+            for k in j..n {
+                if sim[i][k] == 0 {
+                    continue;
+                }
+                let (score, count) = best[i + 1][k + 1];
+                let score = score + sim[i][k];
+                if score > top.0 {
+                    top = (score, count);
+                } else if score == top.0 {
+                    top.1 = top.1.saturating_add(count);
+                }
+            }
+            best[i][j] = top;
+        }
+    }
+    if best[0][0].0 == 0 || best[0][0].1 != 1 {
+        return None;
+    }
+    let (mut ops, mut j) = (Vec::new(), 0);
+    for i in 0..m {
+        let target = best[i][j].0;
+        let paired = (j..n).find(|&k| sim[i][k] > 0 && sim[i][k] + best[i + 1][k + 1].0 == target);
+        match paired {
+            Some(k) => {
+                if k > j {
+                    ops.push(Op::Insert(j, k));
+                }
+                ops.push(Op::Pair(i, k));
+                j = k + 1;
+            }
+            None => ops.push(Op::Delete(i)),
+        }
+    }
+    if j < n {
+        ops.push(Op::Insert(j, n));
+    }
+    Some(ops)
+}
+
 /// What a hunk is to do, with the IDs it needs fixed before any write.
 enum Step {
     Put {
@@ -248,7 +328,9 @@ impl<E: Embed + Clone> Session<E> {
     /// in a way that means the same ([`Session::put`] changes nothing then).
     /// A run of old blocks that became a run of edited blocks of the same
     /// length is put pairwise; one old block that became several, or none
-    /// that became some, is put or inserted; old blocks with no edited
+    /// that became some, is put or inserted; a run of several old blocks that
+    /// changed in count is paired by similarity (put the pairs, delete the
+    /// old blocks left, insert the edited ones left) if that is unique; old blocks with no edited
     /// counterpart are deleted. Anything else, a changed heading, a rewrite,
     /// or one write refused, refuses the whole save and changes nothing.
     ///
@@ -341,7 +423,45 @@ impl<E: Embed + Clone> Session<E> {
                     saved.replaced += 1;
                     saved.unchanged -= 1;
                 }
-                (m, n) => return Err(SaveError::Ambiguous { old: m, new: n }),
+                (m, n) => {
+                    let ops = pairing(olds, news).ok_or(SaveError::Ambiguous { old: m, new: n })?;
+                    // `anchor` is the old item the next insertion follows.
+                    let mut anchor = hunk.old.0.checked_sub(1);
+                    let at = |i: usize| (ids[i], old[i].level.is_some());
+                    for op in ops {
+                        match op {
+                            Op::Pair(i, j) => {
+                                let k = hunk.old.0 + i;
+                                steps.push(Step::Put {
+                                    id: ids[k],
+                                    number: number + i,
+                                    content: content(&news[j..=j]),
+                                });
+                                saved.replaced += 1;
+                                saved.unchanged -= 1;
+                                anchor = Some(k);
+                            }
+                            Op::Delete(i) => {
+                                let k = hunk.old.0 + i;
+                                steps.push(Step::Delete {
+                                    id: ids[k],
+                                    number: number + i,
+                                });
+                                saved.deleted += 1;
+                                saved.unchanged -= 1;
+                                anchor = Some(k);
+                            }
+                            Op::Insert(from, to) => {
+                                steps.push(Step::Insert {
+                                    after: anchor.map(at),
+                                    number: anchor.map_or(0, |k| blocks_before(k + 1)),
+                                    content: content(&news[from..to]),
+                                });
+                                saved.inserted += to - from;
+                            }
+                        }
+                    }
+                }
             }
         }
         let changed = saved.replaced + saved.deleted;

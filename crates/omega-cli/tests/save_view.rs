@@ -295,3 +295,65 @@ fn the_other_direction_saves_an_rst_document_through_markdown() {
     assert_eq!(saved.replaced, 1);
     assert_eq!(session.flush(), "Title\n=====\n\nOne.\n\nTwo, **bold**.\n");
 }
+
+const PAIRED: &str = "Intro line here.\n\nThe quick brown fox jumps.\n\nA lazy dog sleeps all day.\n\nOutro line there.\n\nMore after it all.\n\nLast words here now.\n";
+
+#[test]
+fn an_edit_and_a_deleted_neighbor_pair_by_similarity() {
+    let got = save(PAIRED, |v| {
+        v.replace(
+            "The quick brown fox jumps.\n\nA lazy dog sleeps all day.\n",
+            "The quick brown fox jumps high.\n",
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        got,
+        PAIRED.replace(
+            "The quick brown fox jumps.\n\nA lazy dog sleeps all day.\n",
+            "The quick brown fox jumps high.\n"
+        )
+    );
+    let got = save(PAIRED, |v| {
+        v.replace(
+            "The quick brown fox jumps.\n\nA lazy dog sleeps all day.\n",
+            "A lazy dog sleeps all night.\n",
+        )
+    })
+    .unwrap();
+    assert!(
+        got.contains("A lazy dog sleeps all night.\n\nOutro"),
+        "{got}"
+    );
+    assert!(!got.contains("fox"), "{got}");
+}
+
+#[test]
+fn two_edits_and_an_added_block_between_pair_in_order() {
+    let got = save(PAIRED, |v| {
+        v.replace("fox jumps.", "fox jumps high.")
+            .replace("sleeps all day.", "sleeps all day long.")
+            .replace("\n\nA lazy", "\n\nBrand new text.\n\nA lazy")
+    })
+    .unwrap();
+    assert_eq!(
+        got,
+        PAIRED
+            .replace("fox jumps.", "fox jumps high.")
+            .replace("sleeps all day.", "sleeps all day long.")
+            .replace("\n\nA lazy", "\n\nBrand new text.\n\nA lazy")
+    );
+}
+
+#[test]
+fn a_tie_between_pairings_is_refused() {
+    let doc = "One two three four.\n\nOne two three five.\n\nTail a.\n\nTail b.\n\nTail c.\n";
+    let err = save(doc, |v| {
+        v.replace(
+            "One two three four.\n\nOne two three five.\n",
+            "One two three six.\n",
+        )
+    })
+    .unwrap_err();
+    assert_eq!(err, SaveError::Ambiguous { old: 2, new: 1 });
+}
