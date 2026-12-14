@@ -622,10 +622,21 @@ pub(crate) fn decode_carrier(text: &str, starts: &[usize]) -> Option<Carried> {
     let start = |i: usize| starts.get(i).copied().unwrap_or(0);
     let header_indent = text.len() - text.trim_start_matches(' ').len();
     let indent = start(0) + header_indent;
+    // A header that ends in a carriage return is in a CRLF line, and the
+    // carrier is written in that document's dialect: every line break of the
+    // carried text took the document's ending, so each line gives its
+    // carriage return back (the carried text has the line breaks it had
+    // before it was written; README, "Line endings").
+    let crlf = text.split('\n').next().is_some_and(|h| h.ends_with('\r'));
     let lines: Vec<&str> = text
         .split('\n')
         .enumerate()
         .map(|(i, l)| {
+            let l = if crlf {
+                l.strip_suffix('\r').unwrap_or(l)
+            } else {
+                l
+            };
             let spaces = l.len() - l.trim_start_matches(' ').len();
             &l[spaces.min(indent.saturating_sub(start(i)))..]
         })

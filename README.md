@@ -778,7 +778,11 @@ line on either side, where the new text would otherwise join a neighbor, and,
 in rST, the declaration of a role that an inline carrier uses
 (`.. role:: omega-md`), at the start of the document if it isn't already made
 above the block. A CRLF document is written in CRLF
-([Line endings](#line-endings)).
+([Line endings](#line-endings)), and carried text of several lines in it is
+read back with the line breaks it had before it was written (*decided (cycle)*,
+2026-12-13, `tasks/open/261129-foreign-view-writes.md`; tests
+`foreign_text_of_several_lines_in_a_crlf_document_*` in
+`crates/omega-cli/tests/putget.rs`).
 
 **How the written block is spelled.** Ω stores only `F` text in stage 0, so the
 new block takes `F`'s projector's default spelling. **The old block's trivia is
@@ -853,15 +857,15 @@ separately inserts it after that paragraph).
 | Writes | `F` = rST, `G` = Markdown | `F` = Markdown, `G` = rST |
 |---|---|---|
 | each block's own view written back | 607 of 607 change nothing | 1077 of 1077 change nothing |
-| edit in the view: accepted | 379 of 379 | 1005 of 1037 |
-| ... view gives the bytes / the meaning | 376 / 3 | 1005 / 0 |
-| ... refused | none | 26 `Hidden`, 5 `Untranslatable`, 1 `Inexpressible` |
-| hand-written over a paragraph: accepted | 237 of 274 | 436 of 448 |
-| ... view gives the bytes / the meaning | 180 / 57 | 354 / 82 |
-| ... refused | 22 `Untranslatable`, 15 `Inexpressible` | 11 `Inexpressible`, 1 `Unparsed` |
-| hand-written inserted: accepted | 211 of 274 | 436 of 448 |
-| ... view gives the bytes / the meaning | 158 / 53 | 354 / 82 |
-| ... refused | 22 `Untranslatable`, 41 `Inexpressible` | 11 `Inexpressible`, 1 `Unparsed` |
+| edit in the view: accepted | 379 of 379 | 1030 of 1037 |
+| ... view gives the bytes / the meaning | 376 / 3 | 1030 / 0 |
+| ... refused | none | 6 `Untranslatable`, 1 `Inexpressible` |
+| hand-written over a paragraph: accepted | 237 of 274 | 447 of 448 |
+| ... view gives the bytes / the meaning | 180 / 57 | 364 / 83 |
+| ... refused | 22 `Untranslatable`, 15 `Inexpressible` | 1 `Unparsed` |
+| hand-written inserted: accepted | 211 of 274 | 447 of 448 |
+| ... view gives the bytes / the meaning | 158 / 53 | 364 / 83 |
+| ... refused | 22 `Untranslatable`, 41 `Inexpressible` | 1 `Unparsed` |
 
 These rates are about this corpus and these kinds of edit. The edits made in
 the view are small and already in the view's spelling, which favors both
@@ -2480,7 +2484,7 @@ write in a CRLF section of a mixed document adds CRLF lines, and one in an LF
 section adds LF lines. Lines of source handed to `insert_source` or
 `put_insert` that carry no CR take that ending, and a source that has CRs of
 its own is written as given; a block a `move` carries keeps its own endings,
-and only the blank line the move adds takes the ending of the place. Where text with the ending of the place can't be read (a carrier of foreign text with CRLF), the write falls back to `\n` rather than refuse. The lines
+and only the blank line the move adds takes the ending of the place. A carrier comment in a CRLF line is read back with its lines joined by `\n`, since the carrier's CR is the document's ending and not part of the carried text (*decided (cycle)*, 2026-12-13); where text with the ending of the place still can't be read, the write falls back to `\n` rather than refuse. The lines
 they leave alone keep their own. A write that rewrites a block in place ends the
 lines it rewrites as the block's own line ended: `split` ends the first half
 with the ending of the line it cut, and the blank line it adds takes that
