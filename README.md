@@ -110,7 +110,7 @@ when the server ends is stopped (proposed;
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (154 files in all). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
-| Writes through a foreign view | A first slice: replace or insert blocks spelled in the other format, both directions. PutGet holds byte for byte for content in the view's own spelling and by meaning otherwise, which is what it promises (see [Writes through a foreign view](#writes-through-a-foreign-view-proposed)). Saving a whole edited view is not built. |
+| Writes through a foreign view | A first slice: replace or insert blocks spelled in the other format, both directions. PutGet holds byte for byte for content in the view's own spelling and by meaning otherwise, which is what it promises (see [Writes through a foreign view](#writes-through-a-foreign-view-proposed)). Saving a whole edited view is a first slice too (see [Saving a whole edited view](#saving-a-whole-edited-view-proposed)). |
 | Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
@@ -878,6 +878,66 @@ success and byte-exact PutGet.
 - A construct only the other format has arrives in a carrier, which a reader of
   the file sees as `F` shows carriers: an rST directive written into Markdown is
   an HTML comment, invisible when rendered.
+
+### Saving a whole edited view (proposed)
+
+*Proposed* (engineer, 2026-12-14, `tasks/open/261214-save-whole-edited-view.md`).
+This is the second kind of write in [Sessions](#sessions): a whole-text write,
+diffed and decomposed into the operations that already exist. The rewrite
+threshold (Q6) is **still open**; the guard below is a conservative first
+slice, not an answer. The counts are *observed*.
+
+**Contract.** Input: a document in `F` and the edited text of its whole view
+in `G` (what `omega view --as` prints, edited). Output: the document with the
+differences written, or a refusal that changes nothing.
+1. The old document's *items* are its headings and its blocks in order,
+   descending into sections only (a list or quote is one block). Each is
+   shown as `G` shows it alone ([`view_blocks`](#writes-through-a-foreign-view-proposed)).
+   The edited text is read by `G`'s front end and flattened the same way;
+   declaration lines (rST's `.. role::`) are set aside.
+2. The two sequences are aligned (common head and tail, then a longest common
+   subsequence). Items are the same if they show the same text, or mean the
+   same.
+3. Same items leave their bytes alone, whatever the edited text's spelling of
+   them is. A run of old blocks between two same items, and the run of edited
+   blocks between them, make a hunk:
+   - the same number of blocks on each side: `put`, pairwise;
+   - one old block, any number of edited: `put` of all of them;
+   - no old, some edited: `put_insert` after the same item before the hunk
+     (at the start of its section, or of the document, if none);
+   - some old, no edited: `delete` each;
+   - anything else (several old blocks, a different number of edited ones):
+     refused, since which edited block stands for which old one is a guess.
+4. A heading that differs, is added or removed refuses the save (sections
+   can't be written through a view). Any write the hunks make being refused
+   (the `PutError`s above: a block whose view hides part of it, locked text,
+   markup that couldn't be parsed, and so on) refuses the save.
+5. The writes are made on a copy of the session and kept only if all are
+   accepted, last place first so earlier positions hold. A refusal names the
+   block (counted from 1 in the document's blocks) and the reason, and nothing
+   changes. Nothing is released: a block the edit didn't touch keeps every
+   byte, trivia included, and a block it did touch is spelled as `put` spells
+   it.
+
+**Rewrite guard** (*proposed*, not decided; Q6 open): with at least four blocks,
+a save that would replace or delete more than half of them is refused as a
+rewrite. It exists so that a view re-typed from scratch is not merged
+block by block on a coincidence of alignment. Replacing a metric that
+measures how much of the text changed would keep this slot.
+
+**Observed** (`crates/omega-cli/tests/save_view.rs`, corpus documents,
+`omega save-view`):
+- The unedited view saved back changes nothing, byte for byte, in every corpus
+  document, in both directions.
+- Adding a word to one top-level paragraph in the view: the save equals the
+  `put` of that block in every case tried (150 paragraphs in 22 Markdown
+  documents, edited as rST; 191 in 17 rST documents, edited as Markdown), and the rest of the file is the
+  same bytes.
+
+**Known limits** (*observed*): a moved block is a delete and an insert, so it
+is respelled; a run of several changed blocks that changes in count is refused
+(this includes a split of one old block together with an edit of its neighbor);
+and the headings can only be edited in the document's own format.
 
 ### Sessions
 

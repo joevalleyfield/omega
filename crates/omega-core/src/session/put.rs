@@ -342,7 +342,11 @@ impl<E: Embed> Session<E> {
         Ok(node)
     }
 
-    fn formats(&self, via: Via<'_>, native: Option<&dyn Project>) -> Result<(), PutError> {
+    pub(super) fn formats(
+        &self,
+        via: Via<'_>,
+        native: Option<&dyn Project>,
+    ) -> Result<(), PutError> {
         let own = self.embedder.format();
         let view = via.reader.format();
         if view == own

@@ -83,6 +83,18 @@ written blocks byte for byte as given or only with the same meaning. A refused
 write prints its reason and exits 1. Sections, headings and list items can't
 be written this way. No file is changed. README, \"Writes through a foreign
 view\".
+save-view [--flavor FLAVOR] FILE EDITED saves a whole edited view: EDITED
+(`-` for standard input) is the text `view` printed for FILE, in the other
+format (rST for a .md file, Markdown for an .rst file), after an edit. Its
+blocks are aligned with the view FILE gives; each block that differs is put,
+inserted or deleted as `put`, `put-insert` and `delete` would do, and no byte
+outside those blocks changes. It prints the resulting document in its own
+format, and says on standard error how many blocks it left, replaced,
+inserted and deleted. A change to a heading, a rewrite (more than half of at
+least four blocks replaced or deleted), a run of blocks that can't be
+matched, or any one block's write being refused refuses the whole save with
+the reason, exit 1, nothing printed. No file is changed. README, \"Saving a
+whole edited view\".
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
 tables prints the cell structure of each table in an .rst file, one JSON
@@ -105,6 +117,7 @@ fn main() -> ExitCode {
         Some("get") => through_view("get", &args[1..]),
         Some("put") => through_view("put", &args[1..]),
         Some("put-insert") => through_view("put-insert", &args[1..]),
+        Some("save-view") => save_view(&args[1..]),
         Some("delete") => delete(&args[1..]),
         Some("insert") => edit("insert", &args[1..]),
         Some("move") => edit("move", &args[1..]),
@@ -694,6 +707,92 @@ fn through_view(op: &str, args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// `save-view`: a whole edited view of a document, saved into it.
+fn save_view(args: &[String]) -> ExitCode {
+    let mut flavor = Flavor::default();
+    let mut rest = args;
+    while let [flag, name, tail @ ..] = rest {
+        if flag != "--flavor" {
+            break;
+        }
+        match Flavor::from_name(name) {
+            Some(f) => flavor = f,
+            None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+        }
+        rest = tail;
+    }
+    let [path, edited] = rest else {
+        return usage_error(Some("save-view takes [--flavor FLAVOR] FILE EDITED"));
+    };
+    let Some(format) = Format::from_path(std::path::Path::new(path)) else {
+        return usage_error(Some("save-view needs a .md or .rst file"));
+    };
+    let read = |from: &str| {
+        if from == "-" {
+            std::io::read_to_string(std::io::stdin())
+        } else {
+            std::fs::read_to_string(from)
+        }
+        .map_err(|error| format!("omega: {from}: {error}"))
+    };
+    let (source, edited) = match read(path).and_then(|source| Ok((source, read(edited)?))) {
+        Ok(texts) => texts,
+        Err(problem) => {
+            eprintln!("{problem}");
+            return ExitCode::from(2);
+        }
+    };
+    let panache = Panache::new(flavor);
+    let markdown: &dyn omega_core::Project = match flavor {
+        Flavor::CommonMark => &omega_md::CommonMark,
+        Flavor::Gfm => &omega_md::Gfm,
+        Flavor::Pandoc => &omega_md::Pandoc,
+    };
+    let result = match format {
+        Format::Markdown => {
+            let via = Via {
+                reader: &Rst,
+                writer: &omega_rst::RstProjector,
+            };
+            save_across(panache, source, &edited, via, markdown)
+        }
+        Format::Rst => {
+            let via = Via {
+                reader: &panache,
+                writer: markdown,
+            };
+            save_across(Rst, source, &edited, via, &omega_rst::RstProjector)
+        }
+    };
+    match result {
+        Ok((text, note)) => {
+            print!("{text}");
+            eprintln!("omega: {note}");
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            eprintln!("omega: {path}: not saved: {problem}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn save_across<E: omega_core::Embed + Clone>(
+    embedder: E,
+    source: String,
+    edited: &str,
+    via: Via<'_>,
+    native: &dyn omega_core::Project,
+) -> Result<(String, String), omega_core::SaveError> {
+    let mut session = omega_core::Session::open(embedder, source);
+    let saved = session.save_view(edited, via, native)?;
+    let note = format!(
+        "saved: {} blocks left alone, {} replaced, {} inserted, {} deleted",
+        saved.unchanged, saved.replaced, saved.inserted, saved.deleted
+    );
+    Ok((session.flush().to_owned(), note))
 }
 
 /// Where a command writes through a view: nothing, for `get`.

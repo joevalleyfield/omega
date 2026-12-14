@@ -276,7 +276,7 @@ user has reviewed none.
   inside the block would go with it, and the annotation outside it would make
   the check refuse most replacements (read from the code, not tried).
 - Writes through a view of headings, sections, list items, `split` and titles.
-- Saving a whole edited view (Q6).
+- Saving a whole edited view (Q6): first slice in `261214-save-whole-edited-view`.
 
 ## Next Actions
 - The user's review of the proposed rules (Decisions, and the README section),

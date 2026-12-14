@@ -44,13 +44,23 @@ An operator or agent prints a view of a document in the other format, edits the 
 - Tests.
 
 ## Evidence
-To fill when done.
+*Observed*, 2026-12-14 (first slice built; task stays open: README section is *proposed*, Q6 open).
+- `cargo test -p omega-cli --test save_view`: 12 pass. Corpus identity: the unedited view saved back is byte-identical for 22/22 Markdown documents (as rST) and 17/17 rST documents (as Markdown), 0 refused. One top-level paragraph edited in the view: 150/150 (Markdown) and 191/191 (rST) saves equal `put` of that block byte for byte; 0 refusals, 0 "refused though put worked".
+- Synthetic tests: insert (middle, section start, document start), delete, edit, CRLF and mixed endings kept (the added line takes the CRLF), changed heading refused, ambiguous run (2 old blocks to 3) refused, rewrite (4 of 4) refused, a refused save leaves the session unchanged, rST file through a Markdown view.
+- Operator read (`cat -et`/`cmp`): `AGENTS.md` viewed as rST, one word added in the first paragraph: `diff` shows exactly one changed line of 35. `corpus/md/dogfood-dirty/omega-one-pager.crlf.md`: identity `cmp` equal; one inserted paragraph adds exactly `A new agent-added paragraph.^M$` and `^M$`; a renamed heading exits 1, "a heading was added, removed or changed ...", nothing printed.
+- `scripts/check.sh --skip-spec-examples` could not complete: the sandbox blocks its cache dir (run unsandboxed), and the environment has no `docutils`, so 4 docutils-dependent tests in `omega-rst --test project` fail (not related to this change). Run separately: every other `cargo test --workspace` target passes, `cargo clippy --all-targets -- -D warnings` clean, `cargo fmt --check` clean, `roundtrip identity` 167/167 exact. The spec gate, rST oracle and page test were not run.
 
 ## Decisions
-None yet.
+- `decided (cycle)`: whole saves are made on a copy of the session and kept only if every step is accepted (atomic refusal), following "views don't own truth" and the existing per-block refusals ([README](../../README.md#saving-a-whole-edited-view-proposed)).
+- *proposed*, not decided: the rewrite guard (at least four blocks, more than half replaced or deleted) and refusing ambiguous runs; both stand in for Q6.
 
 ## Open Fronts
-- Q6 threshold metric.
+- Q6 threshold metric (user).
+- Alignment inside a changed run of unequal counts (e.g. edit one block and add another next to it) is refused; a similarity-based pairing could take it.
+- Headings can't be edited through a view (sections aren't writable); a whole save that renames one is refused.
+- No in-place write or stdin/atomic file replacement in the CLI (as for `put`); the block view could call `Session::save_view`.
 
 ## Next Actions
-- Write the README section, implement, test, verify on real documents.
+- User review of the README section and the Q6 guard.
+- Similarity pairing for runs of unequal counts, if the user wants it.
+- Run the spec gate and rST oracle with docutils available before closing.
