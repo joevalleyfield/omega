@@ -69,10 +69,11 @@ writes.
   (`tasks/open/261205-rst-view-silent-meaning-changes.md`, which lists the
   others);
 - `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
-  checked write and print the resulting document;
+  checked write and print the resulting document (with `--write`, they replace
+  the file with it instead: [writing the file](#writing-the-file));
 - `get`, `put` and `put-insert` read a block, replace one or add one through the
-  file's view in the other format. They print the result and change no file; the
-  rules are proposed and have limits ([writes through a foreign
+  file's view in the other format. They print the result, and change no file unless
+  `--write` is given; the rules are proposed and have limits ([writes through a foreign
   view](#writes-through-a-foreign-view-proposed));
 - `spellings FILE` reports how a document spells some choices, such as its
   bullets and heading forms ([spelling inventory](#spelling-inventory));
@@ -955,6 +956,38 @@ unless the pairing above finds a unique alignment (an edit of one block and
 the deletion or addition of its neighbor does; two edits that leave the
 blocks dissimilar, or a tie, do not);
 and the headings can only be edited in the document's own format.
+
+### Writing the file
+
+*Proposed*, with the rules below `decided (cycle)` (engineer, 2026-12-15,
+`tasks/open/261215-cli-write-in-place.md`). The commands that edit a document
+(`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`, `put`,
+`put-insert`, `save-view`) print the result and change no file. With
+`--write` (`-w`), given before the file name, they replace the file instead.
+This is the one way a program that keeps a document of record applies a checked
+edit to it, without capturing standard output and replacing the file itself.
+
+- `decided (cycle)`: the new file is exactly the text the command would have
+  printed, byte for byte (the session's checked result; nothing is normalized
+  on the way, following "Ω never normalizes as a side effect"). If the result
+  equals the file, the file is not touched.
+- `decided (cycle)`: a refused write (anything that exits 1 or 2 today)
+  changes nothing. The file is written only after the result is accepted.
+- `decided (cycle)`: the replacement is atomic: the text goes to a temporary
+  file in the same directory, which gets the file's permissions and is renamed
+  over it. A symbolic link is followed, so the link stays and its target is
+  replaced. A reader sees the old file or the new one, never a part.
+- `decided (cycle)`: if the file differs from what was read (its bytes or its
+  size changed in between), the write is refused with exit 2 and the file is
+  left as the other writer made it. The check is made just before the rename,
+  so a writer that slips in between the check and the rename is not detected;
+  that window is small and is not closed (*observed* limit, no lock).
+- `decided (cycle)`: in write mode nothing of the document goes to standard
+  output. One line on standard error says what was written, or that nothing
+  changed. Exit codes are as without `--write`, with 2 also for a file that
+  changed or can't be replaced.
+- `decided (cycle)`: `--write` on any other command is a usage error (exit 2).
+  `get`, `view`, `spellings` and the rest never write.
 
 ### Sessions
 

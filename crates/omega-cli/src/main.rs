@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use omega_core::Via;
 use omega_md::{Flavor, Panache};
@@ -30,6 +32,13 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tables FILE.rst
        omega inlines FILE.rst
        omega --version
+
+--write (-w), before FILE, on delete, insert, move, split, merge, retype,
+shift, put, put-insert and save-view replaces FILE with the result instead of
+printing it, only if the write was accepted: atomically (a temporary file in
+the same directory, renamed over it), keeping its permissions, and refusing
+(exit 2) if FILE changed since it was read. It prints no document, and says
+on standard error what it did. README, \"Writing the file\".
 
 ADAPTER:
   identity              returns input unchanged (everything must pass)
@@ -81,7 +90,7 @@ child INDEX of the container at PARENT_ROW. Both print the resulting document
 in its own format, and say on standard error whether the view now shows the
 written blocks byte for byte as given or only with the same meaning. A refused
 write prints its reason and exits 1. Sections, headings and list items can't
-be written this way. No file is changed. README, \"Writes through a foreign
+be written this way. No file is changed without --write. README, \"Writes through a foreign
 view\".
 save-view [--flavor FLAVOR] FILE EDITED saves a whole edited view: EDITED
 (`-` for standard input) is the text `view` printed for FILE, in the other
@@ -93,7 +102,7 @@ format, and says on standard error how many blocks it left, replaced,
 inserted and deleted. A change to a heading, a rewrite (more than half of at
 least four blocks replaced or deleted), a run of blocks that can't be
 matched, or any one block's write being refused refuses the whole save with
-the reason, exit 1, nothing printed. No file is changed. README, \"Saving a
+the reason, exit 1, nothing printed. No file is changed without --write. README, \"Saving a
 whole edited view\".
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
@@ -107,7 +116,12 @@ Exit status: 0 if every attempted document round-trips exactly, 1 if not,
 2 on usage or I/O errors.";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(command) = args.first()
+        && EDITING.contains(&command.as_str())
+    {
+        take_write_flag(&mut args);
+    }
     match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
         Some("tree") => tree(&args[1..]),
@@ -134,6 +148,129 @@ fn main() -> ExitCode {
         }
         _ => usage_error(None),
     }
+}
+
+/// The commands that edit a document, and so accept `--write`.
+const EDITING: [&str; 10] = [
+    "delete",
+    "insert",
+    "move",
+    "split",
+    "merge",
+    "retype",
+    "shift",
+    "put",
+    "put-insert",
+    "save-view",
+];
+
+/// Whether `--write` was given, and the bytes of the file as they were read.
+static WRITE: AtomicBool = AtomicBool::new(false);
+static READ: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+/// Removes `--write` / `-w` from the flags before the file name (among
+/// `--flavor NAME` pairs), and remembers it.
+fn take_write_flag(args: &mut Vec<String>) {
+    let mut at = 1;
+    while at < args.len() {
+        match args[at].as_str() {
+            "--write" | "-w" => {
+                args.remove(at);
+                WRITE.store(true, Ordering::SeqCst);
+            }
+            "--flavor" => at += 2,
+            _ => break,
+        }
+    }
+}
+
+/// Reads the document, keeping its bytes for the check before a write.
+fn read_source(path: &str) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("omega: {path}: {error}"))?;
+    let text = String::from_utf8(bytes.clone())
+        .map_err(|_| format!("omega: {path}: stream did not contain valid UTF-8"))?;
+    *READ.lock().unwrap() = Some(bytes);
+    Ok(text)
+}
+
+/// Prints the resulting document, or with `--write` replaces the file with
+/// it and says so on standard error. `notes` go to standard error either way.
+fn finish(path: &str, text: &str, notes: &[String]) -> ExitCode {
+    if !WRITE.load(Ordering::SeqCst) {
+        print!("{text}");
+        for note in notes {
+            eprintln!("omega: {note}");
+        }
+        return ExitCode::SUCCESS;
+    }
+    match replace_file(path, text) {
+        Ok(wrote) => {
+            let line = if wrote {
+                "wrote"
+            } else {
+                "unchanged, not written"
+            };
+            eprintln!("omega: {path}: {line}");
+            for note in notes {
+                eprintln!("omega: {note}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            eprintln!("omega: {path}: not written: {problem}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Atomically replaces `path` (through a symbolic link, to its target) with
+/// `text`. Returns false if the file already holds it. Refuses if the file
+/// is no longer the bytes that were read.
+fn replace_file(path: &str, text: &str) -> Result<bool, String> {
+    let read = READ
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("the file was not read")?;
+    let target = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let unchanged = |target: &std::path::Path| std::fs::read(target).is_ok_and(|now| now == read);
+    if !unchanged(&target) {
+        return Err("the file changed since it was read".to_owned());
+    }
+    if text.as_bytes() == read {
+        return Ok(false);
+    }
+    let permissions = std::fs::metadata(&target)
+        .map_err(|e| e.to_string())?
+        .permissions();
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let temp = target.with_file_name(format!(".{name}.omega-{}.tmp", std::process::id()));
+    let staged = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.set_permissions(permissions)?;
+        file.sync_all()
+    })();
+    if let Err(error) = staged {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error.to_string());
+    }
+    if !unchanged(&target) {
+        let _ = std::fs::remove_file(&temp);
+        return Err("the file changed since it was read".to_owned());
+    }
+    std::fs::rename(&temp, &target).map_err(|error| {
+        let _ = std::fs::remove_file(&temp);
+        error.to_string()
+    })?;
+    Ok(true)
 }
 
 fn roundtrip(args: &[String]) -> ExitCode {
@@ -325,10 +462,10 @@ fn delete(args: &[String]) -> ExitCode {
     let Ok(row) = row.parse::<usize>() else {
         return usage_error(Some("delete needs a row number from `omega sem`"));
     };
-    let source = match std::fs::read_to_string(path) {
+    let source = match read_source(path) {
         Ok(source) => source,
-        Err(error) => {
-            eprintln!("omega: {path}: {error}");
+        Err(problem) => {
+            eprintln!("{problem}");
             return ExitCode::from(2);
         }
     };
@@ -338,10 +475,7 @@ fn delete(args: &[String]) -> ExitCode {
         None => return usage_error(Some("delete needs a .md or .rst file")),
     };
     match result {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
+        Ok(text) => finish(path, &text, &[]),
         Err(problem) => {
             eprintln!("omega: {path}: {problem}");
             ExitCode::from(1)
@@ -371,10 +505,10 @@ fn edit(op: &str, args: &[String]) -> ExitCode {
     let [path, a, b, c] = rest else {
         return usage_error(Some(&format!("{op} has the wrong number of arguments")));
     };
-    let source = match std::fs::read_to_string(path) {
+    let source = match read_source(path) {
         Ok(source) => source,
-        Err(error) => {
-            eprintln!("omega: {path}: {error}");
+        Err(problem) => {
+            eprintln!("{problem}");
             return ExitCode::from(2);
         }
     };
@@ -383,10 +517,7 @@ fn edit(op: &str, args: &[String]) -> ExitCode {
         _ => edit_rows(Panache::new(flavor), source, op, a, b, c),
     };
     match result {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
+        Ok(text) => finish(path, &text, &[]),
         Err(problem) => {
             eprintln!("omega: {path}: {problem}");
             ExitCode::from(1)
@@ -657,9 +788,8 @@ fn through_view(op: &str, args: &[String]) -> ExitCode {
         }
         .map_err(|error| format!("omega: {from}: {error}"))
     };
-    let texts = std::fs::read_to_string(path)
-        .map_err(|error| format!("omega: {path}: {error}"))
-        .and_then(|source| Ok((source, content.map(|c| read(c)).transpose()?)));
+    let texts =
+        read_source(path).and_then(|source| Ok((source, content.map(|c| read(c)).transpose()?)));
     let (source, content) = match texts {
         Ok(texts) => texts,
         Err(problem) => {
@@ -695,13 +825,7 @@ fn through_view(op: &str, args: &[String]) -> ExitCode {
         }
     };
     match result {
-        Ok((text, note)) => {
-            print!("{text}");
-            if let Some(note) = note {
-                eprintln!("omega: {note}");
-            }
-            ExitCode::SUCCESS
-        }
+        Ok((text, note)) => finish(path, &text, note.as_slice()),
         Err(problem) => {
             eprintln!("omega: {path}: {problem}");
             ExitCode::from(1)
@@ -737,7 +861,7 @@ fn save_view(args: &[String]) -> ExitCode {
         }
         .map_err(|error| format!("omega: {from}: {error}"))
     };
-    let (source, edited) = match read(path).and_then(|source| Ok((source, read(edited)?))) {
+    let (source, edited) = match read_source(path).and_then(|source| Ok((source, read(edited)?))) {
         Ok(texts) => texts,
         Err(problem) => {
             eprintln!("{problem}");
@@ -767,11 +891,7 @@ fn save_view(args: &[String]) -> ExitCode {
         }
     };
     match result {
-        Ok((text, note)) => {
-            print!("{text}");
-            eprintln!("omega: {note}");
-            ExitCode::SUCCESS
-        }
+        Ok((text, note)) => finish(path, &text, &[note]),
         Err(problem) => {
             eprintln!("omega: {path}: not saved: {problem}");
             ExitCode::from(1)

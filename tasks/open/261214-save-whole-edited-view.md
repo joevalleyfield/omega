@@ -63,7 +63,7 @@ An operator or agent prints a view of a document in the other format, edits the 
 - Pairing is built (see Evidence). Not covered: a block edited so much that it shares under half its words with its old self, with a neighbor also changed, is still refused as ambiguous.
 - `corpus/rst/docutils/COPYING.rst` viewed as Markdown: deleting a block is refused (`Inexpressible`) and putting a paragraph followed by another reports "no way of putting the content there reads back as the intended document"; not alignment, a `put`/`delete` question to look at under `261129-foreign-view-writes`.
 - Headings can't be edited through a view (sections aren't writable); a whole save that renames one is refused.
-- No in-place write or stdin/atomic file replacement in the CLI (as for `put`); the block view could call `Session::save_view`.
+- In-place write: `--write` ([261215-cli-write-in-place](../closed/261215-cli-write-in-place.md)); no stdin document; the block view could call `Session::save_view`.
 
 ## Next Actions
 - User review of the README section and the Q6 guard.
