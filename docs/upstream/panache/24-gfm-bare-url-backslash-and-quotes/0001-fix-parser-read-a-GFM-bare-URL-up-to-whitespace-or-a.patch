@@ -1,7 +1,7 @@
-From fa9913ca4b42bf8abcb2d5ffd67fa9c967cbc4f0 Mon Sep 17 00:00:00 2001
+From a39706d057021d77df9375e8495f0289951d6fc0 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 20:37:49 -0500
-Subject: [PATCH] fix(parser): read a GFM bare URL up to whitespace or a
+Subject: [PATCH 3/6] fix(parser): read a GFM bare URL up to whitespace or a
  less-than sign
 
 In the CommonMark dialects a scheme://domain address now keeps a quote

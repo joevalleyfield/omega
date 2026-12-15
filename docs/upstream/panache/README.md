@@ -27,6 +27,8 @@ fail without them. The user decides what goes upstream, and when.
 
 **2026-12-13 (`tasks/recurring/runs/261213-panache-fork-maintenance.md`):** `omega` is upstream `e65ecf1c` plus drafts 22 to 27 (one upstream commit on, lock files only); the six remain needed. The saved patches were regenerated against it (only their commit hashes and index lines changed).
 
+**2026-12-14 (`tasks/recurring/runs/261214-panache-fork-maintenance.md`):** `omega` is upstream `08a6c18c` (`panache-parser` 0.38.0; only its version and changelog changed in the parser crate) plus drafts 22 to 27; the six remain needed. The saved patches were regenerated against it (only hashes and index lines changed). PR states: none of ours is open; the seven earlier ones are merged.
+
 Earlier status: the branches were published on the public fork,
 [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).
 Issues and PRs follow the plan the user approved: issues first for the larger
