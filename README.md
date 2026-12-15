@@ -42,11 +42,16 @@ An unlabelled sentence is explanation, not a new commitment.
 
 ## Status
 
-*Observed, 2026-11-27.*
+*Observed, 2026-12-15.*
 
 Both front ends produce lossless concrete syntax trees, and both embed into
-Ω's stage 0 semantic tree (`omega-core`), with sessions and structured
-writes.
+Ω's stage 0 semantic tree (`omega-core`), with sessions and checked structured
+writes that can replace the file itself. Views in the other format, writes
+through them, saving a whole edited view, and loss codes on view output are
+built. Styles (a selector plus a residual in place of the whole syntax tree as
+trivia) are not: slices 1 and 2 of `tasks/open/261129-stage-1-styles.md`
+(spelling inventory, writes that copy the document) are built, and the config
+schema waits on the user's review.
 
 **What you can run today** (`cargo run -q -p omega-cli -- …`; run it with
 `--help` for every command):
