@@ -895,9 +895,9 @@ success and byte-exact PutGet.
 
 *Proposed* (engineer, 2026-12-14, `tasks/open/261214-save-whole-edited-view.md`).
 This is the second kind of write in [Sessions](#sessions): a whole-text write,
-diffed and decomposed into the operations that already exist. The rewrite
-threshold (Q6) is **still open**; the guard below is a conservative first
-slice, not an answer. The counts are *observed*.
+diffed and decomposed into the operations that already exist. There is no
+rewrite threshold: Q6 is closed (see "No threshold" below). The counts are
+*observed*.
 
 **Contract.** Input: a document in `F` and the edited text of its whole view
 in `G` (what `omega view --as` prints, edited). Output: the document with the
@@ -919,18 +919,29 @@ differences written, or a refusal that changes nothing.
      (at the start of its section, or of the document, if none);
    - some old, no edited: `delete` each;
    - several old blocks and a different number of edited ones: *paired by
-     similarity* (`decided (cycle)`, 2026-12-14; see below), or refused.
+     similarity* where that is unique, otherwise the run is *replaced as a
+     region* (`decided (cycle)`, 2026-12-15; see below).
+
+   The surroundings decide where a hunk is: the blocks both texts share, on
+   either side, bound it, and a hunk's blocks are never compared with blocks
+   outside it. What a changed block resembles is a weak signal, because the
+   blocks that change are the ones that resemble their replacements least.
+   So inside a hunk similarity is used only as a preference that keeps a
+   block's identity, and a save never depends on it.
 
    **Pairing** (`decided (cycle)`: it only chooses which old block's bytes a
-   `put` replaces, the text saved is the edited text either way, and it
-   refuses where it would guess). Two blocks are *similar* if they are the
+   `put` replaces, and the text saved is the edited text either way). Two blocks are *similar* if they are the
    same kind of block and share at least half of their words (distinct
    whitespace-separated words, intersection over union). The old and edited
    blocks of the hunk are aligned in order, each block in at most one pair,
    pairs only between similar blocks, maximizing the total similarity. The
    pairs are `put`, an old block left unpaired is deleted, an edited block
-   left unpaired is inserted. The hunk is refused as ambiguous when no
-   pair exists, or when more than one alignment has the best total (a tie).
+   left unpaired is inserted. When no pair exists, or more than one alignment
+   has the best total (a tie), nothing is guessed and the hunk is replaced as
+   a region instead: the first old block is `put` with all the edited text of
+   the hunk, and the other old blocks are deleted. Only the first old block
+   keeps its ID then, if the edited text is one block of its kind; the rest
+   of the run's blocks are new.
 4. A heading that differs, is added or removed refuses the save (sections
    can't be written through a view). Any write the hunks make being refused
    (the `PutError`s above: a block whose view hides part of it, locked text,
@@ -942,11 +953,22 @@ differences written, or a refusal that changes nothing.
    byte, trivia included, and a block it did touch is spelled as `put` spells
    it.
 
-**Rewrite guard** (*proposed*, not decided; Q6 open): with at least four blocks,
-a save that would replace or delete more than half of them is refused as a
-rewrite. It exists so that a view re-typed from scratch is not merged
-block by block on a coincidence of alignment. Replacing a metric that
-measures how much of the text changed would keep this slot.
+**No threshold** (`decided (user, 2026-12-15)`, closing the rewrite-threshold
+half of Q6). A save is never refused for being large. The earlier guard (at
+least four blocks, more than half replaced or deleted) and the refusal of an
+ambiguous run are gone. Reasons: the text written is the edited text however
+many blocks change, and the guard's verdict depended on how many other blocks
+the document had. Measured on the corpus (a spike, since discarded; synthetic
+edits of adjacent paragraphs, so only paragraphs were tried): where a run
+changed in count, pairing kept the edited block's ID in 50 of 51, 51 of 51 and
+44 of 51 Markdown-as-rST cases and in all 111 rST-as-Markdown cases, and the
+guard decided no case; a run of three blocks rewritten as two unrelated ones
+was refused as ambiguous in 23 of 23 cases and is saved by the region
+replacement. Replacing a run as a region by deleting its blocks and inserting
+the new ones was rejected: it changed bytes beside the blocks (their
+blank-line separators, including a stray tab line) in 2 to 3 of 51 cases, and
+`delete` refused 7 of 39 rST-as-Markdown cases that `put` accepted. Putting the
+first block is what keeps the neighbors' bytes.
 
 **Observed** (`crates/omega-cli/tests/save_view.rs`, corpus documents,
 `omega save-view`):
@@ -958,10 +980,11 @@ measures how much of the text changed would keep this slot.
   same bytes.
 
 **Known limits** (*observed*): a moved block is a delete and an insert, so it
-is respelled; a run of several changed blocks that changes in count is refused
-unless the pairing above finds a unique alignment (an edit of one block and
-the deletion or addition of its neighbor does; two edits that leave the
-blocks dissimilar, or a tie, do not);
+is respelled; a run of several changed blocks that changes in count keeps block
+identity only where the pairing above finds a unique alignment (an edit of
+one block and the deletion or addition of its neighbor does; two edits that
+leave the blocks dissimilar, or a tie, replace the run as a region), and a
+region's later blocks get new IDs;
 and the headings can only be edited in the document's own format.
 
 ### Writing the file
@@ -1129,9 +1152,10 @@ what it always did.
   changed. Anchors persisted in the file (Q11) re-anchor exactly.
 - **Writes, in two kinds** (accepted). Structured operations by ID come
   first. A whole-text write (an edited view saved from an editor) is diffed and
-  decomposed into fine-grained operations, and treated as a rewrite only past
-  a threshold (the metric is open). Even a rewrite keeps the original's styles
-  unless they are explicitly abandoned.
+  decomposed into fine-grained operations. *Amended (user, 2026-12-15):* there
+  is no rewrite threshold, since a save is never refused for its size (see
+  [Saving a whole edited view](#saving-a-whole-edited-view-proposed)). Even a
+  rewrite keeps the original's styles unless they are explicitly abandoned.
 
 Built (2026-11-29), to stop repeated reading
 (`tasks/open/261129-test-run-time.md`):
@@ -3379,8 +3403,9 @@ Still open:
 
 - **Q4. Explicit release** (deferred: "whatever"). Granularity and how it's
   recorded, for when no stylizer runs.
-- **Q6. Edit propagation**: session IDs answer structured writes. Open: the
-  rewrite-threshold metric for whole-text writes, and alignment quality.
+- **Q6. Edit propagation**: session IDs answer structured writes. The
+  rewrite threshold for whole-text writes is closed (decided, user,
+  2026-12-15: there is none). Open: alignment quality.
 - **Q7. Semantic equality rules** (see [Equality](#equality)).
 - **Q12. Ω-flavor design**: per flavor, which carriers exist, and how a
   carrier and an Ω-native annotation are told apart from ordinary content

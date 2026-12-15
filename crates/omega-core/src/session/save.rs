@@ -21,13 +21,6 @@ pub enum SaveError {
     /// A heading was added, removed or changed. Sections can't be written
     /// through a view.
     Heading,
-    /// A run of several old blocks and a run of edited blocks of another
-    /// length replace each other, and no unique pairing by similarity (no
-    /// pair, or a tie) says which edited block stands for which old one.
-    Ambiguous { old: usize, new: usize },
-    /// More than half of at least four blocks would be replaced or deleted:
-    /// treated as a rewrite, which this save doesn't make (README Q6).
-    Rewrite { changed: usize, total: usize },
     /// One block's write was refused, the block's number counted in the
     /// document's blocks (headings not counted) from 1, or 0 for an
     /// insertion before any.
@@ -43,16 +36,6 @@ impl fmt::Display for SaveError {
             Self::Heading => f.write_str(
                 "a heading was added, removed or changed, and sections can't be written through \
                  a view; edit the headings in the document's own format",
-            ),
-            Self::Ambiguous { old, new } => write!(
-                f,
-                "in one place {old} old and {new} edited blocks replace each other, and which edited block stands \
-                 for which old one can't be told; change fewer blocks together"
-            ),
-            Self::Rewrite { changed, total } => write!(
-                f,
-                "{changed} of {total} blocks would be replaced or deleted, which is a rewrite, \
-                 and a rewrite isn't saved this way"
             ),
             Self::Block { number, error } => {
                 write!(f, "block {number} of the document was not written: {error}")
@@ -243,8 +226,9 @@ fn similarity(a: &Item, b: &Item) -> u32 {
 }
 
 /// The in-order pairing of `olds` with `news` that maximizes total
-/// similarity, or `None` when no block is paired or two pairings tie
-/// (README, "Saving a whole edited view").
+/// similarity, or `None` when no block is paired or two pairings tie, and
+/// the run is then replaced as a region (README, "Saving a whole edited
+/// view").
 fn pairing(olds: &[Item], news: &[Item]) -> Option<Vec<Op>> {
     let (m, n) = (olds.len(), news.len());
     let sim: Vec<Vec<u32>> = olds
@@ -330,9 +314,11 @@ impl<E: Embed + Clone> Session<E> {
     /// length is put pairwise; one old block that became several, or none
     /// that became some, is put or inserted; a run of several old blocks that
     /// changed in count is paired by similarity (put the pairs, delete the
-    /// old blocks left, insert the edited ones left) if that is unique; old blocks with no edited
-    /// counterpart are deleted. Anything else, a changed heading, a rewrite,
-    /// or one write refused, refuses the whole save and changes nothing.
+    /// old blocks left, insert the edited ones left) if that is unique, and
+    /// otherwise replaced as a region (the first old block put with all the
+    /// edited text, the others deleted). A save is never refused for its
+    /// size. A changed heading, or one write refused, refuses the whole save
+    /// and changes nothing.
     ///
     /// # Errors
     ///
@@ -365,7 +351,6 @@ impl<E: Embed + Clone> Session<E> {
             unchanged: old.iter().filter(|i| i.level.is_none()).count(),
             ..Saved::default()
         };
-        let total = saved.unchanged;
         let mut steps = Vec::new();
         for hunk in &hunks {
             let (olds, news) = (&old[hunk.old.0..hunk.old.1], &new[hunk.new.0..hunk.new.1]);
@@ -423,8 +408,28 @@ impl<E: Embed + Clone> Session<E> {
                     saved.replaced += 1;
                     saved.unchanged -= 1;
                 }
-                (m, n) => {
-                    let ops = pairing(olds, news).ok_or(SaveError::Ambiguous { old: m, new: n })?;
+                (m, _) => {
+                    let Some(ops) = pairing(olds, news) else {
+                        // No unique pairing: nothing is guessed. The run is
+                        // replaced as a region, the first old block put with
+                        // all the edited text and the others deleted.
+                        steps.push(Step::Put {
+                            id: ids[hunk.old.0],
+                            number,
+                            content: content(news),
+                        });
+                        for k in 1..m {
+                            steps.push(Step::Delete {
+                                id: ids[hunk.old.0 + k],
+                                number: number + k,
+                            });
+                        }
+                        saved.replaced += 1;
+                        saved.deleted += m - 1;
+                        saved.inserted += news.len() - 1;
+                        saved.unchanged -= m;
+                        continue;
+                    };
                     // `anchor` is the old item the next insertion follows.
                     let mut anchor = hunk.old.0.checked_sub(1);
                     let at = |i: usize| (ids[i], old[i].level.is_some());
@@ -463,10 +468,6 @@ impl<E: Embed + Clone> Session<E> {
                     }
                 }
             }
-        }
-        let changed = saved.replaced + saved.deleted;
-        if total >= 4 && changed * 2 > total {
-            return Err(SaveError::Rewrite { changed, total });
         }
         // Later places first, so the earlier ones keep their positions; the
         // work is done on a copy and kept only if every step is accepted.

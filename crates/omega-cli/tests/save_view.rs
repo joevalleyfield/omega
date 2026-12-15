@@ -245,26 +245,72 @@ fn one_refused_block_refuses_everything_and_changes_nothing() {
 }
 
 #[test]
-fn runs_that_cannot_be_matched_are_refused() {
+fn runs_that_cannot_be_paired_are_replaced_as_a_region() {
     let doc = "Ant.\n\nBee.\n\nCat.\n\nDog.\n\nEel.\n\nFox.\n";
-    let err = save(doc, |v| {
+    let got = save(doc, |v| {
         v.replace("Bee.\n\nCat.\n", "Xray.\n\nYak.\n\nZed.\n")
     })
-    .unwrap_err();
-    assert_eq!(err, SaveError::Ambiguous { old: 2, new: 3 });
+    .unwrap();
+    assert_eq!(
+        got,
+        "Ant.\n\nXray.\n\nYak.\n\nZed.\n\nDog.\n\nEel.\n\nFox.\n"
+    );
 }
 
 #[test]
-fn a_rewrite_is_refused() {
+fn a_rewrite_is_saved_whatever_its_size() {
     let doc = "Ant.\n\nBee.\n\nCat.\n\nDog.\n";
-    let err = save(doc, |v| v.replace('.', "!")).unwrap_err();
-    assert_eq!(
-        err,
-        SaveError::Rewrite {
-            changed: 4,
-            total: 4
-        }
-    );
+    let got = save(doc, |v| v.replace('.', "!")).unwrap();
+    assert_eq!(got, "Ant!\n\nBee!\n\nCat!\n\nDog!\n");
+    // Three blocks rewritten as two, nothing in common: no guess, no refusal.
+    let got = save(doc, |v| {
+        v.replace("Bee.\n\nCat.\n\nDog.\n", "Xray yak.\n\nZed quokka.\n")
+    })
+    .unwrap();
+    assert_eq!(got, "Ant.\n\nXray yak.\n\nZed quokka.\n");
+}
+
+/// The IDs of the document's top-level blocks, in order.
+fn block_ids(session: &Session<Panache>) -> Vec<omega_core::Id> {
+    let tree = session.tree();
+    tree.node(tree.root())
+        .children
+        .iter()
+        .map(|&c| session.id(c))
+        .collect()
+}
+
+#[test]
+fn pairing_keeps_the_edited_blocks_id_and_a_region_keeps_the_first() {
+    let doc = "Ant.\n\nThe quick brown fox jumps.\n\nA lazy dog sleeps all day.\n\nEel.\n";
+    let run = |edit: &dyn Fn(&str) -> String| {
+        let mut session = md_session(doc);
+        let before = block_ids(&session);
+        let via = Via {
+            reader: &Rst,
+            writer: &RstProjector,
+        };
+        let view = session.view(&RstProjector);
+        session.save_view(&edit(&view), via, &CommonMark).unwrap();
+        (before, block_ids(&session))
+    };
+    // Delete the first, edit the second: the second's ID survives (paired).
+    let (before, after) = run(&|v| {
+        v.replace(
+            "The quick brown fox jumps.\n\nA lazy dog sleeps all day.\n",
+            "A lazy dog sleeps all night.\n",
+        )
+    });
+    assert_eq!(after[1], before[2]);
+    // Nothing alike: the first old block's ID stands for the region.
+    let (before, after) = run(&|v| {
+        v.replace(
+            "The quick brown fox jumps.\n\nA lazy dog sleeps all day.\n",
+            "Zed quokka.\n",
+        )
+    });
+    assert_eq!(after[1], before[1]);
+    assert_eq!(after.len(), 3);
 }
 
 #[test]
@@ -346,14 +392,14 @@ fn two_edits_and_an_added_block_between_pair_in_order() {
 }
 
 #[test]
-fn a_tie_between_pairings_is_refused() {
+fn a_tie_between_pairings_replaces_the_run_as_a_region() {
     let doc = "One two three four.\n\nOne two three five.\n\nTail a.\n\nTail b.\n\nTail c.\n";
-    let err = save(doc, |v| {
+    let got = save(doc, |v| {
         v.replace(
             "One two three four.\n\nOne two three five.\n",
             "One two three six.\n",
         )
     })
-    .unwrap_err();
-    assert_eq!(err, SaveError::Ambiguous { old: 2, new: 1 });
+    .unwrap();
+    assert_eq!(got, "One two three six.\n\nTail a.\n\nTail b.\n\nTail c.\n");
 }

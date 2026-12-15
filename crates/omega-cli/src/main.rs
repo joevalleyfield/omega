@@ -114,10 +114,11 @@ blocks are aligned with the view FILE gives; each block that differs is put,
 inserted or deleted as `put`, `put-insert` and `delete` would do, and no byte
 outside those blocks changes. It prints the resulting document in its own
 format, and says on standard error how many blocks it left, replaced,
-inserted and deleted. A change to a heading, a rewrite (more than half of at
-least four blocks replaced or deleted), a run of blocks that can't be
-matched, or any one block's write being refused refuses the whole save with
-the reason, exit 1, nothing printed. No file is changed without --write. README, \"Saving a
+inserted and deleted. A run of blocks that changed in count is paired by
+similarity where that is unique, and otherwise replaced as a region; no save
+is refused for its size. A change to a heading, or any one block's write
+being refused, refuses the whole save with the reason, exit 1, nothing
+printed. No file is changed without --write. README, \"Saving a
 whole edited view\".
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
