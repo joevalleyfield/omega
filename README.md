@@ -57,7 +57,9 @@ schema waits on the user's review.
 `--help` for every command):
 
 - `sem FILE` and `tree FILE` show a `.md` or `.rst` file's semantic tree and
-  lossless syntax tree;
+  lossless syntax tree; `sem --text FILE` adds each row's number and a
+  one-line excerpt of its text, so a program can find the row an editing
+  command takes ([listing rows with text](#listing-rows-with-text));
 - `view --as md|rst FILE` prints it as viewed in the other format, and names on
   standard error what the printed text, read on its own, loses
   ([loss codes](#loss-codes)). It doesn't check the trip back: about 1% of 13,065
@@ -993,6 +995,38 @@ edit to it, without capturing standard output and replacing the file itself.
   changed or can't be replaced.
 - `decided (cycle)`: `--write` on any other command is a usage error (exit 2).
   `get`, `view`, `spellings` and the rest never write.
+
+### Listing rows with text
+
+*Proposed*, with the rules below `decided (cycle)` (engineer, 2026-12-15,
+`tasks/closed/261215-sem-text-listing.md`). The editing commands take a row of
+`omega sem FILE`, which rows count from 0, and `sem` shows only kinds and byte
+ranges. `sem --text` (before the file name, with `--flavor` and `--values` in
+any order) prints each row as
+
+```text
+ROW DEPTH KIND SPANS EXCERPT
+```
+
+with `--values` attributes after the excerpt. Without `--text`, `sem` prints
+what it always did.
+
+- `decided (cycle)`: a flag, not a new command, so the rows can't drift from
+  the ones `sem` shows. `ROW` is the line's index among the rows, the number
+  `delete`, `get`, `put` and the others take, for `.md` in any flavor and for
+  `.rst`. Every row appears exactly once.
+- `decided (cycle)`: the excerpt is a JSON string of the node's own source
+  bytes (all its spans, joined), never reconstructed, so what an agent reads
+  is what is in the file. A heading (`Title`) shows its text without the
+  markers or the underline. Rows that only contain other blocks (the document,
+  sections, quotes, lists, list items) have no excerpt.
+- `decided (cycle)`: one line per row. A line break, tab or other control
+  character is written as a JSON escape (`\n`, `\r`, `\t`, `\u001b`), so a
+  CRLF file's line endings stay visible. A row longer than 72 characters is
+  cut there and ends in `…`; the byte ranges give its true size.
+- `decided (cycle)`: a locked or opaque row prints the marker `<locked>` or
+  `<opaque>` in place of an excerpt: Ω doesn't read its content, so the
+  listing doesn't present it ([locked blocks](#locked-blocks)).
 
 ### Sessions
 
@@ -3259,7 +3293,7 @@ unsettled; its own label says how far it is accepted.*
 | `omega-math` | math expressions: a lossless LaTeX syntax tree, the expression tree it means, and a canonical encoder (the front ends hold math as LaTeX text in a `Math` node and do not depend on it) |
 | `omega-rst` | rST front end: own lossless `rowan` parser; `table::structure`; `outline` / `inline_outline` for the oracle |
 | `omega-roundtrip` | round-trip harness and corpus discovery |
-| `omega-cli` | `omega roundtrip`, `tree`, `sem`, `view`, `spellings` (the [spelling inventory](#spelling-inventory)), the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`), `get`, `put` and `put-insert` through a [foreign view](#writes-through-a-foreign-view-proposed), and the oracle's `outline`, `tables`, `inlines` |
+| `omega-cli` | `omega roundtrip`, `tree`, `sem` (with `--text`), `view`, `spellings` (the [spelling inventory](#spelling-inventory)), the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`), `get`, `put` and `put-insert` through a [foreign view](#writes-through-a-foreign-view-proposed), and the oracle's `outline`, `tables`, `inlines` |
 | `omega-block-view` | the experimental [block view](#block-view): a local web server and page over a session |
 | `tools/rst_oracle.py` | compares `omega-rst` with docutils (blocks, tables, inlines), applying documented deviations as patches |
 | `corpus/` | round-trip corpus; never reformatted (see `corpus/SOURCES.md`) |

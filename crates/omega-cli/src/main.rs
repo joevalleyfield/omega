@@ -15,7 +15,7 @@ use omega_rst::Rst;
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
-       omega sem [--flavor FLAVOR] [--values] FILE.md|FILE.rst
+       omega sem [--flavor FLAVOR] [--values] [--text] FILE.md|FILE.rst
        omega delete [--flavor FLAVOR] FILE.md|FILE.rst N
        omega insert [--flavor FLAVOR] FILE PARENT_ROW INDEX TEXT
        omega move [--flavor FLAVOR] FILE ROW PARENT_ROW INDEX
@@ -52,7 +52,11 @@ tree prints the lossless CST of a .md (default flavor commonmark) or .rst file.
 sem prints the semantic tree (Ω stage 0) of a .md or .rst file, one node per
 line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
 `Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges; --values adds
-each node's attributes as key=JSON-string pairs. `Locked:md` is text the
+each node's attributes as key=JSON-string pairs. --text prints
+`row depth kind spans excerpt` instead: row is the number the editing commands
+take, excerpt a one-line JSON string of the node's source text (cut at 72
+characters; `<locked>` or `<opaque>` for those, nothing for containers).
+README, \"Listing rows with text\". `Locked:md` is text the
 front end can't read faithfully, kept verbatim. delete and move take such a
 block whole, its bytes unchanged; nothing looks or writes inside it, and it
 can't go into a list or quote.
@@ -374,6 +378,7 @@ fn tree(args: &[String]) -> ExitCode {
 fn sem(args: &[String]) -> ExitCode {
     let mut flavor = Flavor::default();
     let mut values = false;
+    let mut text = false;
     let mut rest = args;
     let path = loop {
         match rest {
@@ -388,10 +393,14 @@ fn sem(args: &[String]) -> ExitCode {
                 values = true;
                 rest = tail;
             }
+            [flag, tail @ ..] if flag == "--text" => {
+                text = true;
+                rest = tail;
+            }
             [path] => break path,
             _ => {
                 return usage_error(Some(
-                    "sem takes [--flavor FLAVOR] [--values] FILE.md|FILE.rst",
+                    "sem takes [--flavor FLAVOR] [--values] [--text] FILE.md|FILE.rst",
                 ));
             }
         }
@@ -415,7 +424,14 @@ fn sem(args: &[String]) -> ExitCode {
                 .into_iter()
                 .map(|n| tree.node(n).attrs.clone())
                 .collect();
-            for ((depth, kind, spans), attrs) in tree.outline().into_iter().zip(attrs) {
+            let children: Vec<Vec<omega_core::NodeId>> = tree
+                .preorder()
+                .into_iter()
+                .map(|n| tree.node(n).children.clone())
+                .collect();
+            let rows = tree.outline().into_iter().zip(attrs).zip(children);
+            for (row, (((depth, kind, spans), attrs), kids)) in rows.enumerate() {
+                let excerpt = text.then(|| row_excerpt(&tree, &source, &kind, &spans, &kids));
                 let kind = match kind {
                     omega_core::Kind::Section { level } => format!("Section:{level}"),
                     omega_core::Kind::Opaque { format, kind } => format!("Opaque:{format}:{kind}"),
@@ -427,6 +443,13 @@ fn sem(args: &[String]) -> ExitCode {
                     .map(|s| format!("{}..{}", s.start, s.end))
                     .collect();
                 let mut line = format!("{depth} {kind} {}", spans.join(","));
+                if let Some(excerpt) = excerpt {
+                    line = format!("{row} {line}");
+                    if !excerpt.is_empty() {
+                        line.push(' ');
+                        line.push_str(&excerpt);
+                    }
+                }
                 if values {
                     for (key, value) in attrs {
                         line.push_str(&format!(" {key}={}", json_string(&value)));
@@ -441,6 +464,72 @@ fn sem(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// How many characters of a row's text `sem --text` shows.
+const EXCERPT_CHARS: usize = 72;
+
+/// The excerpt `sem --text` prints for a row: a marker for a locked or opaque
+/// block, nothing for a node that only holds blocks, else the node's own
+/// source (a title's text without its markers) as a one-line JSON string.
+fn row_excerpt(
+    tree: &omega_core::Tree,
+    source: &str,
+    kind: &omega_core::Kind,
+    spans: &[std::ops::Range<usize>],
+    children: &[omega_core::NodeId],
+) -> String {
+    use omega_core::Kind;
+    match kind {
+        Kind::Locked { .. } => return "<locked>".into(),
+        Kind::Opaque { .. } => return "<opaque>".into(),
+        Kind::Document
+        | Kind::Section { .. }
+        | Kind::BlockQuote
+        | Kind::BulletList
+        | Kind::OrderedList
+        | Kind::ListItem => return String::new(),
+        _ => {}
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    let heading = matches!(kind, Kind::Title)
+        .then(|| {
+            let first = tree.node(*children.first()?).extent().start;
+            let last = tree.node(*children.last()?).extent().end;
+            Some(first..last)
+        })
+        .flatten();
+    for span in heading.iter().chain(if heading.is_some() {
+        [].iter()
+    } else {
+        spans.iter()
+    }) {
+        if let Some(part) = source.as_bytes().get(span.clone()) {
+            bytes.extend_from_slice(part);
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.trim_end_matches(['\r', '\n']);
+    let mut out = String::from('"');
+    let mut chars = text.chars();
+    for c in chars.by_ref().take(EXCERPT_CHARS) {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if u32::from(c) < 0x20 || u32::from(c) == 0x7f => {
+                out.push_str(&format!("\\u{:04x}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out.push('"');
+    out
 }
 
 fn delete(args: &[String]) -> ExitCode {
