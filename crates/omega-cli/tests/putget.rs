@@ -347,14 +347,8 @@ fn writing_rst_through_a_view_of_markdown_documents() {
         refusals(&tally, "2"),
         pinned(&[("Inexpressible", 1), ("Untranslatable", 6)])
     );
-    assert_eq!(
-        refusals(&tally, "3"),
-        pinned(&[("Inexpressible", 19), ("Unparsed", 1)])
-    );
-    assert_eq!(
-        refusals(&tally, "4"),
-        pinned(&[("Inexpressible", 19), ("Unparsed", 1)])
-    );
+    assert_eq!(refusals(&tally, "3"), pinned(&[("Unparsed", 1)]));
+    assert_eq!(refusals(&tally, "4"), pinned(&[("Unparsed", 1)]));
 }
 
 // Particular cases, each with the document it gives.
@@ -707,6 +701,69 @@ fn writes_inside_containers_and_into_crlf_documents() {
     let mut doc = rst("Aaa.\r\n\r\nBee.\r\n");
     assert_eq!(put_md(&mut doc, &Kind::Paragraph, 1, "two\nlines\n"), EXACT);
     assert_eq!(doc.flush(), "Aaa.\r\n\r\ntwo\r\nlines\r\n");
+}
+
+const NOTE: &str = ".. note::\n\n   line one\n   line two\n";
+
+#[test]
+fn foreign_text_of_several_lines_in_a_crlf_document_is_carried_and_read_back() {
+    // README, "Line endings": the host's CRLF is not part of the carried text.
+    let mut doc = md("Aaa.\r\n\r\nBee.\r\n");
+    let root = nth(&doc, &Kind::Document, 0);
+    let new = as_rst(|via| doc.put_insert(root, 1, NOTE, via, &CommonMark)).unwrap();
+    assert_eq!(new.len(), 1);
+    assert_eq!(
+        doc.flush(),
+        "Aaa.\r\n\r\n<!-- omega:rst DIRECTIVE\r\n.. note::\r\n\r\n   line one\r\n   line two\r\n-->\r\n\r\nBee.\r\n"
+    );
+    let node = doc
+        .tree()
+        .preorder()
+        .into_iter()
+        .find(|&n| matches!(&doc.tree().node(n).kind, Kind::Opaque { .. }))
+        .unwrap();
+    assert_eq!(
+        doc.tree().raw(node, doc.flush()).replace("\r\n", "\n"),
+        ".. note::\n\n   line one\n   line two"
+    );
+    // Over a paragraph, and through the law (PutGet by meaning or bytes).
+    let mut doc = md("Aaa.\r\n\r\nBee.\r\n");
+    assert!(put_rst(&mut doc, &Kind::Paragraph, 1, NOTE).is_ok());
+    assert_eq!(
+        doc.flush().matches("\r\n").count(),
+        doc.flush().matches('\n').count()
+    );
+}
+
+#[test]
+fn foreign_text_in_an_lf_or_mixed_document_is_unchanged_by_the_crlf_rule() {
+    let mut doc = md("Aaa.\n\nBee.\n");
+    let root = nth(&doc, &Kind::Document, 0);
+    as_rst(|via| doc.put_insert(root, 1, NOTE, via, &CommonMark)).unwrap();
+    assert_eq!(
+        doc.flush(),
+        "Aaa.\n\n<!-- omega:rst DIRECTIVE\n.. note::\n\n   line one\n   line two\n-->\n\nBee.\n"
+    );
+    // A document that mixes endings: the write succeeds and keeps every old
+    // line as it was.
+    let mut doc = md("Aaa.\r\n\r\nBee.\n\nCee.\n");
+    let root = nth(&doc, &Kind::Document, 0);
+    as_rst(|via| doc.put_insert(root, 1, NOTE, via, &CommonMark)).unwrap();
+    let out = doc.flush().to_owned();
+    assert!(out.starts_with("Aaa.\r\n\r\n"), "{out:?}");
+    assert!(out.ends_with("Bee.\n\nCee.\n"), "{out:?}");
+}
+
+#[test]
+fn rst_text_with_crlf_of_its_own_into_a_crlf_markdown_document() {
+    let mut doc = md("Aaa.\r\n\r\nBee.\r\n");
+    let root = nth(&doc, &Kind::Document, 0);
+    let note = NOTE.replace('\n', "\r\n");
+    as_rst(|via| doc.put_insert(root, 1, &note, via, &CommonMark)).unwrap();
+    assert!(
+        doc.flush()
+            .contains("<!-- omega:rst DIRECTIVE\r\n.. note::")
+    );
 }
 
 #[test]

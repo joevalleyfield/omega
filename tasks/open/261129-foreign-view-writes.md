@@ -139,7 +139,7 @@ block in a neutral three-paragraph document, and by reading the hosts):
 | Markdown into rST, `Inexpressible`, from the host | 13 over, 39 inserted | the host is a paragraph ending in `::`; replacing it, or inserting after it, would leave the literal block unintroduced. Correct refusals. (The hosts of the 13 were read; the 39 are the difference from the neutral host and were not read one by one.) |
 | rST into Markdown, `Unparsed` | 1 over, 1 inserted | an indented section title cut out of its context; docutils reports "Unexpected section title or transition" and "Unexpected section title" on it. Both writes were accepted, by meaning only, before the rule |
 | rST into Markdown, `Untranslatable` | 11 | indented fragments, which cut out of their context read as quotes holding directives, comments or definition lists. See the carrier defect below |
-| rST into Markdown, `Inexpressible`, from the host | 11 | every host is in a CRLF document. The written text takes CRLF, so carried rST text of several lines (or ending in a line ending) is no longer byte for byte the same, which v0 equality counts as a change of meaning |
+| rST into Markdown, `Inexpressible`, from the host | ~~11~~ 0 (2026-12-13) | every host was in a CRLF document. The written text took CRLF, so carried rST text of several lines (or ending in a line ending) was no longer byte for byte the same, which v0 equality counts as a change of meaning. Fixed in the carrier decoder, Open Fronts 2 (the pin in `putget.rs` counted 19 refusals over two kinds of write at the time; both are 0 now) |
 
 **The review's gap** (2026-11-29). `**unclosed and `half` through the rST view
 of a Markdown file was accepted and stored as two carried constructs, which the
@@ -248,9 +248,31 @@ user has reviewed none.
 
 **For the user:**
 1. ~~What PutGet promises.~~ Decided on 2026-11-30 (Decisions).
-2. **CRLF and carried text** (the 11 refusals above): whether line endings
-   inside opaque text count as meaning (Q7), or a CRLF document should carry
-   such text in base64 (a carrier choice, Q12).
+2. ~~**CRLF and carried text**~~ (the 11 refusals above). *Decided (cycle)*,
+   2026-12-13, without either choice offered here: line endings inside opaque
+   text stay meaning, and no base64 is needed. A carrier comment in a CRLF line
+   (its header ends in a carriage return) is decoded with that carriage return
+   taken off every line, so the carried text has the line breaks it had before
+   the document's ending was applied (`decode_carrier` in
+   `crates/omega-md/src/decode.rs`; README,
+   [Line endings](README.md#line-endings)). Observed on the binary: before,
+   `omega put-insert h.md 0 1 in.rst` on a CRLF document with
+   `.. note::` and two indented lines was refused ("not written: no way of
+   putting the content there reads back as the intended document"); after, it
+   is written with `<!-- omega:rst DIRECTIVE^M$ .. note::^M$ ...-->^M$` (every
+   line CRLF, `cat -et`) and the view shows it exactly as given. An LF host is
+   unchanged; a mixed host keeps its old lines and writes the carrier in the
+   dialect of the line before it. Tests:
+   `foreign_text_of_several_lines_in_a_crlf_document_*`,
+   `foreign_text_in_an_lf_or_mixed_document_*`,
+   `rst_text_with_crlf_of_its_own_*` in `crates/omega-cli/tests/putget.rs`,
+   `a_carrier_in_a_crlf_document_decodes_*` in
+   `crates/omega-md/tests/crlf.rs`, and the corpus pins in `putget.rs` (0
+   `Inexpressible` among the hand-written rST writes into Markdown). The README
+   observed table is refreshed for those rows (447 of 448 accepted, was 436)
+   and for the edit rows (1030 of 1037), which had gone stale. Not covered: a
+   carried text whose own lines end in CRLF inside a CRLF host reads back
+   with LF (the host's ending is trivia), checked only as a write accepted.
 3. **List tightness** isn't in v0 meaning, so no check protects it (Q7). The
    projector hook keeps it in the cases above.
 
@@ -282,3 +304,4 @@ user has reviewed none.
 - The user's review of the proposed rules (Decisions, and the README section),
   then close this task, moving open fronts 2 and 3 and the engineering list to
   where they will be worked on, or extend it.
+- Front 2 closed 2026-12-13; the remaining engineering items and front 3 stand.
