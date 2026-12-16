@@ -522,7 +522,11 @@ impl<E: Embed> Session<E> {
     /// best first. Only the block's own bytes are replaced: not its last
     /// line ending, the blank lines after it, or the prefix its first line
     /// shares with a container. A blank line may be added on either side.
-    fn replacements(&self, target: NodeId, body: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    pub(super) fn replacements(
+        &self,
+        target: NodeId,
+        body: &str,
+    ) -> Vec<(std::ops::Range<usize>, String)> {
         let bytes = self.source.as_bytes();
         let extent = self.tree.node(target).extent();
         let cont = self.continuation(&[target]);
@@ -638,12 +642,12 @@ fn read_content(content: &str, via: Via<'_>) -> Result<Tree, PutError> {
 }
 
 /// What `tree`'s blocks mean: its rows without the document's own.
-fn meaning_of(tree: &Tree, source: &str) -> Vec<Row> {
+pub(super) fn meaning_of(tree: &Tree, source: &str) -> Vec<Row> {
     tree.semantic(source).split_off(1)
 }
 
 /// A subtree's rows with the depths they would have under a document.
-fn under_root(mut rows: Vec<Row>) -> Vec<Row> {
+pub(super) fn under_root(mut rows: Vec<Row>) -> Vec<Row> {
     for row in &mut rows {
         row.0 += 1;
     }

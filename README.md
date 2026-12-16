@@ -75,8 +75,8 @@ schema waits on the user's review.
   dashes
   (`tasks/open/261205-rst-view-silent-meaning-changes.md`, which lists the
   others);
-- `delete`, `insert`, `move`, `split`, `merge`, `retype` and `shift` make one
-  checked write and print the resulting document (with `--write`, they replace
+- `delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift` and `replace`
+  make one checked write and print the resulting document (with `--write`, they replace
   the file with it instead: [writing the file](#writing-the-file));
 - `get`, `put` and `put-insert` read a block, replace one or add one through the
   file's view in the other format. They print the result, and change no file unless
@@ -968,8 +968,8 @@ and the headings can only be edited in the document's own format.
 
 *Proposed*, with the rules below `decided (cycle)` (engineer, 2026-12-15,
 `tasks/open/261215-cli-write-in-place.md`). The commands that edit a document
-(`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`, `put`,
-`put-insert`, `save-view`) print the result and change no file. With
+(`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`, `replace`,
+`put`, `put-insert`, `save-view`) print the result and change no file. With
 `--write` (`-w`), given before the file name, they replace the file instead.
 This is the one way a program that keeps a document of record applies a checked
 edit to it, without capturing standard output and replacing the file itself.
@@ -995,6 +995,63 @@ edit to it, without capturing standard output and replacing the file itself.
   changed or can't be replaced.
 - `decided (cycle)`: `--write` on any other command is a usage error (exit 2).
   `get`, `view`, `spellings` and the rest never write.
+
+### Replacing a block in the file's own format
+
+*Proposed*, with the rules below `decided (cycle)` (engineer, 2026-12-15,
+`tasks/closed/261215-cli-replace-own-format.md`). `omega put` writes through the
+*other* format and can't touch a heading or a list item; `delete` and `insert`
+can't rename a heading. `omega replace [--flavor F] [-w] FILE ROW TEXT|-`
+replaces the block at ROW of `omega sem --text FILE` with TEXT, spelled in the
+file's own format (`-` reads standard input), and prints the document, or with
+`--write` replaces the file ([writing the file](#writing-the-file)). It is
+`Session::replace_block`, the checked sibling of `Session::replace` (an
+unchecked text edit, which the block view's Text pane keeps).
+
+**Contract.** The result is accepted only if re-reading it shows the intended
+document: the old tree with the block (its whole subtree) replaced by what TEXT
+reads as on its own, every other node meaning what it did, and no byte changed
+outside the block's own bytes (a blank line may be added beside it, as `put`
+does). Otherwise the command refuses with a reason on standard error, exits 1,
+prints nothing and changes nothing.
+
+- `decided (cycle)`: **which rows.** A paragraph, quote, list, code block,
+  thematic break or opaque block, at any depth. A list item's text is its
+  paragraph's row, so `replace` on that row edits one item in place. A list
+  item, a section or the document is refused, with a hint (a section is
+  retitled from its `Title` row or edited through its blocks); so are inline
+  rows (`Text`, `Emphasis`, ...). A locked block is refused as `put` refuses
+  one ([locked blocks](#locked-blocks)): Ω doesn't read it, so it doesn't guess
+  what its replacement means.
+- `decided (cycle)`: **what TEXT may be.** One or more blocks, none of them a
+  heading (a heading would change the sections around the place) and none
+  locked text. TEXT is read on its own by the file's front end, with the
+  document's line endings, so it must read faithfully; markup the front end
+  can't read is refused as not stored as it stands. Replacing a block with
+  text that means what it already means changes nothing (the file is not
+  touched). TEXT with no block is refused: `delete` removes one.
+- `decided (cycle)`: **the spelling is TEXT's.** TEXT's own bytes are written,
+  prefixed for the container (`> `, a list item's indent), not respelled into
+  the block's old style, since the caller chose them; the old block's
+  spelling is not kept. Unlike `put`, nothing is re-projected.
+- `decided (cycle)`: **line endings** (README, "Line endings"). A bare `\n` in
+  TEXT becomes the ending of the replaced block's last line (CRLF in a CRLF
+  file, and in the CRLF part of a mixed file); TEXT that carries a CR of its
+  own is written as given.
+- `decided (cycle)`: **retitling.** On a section's `Title` row, TEXT is the
+  heading's new inline text, in the file's format and on one line (leading and
+  trailing space is dropped; an empty or multi-line TEXT is refused). The
+  heading's own markers stay: the `##` before the text and any closing `##`
+  after it in Markdown, the underline and overline in setext and rST, grown to the new title's width
+  when shorter (rST and setext need that), never shortened. The check is the
+  same, with the section's blocks and neighbours required unchanged and the
+  title reading as TEXT does as a heading, alone.
+- `decided (cycle)`: **IDs.** The replaced block keeps its ID if TEXT is one
+  block of the same kind; every node outside it keeps its own.
+- *Known limit* (*observed*, not closed): the width a rST underline needs for
+  wide (East Asian) characters is not computed; a title of them keeps the
+  underline long enough only if it was already (the width counted is its
+  characters).
 
 ### Listing rows with text
 
@@ -3293,7 +3350,7 @@ unsettled; its own label says how far it is accepted.*
 | `omega-math` | math expressions: a lossless LaTeX syntax tree, the expression tree it means, and a canonical encoder (the front ends hold math as LaTeX text in a `Math` node and do not depend on it) |
 | `omega-rst` | rST front end: own lossless `rowan` parser; `table::structure`; `outline` / `inline_outline` for the oracle |
 | `omega-roundtrip` | round-trip harness and corpus discovery |
-| `omega-cli` | `omega roundtrip`, `tree`, `sem` (with `--text`), `view`, `spellings` (the [spelling inventory](#spelling-inventory)), the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`), `get`, `put` and `put-insert` through a [foreign view](#writes-through-a-foreign-view-proposed), and the oracle's `outline`, `tables`, `inlines` |
+| `omega-cli` | `omega roundtrip`, `tree`, `sem` (with `--text`), `view`, `spellings` (the [spelling inventory](#spelling-inventory)), the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`, `replace`), `get`, `put` and `put-insert` through a [foreign view](#writes-through-a-foreign-view-proposed), and the oracle's `outline`, `tables`, `inlines` |
 | `omega-block-view` | the experimental [block view](#block-view): a local web server and page over a session |
 | `tools/rst_oracle.py` | compares `omega-rst` with docutils (blocks, tables, inlines), applying documented deviations as patches |
 | `corpus/` | round-trip corpus; never reformatted (see `corpus/SOURCES.md`) |

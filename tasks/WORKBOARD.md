@@ -746,7 +746,6 @@ Markdown round trips).
 - **[`261209-pandoc-list-boundaries-in-parser`]** The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one.
 - **[`261212-docutils-oracle-refresh`]** A monthly refresh (user, 2026-12-12), defined in `tasks/recurring/templates/docutils-oracle-refresh.md`, with the first run done.
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
-- **[`261215-cli-replace-own-format`]** `omega replace [--flavor F] [-w] FILE ROW TEXT|-` replaces the block at ROW with TEXT spelled in the file's own format, accepted only when a checked r...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -774,7 +773,6 @@ Markdown round trips).
   - `261205-rst-view-silent-meaning-changes`: Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor... (depends on `261012-cross-format-projection`; related `261204-spec-examples-as-oracle`, `261129-foreign-view-writes`, `261130-rst-code-text-lost`, `261126-lossy-markdown-parses`)
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
-  - `261215-cli-replace-own-format`: `omega replace [--flavor F] [-w] FILE ROW TEXT|-` replaces the block at ROW with TEXT spelled in the file's own format, accepted only when a checked r... (depends on `261215-cli-write-in-place, 261215-sem-text-listing`; related `261129-foreign-view-writes, 261014-structured-operations, 261018-block-view-skeleton`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -788,6 +786,7 @@ Markdown round trips).
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261215-sem-text-listing`]** - `crates/omega-cli/tests/sem_text.rs` (8 tests): number, depth, kind, spans and text per row; plain `sem` unchanged; he
 - **[`261215-cli-write-in-place`]** - `crates/omega-cli/tests/write.rs` (10 tests): write equals the printed result and prints nothing on stdout; `-w` and `
+- **[`261215-cli-replace-own-format`]** - `crates/omega-cli/tests/replace.rs` (24 tests): a Markdown and an rST paragraph replaced with the rest of the bytes un
 - **[`261208-pandoc-fancy-lists-read-as-bullets`]** - A test in `crates/omega-cli/tests/cross.rs` that a Pandoc lettered list is still lettered after the trip through rST, 
 - **[`261201-rst-tab-width-after-respelling`]** Closed 2026-12-01: a block keeps a tab in its raw text only where its source column agrees, modulo 8, with the column th
 - **[`261201-rst-tab-indent-in-containers`]** - [x] The reported document comes back with the meaning docutils gave it
@@ -795,5 +794,4 @@ Markdown round trips).
 - **[`261201-line-ending-dialects`]** Closed 2026-12-13: finding 1 (cycle 2026-12-12, omega `f6983e16`) and the added-line rule with finding 2's `move` (cycle
 - **[`261130-rst-literal-shared-indent`]** Closed 2026-11-30: code whose lines all begin with a space keeps its text through rST. All observed that day.
 - **[`261130-carried-text-in-containers`]** **2026-12-02 (parser fix, observed).** `containers.rs` against the parser
-- **[`261127-text-pane-crlf`]** Closed 2026-11-27: text typed in the Text pane or in a block keeps the file's line endings, in the session and in the sa
 <!-- WORKBOARD:CLOSED:END -->

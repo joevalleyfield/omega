@@ -2758,3 +2758,40 @@ fn deleting_a_pandoc_section_takes_its_indented_hash_line() {
     session.delete(session.id(first)).unwrap();
     assert_eq!(session.flush(), "# B\n");
 }
+
+#[test]
+fn replace_block_keeps_ids_outside_and_the_block_own_when_its_kind_stays() {
+    let text = "# Top\n\nalpha\n\nbeta\n\n- a\n- b\n";
+    let mut session = Session::open(Panache::default(), text.to_owned());
+    let nodes = session.tree().preorder();
+    let ids: Vec<Id> = nodes.iter().map(|&n| session.id(n)).collect();
+    // preorder: document, section, title, text, alpha, text, beta, ...
+    let (title, alpha, beta, list) = (ids[2], ids[4], ids[6], ids[8]);
+    let kept = session.replace_block(alpha, "ALPHA\nmore").unwrap();
+    assert_eq!(kept, vec![alpha]);
+    assert_eq!(
+        session.flush(),
+        "# Top\n\nALPHA\nmore\n\nbeta\n\n- a\n- b\n"
+    );
+    assert!(session.node(beta).is_some() && session.node(list).is_some());
+    // Becoming a different kind of block gives it a new ID; the old is gone.
+    let made = session.replace_block(alpha, "- one\n- two\n").unwrap();
+    assert!(!made.contains(&alpha) && session.node(alpha).is_none());
+    assert_eq!(made.len(), 1);
+    assert!(session.node(beta).is_some());
+    // A refusal changes nothing, and names the reason.
+    let before = session.flush().to_owned();
+    assert_eq!(
+        session.replace_block(beta, "# no\n"),
+        Err(omega_core::ReplaceError::Heading)
+    );
+    assert_eq!(
+        session.replace_block(beta, ""),
+        Err(omega_core::ReplaceError::Empty)
+    );
+    assert_eq!(session.flush(), before);
+    // A title keeps its ID and its markers.
+    session.replace_block(title, "Renamed").unwrap();
+    assert!(session.flush().starts_with("# Renamed\n\n"));
+    assert_eq!(session.node(title).map(|_| ()), Some(()));
+}

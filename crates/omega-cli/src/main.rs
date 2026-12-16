@@ -23,6 +23,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega merge [--flavor FLAVOR] FILE ROW NEXT_ROW
        omega retype [--flavor FLAVOR] FILE ROW heading:LEVEL|paragraph
        omega shift [--flavor FLAVOR] FILE ROW BY
+       omega replace [--flavor FLAVOR] FILE ROW TEXT|-
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega spellings [--flavor FLAVOR] FILE.md|FILE.rst
        omega get [--flavor FLAVOR] FILE ROW
@@ -34,7 +35,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega --version
 
 --write (-w), before FILE, on delete, insert, move, split, merge, retype,
-shift, put, put-insert and save-view replaces FILE with the result instead of
+shift, replace, put, put-insert and save-view replaces FILE with the result instead of
 printing it, only if the write was accepted: atomically (a temporary file in
 the same directory, renamed over it), keeping its permissions, and refusing
 (exit 2) if FILE changed since it was read. It prints no document, and says
@@ -74,6 +75,16 @@ would change what the paragraph says (through emphasis or a link).
 retype turns the paragraph at ROW into a heading of LEVEL (taking the blocks
 after it, up to the next heading of its level or higher), or the heading at
 ROW into a paragraph.
+replace writes TEXT (`-` for standard input), spelled in the file's own
+format, in place of the block at ROW: a paragraph, list, quote, code block or
+other block, one block of a list item (the item's paragraph row) included. On a
+section's Title row TEXT is the heading's new inline text on one line, and the
+heading's markers stay (an underline or overline is grown to fit). TEXT must
+hold no heading and be readable on its own. It prints the resulting document;
+it is accepted only if re-reading it gives the old document with that block
+replaced by what TEXT says and no byte changed outside the block; otherwise it
+says why and exits 1. Sections and list items themselves, locked blocks and
+inline rows are refused. README, \"Replacing a block in the file's own format\".
 shift moves the heading of the section at ROW up (BY negative) or down past
 BY blocks, changing which blocks the section holds. It stops at any other
 heading.
@@ -137,6 +148,7 @@ fn main() -> ExitCode {
         Some("put-insert") => through_view("put-insert", &args[1..]),
         Some("save-view") => save_view(&args[1..]),
         Some("delete") => delete(&args[1..]),
+        Some("replace") => replace(&args[1..]),
         Some("insert") => edit("insert", &args[1..]),
         Some("move") => edit("move", &args[1..]),
         Some("split") => edit("split", &args[1..]),
@@ -155,7 +167,7 @@ fn main() -> ExitCode {
 }
 
 /// The commands that edit a document, and so accept `--write`.
-const EDITING: [&str; 10] = [
+const EDITING: [&str; 11] = [
     "delete",
     "insert",
     "move",
@@ -163,6 +175,7 @@ const EDITING: [&str; 10] = [
     "merge",
     "retype",
     "shift",
+    "replace",
     "put",
     "put-insert",
     "save-view",
@@ -677,6 +690,75 @@ fn edit_rows<E: omega_core::Embed>(
             .move_block(id, parent, number(c)?)
             .map_err(|e| format!("not moved: {e:?}"))?;
     }
+    Ok(session.flush().to_owned())
+}
+
+/// `replace`: a block, or a section's title, written in the file's own format.
+fn replace(args: &[String]) -> ExitCode {
+    let mut flavor = Flavor::default();
+    let mut rest = args;
+    let (path, row, text) = loop {
+        match rest {
+            [flag, name, tail @ ..] if flag == "--flavor" => match Flavor::from_name(name) {
+                Some(f) => {
+                    flavor = f;
+                    rest = tail;
+                }
+                None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+            },
+            [path, row, text] => break (path, row, text),
+            _ => return usage_error(Some("replace takes [--flavor FLAVOR] FILE ROW TEXT|-")),
+        }
+    };
+    let Ok(row) = row.parse::<usize>() else {
+        return usage_error(Some("replace needs a row number from `omega sem`"));
+    };
+    let Some(format) = Format::from_path(std::path::Path::new(path)) else {
+        return usage_error(Some("replace needs a .md or .rst file"));
+    };
+    let texts = read_source(path).and_then(|source| {
+        let text = if text == "-" {
+            std::io::read_to_string(std::io::stdin())
+                .map_err(|error| format!("omega: -: {error}"))?
+        } else {
+            text.clone()
+        };
+        Ok((source, text))
+    });
+    let (source, text) = match texts {
+        Ok(texts) => texts,
+        Err(problem) => {
+            eprintln!("{problem}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match format {
+        Format::Rst => replace_row(Rst, source, row, &text),
+        Format::Markdown => replace_row(Panache::new(flavor), source, row, &text),
+    };
+    match result {
+        Ok(text) => finish(path, &text, &[]),
+        Err(problem) => {
+            eprintln!("omega: {path}: {problem}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn replace_row<E: omega_core::Embed>(
+    embedder: E,
+    source: String,
+    row: usize,
+    text: &str,
+) -> Result<String, String> {
+    let mut session = omega_core::Session::open(embedder, source);
+    let Some(&node) = session.tree().preorder().get(row) else {
+        return Err(format!("no row {row}"));
+    };
+    let id = session.id(node);
+    session
+        .replace_block(id, text)
+        .map_err(|e| format!("row {row} not replaced: {e}"))?;
     Ok(session.flush().to_owned())
 }
 
