@@ -1330,11 +1330,11 @@ command or view calls today), the projections themselves, and choices the
 inventory doesn't count, such as a setext underline's length or the spacing
 after a marker.
 
-### Config schema and community drafts (proposed)
+### Config schema and community drafts
 
-*Proposed* (assistant, 2026-11-29), for review before any code reads it. The
-user asked for a style drafted from what is normal and legible in the
-community. Two drafts are in `docs/styles/drafts/`, one for
+*Decided* (user, 2026-12-16; proposed by the assistant, 2026-11-29). No code
+reads it yet. The user asked for a style drafted from what is normal and
+legible in the community. Two drafts are in `docs/styles/drafts/`, one for
 [CommonMark](docs/styles/drafts/community-commonmark.toml) and one for
 [docutils rST](docs/styles/drafts/community-rst.toml), each with a sample
 document. The sources behind each value, and where they disagree, are in

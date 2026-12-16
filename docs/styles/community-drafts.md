@@ -1,6 +1,6 @@
 # Community style drafts: sources and choices
 
-*Proposed* (assistant, 2026-11-29), under `tasks/open/261129-stage-1-styles.md`.
+*Accepted* (user, 2026-12-16; proposed by the assistant, 2026-11-29), under `tasks/open/261129-stage-1-styles.md`.
 The user asked for a style based on what is normal and legible in the
 community. This records what the sources said, so each value can be checked or
 changed. The schema is in the README, "Config schema and community drafts".

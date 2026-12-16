@@ -1,6 +1,6 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; styles are not (a style config is drafted, waiting on the user's review)
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; styles are not (the style config drafts were accepted on 2026-12-16; slice 3 is ready to build)
 > **Last Sync:** 2026-12-16
 
 ## Current Focus (manual triage)
@@ -667,10 +667,8 @@ Markdown round trips).
 
 **Waiting on the user:**
 
-- **Open as of 2026-12-08**, in the order they hold up work:
-  - which rule gives added lines their ending (`261201-line-ending-dialects`);
-  - review of the style config drafts (`261129-stage-1-styles`,
-    `docs/styles/drafts/`).
+- **Answered since 2026-12-08:** the rule for added lines' endings (tentatively,
+  2026-12-13) and the review of the style config drafts (accepted 2026-12-16).
 - **Refusals backlog** (the user, 2026-12-01: refusals are undesirable, and
   should be transitional; keep a backlog and work through it as things become
   clear or unblocked). Entries:

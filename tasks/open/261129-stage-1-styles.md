@@ -152,9 +152,9 @@ document's form for the level first.
 
 ### Slice 3: style config and selector
 
-**Drafted for review (2026-11-29), not built.** The user asked for a style based
+**Drafted 2026-11-29, accepted by the user 2026-12-16, not built.** The user asked for a style based
 on what is normal and legible in the community. README, "Config schema and
-community drafts" (**proposed**), holds the schema and hash rule;
+community drafts" (**decided**), holds the schema and hash rule;
 `docs/styles/drafts/` the two configs and samples;
 `docs/styles/community-drafts.md` the evidence.
 - The question of a value per nesting depth: no formatter surveyed that states
@@ -172,7 +172,7 @@ community drafts" (**proposed**), holds the schema and hash rule;
   draft's bullet in Markdown and not in rST. Matching a document to a style
   (slices 5 and 6) has to treat the adjacent spelling as predicted, and slice
   2 could do the same.
-- The code criteria below still wait on the review. It fixes a file format and a hash identity, which are expensive to change once documents or project configs refer to them, so the schema and normalization rule go into README for review before code. Depends on slice 1 for the list of choices.
+- The review is done (see Decisions), so the code criteria below can be built. The config fixes a file format and a hash identity, which are expensive to change once documents or project configs refer to them, which is why the schema and normalization rule were reviewed before code. Depends on slice 1 for the list of choices.
 
 - C1. Editing a config's meaning changes its hash; changing only what normalization removes doesn't (L6).
 - C2. A config declares which choices it fixes; every other choice is free.
@@ -214,6 +214,11 @@ Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-sc
   were to keep the default until a canon is recorded, and to wait for the style
   that `auto` infers. The user answered "Copy the document".
 
+- **Drafts accepted. Decided (user, 2026-12-16):** asked to review the
+  drafted schema, hash rule and values, the user answered "Style is fine." The
+  values stand as drafted, including the rST section adornments. The answer
+  didn't address how a style no external formatter produces is proven.
+
 ### Line endings as a style dimension (tentative, from `261201-line-ending-dialects`, closed 2026-12-13)
 
 - **tentatively decided (user, 2026-12-13):** the default for a line a write adds in a mixed document is to copy the line before it (README, "Line endings"). Letting a style say which ending a document or section uses is a later dimension, wanted only for a deliberate change such as normalizing a mixed file to LF, which is a release of trivia and belongs here. Not built; no slice depends on it.
@@ -221,9 +226,8 @@ Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-sc
 
 ### Still needed from the user
 
-- **Before slice 3's code:** review of the drafted schema, hash rule and values,
-  and what proves a style that no external formatter produces (see
-  `docs/styles/community-drafts.md`, "Proof").
+- **Before slice 4:** what proves a style that no external formatter produces
+  (see `docs/styles/community-drafts.md`, "Proof"). It doesn't hold up slice 3.
 
 ## Gap Analysis
 
@@ -240,5 +244,5 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. The user's review of the drafts. Then build criteria C1 to C3, and settle how
-   the first style is proven (slice 4).
+1. Build criteria C1 to C3.
+2. Settle how the first style is proven (slice 4).
