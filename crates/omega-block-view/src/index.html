@@ -14,7 +14,7 @@
   * { box-sizing: border-box; }
   html, body { height:100%; }
   body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui, sans-serif; display:flex; flex-direction:column; overflow:hidden; }
-  header { padding:6px 12px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center; flex-wrap:wrap; flex:none; background:var(--bg); }
+  header { padding:6px 12px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center; flex-wrap:wrap; flex:none; background:var(--bg); position:relative; }
   header b { font-size:15px; } header .file { color:var(--muted); font-size:12px; max-width:28ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left; }
   header button, #toolbar button { margin:0; padding:3px 9px; }
   header .grp { display:inline-flex; gap:4px; align-items:center; }
@@ -98,6 +98,9 @@
   .tree .text.editable.refused { box-shadow:0 0 0 2px var(--bad); }
   pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font:12.5px/1.45 ui-monospace, monospace; max-height:46vh; overflow:auto; }
   #status.bad { color:var(--bad); } #status.ok { color:var(--ok); }
+  /* What a block became hangs below the header, so that reading it does not
+     move the line being typed. */
+  #status.note { position:absolute; top:100%; right:12px; margin:0; padding:2px 8px; background:var(--bg); border:1px solid var(--line); z-index:5; pointer-events:none; }
   .none { color:var(--muted); }
   #live { border:1px dashed var(--selline); border-radius:6px; margin:6px 0; padding:8px 10px; background:var(--card); }
   #live .tag { font-size:11px; letter-spacing:.06em; color:var(--accent); }
@@ -212,7 +215,7 @@ async function post(path, params) {
   if (j.state) inPage(j.state);
   return j;
 }
-function say(msg, ok) { const s = $('status'); s.textContent = msg; s.className = ok ? 'ok' : 'bad'; }
+function say(msg, ok, note) { const s = $('status'); s.textContent = msg; s.className = (ok ? 'ok' : 'bad') + (note ? ' note' : ''); }
 
 function index(node, parent) {
   byId.set(node.id, node); parentOf.set(node.id, parent);
@@ -1123,7 +1126,8 @@ async function doCommitBlock(el, leaving) {
     else { el.classList.add('refused'); el.dataset.dirty = '1'; reindex(); }
     return;
   }
-  say('Saved.', true);
+  // A block that changed kind comes back with words saying what it became.
+  say(j.message || 'Saved.', true, !!j.message);
   // Only follow the block if it is still the selection (its ID changes when
   // the new text makes it a different kind of block).
   if (sel.length === 1 && sel[0] === id) sel = j.select;

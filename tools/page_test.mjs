@@ -1049,6 +1049,32 @@ test('a lock box in a CRLF file keeps its endings, and typing that locks and rep
   await textBecomes(port, edited, 'the repair');
 }, CRLF_LOCK);
 
+const status = () => evaluate(`document.getElementById('status').textContent`);
+const PROSE = '# T\n\nplain words\n\nLast.\n';
+
+test('typing that changes a block\'s kind says what it became', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 0);
+  await type('## ');
+  await serverText(port, PROSE.replace('plain', '## plain'), 'the commit');
+  await waitFor('the note', async () => (await status()) === 'This paragraph is now a heading.');
+}, PROSE);
+
+const FENCED = '# T\n\n```\nab\n```\n\nAfter.\n';
+
+test('a same-kind edit that would change the text around it is refused and put back', async ({ port }) => {
+  await loadPage(port);
+  const box = `[...document.querySelectorAll('.tree .text.editable')].find(e => e.textContent.startsWith('\u0060\u0060\u0060'))`;
+  await evaluate(`(() => { const el = ${box}; el.focus(); el.textContent = '\u0060\u0060\u0060\\nab'; el.dispatchEvent(new InputEvent('input', { bubbles: true })); })()`);
+  await waitFor('the refusal', async () => (await status()).includes('Nothing changed'));
+  assert((await serverState(port)).text === FENCED, 'the file is as it was');
+  assert(await evaluate(`document.activeElement.textContent === '\u0060\u0060\u0060\\nab'`), 'the typing is kept in the box');
+  await evaluate('document.activeElement.blur()');
+  await waitFor('the put back', async () => (await status()).startsWith('Put back what it was'));
+  assert(await evaluate(`!!${box} && ${box}.textContent.endsWith('\u0060\u0060\u0060')`), 'the box shows the block again');
+  assert((await serverState(port)).text === FENCED, 'the file is still as it was');
+}, FENCED);
+
 function assert(ok, message) { if (!ok) throw new Error(message); }
 
 // ---- run ----

@@ -6,16 +6,18 @@
 //! [`Session::replace`] is the same edit unchecked, which the block view's
 //! Text pane relies on. This one reuses the splice candidates and the check of
 //! [`Session::put`] (through a foreign view), without a view in between.
+//! [`Session::replace_typed`] is for a block box someone types into: checked
+//! while the block stays the same kind, and otherwise reporting what it became.
 
 use std::fmt;
 
 use super::put::{meaning_of, under_root};
 use super::{
-    Embed, Id, Row, Session, WriteError, ensure_newline, last_line_ending, row_of, splice,
+    Embed, Id, Row, Session, Write, WriteError, ensure_newline, last_line_ending, row_of, splice,
     subtree_len, with_line_ending,
 };
 use crate::lock;
-use crate::tree::{Kind, NodeId};
+use crate::tree::{Kind, NodeId, Tree};
 
 /// Why a checked replacement in the document's own format was refused. A
 /// refused write changes nothing.
@@ -88,7 +90,145 @@ impl fmt::Display for ReplaceError {
     }
 }
 
+/// What [`Session::replace_typed`] made of a block whose kind the edit
+/// changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    /// The kind of the block that was edited.
+    pub was: Kind,
+    /// The kinds of the blocks now in its place, in order. Empty if the block
+    /// is gone, or if what stands there can't be told apart.
+    pub now: Vec<Kind>,
+    /// The edit left more text locked than there was.
+    pub locked: bool,
+}
+
 impl<E: Embed> Session<E> {
+    /// Write `raw` over the block `id` names, as [`Session::replace`] does
+    /// (`raw` is what [`Session::text`] gives, container prefixes included),
+    /// checked while the block stays the same kind.
+    ///
+    /// `Ok(None)`: the document reads back as the old one with just that
+    /// block changed, and it is the same kind. `Ok(Some(change))`: the new
+    /// text is another kind of block (read on its own), so it was written
+    /// unchecked and `change` says what it became. A locked block that stops
+    /// being one is reported the same way. A node that isn't a block is
+    /// written as by [`Session::replace`], with `Ok(None)`.
+    ///
+    /// # Errors
+    ///
+    /// [`ReplaceError::Inexpressible`], changing nothing, if the new text is
+    /// the same kind of block on its own but in its place would change
+    /// something else too; and [`ReplaceError::Write`] for an ID that can't
+    /// be written.
+    pub fn replace_typed(&mut self, id: Id, raw: &str) -> Result<Option<Change>, ReplaceError> {
+        self.past_mark(|s| s.replace_typed_in(id, raw))
+    }
+
+    fn replace_typed_in(&mut self, id: Id, raw: &str) -> Result<Option<Change>, ReplaceError> {
+        let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
+        let was = self.tree.node(target).kind.clone();
+        let locked_before = locks(&self.tree);
+        if matches!(was, Kind::Locked { .. }) {
+            self.replace_in(id, raw)?;
+            return Ok((locks(&self.tree) < locked_before).then(|| Change {
+                was,
+                now: self.alone(raw, "").unwrap_or_default(),
+                locked: false,
+            }));
+        }
+        let equation = was == Kind::Math
+            && self
+                .tree
+                .parent(target)
+                .is_some_and(|parent| self.is_container(parent));
+        let container = matches!(was, Kind::Section { .. } | Kind::ListItem | Kind::Document);
+        if container || !(self.is_block(target) || equation) {
+            self.replace_in(id, raw)?;
+            return Ok(None);
+        }
+
+        let span = self.single_span(id)?;
+        let cont = self.continuation(&[target]);
+        let held = self.alone(&self.source[span.clone()], &cont);
+        let typed = self.alone(raw, &cont);
+        let text = splice(&self.source, &span, raw);
+        if text == self.source {
+            return Ok(None);
+        }
+
+        let rows = self.rows();
+        let at = row_of(&rows, target);
+        let len = subtree_len(&rows, at);
+        let depth = rows[at].0.0;
+        let tree = self.embedder.embed(&text);
+        let got = tree.semantic(&text);
+        let tail = rows.len() - at - len;
+        // The rows now standing where the block's were, if every row before
+        // and after them is as it was.
+        let window = (got.len() >= at + tail
+            && got[..at].iter().eq(rows[..at].iter().map(|(row, _)| row))
+            && got[got.len() - tail..]
+                .iter()
+                .eq(rows[at + len..].iter().map(|(row, _)| row)))
+        .then(|| &got[at..got.len() - tail]);
+        let locked = locks(&tree) > locked_before;
+        if let Some([first, rest @ ..]) = window
+            && !locked
+            && first.0 == depth
+            && first.1 == was
+            && rest.iter().all(|row| row.0 > depth)
+        {
+            let new = got.len() - tail - at;
+            let mut aligned: Vec<Option<NodeId>> =
+                rows[..at].iter().map(|(_, node)| Some(*node)).collect();
+            aligned.push(Some(target));
+            aligned.extend(std::iter::repeat_n(None, new - 1));
+            aligned.extend(rows[at + len..].iter().map(|(_, node)| Some(*node)));
+            self.commit(text, tree, Write::Aligned(aligned));
+            return Ok(None);
+        }
+        if !locked && typed.is_some() && typed == held {
+            return Err(ReplaceError::Inexpressible(id));
+        }
+        let now = match window {
+            Some(window) => window
+                .iter()
+                .filter(|row| row.0 == depth)
+                .map(|row| row.1.clone())
+                .collect(),
+            None => typed.unwrap_or_default(),
+        };
+        self.replace_in(id, raw)?;
+        Ok(Some(Change { was, now, locked }))
+    }
+
+    /// The kinds of the blocks `raw` reads as on its own, the container
+    /// prefix `cont` taken off its later lines. `None` if it can't be read
+    /// faithfully.
+    fn alone(&self, raw: &str, cont: &str) -> Option<Vec<Kind>> {
+        let mut body = String::new();
+        for (i, line) in raw.split_inclusive('\n').enumerate() {
+            let line = if i == 0 {
+                line
+            } else {
+                line.strip_prefix(cont)
+                    .or_else(|| line.strip_prefix(cont.trim_end()))
+                    .unwrap_or(line)
+            };
+            body.push_str(line);
+        }
+        let body = ensure_newline(&body);
+        let tree = lock::strict(&self.embedder, &body)?;
+        Some(
+            tree.node(tree.root())
+                .children
+                .iter()
+                .map(|&child| tree.node(child).kind.clone())
+                .collect(),
+        )
+    }
+
     /// Replace the block `id` names with `source`, spelled in the document's
     /// own format, and return the IDs of the blocks now in that place (a write
     /// that changes nothing returns `id` alone). Given a section's title,
@@ -313,4 +453,12 @@ fn retitled(
         String::new()
     };
     format!("{over}{lead}{text}{rest}{below}")
+}
+
+/// How many locked blocks `tree` holds.
+fn locks(tree: &Tree) -> usize {
+    tree.preorder()
+        .into_iter()
+        .filter(|&n| matches!(tree.node(n).kind, Kind::Locked { .. }))
+        .count()
 }

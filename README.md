@@ -1006,7 +1006,10 @@ replaces the block at ROW of `omega sem --text FILE` with TEXT, spelled in the
 file's own format (`-` reads standard input), and prints the document, or with
 `--write` replaces the file ([writing the file](#writing-the-file)). It is
 `Session::replace_block`, the checked sibling of `Session::replace` (an
-unchecked text edit, which the block view's Text pane keeps).
+unchecked text edit, which the block view's Text pane keeps). The block view's
+typed block edit uses `Session::replace_typed`, which is checked while the block
+stays the same kind and otherwise reports what it became
+([wire contract](docs/block-view-wire.md)).
 
 **Contract.** The result is accepted only if re-reading it shows the intended
 document: the old tree with the block (its whole subtree) replaced by what TEXT

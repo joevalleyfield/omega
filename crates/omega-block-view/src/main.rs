@@ -16,7 +16,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use omega_core::{
-    Diagnosis, Embed, Enclose, Id, Kind, NodeId, ReplaceError, Retype, Session, WriteError,
+    Change, Diagnosis, Embed, Enclose, Id, Kind, NodeId, ReplaceError, Retype, Session, WriteError,
 };
 use omega_md::Panache;
 use omega_rst::Rst;
@@ -1709,6 +1709,74 @@ fn retitle<E: Embed>(
     ))
 }
 
+/// Write what was typed into a block's box (`Session::replace_typed`), and
+/// return what to tell the operator: nothing, unless the block is no longer
+/// the kind it was.
+fn write_typed<E: Embed>(session: &mut Session<E>, id: Id, text: &str) -> Result<String, String> {
+    match session.replace_typed(id, text) {
+        Ok(change) => Ok(change.as_ref().map(what_changed).unwrap_or_default()),
+        Err(ReplaceError::Write(e)) => Err(why(&e)),
+        Err(_) => Err(
+            "Refused: this would also change the text around this block, not just the block. Nothing changed. (In a list item or quote, later lines need the same indent or > as the lines above.) To change both, edit the whole file text."
+                .to_owned(),
+        ),
+    }
+}
+
+/// What a block became, in plain words.
+fn what_changed(change: &Change) -> String {
+    let subject = match &change.was {
+        Kind::Locked { .. } => "locked block",
+        kind => noun(kind).1,
+    };
+    if change.locked {
+        return format!("This {subject} is now locked: Ω can't read it faithfully.");
+    }
+    let became = match change.now.as_slice() {
+        [] => return format!("This {subject} was removed."),
+        [one] => {
+            let (article, name) = noun(one);
+            format!("{article} {name}")
+        }
+        many if many.iter().all(|k| *k == many[0]) => {
+            let count = match many.len() {
+                2 => "two".to_owned(),
+                3 => "three".to_owned(),
+                n => n.to_string(),
+            };
+            format!("{count} {}s", noun(&many[0]).1)
+        }
+        many => many
+            .iter()
+            .map(|k| {
+                let (article, name) = noun(k);
+                format!("{article} {name}")
+            })
+            .collect::<Vec<_>>()
+            .join(", then "),
+    };
+    if matches!(change.was, Kind::Locked { .. }) {
+        format!("This locked block can be read now: it is now {became}.")
+    } else {
+        format!("This {subject} is now {became}.")
+    }
+}
+
+/// An article and a name for a kind of block.
+fn noun(kind: &Kind) -> (&'static str, &'static str) {
+    match kind {
+        Kind::Section { .. } | Kind::Title => ("a", "heading"),
+        Kind::Paragraph => ("a", "paragraph"),
+        Kind::BlockQuote => ("a", "quote"),
+        Kind::BulletList => ("a", "list"),
+        Kind::OrderedList => ("a", "numbered list"),
+        Kind::CodeBlock => ("a", "code block"),
+        Kind::ThematicBreak => ("a", "rule"),
+        Kind::Math => ("an", "equation"),
+        _ => ("a", "block"),
+    }
+}
+
 /// A refused checked replacement, in plain words for the operator.
 fn why_replace(e: &ReplaceError) -> String {
     match e {
@@ -1954,6 +2022,8 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
             .parse()
             .map_err(|_| format!("{key} needs a number"))
     };
+    // What to tell the operator beyond "done".
+    let mut note = String::new();
     let after = |session: &Session<E>| -> Result<(Id, usize), String> {
         let parent = session
             .tree()
@@ -2052,7 +2122,8 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
                 return Err("This locked block's line endings are mixed, and writing its text from a text box would change them. Nothing changed.".to_owned());
             }
             let text = held.written(&get(form, "text"));
-            session.replace(id, &text).map(|()| one_block(id))
+            note = write_typed(session, id, &text)?;
+            Ok(one_block(id))
         }
         "replace" => {
             // The page shows a block trimmed; the blank lines around it are
@@ -2075,14 +2146,15 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
                 }
                 _ => endings(file, &text),
             };
-            session.replace(id, &text).map(|()| one_block(id))
+            note = write_typed(session, id, &text)?;
+            Ok(one_block(id))
         }
         other => return Err(format!("unknown action {other:?}")),
     }
     .map_err(|e| why(&e))?;
     Ok(Outcome {
         select,
-        note: String::new(),
+        note,
         commands: vec![command],
     })
 }

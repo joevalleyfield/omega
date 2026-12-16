@@ -162,11 +162,26 @@ document reads back as the old one with just that title changed (and any
 underline or overline lengthened to fit). A title that would read as something
 else, such as `- x` or `> x` in a setext Markdown heading, or one that would
 change the sections around it, is refused: `ok` false, a message in plain words
-that ends `Nothing changed.`, no undo step. `replace` and `text` are not
-checked in that way: they write what the operator typed and the document is
-whatever that reads as, since typing is how structure changes (a blank line
-splits a paragraph, `- >` locks one). Whether a block edit should be checked
-too is open (`tasks/open/261216-block-view-checked-text-edits.md`).
+that ends `Nothing changed.`, no undo step.
+
+`replace` on a block is checked when the new text is the same kind of block
+(decided by the user, 2026-12-16; `Session::replace_typed`):
+
+- If the document reads back as the old one with just that block changed, and
+  it is still the same kind, it is written as sent and `message` is empty.
+- Otherwise, if the new text read on its own is the same kind of block as the
+  old (a paragraph still a paragraph), the edit would have changed something
+  else, such as `::` at the end of an rST paragraph making the next block
+  literal. It is refused as a title is, and nothing changes. `text` can make
+  such a change.
+- Otherwise the edit changes what the block is (a heading, two paragraphs, a
+  list, a locked block, nothing at all). It is accepted as sent, and `message`
+  says in plain words what changed, such as `This paragraph is now a heading.`
+  A locked block that can be read again after the edit is reported the same way.
+  The page shows that sentence in a note hanging below its header.
+
+`text` (the file Text pane), undo and `/follow` are not checked: they are
+source-text writes, and the document is whatever the text reads as.
 
 `replace` and `text` end in the same smallest-block write: the
 server finds what changed between the old and new text and replaces the

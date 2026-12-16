@@ -19,7 +19,7 @@ mod replace;
 mod save;
 
 pub use put::{PutError, Via};
-pub use replace::ReplaceError;
+pub use replace::{Change, ReplaceError};
 pub use save::{SaveError, Saved};
 
 /// A front end: turns source text into a semantic [`Tree`] whose spans

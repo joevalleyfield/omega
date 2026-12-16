@@ -1357,6 +1357,11 @@ fn a_locked_block_moves_is_rewritten_and_is_deleted_whole() {
     // As with any block the page shows trimmed, the line ending is kept.
     let lock = id_of(&server.get("/state"), "locked", 0);
     let reply = server.op(&[("op", "replace"), ("ids", &lock), ("text", "- quoted text")]);
+    assert_eq!(
+        string_after(&reply, "\"message\":"),
+        "This locked block can be read now: it is now a list.",
+        "{reply}"
+    );
     assert!(ok(&reply), "{reply}");
     assert_eq!(server.text(), "Before.\n\n- quoted text\n\nAfter.\n");
     assert!(!server.get("/state").contains("\"kind\":\"locked\""));
@@ -1636,6 +1641,93 @@ fn a_title_that_would_not_read_as_a_title_is_refused_and_changes_nothing() {
         ]);
         assert!(ok(&reply), "{name}: {reply}");
         assert!(server.text().starts_with("Fine\n===="), "{name}");
+    }
+}
+
+/// A block edit that leaves the block the same kind is checked: one that
+/// would change something else is refused (docs/block-view-wire.md).
+#[test]
+fn a_block_edit_that_would_change_its_neighbours_is_refused() {
+    let doc = "Intro.\n\n    Quoted.\n";
+    let server = Server::start("collateral.rst", doc);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    let reply = server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Intro::"),
+        ("lines", "lf"),
+    ]);
+    assert!(!ok(&reply), "{reply}");
+    let message = string_after(&reply, "\"message\":");
+    assert!(message.contains("Nothing changed"), "{message}");
+    assert_eq!(server.text(), doc);
+    assert_eq!(undo_steps(&server.get("/state")), 0);
+}
+
+/// An edit that changes what the block is, is accepted, and the reply says in
+/// plain words what it became.
+#[test]
+fn a_block_edit_that_changes_the_kind_is_accepted_and_says_so() {
+    let doc = "# T\n\nOne.\n\nTwo.\n";
+    for (typed, said, written) in [
+        ("One, edited.", "", "# T\n\nOne, edited.\n\nTwo.\n"),
+        ("**bol", "", "# T\n\n**bol\n\nTwo.\n"),
+        (
+            "## One",
+            "This paragraph is now a heading.",
+            "# T\n\n## One\n\nTwo.\n",
+        ),
+        (
+            "- One",
+            "This paragraph is now a list.",
+            "# T\n\n- One\n\nTwo.\n",
+        ),
+        (
+            "On\n\ne.",
+            "This paragraph is now two paragraphs.",
+            "# T\n\nOn\n\ne.\n\nTwo.\n",
+        ),
+        ("", "This paragraph was removed.", "# T\n\n\n\nTwo.\n"),
+        (
+            "- - \n  x",
+            "This paragraph is now locked: \u{3a9} can't read it faithfully.",
+            "# T\n\n- - \n  x\n\nTwo.\n",
+        ),
+    ] {
+        let server = Server::start("kinds.md", doc);
+        let first = id_of(&server.get("/state"), "paragraph", 0);
+        let reply = server.op(&[
+            ("op", "replace"),
+            ("ids", &first),
+            ("text", typed),
+            ("lines", "lf"),
+        ]);
+        assert!(ok(&reply), "{typed:?}: {reply}");
+        assert_eq!(string_after(&reply, "\"message\":"), said, "{typed:?}");
+        assert_eq!(server.text(), written, "{typed:?}");
+    }
+}
+
+/// The text of a block in a quote or an item carries the container's prefixes
+/// on its later lines; an edit that keeps them is a same-kind edit.
+#[test]
+fn a_block_edit_inside_a_container_is_checked_and_written_as_sent() {
+    for (doc, typed, written) in [
+        ("> a\n> b\n", "a\n> b c", "> a\n> b c\n"),
+        ("- a\n  b\n", "a\n  b c", "- a\n  b c\n"),
+        ("> a\r\n> b\r\n", "a\n> b c", "> a\r\n> b c\r\n"),
+    ] {
+        let server = Server::start("contained.md", doc);
+        let paragraph = id_of(&server.get("/state"), "paragraph", 0);
+        let reply = server.op(&[
+            ("op", "replace"),
+            ("ids", &paragraph),
+            ("text", typed),
+            ("lines", "lf"),
+        ]);
+        assert!(ok(&reply), "{doc:?}: {reply}");
+        assert_eq!(string_after(&reply, "\"message\":"), "", "{doc:?}");
+        assert_eq!(server.text(), written, "{doc:?}");
     }
 }
 
