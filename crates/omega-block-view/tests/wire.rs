@@ -1596,6 +1596,49 @@ fn a_longer_title_lengthens_a_crlf_underline() {
     }
 }
 
+/// A title edit is checked like `omega replace` on a title row: the text of a
+/// setext or rST title that would read as a list, a quote or a rule instead
+/// of a title is refused, and nothing changes (docs/block-view-wire.md).
+#[test]
+fn a_title_that_would_not_read_as_a_title_is_refused_and_changes_nothing() {
+    for (name, doc, refused) in [
+        (
+            "title-setext.md",
+            "Old\n===\n\nText.\n",
+            &["- x", "> x", "---"][..],
+        ),
+        ("title-setext.rst", "Old\n===\n\nText.\n", &["- x"][..]),
+    ] {
+        let server = Server::start(name, doc);
+        let section = id_of(&server.get("/state"), "section", 0);
+        for text in refused {
+            let reply = server.op(&[
+                ("op", "title"),
+                ("ids", &section),
+                ("text", text),
+                ("lines", "lf"),
+            ]);
+            assert!(!ok(&reply), "{name} {text:?}: {reply}");
+            let message = string_after(&reply, "\"message\":");
+            assert!(
+                message.contains("title") && message.contains("Nothing changed"),
+                "{name} {text:?}: {message}"
+            );
+            assert_eq!(server.text(), doc, "{name} {text:?}");
+        }
+        assert_eq!(undo_steps(&server.get("/state")), 0, "{name}");
+        // A title that reads as a title is still written.
+        let reply = server.op(&[
+            ("op", "title"),
+            ("ids", &section),
+            ("text", "Fine"),
+            ("lines", "lf"),
+        ]);
+        assert!(ok(&reply), "{name}: {reply}");
+        assert!(server.text().starts_with("Fine\n===="), "{name}");
+    }
+}
+
 /// The verbatim form of another format's locked text is an ordinary opaque
 /// block here, so it isn't given the name a real lock has.
 #[test]

@@ -153,10 +153,22 @@ the new state.
 | `insert_after` | `text` | add source text after the block |
 | `add` | `parent`, `index` (no `ids`) | add the most probable legal block at a gap: child `index` of `parent` (a section's title is child 0). It tries the kind of the block above, then of the one below, then a paragraph, and keeps the first that is legal; a section goes where nothing but sections follow. The new block's text is `¶` (U+00B6), selected in the result so typing replaces it |
 | `replace` | `text` | rewrite one block; blank lines around it are kept |
-| `title` | `text` | rewrite a section's title, lengthening its underline or overline if needed |
+| `title` | `text` | rewrite a section's title, lengthening its underline or overline if needed. Checked (see below) |
 | `text` | `text` | write the whole file text |
 
-`replace`, `title` and `text` all end in the same smallest-block write: the
+`title` is a checked write: it goes through `Session::replace_block` on the
+section's title row, the write `omega replace` makes. It is kept only if the
+document reads back as the old one with just that title changed (and any
+underline or overline lengthened to fit). A title that would read as something
+else, such as `- x` or `> x` in a setext Markdown heading, or one that would
+change the sections around it, is refused: `ok` false, a message in plain words
+that ends `Nothing changed.`, no undo step. `replace` and `text` are not
+checked in that way: they write what the operator typed and the document is
+whatever that reads as, since typing is how structure changes (a blank line
+splits a paragraph, `- >` locks one). Whether a block edit should be checked
+too is open (`tasks/open/261216-block-view-checked-text-edits.md`).
+
+`replace` and `text` end in the same smallest-block write: the
 server finds what changed between the old and new text and replaces the
 smallest paragraph, code block, rule or title that holds all of it, or the
 document when no single block does. The `commands` in the reply show which.

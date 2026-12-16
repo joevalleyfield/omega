@@ -38,5 +38,9 @@ Every block-view write that is meant to change one block or one title is checked
 ## Evidence
 - `wire.rs` `a_title_that_would_not_read_as_a_title_is_refused_and_changes_nothing` (red before the change: the section vanished; green after); existing title tests (CRLF underline growth, new title) unchanged and green.
 
+- `scripts/check.sh` green through the spec gate (identity 172/172, 652 + 672 spec examples); the page test needs Chrome, which would not start inside the sandbox, so `node tools/page_test.mjs` was run outside it: 41 page tests passed. wire.rs 51 passed.
+- Operator view, over HTTP on copies of real files: AGENTS.md and a CRLF corpus file (ATX title `- x` is a valid title, accepted; rename kept CRLF), an rST file (`- x` refused with "Refused: written as a heading, that text would not read as just this title ... Nothing changed.", file unchanged; a longer title grew its underline to 31 characters).
+- decided (cycle): Undo and `/follow` stay unchecked source-text writes (they restore or take a whole text, so no one-block check applies); see the wire doc.
+
 ## For you (Tim)
 Blocker, product choice (not decided here): should a typed block edit (`op=replace`) be checked? Checking it refuses typing that makes a heading, a lock or a list marker inside a paragraph box, which `tools/page_test.mjs` pins today. Recommendation (an idea of mine, because it keeps the invariant without losing the typing the page was built around): keep the Text pane and typing unchecked, since they are source editing and the result is by definition what the text reads as; check `op=replace` only when the new text reads as the same kind of block, and otherwise accept it but say in the note what changed ("this paragraph is now a heading"). Needs your yes before the page tests change.

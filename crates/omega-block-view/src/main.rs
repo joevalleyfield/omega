@@ -15,7 +15,9 @@ use std::net::{TcpListener, TcpStream};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
-use omega_core::{Diagnosis, Embed, Enclose, Id, Kind, NodeId, Retype, Session, WriteError};
+use omega_core::{
+    Diagnosis, Embed, Enclose, Id, Kind, NodeId, ReplaceError, Retype, Session, WriteError,
+};
 use omega_md::Panache;
 use omega_rst::Rst;
 
@@ -1672,11 +1674,17 @@ fn tokens(form: &Form) -> Vec<String> {
         .collect()
 }
 
-/// Run one action on the selection in the form, directly on `session`.
-/// The document's text with the heading of `section` rewritten to say `text`:
-/// the heading's own markers stay, and an underline (or overline) is made as
-/// long as the title if it was shorter, which setext and rST headings need.
-fn retitled<E: Embed>(session: &Session<E>, section: NodeId, text: &str) -> Result<String, String> {
+/// Rewrite the heading of `section` to say `text`, through the checked
+/// replacement (`Session::replace_block` on its title): the heading's own
+/// markers stay, an underline or overline is made as long as the title if it
+/// was shorter, and the edit is refused, changing nothing, if the document
+/// would not read back as the old one with just that title changed. Returns
+/// the call made.
+fn retitle<E: Embed>(
+    session: &mut Session<E>,
+    section: NodeId,
+    text: &str,
+) -> Result<String, String> {
     let tree = session.tree();
     let Some(&title) = tree
         .node(section)
@@ -1690,61 +1698,31 @@ fn retitled<E: Embed>(session: &Session<E>, section: NodeId, text: &str) -> Resu
     if text.is_empty() {
         return Err("A heading needs some text.".to_owned());
     }
-    let runs = &tree.node(title).children;
-    let (Some(&first), Some(&last)) = (runs.first(), runs.last()) else {
-        return Err("This heading has no text to edit.".to_owned());
-    };
-    let whole = tree.node(title).extent();
-    let inline = tree.node(first).extent().start..tree.node(last).extent().end;
-    let src = session.flush();
-    let width = text.chars().count();
-    // A line of one repeated punctuation character is an over- or underline.
-    let ruled = |line: &str| {
-        let mut chars = line.chars();
-        match chars.next() {
-            Some(c) if !c.is_alphanumeric() && !c.is_whitespace() => {
-                (chars.all(|d| d == c)).then_some((c, line.chars().count()))
-            }
-            _ => None,
-        }
-    };
-    let fix = |lines: Vec<&str>, from: usize| -> String {
-        lines
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                // A CRLF line, split at its `\n`, keeps its `\r`.
-                let bare = l.strip_suffix('\r').unwrap_or(l);
-                match ruled(bare) {
-                    Some((c, n)) if i >= from && n < width => {
-                        c.to_string().repeat(width) + &l[bare.len()..]
-                    }
-                    _ => (*l).to_owned(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    // Whole lines before the title's line (an overline), and after it.
-    let head = &src[whole.start..inline.start];
-    let (over, lead) = head.rsplit_once('\n').map_or(("", head), |(o, l)| (o, l));
-    let over = if head.contains('\n') {
-        format!("{}\n", fix(over.split('\n').collect(), 0))
-    } else {
-        String::new()
-    };
-    let after = &src[inline.end..whole.end];
-    let (rest, below) = after.split_once('\n').map_or((after, ""), |(r, b)| (r, b));
-    let below = if after.contains('\n') {
-        format!("\n{}", fix(below.split('\n').collect(), 0))
-    } else {
-        String::new()
-    };
+    let id = session.id(title);
+    session
+        .replace_block(id, &text)
+        .map_err(|e| why_replace(&e))?;
     Ok(format!(
-        "{}{over}{lead}{text}{rest}{below}{}",
-        &src[..whole.start],
-        &src[whole.end..]
+        "replace(#{}, {} characters)",
+        token(id),
+        text.chars().count()
     ))
+}
+
+/// A refused checked replacement, in plain words for the operator.
+fn why_replace(e: &ReplaceError) -> String {
+    match e {
+        ReplaceError::Write(w) => why(w),
+        ReplaceError::Unreadable | ReplaceError::Inexpressible(_) | ReplaceError::Heading => {
+            "Refused: written as a heading, that text would not read as just this title (it would be read as something else, or change the sections around it). Nothing changed."
+                .to_owned()
+        }
+        ReplaceError::EmptyTitle => "A heading needs some text.".to_owned(),
+        ReplaceError::TitleLines => "A heading's text is one line. Nothing changed.".to_owned(),
+        ReplaceError::Container(_) | ReplaceError::Empty | ReplaceError::LockedContent => {
+            "Refused: that text can't be written there. Nothing changed.".to_owned()
+        }
+    }
 }
 
 /// Make the document's text `new`, by replacing the smallest paragraph, code
@@ -1945,8 +1923,7 @@ fn run_plain<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome,
         };
         let id = find(session, one).ok_or("That block no longer exists.")?;
         let node = session.node(id).ok_or("That block no longer exists.")?;
-        let new = retitled(session, node, &get(form, "text"))?;
-        let command = write_text(session, &new).map_err(|e| why(&e))?;
+        let command = retitle(session, node, &get(form, "text"))?;
         return Ok(Outcome {
             select: selected,
             note: String::new(),
