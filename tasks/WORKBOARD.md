@@ -5,6 +5,12 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-16, fifth scheduled cycle (parser fork maintenance).*
+
+**The Markdown parser Ω uses is up to date with upstream again.** Upstream's four new commits change no parser code, so Ω reads documents as before; our six fixes are all still carried and `scripts/check.sh` passed against the result. Both fork branches are pushed (task `261013-panache-local-fixes`; run record `tasks/recurring/runs/261216-panache-fork-maintenance.md`). Maintenance count: 0.
+
+**For the user:** (1) The finished style-config work (slice 3 of `261129-stage-1-styles`, jj change `sotmvzpk`) sits on a side branch, so the main line doesn't have it. This cycle left it alone; landing it will need a small workboard merge. **Proposed:** rebase it onto the main line. (2) The clone `../panache`, which `AGENTS.md` and the maintenance template describe, is not on disk. Was that on purpose?
+
 *PM, 2026-12-16, fourth scheduled cycle (checked title edits in the block view).*
 
 **Renaming a heading in the block view is now checked, like `omega replace`.** Before, a Markdown title edited to `- x` made the section vanish and the page said `ok`; now the page refuses in plain words and changes nothing (task `261216-block-view-checked-text-edits`; omega `405bff37`). **Then, on the user's yes (decided by the user, 2026-12-16):** a typed block edit that keeps the block the same kind is now checked too, and one that changes its kind is accepted with a note saying what it became; the task is closed. The Text pane stays unchecked. Undo and follow stay unchecked (**decided (cycle)**: they restore whole texts). Left: in rST, an unindented new line in a list item, or `::` typed before an indented block, is refused and the old text returns on leaving the box (omega `cd0606dd`). The PM reran the 54 wire tests (passed); the engineer ran `scripts/check.sh` (all but the page test inside the sandbox) and the 43 page tests outside it. Parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle maintains the fork.
