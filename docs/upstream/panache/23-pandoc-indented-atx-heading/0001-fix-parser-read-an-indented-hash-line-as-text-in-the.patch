@@ -1,4 +1,4 @@
-From dd3c946579ce9a23641350a94e7a732990f60568 Mon Sep 17 00:00:00 2001
+From 2e5e0db57c58a53679b58a7dd38f70d032a848d9 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Mon, 7 Dec 2026 10:42:55 -0500
 Subject: [PATCH 2/6] fix(parser): read an indented hash line as text in the
