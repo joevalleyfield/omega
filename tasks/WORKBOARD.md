@@ -1,7 +1,7 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; styles are not (a style config is drafted, waiting on the user's review)
-> **Last Sync:** 2026-12-15
+> **Last Sync:** 2026-12-16
 
 ## Current Focus (manual triage)
 
@@ -750,6 +750,7 @@ Markdown round trips).
 - **[`261209-pandoc-list-boundaries-in-parser`]** The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one.
 - **[`261212-docutils-oracle-refresh`]** A monthly refresh (user, 2026-12-12), defined in `tasks/recurring/templates/docutils-oracle-refresh.md`, with the first run done.
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
+- **[`261216-block-view-checked-text-edits`]** Every block-view write that is meant to change one block or one title is checked, and a refusal is shown to the operator in plain words with nothing c...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -766,6 +767,7 @@ Markdown round trips).
   - `261015-operation-spelling-style`: A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when ... (depends on `261014-structured-operations`, `261129-stage-1-styles`; related `261011-style-scope-policy`, `261014-block-view-readme`)
   - `261016-section-moves`: A way to move a whole section so that the caller says its relation to the new neighbours (sibling, child, or the parent of a range) and not a level, w... (depends on `261014-structured-operations`; related `261014-block-view-readme`, `261015-operation-spelling-style`)
   - `261018-block-view-skeleton`: A crate (`crates/omega-block-view`, first a spike under `spikes/block-view`) that opens a `.md` or `.rst` file and serves a page showing the blocks as... (depends on `261014-structured-operations`; related `261014-block-view-readme`, `261016-section-moves`, `261011-spatial-world-view`)
+    - `261216-block-view-checked-text-edits`: Every block-view write that is meant to change one block or one title is checked, and a refusal is shown to the operator in plain words with nothing c... (related `261215-cli-replace-own-format (closed)`, `261018-block-view-skeleton`)
   - `261101-math-expressions`: An expression node with an AST over a small grammar (sums, products, powers, fractions, roots, sub/superscripts, functions, relations, composition). N... (related `261018-block-view-skeleton`, `261015-operation-spelling-style`, `261011-style-scope-policy`)
   - `261108-harvest-conversation-examples`: A local tool (`tools/harvest.py`, standard library only) that reads the three formats into one stream of messages (source, session, role, kind, text),... (related `261101-math-expressions`)
   - `261126-lossy-markdown-parses`: No Markdown input loses or reorders bytes, and none that does can reach a write. (related `261126-fence-in-quoted-list-item`, `261013-panache-local-fixes`, `261018-block-view-skeleton`, `261108-harvest-conversation-examples`)
