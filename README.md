@@ -1356,8 +1356,8 @@ after a marker.
 
 ### Config schema and community drafts
 
-*Decided* (user, 2026-12-16; proposed by the assistant, 2026-11-29). No code
-reads it yet. The user asked for a style drafted from what is normal and
+*Decided* (user, 2026-12-16; proposed by the assistant, 2026-11-29). `omega-style`
+reads it, and nothing applies a style yet. The user asked for a style drafted from what is normal and
 legible in the community. Two drafts are in `docs/styles/drafts/`, one for
 [CommonMark](docs/styles/drafts/community-commonmark.toml) and one for
 [docutils rST](docs/styles/drafts/community-rst.toml), each with a sample
@@ -1390,6 +1390,29 @@ A config has these parts:
   before hashing.
 - A key or value that Ω doesn't know makes the config unusable. Ω doesn't
   ignore it.
+
+**What the reader settles** (`decided (cycle)`, 2026-12-16; tests in
+`crates/omega-style/tests/`):
+- `schema`, `format` and `flavor` are required. The formats are `md`, with the
+  flavors `commonmark`, `gfm` and `pandoc`, and `rst`, with `docutils`. A config
+  with no `[fixed]` fixes nothing.
+- The spacing values known so far are 1 to 4 `spaces-after-list-marker`, at
+  least 1 of `blank-lines-between-blocks`, `"preserve"` for `line-wrap`, `"lf"`
+  or `"crlf"` for `line-ending`, and either boolean for `final-newline`.
+- A `[formatter]` needs a `name` and a `version`. Its `options` are the
+  formatter's own settings: they are hashed, and Ω doesn't judge their names.
+- Integers are limited to what RFC 8785 writes exactly, up to 2^53 - 1 either
+  way.
+- A config's name is its file name without `.toml`, made of lowercase ASCII
+  letters, digits and `. _ @ + -`, starting with a letter or digit. A selector
+  is a name or a `sha256:` hash; a hash finds its config under any name. `auto`
+  names no config.
+- Where the config a name stands for is unusable, that is reported. A layer
+  further down isn't tried, since that would change what the name means.
+- Where the project and user directories are on disk is left to the first
+  command that needs them. No built-in config exists yet.
+
+Resolving a selector doesn't say that its style is proven.
 
 These drafts aren't nameable styles. A style is nameable only once it has
 passed L5 against its real formatter, and none of the formatters and style

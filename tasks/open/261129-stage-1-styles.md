@@ -152,7 +152,7 @@ document's form for the level first.
 
 ### Slice 3: style config and selector
 
-**Drafted 2026-11-29, accepted by the user 2026-12-16, not built.** The user asked for a style based
+**Drafted 2026-11-29, accepted by the user 2026-12-16; C1 to C3 built 2026-12-16.** The user asked for a style based
 on what is normal and legible in the community. README, "Config schema and
 community drafts" (**decided**), holds the schema and hash rule;
 `docs/styles/drafts/` the two configs and samples;
@@ -172,11 +172,33 @@ community drafts" (**decided**), holds the schema and hash rule;
   draft's bullet in Markdown and not in rST. Matching a document to a style
   (slices 5 and 6) has to treat the adjacent spelling as predicted, and slice
   2 could do the same.
-- The review is done (see Decisions), so the code criteria below can be built. The config fixes a file format and a hash identity, which are expensive to change once documents or project configs refer to them, which is why the schema and normalization rule were reviewed before code. Depends on slice 1 for the list of choices.
+- The review is done (see Decisions). The config fixes a file format and a hash identity, which are expensive to change once documents or project configs refer to them, which is why the schema and normalization rule were reviewed before code. Depends on slice 1 for the list of choices.
 
 - C1. Editing a config's meaning changes its hash; changing only what normalization removes doesn't (L6).
 - C2. A config declares which choices it fixes; every other choice is free.
 - C3. A selector resolves in the order project, user, built-in, and an unknown one is reported.
+
+**Built (observed, 2026-12-16).** A new crate, `crates/omega-style` (`toml`,
+`sha2`), since `omega-core` takes no parser dependency. Nothing depends on it:
+no write, projection or command changed. The choices `decided (cycle)` are in
+README, "Config schema and community drafts".
+- C1: `tests/config.rs`: the hash of a small config equals `shasum -a 256` of
+  its canonical JSON written by hand; comments, layout, key order, TOML
+  spellings and CRLF keep it; each change of a key, value or array order
+  changes it. The canonical JSON writer's escapes and key order have a unit
+  test. Both drafts' hashes equalled those of a Python `tomllib` and `json`
+  computation (`sha256:84954795…` CommonMark, `sha256:2e303595…` rST), once,
+  not kept as a test.
+- C2: `Config::fixed` and `fixed_choices`; `known_choices` lists what a format
+  has. Unknown keys and values are refused with the key they're at.
+- C3: `Store::resolve`, `tests/store.rs`, with stand-in built-in configs.
+- The drafts load but aren't built in, so their names don't resolve.
+- Not done: no proof check on resolution (slice 4), no disk locations for the
+  project and user directories, no command that shows a config.
+- `scripts/check.sh` on top of `193d5d80` in the sandbox: 1183 tests passed (0
+  failed, 4 ignored), Clippy, format, 172/172 identity round trips, both
+  self-tests and the spec print-back gate passed; then Chrome failed to start.
+  `node tools/page_test.mjs` outside the sandbox: 43 passed.
 
 ### Slice 4: proof of a first style
 
@@ -244,5 +266,4 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. Build criteria C1 to C3.
-2. Settle how the first style is proven (slice 4).
+1. Settle how the first style is proven (slice 4).

@@ -100,6 +100,8 @@ Pin notes:
 | Crate | Version | License | Role | Status |
 |---|---|---|---|---|
 | `panache-parser` | 0.38.0 | MIT | Markdown CST | **adopted via the local fork** (`omega-md`, exact version, path dependency) |
+| `toml` | 1.2.3 | MIT OR Apache-2.0 | reads style configs | **adopted** (`omega-style`) |
+| `sha2` | 0.10.9 | MIT OR Apache-2.0 | SHA-256 of a style config | **adopted** (`omega-style`) |
 | `rowan` | 0.17.0 | MIT OR Apache-2.0 | lossless tree infrastructure (rust-analyzer's); Panache uses it, and `omega-rst` will | candidate (planned for `omega-rst`) |
 | `cstree` | 0.14.0 | MIT OR Apache-2.0 | rowan alternative with interning and thread safety | candidate |
 | `tree-sitter` | 0.27.1 | MIT | runtime for the tree-sitter grammars | not chosen |

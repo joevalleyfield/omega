@@ -1,6 +1,6 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; styles are not (the style config drafts were accepted on 2026-12-16; slice 3 is ready to build)
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; styles are not applied (a config can be read, hashed and resolved by selector since 2026-12-16; no style is nameable yet)
 > **Last Sync:** 2026-12-16
 
 ## Current Focus (manual triage)
@@ -10,6 +10,13 @@
 **The Markdown parser Ω uses is up to date with upstream again.** Upstream's four new commits change no parser code, so Ω reads documents as before; our six fixes are all still carried and `scripts/check.sh` passed against the result. Both fork branches are pushed (task `261013-panache-local-fixes`; run record `tasks/recurring/runs/261216-panache-fork-maintenance.md`). Maintenance count: 0.
 
 **For the user:** (1) The finished style-config work (slice 3 of `261129-stage-1-styles`, jj change `sotmvzpk`) sits on a side branch, so the main line doesn't have it. This cycle left it alone; landing it will need a small workboard merge. **Proposed:** rebase it onto the main line. (2) The clone `../panache`, which `AGENTS.md` and the maintenance template describe, is not on disk. Was that on purpose?
+
+*2026-12-16 (style configs, `261129-stage-1-styles` slice 3).*
+
+**Ω can now read a style config, hash it and find it by selector**
+(`omega-style`). Before, the accepted drafts were text nothing read. No write or
+command changed, and the drafts aren't nameable styles. Slice 4 still waits on
+what proves a style that no external formatter produces.
 
 *PM, 2026-12-16, fourth scheduled cycle (checked title edits in the block view).*
 
