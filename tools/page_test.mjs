@@ -178,7 +178,7 @@ const clickButton = label => evaluate(`(() => {
 // ---- the tests ----
 
 const tests = [];
-const test = (name, fn, doc) => tests.push({ name, fn, doc });
+const test = (name, fn, doc, file) => tests.push({ name, fn, doc, file });
 
 test('typing with pauses in one block is one undo step, another block a second', async ({ port }) => {
   await loadPage(port);
@@ -1075,6 +1075,58 @@ test('a same-kind edit that would change the text around it is refused and put b
   assert((await serverState(port)).text === FENCED, 'the file is still as it was');
 }, FENCED);
 
+// A real Enter: with `text`, Chrome does its own insertion unless the page
+// takes the key over.
+const enter = async () => {
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+};
+const ITEMS = '- One.\n- Two.\n';
+const boxText = () => evaluate(`document.activeElement.textContent`);
+
+test('Enter in an rST list item starts the new line with the item\'s indent', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 4);
+  await enter();
+  assert((await boxText()) === 'One.\n  ', `indented, got ${JSON.stringify(await boxText())}`);
+  // A pause before going on must not take the new line away.
+  await sleep(2000);
+  await type('More.');
+  await serverText(port, '- One.\n  More.\n- Two.\n', 'the second line');
+  assert(!(await status()).includes('Refused'), await status());
+}, ITEMS, 'doc.rst');
+
+test('two Enters in an rST list item leave an empty line and start a paragraph in the item', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 4);
+  await enter();
+  await enter();
+  await type('Next.');
+  await serverText(port, '- One.\n\n  Next.\n- Two.\n', 'the new paragraph');
+}, ITEMS, 'doc.rst');
+
+test('Enter in the middle of a line indents the rest once', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 3);
+  await enter();
+  await serverText(port, '- One\n  two.\n- Two.\n', 'the split line');
+}, '- One two.\n- Two.\n', 'doc.rst');
+
+test('Enter just before an indented line keeps one indent on it', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 4);
+  await enter();
+  assert((await boxText()) === 'One\n\n  two.', `one indent, got ${JSON.stringify(await boxText())}`);
+}, '- One\n  two.\n- Two.\n', 'doc.rst');
+
+test('Enter in a Markdown list item adds nothing, since the line carries on as it is', async ({ port }) => {
+  await loadPage(port);
+  await focusLeaf(0, 4);
+  await enter();
+  await type('More.');
+  await serverText(port, '- One.\nMore.\n- Two.\n', 'the second line');
+}, ITEMS);
+
 function assert(ok, message) { if (!ok) throw new Error(message); }
 
 // ---- run ----
@@ -1088,7 +1140,7 @@ try {
   page = chrome;
   for (const t of tests) {
     const { name, fn } = t;
-    const server = await startServer(dir, 'doc.md', t.doc ?? DOC);
+    const server = await startServer(dir, t.file ?? 'doc.md', t.doc ?? DOC);
     servers.push(server);
     try {
       await fn(server);

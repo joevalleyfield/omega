@@ -54,6 +54,7 @@ A block in a reply looks like this:
 | `offset` | 1 for a section (its title is shown as `text`), otherwise 0 |
 | `opaque` | whether the construct is opaque (round-trips, not editable inside) |
 | `from`, `to` | where it sits in the file text, in UTF-16 units |
+| `indent` | only on a leaf whose later lines must be indented: what a line added by Enter starts with (an rST list item's or quote's indent; a code block's, in Markdown too). Absent where an unindented line stays in the block, as in a Markdown paragraph, or where the block has no container |
 | `text` | a leaf's whole text with surrounding whitespace trimmed (a `locked` block's is raw, below); a section's title; empty for other containers |
 | `children` | the nested blocks |
 | `lock` | on a `locked` block alone: why it is there and how far it reaches (below) |

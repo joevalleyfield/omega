@@ -947,8 +947,31 @@ function makeEditable(el, node, row) {
       el.dataset.dirty = ''; el.textContent = byId.get(node.id)?.text ?? node.text; el.classList.remove('refused');
       el.blur(); return;
     }
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing) {
+      const now = byId.get(node.id) ?? node;
+      if (now.indent) { e.preventDefault(); indentedNewline(el, now); return; }
+    }
     arrowOn(el, e);
   });
+}
+
+// Enter in a block whose later lines must be indented (an rST list item): the
+// new line starts with that indent. A line holding only the indent is left
+// empty, and space after the caret is not added to it (in code it is content).
+function indentedNewline(el, node) {
+  const sel = getSelection();
+  if (!sel.rangeCount) return;
+  const range = sel.getRangeAt(0), upTo = document.createRange();
+  upTo.selectNodeContents(el); upTo.setEnd(range.startContainer, range.startOffset);
+  const text = el.textContent;
+  const start = upTo.toString().length, end = start + range.toString().length;
+  let before = text.slice(0, start), after = text.slice(end);
+  const line = before.lastIndexOf('\n') + 1;
+  if (line > 0 && !before.slice(line).trim()) before = before.slice(0, line);
+  if (node.kind !== 'code') after = after.replace(/^[ \t]+/, '');
+  el.textContent = before + '\n' + node.indent + after;
+  setCaret(el, before.length + 1 + node.indent.length);
+  el.dispatchEvent(new InputEvent('input', { bubbles: true }));
 }
 
 // An arrow at the first or last character goes on to the next editable text.
@@ -1114,7 +1137,9 @@ async function doCommitBlock(el, leaving) {
   const id = block.dataset.id;
   let text = el.textContent;
   el.dataset.dirty = '';
-  if (text === byId.get(id)?.text) return;
+  // A new line with nothing on it yet isn't sent: the server would trim it
+  // away and the redraw would take it from under the caret.
+  if (text === byId.get(id)?.text || (byId.get(id)?.kind !== 'section' && text.trimEnd() === byId.get(id)?.text)) return;
   const was = state.text;
   const isTitle = byId.get(id)?.kind === 'section';
   let j = await post('/op', { ids: id, op: isTitle ? 'title' : 'replace', text, group: el.dataset.group || '' });

@@ -13,7 +13,7 @@
 
 *PM, 2026-12-16, fourth scheduled cycle (checked title edits in the block view).*
 
-**Renaming a heading in the block view is now checked, like `omega replace`.** Before, a Markdown title edited to `- x` made the section vanish and the page said `ok`; now the page refuses in plain words and changes nothing (task `261216-block-view-checked-text-edits`; omega `405bff37`). **Then, on the user's yes (decided by the user, 2026-12-16):** a typed block edit that keeps the block the same kind is now checked too, and one that changes its kind is accepted with a note saying what it became; the task is closed. The Text pane stays unchecked. Undo and follow stay unchecked (**decided (cycle)**: they restore whole texts). Left: in rST, an unindented new line in a list item, or `::` typed before an indented block, is refused and the old text returns on leaving the box (omega `cd0606dd`). The PM reran the 54 wire tests (passed); the engineer ran `scripts/check.sh` (all but the page test inside the sandbox) and the 43 page tests outside it. Parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle maintains the fork.
+**Renaming a heading in the block view is now checked, like `omega replace`.** Before, a Markdown title edited to `- x` made the section vanish and the page said `ok`; now the page refuses in plain words and changes nothing (task `261216-block-view-checked-text-edits`; omega `405bff37`). **Then, on the user's yes (decided by the user, 2026-12-16):** a typed block edit that keeps the block the same kind is now checked too, and one that changes its kind is accepted with a note saying what it became; the task is closed. The Text pane stays unchecked. Also on the user's yes (2026-12-16), Enter in an rST list item in the page now starts the new line with the item's indent, so that typing is no longer refused there (task `261216-block-view-enter-indent`, closed). Undo and follow stay unchecked (**decided (cycle)**: they restore whole texts). Left: in rST, an unindented new line in a list item, or `::` typed before an indented block, is refused and the old text returns on leaving the box (omega `cd0606dd`). The PM reran the 54 wire tests (passed); the engineer ran `scripts/check.sh` (all but the page test inside the sandbox) and the 43 page tests outside it. Parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle maintains the fork.
 
 *PM, 2026-12-15, third scheduled cycle (replacing a block in the file's own format).*
 
@@ -796,6 +796,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261216-block-view-enter-indent`]** - `wire.rs` `a_leaf_carries_the_indent_a_new_line_needs`; 55 passed.
 - **[`261216-block-view-checked-text-edits`]** - `wire.rs`: `a_title_that_would_not_read_as_a_title_is_refused_and_changes_nothing`, `a_block_edit_that_would_change_it
 - **[`261215-sem-text-listing`]** - `crates/omega-cli/tests/sem_text.rs` (8 tests): number, depth, kind, spans and text per row; plain `sem` unchanged; he
 - **[`261215-cli-write-in-place`]** - `crates/omega-cli/tests/write.rs` (10 tests): write equals the printed result and prints nothing on stdout; `-w` and `
@@ -805,5 +806,4 @@ Markdown round trips).
 - **[`261201-rst-tab-indent-in-containers`]** - [x] The reported document comes back with the meaning docutils gave it
 - **[`261201-move-tab-indented-block-refused`]** Implemented 2026-12-03 (engineer): `Session::move_block` tries again after an
 - **[`261201-line-ending-dialects`]** Closed 2026-12-13: finding 1 (cycle 2026-12-12, omega `f6983e16`) and the added-line rule with finding 2's `move` (cycle
-- **[`261130-rst-literal-shared-indent`]** Closed 2026-11-30: code whose lines all begin with a space keeps its text through rST. All observed that day.
 <!-- WORKBOARD:CLOSED:END -->

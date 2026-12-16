@@ -336,6 +336,14 @@ impl<E: Embed> Session<E> {
         }
     }
 
+    /// What a later line of the block `id` names starts with in the source,
+    /// to stay inside its containers: a list item's indent, a quote's marker.
+    /// Empty for a block of the document or a section, and for an unknown ID.
+    pub fn continuation_prefix(&self, id: Id) -> String {
+        self.node(id)
+            .map_or_else(String::new, |node| self.continuation(&[node]))
+    }
+
     /// The document as text. In stage 0 this is the source with every write
     /// applied, byte for byte.
     pub fn flush(&self) -> &str {

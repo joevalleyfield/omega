@@ -1731,6 +1731,29 @@ fn a_block_edit_inside_a_container_is_checked_and_written_as_sent() {
     }
 }
 
+/// A leaf says what a new line must start with only where a line without it
+/// would leave the block (docs/block-view-wire.md, `indent`).
+#[test]
+fn a_leaf_carries_the_indent_a_new_line_needs() {
+    for (name, doc, kind, indent) in [
+        ("indent.rst", "- One.\n- Two.\n", "paragraph", Some("  ")),
+        ("indent-flow.rst", "One.\n", "paragraph", None),
+        ("indent.md", "- One.\n- Two.\n", "paragraph", None),
+        ("indent-code.md", "- ```\n  a\n  ```\n", "code", Some("  ")),
+    ] {
+        let server = Server::start(name, doc);
+        let state = server.get("/state");
+        assert!(state.contains(&format!("\"kind\":\"{kind}\"")), "{state}");
+        match indent {
+            Some(indent) => assert!(
+                state.contains(&format!("\"indent\":\"{indent}\"")),
+                "{name}: {state}"
+            ),
+            None => assert!(!state.contains("\"indent\""), "{name}: {state}"),
+        }
+    }
+}
+
 /// The verbatim form of another format's locked text is an ordinary opaque
 /// block here, so it isn't given the name a real lock has.
 #[test]

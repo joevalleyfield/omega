@@ -40,5 +40,5 @@ A typed edit that keeps a block the same kind is checked; one that changes its k
 - Operator check on copies of AGENTS.md, a CRLF corpus file and rST files: same-kind edits changed only the typed lines (CRLF kept), a heading and a split reported themselves, an unindented line in an rST list item was refused with the file unchanged and accepted once indented.
 
 ## Known limits (not blockers)
-- In an rST list item, a new line without the item's indent is refused until indented; leaving the box first puts the old text back. Before, it was written and broke the list.
+- In an rST list item, a new line without the item's indent is refused until indented; leaving the box first puts the old text back. Before, it was written and broke the list. Superseded for Enter by `261216-block-view-enter-indent` (user, 2026-12-16): the page now adds the indent; pasted lines still need it.
 - An rST paragraph given a closing `::` before an indented block is refused (it would make that block literal); the Text pane can do it.

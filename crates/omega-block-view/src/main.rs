@@ -865,8 +865,23 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
         }
         _ => String::new(),
     };
+    // What the page puts at the start of a line added by Enter, where a line
+    // without it would leave the block: indentation in rST, and in code.
+    let indent = if container {
+        String::new()
+    } else {
+        session.continuation_prefix(id)
+    };
+    let indented = !indent.is_empty()
+        && indent.chars().all(|c| c == ' ' || c == '\t')
+        && (session.embedder().format() == "rst" || node.kind == Kind::CodeBlock);
+    let indent = if indented {
+        format!(",\"indent\":{}", quote(&indent))
+    } else {
+        String::new()
+    };
     format!(
-        "{{\"id\":{},\"kind\":{},\"level\":{level},\"container\":{},\"offset\":{},\"opaque\":{},\"from\":{},\"to\":{},\"text\":{},\"children\":[{}]{lock}}}",
+        "{{\"id\":{},\"kind\":{},\"level\":{level},\"container\":{},\"offset\":{},\"opaque\":{},\"from\":{},\"to\":{},\"text\":{},\"children\":[{}]{lock}{indent}}}",
         quote(&token(id)),
         quote(&name),
         container,
