@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-17, scheduled cycle (adding to a document).*
+
+**An agent can now add a list item or a new section to a file in one step: `omega insert [-w] FILE LIST_ROW end TEXT` and `omega insert-section [-w] FILE ROW end TITLE [TEXT]`** (task `261217-add-list-items-and-sections`, closed). Before, adding an item meant rewriting the whole list, and no command added a section. These are the commonest edits to a task list or a log. The new item copies the list's bullet or numbering, spacing and line endings, and `sub` adds under an item. Refused writes now give a reason in words with the row numbers you passed. These choices are **decided (cycle)**, README "Adding items and sections", for you to overturn. Left: the block view still adds no list items; an agent still cannot read one block's own bytes in full. **Next in line (proposed):** styles, slice 5 (`261129-stage-1-styles`: keep a style name plus its exceptions instead of the whole source as formatting), which your answer of 2026-12-16 unblocked and which is the largest open uncertainty. Parser fork did not move; nothing pushed. Maintenance count: 2.
+
 *PM, 2026-12-16, sixth scheduled cycle (everyday edits on real documents).*
 
 **An agent can now tick a checkbox: `omega task [-w] FILE ROW open|done`.** It changes the one character in the box. Before, ticking a box through Ω either did nothing while reporting success, or wrote a second box, and the rST view dropped every box without saying so. Chosen because agents keep task lists as files of record, and nobody had tried the everyday edits end to end. The trial found that changing item text, adding a paragraph, changing a table cell, deleting and retitling all work (task `261216-task-item-checkbox-state`, closed). **Next in line:** there is no direct way to add an item to a list, and no command adds a section; the agent has to rewrite the whole list or go through `save-view`. **Proposed:** add-item is the next cycle's issue.
