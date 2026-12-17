@@ -589,6 +589,8 @@ impl Projector<'_> {
     fn list(&mut self, id: NodeId) -> Vec<String> {
         let items = self.tree.node(id).children.clone();
         let markers = list_markers(self.tree, id);
+        // Where any item has a checkbox, a comment before the list says so.
+        let tasks = items.iter().any(|&item| self.attr(item, "task").is_some());
         let mut rendered: Vec<(String, Vec<String>)> = Vec::new();
         for (&item, marker) in items.iter().zip(markers) {
             let children = self.tree.node(item).children.clone();
@@ -605,6 +607,9 @@ impl Projector<'_> {
             if children.first().is_some_and(|&c| self.is_indented_quote(c)) {
                 lines.splice(0..0, ["..".to_owned(), String::new()]);
             }
+            if tasks {
+                self.write_task(item, &children, &mut lines);
+            }
             rendered.push((marker, lines));
         }
         // docutils takes an enumerated item for a paragraph when the next
@@ -617,6 +622,9 @@ impl Projector<'_> {
                 .iter()
                 .any(|(_, lines)| lines.iter().any(String::is_empty));
         let mut out = Vec::new();
+        if tasks {
+            out.extend([carrier::TASKS_COMMENT.to_owned(), String::new()]);
+        }
         for (n, (marker, lines)) in rendered.into_iter().enumerate() {
             if n > 0 && loose {
                 out.push(String::new());
@@ -630,6 +638,35 @@ impl Projector<'_> {
             out.extend(indent(lines.collect(), width));
         }
         out
+    }
+
+    /// In a list under a [`carrier::TASKS_COMMENT`], writes `item`'s checkbox
+    /// before its text, or escapes text that would be read as one.
+    fn write_task(&self, item: NodeId, children: &[NodeId], lines: &mut Vec<String>) {
+        let paragraph = children
+            .first()
+            .is_some_and(|&c| self.tree.node(c).kind == Kind::Paragraph);
+        // The paragraph's first line of text: after its own comment, if any.
+        let first = if lines.first().is_some_and(|l| l.starts_with(".. omega:")) {
+            2
+        } else {
+            0
+        };
+        let line = lines.get_mut(first).filter(|_| paragraph);
+        match (self.attr(item, "task"), line) {
+            (Some(state), line) => {
+                let checkbox = if state == "done" { "[x]" } else { "[ ]" };
+                match line {
+                    Some(line) => *line = format!("{checkbox} {line}"),
+                    // No text to stand before: `\\ ` is a paragraph of nothing.
+                    None => {
+                        lines.splice(0..0, [format!("{checkbox} \\ "), String::new()]);
+                    }
+                }
+            }
+            (None, Some(line)) if carrier::task_box(line).is_some() => line.insert(0, '\\'),
+            _ => {}
+        }
     }
 
     // Inline content.

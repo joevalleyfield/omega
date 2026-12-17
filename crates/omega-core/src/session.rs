@@ -17,10 +17,12 @@ use crate::tree::{Kind, NodeId, Tree};
 mod put;
 mod replace;
 mod save;
+mod task;
 
 pub use put::{PutError, Via};
 pub use replace::{Change, ReplaceError};
 pub use save::{SaveError, Saved};
+pub use task::TaskError;
 
 /// A front end: turns source text into a semantic [`Tree`] whose spans
 /// index into that text. Implemented by `omega-md` and `omega-rst`.

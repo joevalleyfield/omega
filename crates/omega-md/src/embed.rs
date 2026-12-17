@@ -269,6 +269,15 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
     }
 }
 
+/// The state of a list item's checkbox, if it begins with one. The parser
+/// takes `[ ]`, `[x]` or `[X]` followed by a space and text for one.
+fn task_state(item: &SyntaxNode) -> Option<&'static str> {
+    item.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| t.kind() == Md::TASK_CHECKBOX)
+        .map(|t| if t.text() == "[ ]" { "open" } else { "done" })
+}
+
 /// A mapped node's attributes and content.
 fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree) {
     match kind {
@@ -326,6 +335,12 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree) {
             if let Some(text) = node.children().find(|c| c.kind() == Md::LINK_TEXT) {
                 inline(&text, id, tree, false);
             }
+        }
+        Kind::ListItem => {
+            if let Some(state) = task_state(node) {
+                tree.set_attr(id, "task", state);
+            }
+            walk(node, id, tree);
         }
         Kind::ThematicBreak => {}
         _ => walk(node, id, tree),

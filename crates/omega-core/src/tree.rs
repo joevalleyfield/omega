@@ -17,6 +17,7 @@ use std::ops::Range;
 /// | `CodeBlock` | `value` (the content), `language` if given |
 /// | `Link` | `target` (only links whose target is written inline; reference-style links are opaque in v0) |
 /// | `OrderedList` | `start` (decimal) |
+/// | `ListItem` | `task` (`"open"` or `"done"`) if it begins with a checkbox, `[ ]` or `[x]`, which its content doesn't hold (README, "Task items") |
 /// | `Math` | `source`: the LaTeX as the author wrote it, without delimiters, after the format's own unescaping; `display` (`"true"`) for a displayed equation, absent for inline math |
 /// | `Opaque` | `raw`, when the opaque's exact text differs from its source spans: it arrived in a carrier, or its spans include container prefixes (a Markdown block quote's `> `) that aren't its own |
 ///

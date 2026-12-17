@@ -135,6 +135,7 @@ impl Embed for Rst {
             hard: None,
             title_hard: None,
             tab_text: None,
+            checkbox: 0,
         };
         embedder.document(&cst);
         embedder.respell_tabs();
@@ -229,6 +230,9 @@ struct Embedder<'a> {
     /// The text node that a carried tab was last added to, so the text
     /// beside the tab joins it: `a`, a tab and `b` are one run of text.
     tab_text: Option<NodeId>,
+    /// While the first paragraph of a task item is read: the bytes its
+    /// checkbox takes, which are not its text.
+    checkbox: usize,
 }
 
 impl Embedder<'_> {
@@ -608,6 +612,74 @@ impl Embedder<'_> {
         None
     }
 
+    /// Where the [`carrier::TASKS_COMMENT`] before `list` starts, if one is
+    /// there with only blank lines between.
+    fn tasks_comment(&self, list: &SyntaxNode) -> Option<usize> {
+        let mut before = list.prev_sibling_or_token();
+        while let Some(element) = before {
+            match element {
+                NodeOrToken::Node(node) if node.kind() == SyntaxKind::BLANK_LINE => {
+                    before = node.prev_sibling_or_token();
+                }
+                NodeOrToken::Node(node) => {
+                    return (node.kind() == SyntaxKind::COMMENT
+                        && self.raw_block(&node).trim() == carrier::TASKS_COMMENT)
+                        .then(|| range(&node).start);
+                }
+                NodeOrToken::Token(token) => before = token.prev_sibling_or_token(),
+            }
+        }
+        None
+    }
+
+    /// Whether a list is the next thing after `comment`, blank lines aside.
+    fn list_after(comment: &SyntaxNode) -> bool {
+        std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
+            .find(|n| n.kind() != SyntaxKind::BLANK_LINE)
+            .is_some_and(|n| {
+                matches!(
+                    n.kind(),
+                    SyntaxKind::BULLET_LIST | SyntaxKind::ENUMERATED_LIST
+                )
+            })
+    }
+
+    /// The first block of `item`: blank lines and a paragraph's own
+    /// hard-breaks comment aside.
+    fn first_of(&self, item: &SyntaxNode) -> Option<SyntaxNode> {
+        item.children().find(|n| match n.kind() {
+            SyntaxKind::BLANK_LINE => false,
+            SyntaxKind::COMMENT => carrier::decode_hard_breaks(&self.raw_block(n)).is_none(),
+            _ => true,
+        })
+    }
+
+    /// The checkbox `paragraph` begins with, if it is the first paragraph of
+    /// an item of a list under a [`carrier::TASKS_COMMENT`].
+    fn task_of(&self, paragraph: &SyntaxNode) -> Option<(bool, usize)> {
+        let item = paragraph.parent()?;
+        if item.kind() != SyntaxKind::LIST_ITEM {
+            return None;
+        }
+        // Only blank lines and comments on the paragraph come before it.
+        if self.first_of(&item)? != *paragraph {
+            return None;
+        }
+        self.tasks_comment(&item.parent()?)?;
+        // A paragraph under a comment begins with its indentation.
+        let text = &self.source[range(paragraph)];
+        let after = text.trim_start_matches([' ', '\t']);
+        carrier::task_box(after).map(|(done, len)| (done, text.len() - after.len() + len))
+    }
+
+    /// Whether the list item `item` has a checkbox, and if so whether it is
+    /// ticked.
+    fn task_item(&self, item: &SyntaxNode) -> Option<bool> {
+        self.first_of(item)
+            .and_then(|first| self.task_of(&first))
+            .map(|(done, _)| done)
+    }
+
     /// Whether the hard-breaks comment `comment` is read with the paragraph
     /// after it.
     fn hard_breaks_apply(&self, comment: &SyntaxNode) -> bool {
@@ -678,9 +750,16 @@ impl Embedder<'_> {
         match node.kind() {
             BLANK_LINE => {}
             PARAGRAPH => {
+                let checkbox = self.task_of(node);
+                if checkbox.is_some_and(|(_, len)| self.source[r.start + len..r.end].trim() == "\\")
+                {
+                    // A box before a block that is not text.
+                    return;
+                }
+                self.checkbox = checkbox.map_or(0, |(_, len)| len);
                 let (start, ends) = match self.hard_breaks_before(node) {
                     Some((start, ends)) => (start, Some(ends)),
-                    None => (r.start, None),
+                    None => (r.start + self.checkbox, None),
                 };
                 let id = self.tree.push(parent, Kind::Paragraph, vec![start..r.end]);
                 let elems: Vec<Element> = node.children_with_tokens().collect();
@@ -694,13 +773,27 @@ impl Embedder<'_> {
                     BULLET_LIST => Kind::BulletList,
                     _ => Kind::ListItem,
                 };
-                let id = self.tree.push(parent, kind, vec![r]);
+                // A list's comment about its checkboxes is part of it.
+                let start = match node.kind() {
+                    BULLET_LIST => self.tasks_comment(node).unwrap_or(r.start),
+                    _ => r.start,
+                };
+                let id = self.tree.push(parent, kind, vec![start..r.end]);
+                if node.kind() == LIST_ITEM
+                    && let Some(done) = self.task_item(node)
+                {
+                    let state = if done { "done" } else { "open" };
+                    self.tree.set_attr(id, "task", state);
+                }
                 for child in node.children() {
                     self.block(id, &child);
                 }
             }
             ENUMERATED_LIST => {
-                let id = self.tree.push(parent, Kind::OrderedList, vec![r]);
+                let start = self.tasks_comment(node).unwrap_or(r.start);
+                let id = self
+                    .tree
+                    .push(parent, Kind::OrderedList, vec![start..r.end]);
                 let marker = node
                     .children()
                     .find(|c| c.kind() == LIST_ITEM)
@@ -732,6 +825,10 @@ impl Embedder<'_> {
             COMMENT => {
                 let text = self.raw_block(node);
                 if text.trim() == ".." {
+                    return;
+                }
+                if text.trim() == carrier::TASKS_COMMENT && Self::list_after(node) {
+                    // An annotation on the list after it.
                     return;
                 }
                 if carrier::decode_hard_breaks(&text).is_some() && self.hard_breaks_apply(node) {
@@ -915,7 +1012,21 @@ impl Embedder<'_> {
     /// nodes under `parent`. `edges` trims the value at the start and end of
     /// a paragraph or title.
     fn inline(&mut self, parent: NodeId, elems: &[Element], edges: bool) {
-        for seg in self.segments(elems, true, edges) {
+        let mut checkbox = std::mem::take(&mut self.checkbox);
+        for mut seg in self.segments(elems, true, edges) {
+            if checkbox > 0 {
+                // The box is plain text, at the start of the first run.
+                checkbox = 0;
+                if let Seg::Text(value, span) = &mut seg {
+                    let rest = value.get(3..).unwrap_or("").trim_start_matches([' ', '\n']);
+                    *value = rest.to_owned();
+                    let after = self.source[span.start..span.end].get(3..).unwrap_or("");
+                    span.start = span.end - after.trim_start_matches([' ', '\t']).len();
+                    if value.is_empty() {
+                        continue;
+                    }
+                }
+            }
             match seg {
                 Seg::Text(value, span) => self.text(parent, value, span),
                 Seg::Node(node) => self.inline_node(parent, &node),

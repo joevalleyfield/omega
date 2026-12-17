@@ -119,7 +119,7 @@ when the server ends is stopped (proposed;
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
 | Writes through a foreign view | A first slice: replace or insert blocks spelled in the other format, both directions. PutGet holds byte for byte for content in the view's own spelling and by meaning otherwise, which is what it promises (see [Writes through a foreign view](#writes-through-a-foreign-view-proposed)). Saving a whole edited view is a first slice too (see [Saving a whole edited view](#saving-a-whole-edited-view-proposed)). |
-| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
+| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype`, `set_task` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
 | Loss codes | `view --as` reports them ([loss codes](#loss-codes)). |
@@ -1102,7 +1102,8 @@ what it always did.
   bytes (all its spans, joined), never reconstructed, so what an agent reads
   is what is in the file. A heading (`Title`) shows its text without the
   markers or the underline. Rows that only contain other blocks (the document,
-  sections, quotes, lists, list items) have no excerpt.
+  sections, quotes, lists, list items) have no excerpt, except that a list
+  item with a checkbox shows it, `"[ ]"` or `"[x]"` ([task items](#task-items)).
 - `decided (cycle)`: one line per row. A line break, tab or other control
   character is written as a JSON escape (`\n`, `\r`, `\t`, `\u001b`), so a
   CRLF file's line endings stay visible. A row longer than 72 characters is
@@ -1110,6 +1111,57 @@ what it always did.
 - `decided (cycle)`: a locked or opaque row prints the marker `<locked>` or
   `<opaque>` in place of an excerpt: Ω doesn't read its content, so the
   listing doesn't present it ([locked blocks](#locked-blocks)).
+
+### Task items
+
+*Proposed*, with the rules below `decided (cycle)` (engineer, 2026-12-16,
+`tasks/closed/261216-task-item-checkbox-state.md`). A list item that begins
+with `[ ]`, `[x]` or `[X]` is a task item, and the box is part of what it
+says: the `ListItem` node has `task` = `open` or `done`, and its paragraph's
+text begins after the box. Before, no node held the box: two documents that
+differed only in a tick meant the same, so a write that only ticked one was
+taken as no change, and the rST view dropped every box without saying so.
+
+- `decided (cycle)`: **which items.** The Markdown ones are those the parser
+  reads a checkbox on: the box, a space and text on the marker's line, in
+  bullet and ordered lists alike. It reads them in all three flavors, so Ω
+  does too, although CommonMark itself has only literal brackets there. `[x]`
+  and `[X]` mean the same, and which is written is trivia.
+- `decided (cycle)`: **setting a box.** `omega task [--flavor F] [-w] FILE ROW
+  open|done` takes the row of a task item, or of the first paragraph in one
+  (the row `sem --text` shows the item's words on). It is `Session::set_task`:
+  only the byte inside the box changes, and it is accepted only if the
+  document reads back as it was with that item's state changed. A tick is
+  written `X` in a document whose ticks are all `X`, else `x`. A box that
+  already says so changes nothing. Any other row is refused. A box can't be
+  added or removed this way.
+- `decided (cycle)`: **`replace` and the box.** The box isn't part of the
+  paragraph's text, so `replace` on a task item's paragraph keeps it. TEXT
+  that begins with a box is written as given, and gives a second, literal one;
+  the command says so on standard error. Replacing a whole list takes TEXT's
+  boxes.
+- `decided (cycle)`: **in rST.** rST has no checkbox: docutils reads `[ ]` as
+  text. The rST view keeps the box as that text, which an rST reader
+  understands, and puts a comment before each list that has a task item:
+
+  ```rst
+  .. omega:tasks
+
+  - [ ] one
+  - [x] two
+  - \[ ] literal brackets
+  ```
+
+  Under `.. omega:tasks`, an item whose first paragraph begins with a box, a
+  space and more on that line is a task item, and the box is not its text;
+  an escaped `\[` is text, as in any rST. A box before a first block that is
+  no paragraph is written `[ ] \ `. The comment names no items, so items may
+  be added, removed, reordered and ticked in the view and saved back
+  ([saving a whole edited view](#saving-a-whole-edited-view)). It belongs to
+  its list's bytes. Without the comment, rST reads as it did.
+- *Known limit* (*inferred*): a structured write that would take a task item
+  out from under its comment (a move to another list, say) is refused by the
+  check, not rewritten.
 
 ### Sessions
 
@@ -1562,6 +1614,9 @@ Markdown or MyST with cell markers).
 
 *Observed, 2026-10-12 (`261012-cross-format-projection`). These are the first
 carrier choices, written so later styles can offer others.*
+
+**rST+Ω task lists** (`omega-rst`): the comment `.. omega:tasks` before a list
+says its items' leading boxes are checkboxes ([task items](#task-items)).
 
 **CommonMark+Ω** (`omega-md`, `project.rs`). All valid CommonMark.
 - **Block carrier:** an HTML comment. The first line names the format and

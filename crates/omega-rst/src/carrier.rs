@@ -624,6 +624,25 @@ pub(crate) fn hard_breaks_comment(ends: &[usize]) -> String {
     format!(".. omega:hard-breaks {}", list.join(" "))
 }
 
+/// The comment before a list that says its items' leading `[ ]` and `[x]`
+/// are checkboxes (README, "Task items"). Without it they are text, as
+/// docutils reads them.
+pub(crate) const TASKS_COMMENT: &str = ".. omega:tasks";
+
+/// The checkbox `line` begins with, if it begins with one and has more on the
+/// line: whether it is ticked, and how many bytes the box and the space after
+/// it take.
+pub(crate) fn task_box(line: &str) -> Option<(bool, usize)> {
+    let done = match line.get(..3)? {
+        "[ ]" => false,
+        "[x]" | "[X]" => true,
+        _ => return None,
+    };
+    let rest = line[3..].split(['\n', '\r']).next().unwrap_or("");
+    let text = rest.trim_start_matches([' ', '\t']);
+    (!text.is_empty() && text.len() < rest.len()).then(|| (done, 3 + rest.len() - text.len()))
+}
+
 /// The line ends a comment's text gives, if it is a [`hard_breaks_comment`].
 pub(crate) fn decode_hard_breaks(text: &str) -> Option<Vec<usize>> {
     let rest = text.trim().strip_prefix(".. omega:hard-breaks ")?;

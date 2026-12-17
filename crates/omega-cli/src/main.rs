@@ -24,6 +24,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega retype [--flavor FLAVOR] FILE ROW heading:LEVEL|paragraph
        omega shift [--flavor FLAVOR] FILE ROW BY
        omega replace [--flavor FLAVOR] FILE ROW TEXT|-
+       omega task [--flavor FLAVOR] FILE ROW open|done
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega spellings [--flavor FLAVOR] FILE.md|FILE.rst
        omega get [--flavor FLAVOR] FILE ROW
@@ -35,7 +36,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega --version
 
 --write (-w), before FILE, on delete, insert, move, split, merge, retype,
-shift, replace, put, put-insert and save-view replaces FILE with the result instead of
+shift, replace, task, put, put-insert and save-view replaces FILE with the result instead of
 printing it, only if the write was accepted: atomically (a temporary file in
 the same directory, renamed over it), keeping its permissions, and refusing
 (exit 2) if FILE changed since it was read. It prints no document, and says
@@ -56,7 +57,8 @@ line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
 each node's attributes as key=JSON-string pairs. --text prints
 `row depth kind spans excerpt` instead: row is the number the editing commands
 take, excerpt a one-line JSON string of the node's source text (cut at 72
-characters; `<locked>` or `<opaque>` for those, nothing for containers).
+characters; `<locked>` or `<opaque>` for those, nothing for containers, but
+`\"[ ]\"` or `\"[x]\"` for a list item with a checkbox).
 README, \"Listing rows with text\". `Locked:md` is text the
 front end can't read faithfully, kept verbatim. delete and move take such a
 block whole, its bytes unchanged; nothing looks or writes inside it, and it
@@ -85,6 +87,9 @@ it is accepted only if re-reading it gives the old document with that block
 replaced by what TEXT says and no byte changed outside the block; otherwise it
 says why and exits 1. Sections and list items themselves, locked blocks and
 inline rows are refused. README, \"Replacing a block in the file's own format\".
+task ticks (`done`) or clears (`open`) the checkbox of the list item at ROW,
+or at the item whose first paragraph is at ROW. Only the byte inside the box
+changes. README, \"Task items\".
 shift moves the heading of the section at ROW up (BY negative) or down past
 BY blocks, changing which blocks the section holds. It stops at any other
 heading.
@@ -150,6 +155,7 @@ fn main() -> ExitCode {
         Some("save-view") => save_view(&args[1..]),
         Some("delete") => delete(&args[1..]),
         Some("replace") => replace(&args[1..]),
+        Some("task") => task(&args[1..]),
         Some("insert") => edit("insert", &args[1..]),
         Some("move") => edit("move", &args[1..]),
         Some("split") => edit("split", &args[1..]),
@@ -168,7 +174,7 @@ fn main() -> ExitCode {
 }
 
 /// The commands that edit a document, and so accept `--write`.
-const EDITING: [&str; 11] = [
+const EDITING: [&str; 12] = [
     "delete",
     "insert",
     "move",
@@ -177,6 +183,7 @@ const EDITING: [&str; 11] = [
     "retype",
     "shift",
     "replace",
+    "task",
     "put",
     "put-insert",
     "save-view",
@@ -445,7 +452,11 @@ fn sem(args: &[String]) -> ExitCode {
                 .collect();
             let rows = tree.outline().into_iter().zip(attrs).zip(children);
             for (row, (((depth, kind, spans), attrs), kids)) in rows.enumerate() {
-                let excerpt = text.then(|| row_excerpt(&tree, &source, &kind, &spans, &kids));
+                let excerpt = text.then(|| match attrs.get("task").map(String::as_str) {
+                    Some("done") => json_string("[x]"),
+                    Some(_) => json_string("[ ]"),
+                    None => row_excerpt(&tree, &source, &kind, &spans, &kids),
+                });
                 let kind = match kind {
                     omega_core::Kind::Section { level } => format!("Section:{level}"),
                     omega_core::Kind::Opaque { format, kind } => format!("Opaque:{format}:{kind}"),
@@ -738,7 +749,7 @@ fn replace(args: &[String]) -> ExitCode {
         Format::Markdown => replace_row(Panache::new(flavor), source, row, &text),
     };
     match result {
-        Ok(text) => finish(path, &text, &[]),
+        Ok((text, notes)) => finish(path, &text, &notes),
         Err(problem) => {
             eprintln!("omega: {path}: {problem}");
             ExitCode::from(1)
@@ -751,6 +762,81 @@ fn replace_row<E: omega_core::Embed>(
     source: String,
     row: usize,
     text: &str,
+) -> Result<(String, Vec<String>), String> {
+    let mut session = omega_core::Session::open(embedder, source);
+    let Some(&node) = session.tree().preorder().get(row) else {
+        return Err(format!("no row {row}"));
+    };
+    let id = session.id(node);
+    // A task item's box is not part of its text, so a box in TEXT would be a
+    // second one.
+    let boxed = session.tree().node(node).kind != omega_core::Kind::Title
+        && session.task_item(id).is_some()
+        && ["[ ]", "[x]", "[X]"].iter().any(|b| text.starts_with(b));
+    session
+        .replace_block(id, text)
+        .map_err(|e| format!("row {row} not replaced: {e}"))?;
+    let notes = boxed.then(|| {
+        "note: the item keeps its own checkbox, so the box in the new text is plain text \
+         after it; `omega task` ticks or clears the checkbox"
+            .to_owned()
+    });
+    Ok((session.flush().to_owned(), notes.into_iter().collect()))
+}
+
+/// `task`: tick or clear a list item's checkbox.
+fn task(args: &[String]) -> ExitCode {
+    let mut flavor = Flavor::default();
+    let mut rest = args;
+    let (path, row, state) = loop {
+        match rest {
+            [flag, name, tail @ ..] if flag == "--flavor" => match Flavor::from_name(name) {
+                Some(f) => {
+                    flavor = f;
+                    rest = tail;
+                }
+                None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+            },
+            [path, row, state] => break (path, row, state),
+            _ => return usage_error(Some("task takes [--flavor FLAVOR] FILE ROW open|done")),
+        }
+    };
+    let Ok(row) = row.parse::<usize>() else {
+        return usage_error(Some("task needs a row number from `omega sem`"));
+    };
+    let done = match state.as_str() {
+        "done" => true,
+        "open" => false,
+        _ => return usage_error(Some("task sets a box to open or done")),
+    };
+    let Some(format) = Format::from_path(std::path::Path::new(path)) else {
+        return usage_error(Some("task needs a .md or .rst file"));
+    };
+    let source = match read_source(path) {
+        Ok(source) => source,
+        Err(problem) => {
+            eprintln!("{problem}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match format {
+        Format::Rst => task_row(Rst, source, row, done),
+        Format::Markdown => task_row(Panache::new(flavor), source, row, done),
+    };
+    match result {
+        Ok(text) => finish(path, &text, &[]),
+        Err(problem) => {
+            eprintln!("omega: {path}: {problem}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn task_row<E: omega_core::Embed>(
+    embedder: E,
+    source: String,
+    row: usize,
+    done: bool,
 ) -> Result<String, String> {
     let mut session = omega_core::Session::open(embedder, source);
     let Some(&node) = session.tree().preorder().get(row) else {
@@ -758,8 +844,8 @@ fn replace_row<E: omega_core::Embed>(
     };
     let id = session.id(node);
     session
-        .replace_block(id, text)
-        .map_err(|e| format!("row {row} not replaced: {e}"))?;
+        .set_task(id, done)
+        .map_err(|e| format!("row {row} not changed: {e}"))?;
     Ok(session.flush().to_owned())
 }
 

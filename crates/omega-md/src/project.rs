@@ -636,8 +636,17 @@ impl Writer<'_> {
             // An item's first block starts on the marker's line, a block
             // carrier included (CommonMark starts an HTML block there).
             self.items.set(self.items.get() + 1);
-            let lines = self.blocks(children);
+            let mut lines = self.blocks(children);
             self.items.set(self.items.get() - 1);
+            if let Some(state) = self.attr(item, "task") {
+                let checkbox = if state == "done" { "[x]" } else { "[ ]" };
+                match lines.first_mut() {
+                    // Text that begins with a space has its separator.
+                    Some(first) if first.starts_with([' ', '\t']) => first.insert_str(0, checkbox),
+                    Some(first) => *first = format!("{checkbox} {first}"),
+                    None => lines.push(checkbox.to_owned()),
+                }
+            }
             if lines.is_empty() {
                 out.push(marker.trim_end().to_owned());
                 continue;
