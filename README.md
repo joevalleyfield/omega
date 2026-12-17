@@ -42,16 +42,16 @@ An unlabelled sentence is explanation, not a new commitment.
 
 ## Status
 
-*Observed, 2026-12-15.*
+*Observed, 2026-12-16.*
 
 Both front ends produce lossless concrete syntax trees, and both embed into
 Ω's stage 0 semantic tree (`omega-core`), with sessions and checked structured
 writes that can replace the file itself. Views in the other format, writes
 through them, saving a whole edited view, and loss codes on view output are
 built. Styles (a selector plus a residual in place of the whole syntax tree as
-trivia) are not: slices 1 and 2 of `tasks/open/261129-stage-1-styles.md`
-(spelling inventory, writes that copy the document) are built, and the config
-schema waits on the user's review.
+trivia) are not: slices 1 to 3 of `tasks/open/261129-stage-1-styles.md`
+(spelling inventory, writes that copy the document, reading and resolving a
+style config) are built, and no write or command applies a config yet.
 
 **What you can run today** (`cargo run -q -p omega-cli -- …`; run it with
 `--help` for every command):
@@ -82,6 +82,7 @@ schema waits on the user's review.
   file's view in the other format. They print the result, and change no file unless
   `--write` is given; the rules are proposed and have limits ([writes through a foreign
   view](#writes-through-a-foreign-view-proposed));
+- `task FILE ROW open|done` ticks or unticks a checkbox ([task items](#task-items));
 - `spellings FILE` reports how a document spells some choices, such as its
   bullets and heading forms ([spelling inventory](#spelling-inventory));
 - `roundtrip ADAPTER` measures byte-exact fidelity.
@@ -123,7 +124,7 @@ when the server ends is stopped (proposed;
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
 | Loss codes | `view --as` reports them ([loss codes](#loss-codes)). |
-| Styles | Specified below; not implemented. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
+| Styles | Specified below; not applied. A style config can be read, hashed and resolved by selector (`omega-style`); no style is nameable. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
 
 ## Vocabulary
 

@@ -5,6 +5,12 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-16, sixth scheduled cycle (everyday edits on real documents).*
+
+**An agent can now tick a checkbox: `omega task [-w] FILE ROW open|done`.** It changes the one character in the box. Before, ticking a box through Ω either did nothing while reporting success, or wrote a second box, and the rST view dropped every box without saying so. Chosen because agents keep task lists as files of record, and nobody had tried the everyday edits end to end. The trial found that changing item text, adding a paragraph, changing a table cell, deleting and retitling all work (task `261216-task-item-checkbox-state`, closed). **Next in line:** there is no direct way to add an item to a list, and no command adds a section; the agent has to rewrite the whole list or go through `save-view`. **Proposed:** add-item is the next cycle's issue.
+
+The finished style-config work is now on the main line (**decided (cycle)**; this settles question 1 of the entry below). Question 2 below still stands: `../panache` is not on disk. Styles still wait on your answer to what proves a style that no external formatter produces. The `task` command and the choices behind it (boxes stay as text in rST under a `.. omega:tasks` comment) are **decided (cycle)**, README "Task items", for you to overturn if you like. Parser fork did not move; nothing pushed. Maintenance count: 1.
+
 *PM, 2026-12-16, fifth scheduled cycle (parser fork maintenance).*
 
 **The Markdown parser Ω uses is up to date with upstream again.** Upstream's four new commits change no parser code, so Ω reads documents as before; our six fixes are all still carried and `scripts/check.sh` passed against the result. Both fork branches are pushed (task `261013-panache-local-fixes`; run record `tasks/recurring/runs/261216-panache-fork-maintenance.md`). Maintenance count: 0.
