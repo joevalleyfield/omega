@@ -772,7 +772,6 @@ Markdown round trips).
 - **[`261209-pandoc-list-boundaries-in-parser`]** The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one.
 - **[`261212-docutils-oracle-refresh`]** A monthly refresh (user, 2026-12-12), defined in `tasks/recurring/templates/docutils-oracle-refresh.md`, with the first run done.
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
-- **[`261217-add-list-items-and-sections`]** One checked command adds an item at the end, in the middle or under an item, spelled as the list is. One command adds a section, with its first text. ...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -800,7 +799,6 @@ Markdown round trips).
   - `261205-rst-view-silent-meaning-changes`: Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor... (depends on `261012-cross-format-projection`; related `261204-spec-examples-as-oracle`, `261129-foreign-view-writes`, `261130-rst-code-text-lost`, `261126-lossy-markdown-parses`)
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
-  - `261217-add-list-items-and-sections`: One checked command adds an item at the end, in the middle or under an item, spelled as the list is. One command adds a section, with its first text. ... (related `261216-task-item-checkbox-state`, `261016-section-moves`, `261015-operation-spelling-style`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -812,6 +810,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261217-add-list-items-and-sections`]** - One command adds a list item or a section; observed on 2026-12-17.
 - **[`261216-task-item-checkbox-state`]** Observed on 2026-12-16.
 - **[`261216-block-view-enter-indent`]** - `wire.rs` `a_leaf_carries_the_indent_a_new_line_needs`; 55 passed.
 - **[`261216-block-view-checked-text-edits`]** - `wire.rs`: `a_title_that_would_not_read_as_a_title_is_refused_and_changes_nothing`, `a_block_edit_that_would_change_it
@@ -821,5 +820,4 @@ Markdown round trips).
 - **[`261208-pandoc-fancy-lists-read-as-bullets`]** - A test in `crates/omega-cli/tests/cross.rs` that a Pandoc lettered list is still lettered after the trip through rST, 
 - **[`261201-rst-tab-width-after-respelling`]** Closed 2026-12-01: a block keeps a tab in its raw text only where its source column agrees, modulo 8, with the column th
 - **[`261201-rst-tab-indent-in-containers`]** - [x] The reported document comes back with the meaning docutils gave it
-- **[`261201-move-tab-indented-block-refused`]** Implemented 2026-12-03 (engineer): `Session::move_block` tries again after an
 <!-- WORKBOARD:CLOSED:END -->

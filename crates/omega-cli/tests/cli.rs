@@ -214,7 +214,7 @@ fn sem_shows_a_locked_block_which_moves_and_deletes_whole() {
     let out = omega(&["split", file, "3", "4"]);
     assert_eq!(out.status.code(), Some(1));
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(said.contains("Locked("), "{said}");
+    assert!(said.contains("row 3 (Locked) is locked text"), "{said}");
     assert_eq!(stdout(&out), "");
     let out = omega(&["move", file, "3", "0", "2"]);
     assert_eq!(out.status.code(), Some(0));

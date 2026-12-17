@@ -22,8 +22,8 @@ mod tree;
 
 pub use lock::{Block, Cause, Diagnosis, Reading, starts_common_list_item};
 pub use session::{
-    Change, Embed, Enclose, Id, Project, PutError, ReplaceError, Retype, SaveError, Saved, Session,
-    TaskError, Via, WriteError,
+    AddError, Change, Embed, Enclose, Id, Project, PutError, ReplaceError, Retype, SaveError,
+    Saved, Session, TaskError, Via, WriteError,
 };
 pub use spec::Spec;
 pub use spelling::{Choice, Inventory, Site, Spelling, inventory, item_marker, ordered_delimiter};

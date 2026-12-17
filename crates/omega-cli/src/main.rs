@@ -17,7 +17,9 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst
        omega sem [--flavor FLAVOR] [--values] [--text] FILE.md|FILE.rst
        omega delete [--flavor FLAVOR] FILE.md|FILE.rst N
-       omega insert [--flavor FLAVOR] FILE PARENT_ROW INDEX TEXT
+       omega insert [--flavor FLAVOR] FILE PARENT_ROW INDEX|end TEXT
+       omega insert [--flavor FLAVOR] FILE ITEM_ROW sub TEXT
+       omega insert-section [--flavor FLAVOR] FILE ROW INDEX|end TITLE [TEXT]
        omega move [--flavor FLAVOR] FILE ROW PARENT_ROW INDEX
        omega split [--flavor FLAVOR] FILE ROW AT
        omega merge [--flavor FLAVOR] FILE ROW NEXT_ROW
@@ -35,7 +37,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega inlines FILE.rst
        omega --version
 
---write (-w), before FILE, on delete, insert, move, split, merge, retype,
+--write (-w), before FILE, on delete, insert, insert-section, move, split, merge, retype,
 shift, replace, task, put, put-insert and save-view replaces FILE with the result instead of
 printing it, only if the write was accepted: atomically (a temporary file in
 the same directory, renamed over it), keeping its permissions, and refusing
@@ -68,9 +70,15 @@ from 0) through a session, and prints the resulting document; if no spelling
 of the rest means the same as the tree without that block, it says so and
 exits 1.
 insert writes TEXT (spelled in the file's own format) as child INDEX of the
-document or section at row PARENT_ROW; move relocates the block at ROW to be
-child INDEX of the container at PARENT_ROW (counted after it has left). Both
-print the resulting document, or say why not and exit 1.
+document, section, quote or list item at row PARENT_ROW. When that row is a
+list, TEXT is one new item, without its marker (`[ ] ship it` for a task), and
+INDEX counts items; it takes the list's marker, numbering and spacing. With
+`sub` on a list item's row, TEXT is a new item under it. end is the position
+after the last child. insert-section adds a section headed TITLE as child INDEX
+of the document or section at ROW, with TEXT as its first blocks if given.
+README, \"Adding items and sections\". move relocates the block at ROW to be
+child INDEX of the container at PARENT_ROW (counted after it has left). Each
+prints the resulting document, or says why not and exits 1.
 split cuts the paragraph at ROW at byte AT of its text; merge joins the
 paragraph at NEXT_ROW onto the one at ROW. They refuse any cut or join that
 would change what the paragraph says (through emphasis or a link).
@@ -157,6 +165,7 @@ fn main() -> ExitCode {
         Some("replace") => replace(&args[1..]),
         Some("task") => task(&args[1..]),
         Some("insert") => edit("insert", &args[1..]),
+        Some("insert-section") => insert_section(&args[1..]),
         Some("move") => edit("move", &args[1..]),
         Some("split") => edit("split", &args[1..]),
         Some("merge") => edit("merge", &args[1..]),
@@ -174,9 +183,10 @@ fn main() -> ExitCode {
 }
 
 /// The commands that edit a document, and so accept `--write`.
-const EDITING: [&str; 12] = [
+const EDITING: [&str; 13] = [
     "delete",
     "insert",
+    "insert-section",
     "move",
     "split",
     "merge",
@@ -631,7 +641,7 @@ fn edit(op: &str, args: &[String]) -> ExitCode {
         _ => edit_rows(Panache::new(flavor), source, op, a, b, c),
     };
     match result {
-        Ok(text) => finish(path, &text, &[]),
+        Ok((text, notes)) => finish(path, &text, &notes),
         Err(problem) => {
             eprintln!("omega: {path}: {problem}");
             ExitCode::from(1)
@@ -646,38 +656,42 @@ fn edit_rows<E: omega_core::Embed>(
     a: &str,
     b: &str,
     c: &str,
-) -> Result<String, String> {
+) -> Result<(String, Vec<String>), String> {
     let number = |s: &str| {
         s.parse::<usize>()
             .map_err(|_| format!("{s:?} is not a row number"))
     };
     let mut session = omega_core::Session::open(embedder, source);
     let order = session.tree().preorder();
-    let row = |n: usize| order.get(n).copied().ok_or(format!("no row {n}"));
+    let ids: Vec<omega_core::Id> = order.iter().map(|&n| session.id(n)).collect();
+    let row = |s: &str| {
+        let n = number(s)?;
+        ids.get(n).copied().ok_or(format!("no row {n}"))
+    };
+    let mut notes = Vec::new();
     if op == "insert" {
-        // omega insert FILE PARENT_ROW INDEX TEXT
-        let parent = session.id(row(number(a)?)?);
-        session
-            .insert_source(parent, number(b)?, c)
-            .map_err(|e| format!("not inserted: {e:?}"))?;
+        // omega insert FILE ROW INDEX|end|sub TEXT
+        let parent = row(a)?;
+        let done = insert_at(&mut session, parent, b, c, &mut notes);
+        done.map_err(|e| format!("not inserted: {}", refusal(&session, &ids, &e)))?;
     } else if op == "split" {
         // omega split FILE ROW AT
-        let id = session.id(row(number(a)?)?);
+        let (id, at) = (row(a)?, number(b)?);
         session
-            .split(id, number(b)?)
-            .map_err(|e| format!("not split: {e:?}"))?;
+            .split(id, at)
+            .map_err(|e| format!("not split: {}", refusal(&session, &ids, &e.into())))?;
     } else if op == "shift" {
         // omega shift FILE ROW BY
-        let id = session.id(row(number(a)?)?);
+        let id = row(a)?;
         let by: isize = b
             .parse()
             .map_err(|_| format!("{b:?} is not a number of blocks"))?;
         session
             .shift_heading(id, by)
-            .map_err(|e| format!("not shifted: {e:?}"))?;
+            .map_err(|e| format!("not shifted: {}", refusal(&session, &ids, &e.into())))?;
     } else if op == "retype" {
         // omega retype FILE ROW heading:LEVEL|paragraph
-        let id = session.id(row(number(a)?)?);
+        let id = row(a)?;
         let to = match b.strip_prefix("heading:") {
             Some(level) => omega_core::Retype::Heading {
                 level: number(level)?,
@@ -687,21 +701,249 @@ fn edit_rows<E: omega_core::Embed>(
         };
         session
             .retype(id, to)
-            .map_err(|e| format!("not retyped: {e:?}"))?;
+            .map_err(|e| format!("not retyped: {}", refusal(&session, &ids, &e.into())))?;
     } else if op == "merge" {
         // omega merge FILE ROW NEXT_ROW
-        let (first, second) = (session.id(row(number(a)?)?), session.id(row(number(b)?)?));
+        let (first, second) = (row(a)?, row(b)?);
         session
             .merge(first, second)
-            .map_err(|e| format!("not merged: {e:?}"))?;
+            .map_err(|e| format!("not merged: {}", refusal(&session, &ids, &e.into())))?;
     } else {
         // omega move FILE ROW PARENT_ROW INDEX
-        let id = session.id(row(number(a)?)?);
-        let parent = session.id(row(number(b)?)?);
+        let (id, parent, index) = (row(a)?, row(b)?, number(c)?);
         session
-            .move_block(id, parent, number(c)?)
-            .map_err(|e| format!("not moved: {e:?}"))?;
+            .move_block(id, parent, index)
+            .map_err(|e| format!("not moved: {}", refusal(&session, &ids, &e.into())))?;
     }
+    Ok((session.flush().to_owned(), notes))
+}
+
+/// The position `index` names among the `count` children of a node: a number,
+/// or `end`.
+fn position(index: &str, count: usize) -> Result<usize, String> {
+    match index {
+        "end" => Ok(count),
+        _ => index
+            .parse()
+            .map_err(|_| format!("{index:?} is not a position (a number or end)")),
+    }
+}
+
+/// `insert`: blocks into a container, an item into a list, or (`sub`) an item
+/// under an item. A position that is no number is refused as a bad one.
+fn insert_at<E: omega_core::Embed>(
+    session: &mut omega_core::Session<E>,
+    id: omega_core::Id,
+    index: &str,
+    text: &str,
+    notes: &mut Vec<String>,
+) -> Result<(), omega_core::AddError> {
+    use omega_core::{AddError, Kind};
+    let node = session
+        .node(id)
+        .ok_or(omega_core::WriteError::UnknownId(id))?;
+    let held = session.tree().node(node);
+    let list = matches!(held.kind, Kind::BulletList | Kind::OrderedList);
+    let count = held.children.len();
+    // Every item of the list the new one joins has a box.
+    let boxed = |session: &omega_core::Session<E>, list: omega_core::NodeId| {
+        let items = &session.tree().node(list).children;
+        !items.is_empty()
+            && items
+                .iter()
+                .all(|&k| session.tree().node(k).attrs.contains_key("task"))
+    };
+    let joins = if list {
+        Some(node)
+    } else if index == "sub" {
+        let last = held.children.last().copied();
+        last.filter(|&n| {
+            matches!(
+                session.tree().node(n).kind,
+                Kind::BulletList | Kind::OrderedList
+            )
+        })
+    } else {
+        None
+    };
+    let tasks = joins.is_some_and(|n| boxed(session, n));
+    let new = if index == "sub" {
+        session.insert_sub_item(id, text)?
+    } else {
+        let position = position(index, count).map_err(|_| omega_core::WriteError::BadIndex(id))?;
+        if !list {
+            session.insert_source(id, position, text)?;
+            return Ok(());
+        }
+        session.insert_item(id, position, text)?
+    };
+    let item = session.node(new).ok_or(AddError::Empty)?;
+    let has_box = session.tree().node(item).attrs.contains_key("task");
+    if tasks && !has_box {
+        notes.push(
+            "note: the other items have checkboxes and the new one has none (`[ ] ` before the \
+             text gives it one)"
+                .to_owned(),
+        );
+    }
+    if !has_box && ["[ ]", "[x]", "[X]"].iter().any(|b| text.starts_with(b)) {
+        notes.push(
+            "note: the box is plain text here: rST has checkboxes only in a list under \
+             `.. omega:tasks`"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
+/// Why a write was refused, in words, naming rows as the caller numbered them
+/// (`ids` are the rows of the document as it was read).
+fn refusal<E: omega_core::Embed>(
+    session: &omega_core::Session<E>,
+    ids: &[omega_core::Id],
+    error: &omega_core::AddError,
+) -> String {
+    use omega_core::{AddError, Kind, WriteError};
+    let row = |id: &omega_core::Id| ids.iter().position(|i| i == id);
+    let named = |id: &omega_core::Id| {
+        let kind = session
+            .node(*id)
+            .map(|n| match session.tree().node(n).kind {
+                Kind::Section { .. } => "Section".to_owned(),
+                Kind::Opaque { .. } => "Opaque".to_owned(),
+                Kind::Locked { .. } => "Locked".to_owned(),
+                ref kind => format!("{kind:?}"),
+            });
+        match (row(id), kind) {
+            (Some(row), Some(kind)) => format!("row {row} ({kind})"),
+            _ => "that row".to_owned(),
+        }
+    };
+    match error {
+        AddError::NotAList(id) => format!("{} is not a list", named(id)),
+        AddError::NotAnItem(id) => format!(
+            "`sub` goes on the row of a list item, and {} is not one",
+            named(id)
+        ),
+        AddError::BlocksAfter(id) => format!("in {}, {error}", named(id)),
+        AddError::Write(write) => match write {
+            WriteError::UnknownId(_) => "no such row".to_owned(),
+            WriteError::Locked(id) => format!(
+                "{} is locked text, or holds it, and Ω doesn't write into what it doesn't read",
+                named(id)
+            ),
+            WriteError::NotContiguous(id) => format!("{} is not one run of text", named(id)),
+            WriteError::NotABlock(id) => {
+                format!("{} is not a block this command works on", named(id))
+            }
+            WriteError::Inexpressible(id) => {
+                let mut said = format!(
+                    "at {}, no way of writing that reads back as the intended document",
+                    named(id)
+                );
+                let holds_sections = session.node(*id).is_some_and(|n| {
+                    let tree = session.tree();
+                    tree.node(n)
+                        .children
+                        .iter()
+                        .any(|&k| matches!(tree.node(k).kind, Kind::Section { .. }))
+                });
+                if holds_sections {
+                    said.push_str(
+                        " (a block written after a subsection belongs to it: name that \
+                         section's row)",
+                    );
+                }
+                said
+            }
+            WriteError::NotAContainer(id) => format!(
+                "{} can't hold blocks; they go into the document (row 0), a section, a quote or \
+                 a list item, and a list takes items",
+                named(id)
+            ),
+            WriteError::BadIndex(id) => {
+                let range = session.node(*id).map(|n| {
+                    let held = session.tree().node(n);
+                    let first = usize::from(matches!(held.kind, Kind::Section { .. }));
+                    format!(
+                        " (positions there are {first} to {} or end)",
+                        held.children.len()
+                    )
+                });
+                format!(
+                    "{} has no such position{}",
+                    named(id),
+                    range.unwrap_or_default()
+                )
+            }
+        },
+        _ => error.to_string(),
+    }
+}
+
+/// `insert-section`: a heading, and optionally the section's first blocks.
+fn insert_section(args: &[String]) -> ExitCode {
+    let mut flavor = Flavor::default();
+    let mut rest = args;
+    while let [flag, name, tail @ ..] = rest {
+        if flag != "--flavor" {
+            break;
+        }
+        match Flavor::from_name(name) {
+            Some(f) => flavor = f,
+            None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+        }
+        rest = tail;
+    }
+    let (path, row, index, title, body) = match rest {
+        [path, row, index, title] => (path, row, index, title, None),
+        [path, row, index, title, body] => (path, row, index, title, Some(body.as_str())),
+        _ => return usage_error(Some("insert-section takes FILE ROW INDEX|end TITLE [TEXT]")),
+    };
+    let Ok(row) = row.parse::<usize>() else {
+        return usage_error(Some("insert-section needs a row number from `omega sem`"));
+    };
+    let Some(format) = Format::from_path(std::path::Path::new(path)) else {
+        return usage_error(Some("insert-section needs a .md or .rst file"));
+    };
+    let source = match read_source(path) {
+        Ok(source) => source,
+        Err(problem) => {
+            eprintln!("{problem}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match format {
+        Format::Rst => section_at(Rst, source, row, index, title, body),
+        Format::Markdown => section_at(Panache::new(flavor), source, row, index, title, body),
+    };
+    match result {
+        Ok(text) => finish(path, &text, &[]),
+        Err(problem) => {
+            eprintln!("omega: {path}: {problem}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn section_at<E: omega_core::Embed + Clone>(
+    embedder: E,
+    source: String,
+    row: usize,
+    index: &str,
+    title: &str,
+    body: Option<&str>,
+) -> Result<String, String> {
+    let mut session = omega_core::Session::open(embedder, source);
+    let order = session.tree().preorder();
+    let ids: Vec<omega_core::Id> = order.iter().map(|&n| session.id(n)).collect();
+    let Some(&node) = order.get(row) else {
+        return Err(format!("no row {row}"));
+    };
+    let index = position(index, session.tree().node(node).children.len())?;
+    session
+        .add_section(ids[row], index, title, body)
+        .map_err(|e| format!("not inserted: {}", refusal(&session, &ids, &e)))?;
     Ok(session.flush().to_owned())
 }
 
@@ -859,9 +1101,18 @@ fn delete_row<E: omega_core::Embed>(
         return Err(format!("no row {row}"));
     };
     let id = session.id(node);
-    session
-        .delete(id)
-        .map_err(|e| format!("row {row} not deleted: {e:?}"))?;
+    session.delete(id).map_err(|e| {
+        let ids: Vec<_> = session
+            .tree()
+            .preorder()
+            .iter()
+            .map(|&n| session.id(n))
+            .collect();
+        format!(
+            "row {row} not deleted: {}",
+            refusal(&session, &ids, &e.into())
+        )
+    })?;
     Ok(session.flush().to_owned())
 }
 

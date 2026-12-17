@@ -82,6 +82,8 @@ style config) are built, and no write or command applies a config yet.
   file's view in the other format. They print the result, and change no file unless
   `--write` is given; the rules are proposed and have limits ([writes through a foreign
   view](#writes-through-a-foreign-view-proposed));
+- `insert` also takes a list row, adding one item to it, and `insert-section`
+  adds a section ([adding items and sections](#adding-items-and-sections));
 - `task FILE ROW open|done` ticks or unticks a checkbox ([task items](#task-items));
 - `spellings FILE` reports how a document spells some choices, such as its
   bullets and heading forms ([spelling inventory](#spelling-inventory));
@@ -120,7 +122,7 @@ when the server ends is stopped (proposed;
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
 | Writes through a foreign view | A first slice: replace or insert blocks spelled in the other format, both directions. PutGet holds byte for byte for content in the view's own spelling and by meaning otherwise, which is what it promises (see [Writes through a foreign view](#writes-through-a-foreign-view-proposed)). Saving a whole edited view is a first slice too (see [Saving a whole edited view](#saving-a-whole-edited-view-proposed)). |
-| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype`, `set_task` and `shift_heading` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
+| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype`, `set_task`, `shift_heading`, `insert_item` and `insert_sub_item` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
 | Loss codes | `view --as` reports them ([loss codes](#loss-codes)). |
@@ -992,8 +994,8 @@ and the headings can only be edited in the document's own format.
 
 *Proposed*, with the rules below `decided (cycle)` (engineer, 2026-12-15,
 `tasks/open/261215-cli-write-in-place.md`). The commands that edit a document
-(`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`, `replace`,
-`put`, `put-insert`, `save-view`) print the result and change no file. With
+(`delete`, `insert`, `insert-section`, `move`, `split`, `merge`, `retype`,
+`shift`, `replace`, `task`, `put`, `put-insert`, `save-view`) print the result and change no file. With
 `--write` (`-w`), given before the file name, they replace the file instead.
 This is the one way a program that keeps a document of record applies a checked
 edit to it, without capturing standard output and replacing the file itself.
@@ -1163,6 +1165,65 @@ taken as no change, and the rST view dropped every box without saying so.
 - *Known limit* (*inferred*): a structured write that would take a task item
   out from under its comment (a move to another list, say) is refused by the
   check, not rewritten.
+
+### Adding items and sections
+
+*Proposed*, with the rules below `decided (cycle)` (engineer, 2026-12-17,
+`tasks/closed/261217-add-list-items-and-sections.md`). A document of record
+grows mostly by appending, so each kind of addition is one checked command:
+
+```text
+omega insert         [--flavor F] [-w] FILE ROW INDEX|end TEXT
+omega insert         [--flavor F] [-w] FILE ITEM_ROW sub TEXT
+omega insert-section [--flavor F] [-w] FILE ROW INDEX|end TITLE [TEXT]
+```
+
+ROW is a row of `omega sem --text FILE`. `end` is the position after the last
+child. As with every write, the result is accepted only if it reads back as the
+old document with exactly the addition; otherwise nothing is changed, and the
+reason is given in words with the caller's row numbers.
+
+- `decided (cycle)`: **an item.** When ROW is a list, TEXT is what one new
+  item says, without a marker, and INDEX counts the list's items from 0.
+  `insert` on the document, a section, a quote or a list item adds blocks, as
+  before. TEXT that is nothing but a list (`- x`) is refused, since it would
+  give an item holding only a sublist, and the caller most likely typed the
+  marker.
+- `decided (cycle)`: **the spelling is the list's.** The item takes the list's
+  bullet or numbering (`3)`, `(c)`, `#.`), its indentation and container
+  prefix, and the file's line endings. It is set apart from its neighbour by a
+  blank line if the items beside that place are (in rST the blank line that a
+  nested list requires after itself doesn't count). In a numbered list the items
+  after the new one are renumbered when the list counts up from its first
+  number (an item whose marker grows, `9.` to `10.`, has its later lines moved
+  over). A list written with one number throughout (`1.` `1.` `1.`) gets that
+  number again, and a list numbered some other way has no existing number
+  changed.
+- `decided (cycle)`: **task items.** A checkbox is part of what the item says,
+  so TEXT carries it: `[ ] ship it` adds an open task and `ship it` an item
+  with no box ([task items](#task-items)). When every item of the list has a box
+  and TEXT has none, the command says so on standard error. In rST a box counts
+  only under `.. omega:tasks`; added to a list without the comment it is plain
+  text, and the command says that too.
+- `decided (cycle)`: **under an item.** `sub` on the row of a list item adds
+  TEXT as the last item of the list that ends the item, or starts such a list
+  when the item ends in something else. A new list is of the parent list's kind
+  (a bullet list takes the bullet the document uses at that depth,
+  [writes copy the document](#writes-copy-the-document); a numbered list starts
+  at 1 with the parent's delimiter), sits under the item's text, and is tight in Markdown; rST
+  requires a blank line on each side of it. (`insert ITEM_ROW INDEX '- x'` still
+  writes what it wrote before, with a blank line before the list.)
+- `decided (cycle)`: **a section.** `insert-section` is
+  `Session::insert_section`, which the block view uses: ROW is the document or
+  a section, INDEX a child position with nothing but sections after it, and the
+  heading takes the level of its siblings and the document's heading spelling
+  ([writes copy the document](#writes-copy-the-document)). TITLE is one line in
+  the file's format, so it may hold inline markup. TEXT, if given, is the
+  section's first blocks, written as `insert` writes them. Both are one write.
+- *Known limits* (*observed*). A list that starts on another item's marker line
+  (`- 1. a`) can't take an item before its first. As with `insert` before, a
+  file with no final line ending gains one when something is added at its end.
+  The block view doesn't add list items.
 
 ### Sessions
 

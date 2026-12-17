@@ -14,11 +14,13 @@ use crate::spec::Spec;
 use crate::spelling::Inventory;
 use crate::tree::{Kind, NodeId, Tree};
 
+mod add;
 mod put;
 mod replace;
 mod save;
 mod task;
 
+pub use add::AddError;
 pub use put::{PutError, Via};
 pub use replace::{Change, ReplaceError};
 pub use save::{SaveError, Saved};
@@ -1285,10 +1287,7 @@ impl<E: Embed> Session<E> {
 
     /// Run several writes as one: if any fails, the document, tree and IDs are
     /// as they were before the first.
-    fn atomically<T>(
-        &mut self,
-        steps: impl FnOnce(&mut Self) -> Result<T, WriteError>,
-    ) -> Result<T, WriteError> {
+    fn atomically<T, X>(&mut self, steps: impl FnOnce(&mut Self) -> Result<T, X>) -> Result<T, X> {
         let saved = (
             self.source.clone(),
             self.tree.clone(),
