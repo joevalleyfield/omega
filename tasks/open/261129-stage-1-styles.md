@@ -220,6 +220,14 @@ Depends on slice 3, and on slice 4 for a style that names a formatter. Likely se
 - E3. An operation keeps every residual entry on content it didn't edit (L4).
 - E4. Text that departs from a fixed choice has a residual entry at each departure and nowhere else.
 
+**Sub-slicing** (**proposed**, engineer, 2026-12-17, after a spike):
+
+- 5a. CommonMark: the residual in memory, a read-only report, E1, E2 and E4 (`261217-residual-commonmark`).
+- 5b. E3: after each write, the entries of the nodes it didn't edit are the ones they had. Entries are per node, and by line or text position within it, so an edit disturbs only its own node's.
+- 5c. rST under `community-rst`.
+- 5d. The writer as a release: writing with the free entries only must keep the meaning. Needs the writer to escape what needs escaping.
+- 5e. Before anything is stored: how a stored entry names its node, and pinning Ω's writing rules with the style (L6).
+
 ### Slice 6: inference and re-derive
 
 Depends on slice 5, or on a residual size that can be computed without it.
@@ -276,4 +284,4 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. Slice 5: the residual in place of the CST, with E4.
+1. Slice 5a, `261217-residual-commonmark`; then 5b to 5e as listed under slice 5.
