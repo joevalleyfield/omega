@@ -42,7 +42,7 @@ An unlabelled sentence is explanation, not a new commitment.
 
 ## Status
 
-*Observed, 2026-12-16.*
+*Observed, 2026-12-17.*
 
 Both front ends produce lossless concrete syntax trees, and both embed into
 Ω's stage 0 semantic tree (`omega-core`), with sessions and checked structured
@@ -62,10 +62,9 @@ style config) are built, and no write or command applies a config yet.
   command takes ([listing rows with text](#listing-rows-with-text));
 - `view --as md|rst FILE` prints it as viewed in the other format, and names on
   standard error what the printed text, read on its own, loses
-  ([loss codes](#loss-codes)). It doesn't check the trip back: about 1% of 13,065
-  real documents came back from rST with another meaning, most often a hard
-  line break (a heading over several lines came back as one line until
-  2026-12-09). The rST view
+  ([loss codes](#loss-codes)). It doesn't check the trip back: on 15,145
+  real documents (2026-12-12) the trip through rST changed the meaning of 3
+  read as CommonMark, 2 as GFM and 13 as Pandoc Markdown. The rST view
   writes a code block's language as `.. code:: python`, which docutils without
   Pygments reports and shows as source. Also (observed
   2026-11-30 and 2026-12-01 and 2026-12-02), in a Markdown code block, whitespace on a line
