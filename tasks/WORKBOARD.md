@@ -1,7 +1,7 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; styles are not applied (a config can be read, hashed and resolved by selector since 2026-12-16; no style is nameable yet)
-> **Last Sync:** 2026-12-16
+> **Last Sync:** 2026-12-17
 
 ## Current Focus (manual triage)
 
@@ -772,6 +772,7 @@ Markdown round trips).
 - **[`261209-pandoc-list-boundaries-in-parser`]** The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one.
 - **[`261212-docutils-oracle-refresh`]** A monthly refresh (user, 2026-12-12), defined in `tasks/recurring/templates/docutils-oracle-refresh.md`, with the first run done.
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
+- **[`261217-add-list-items-and-sections`]** One checked command adds an item at the end, in the middle or under an item, spelled as the list is. One command adds a section, with its first text. ...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -799,6 +800,7 @@ Markdown round trips).
   - `261205-rst-view-silent-meaning-changes`: Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor... (depends on `261012-cross-format-projection`; related `261204-spec-examples-as-oracle`, `261129-foreign-view-writes`, `261130-rst-code-text-lost`, `261126-lossy-markdown-parses`)
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
+  - `261217-add-list-items-and-sections`: One checked command adds an item at the end, in the middle or under an item, spelled as the list is. One command adds a section, with its first text. ... (related `261216-task-item-checkbox-state`, `261016-section-moves`, `261015-operation-spelling-style`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
