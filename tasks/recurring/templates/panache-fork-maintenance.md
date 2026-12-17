@@ -67,9 +67,10 @@ upstream's."
 - After fetching, fast-forward the fork's `main` from `../panache-omega`:
   `git push fork refs/remotes/upstream/main:refs/heads/main`. Never force it. If
   the push is refused because `main` has diverged, stop and report.
-- Fast-forward the local clone `../panache` too, without switching its checked
-  out branch: `git fetch --no-tags upstream main`, then
-  `git fetch --no-tags . refs/remotes/upstream/main:refs/heads/main`.
+- Fast-forward the local `main` in `../panache-omega` too, without switching
+  the checked out branch:
+  `git fetch --no-tags . refs/remotes/upstream/main:refs/heads/main`. If a
+  worktree has `main` checked out, run `git merge --ff-only upstream/main` there.
 - A push to `main` starts upstream's `Build and Test` and `Lint` workflows on the
   fork (observed 2026-11-28). On the first such push both passed; the release
   job ran, its publishing jobs were skipped, and no pull request, release, tag or

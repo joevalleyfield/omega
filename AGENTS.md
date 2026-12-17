@@ -279,16 +279,19 @@ keg-only. If `cargo` isn't found, prepend `/opt/homebrew/opt/rustup/bin` to
 
 Panache fork note: `omega-md` builds `panache-parser` from
 `../panache-omega` (sibling of this repo; its `omega` branch). The build
-fails without it. Two repositories, two jobs:
-- `../panache` clones the public fork `joevalleyfield/panache`, where `main`
-  and the `fix/*` branches we offer upstream live. `main` tracks upstream's by
-  fast-forward (user, 2026-11-28).
-- `../panache-omega` is Ω's fork of that fork: the fixes stacked, plus any
-  Ω-only customization. Its `omega` branch is also pushed to the public fork
-  (user, 2026-11-28), under the rules in
+fails without it. It is the one local checkout of the public fork
+`joevalleyfield/panache` (remotes `fork` and `upstream`), and serves two jobs
+(**decided**, user, 2026-12-16; the separate `../panache` clone is removed):
+- `main`, which tracks upstream's by fast-forward (user, 2026-11-28), and the
+  `fix/*` branches we offer upstream, which stay free of Ω-only changes.
+- `omega`: the fixes stacked, plus any Ω-only customization. It is also pushed
+  to the public fork (user, 2026-11-28), under the rules in
   [tasks/recurring/templates/panache-fork-maintenance.md](tasks/recurring/templates/panache-fork-maintenance.md).
   Nothing is pushed or posted upstream without the user's request. That file
   also sets the recurring maintenance of the fork.
+
+The main checkout stays on `omega`, because Ω builds from its working tree. Work
+on `main` or a `fix/*` branch in a separate Git worktree.
 
 After changing a fix branch, push it to the public fork, restack `omega`
 in `../panache-omega`, and rerun `scripts/check.sh` (see
