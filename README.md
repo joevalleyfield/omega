@@ -86,6 +86,9 @@ a config yet.
 - `insert` also takes a list row, adding one item to it, and `insert-section`
   adds a section ([adding items and sections](#adding-items-and-sections));
 - `task FILE ROW open|done` ticks or unticks a checkbox ([task items](#task-items));
+- `residual STYLE.toml FILE.md...` reports where CommonMark files depart from a
+  style config; it stores and changes nothing ([the residual](#the-residual),
+  proposed);
 - `spellings FILE` reports how a document spells some choices, such as its
   bullets and heading forms ([spelling inventory](#spelling-inventory));
 - `residual STYLE.toml FILE.md...` reports what a document spells that a style
