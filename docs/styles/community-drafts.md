@@ -97,8 +97,11 @@ no source above produces exactly either draft.
   that can be proven, with the underscore line as the visible cost.
 - **rST.** The two formatters' READMEs don't say how they spell these choices,
   and neither was run.
-- **Ω's own rules** are the other decided option. What would prove them isn't
-  specified.
+- **Ω's own rules** are the other decided option. *Tentatively decided* (user,
+  2026-12-16): no separate proof; the style is nameable once tests show that
+  its marks appear exactly where text departs from it and that the original
+  bytes come back (README, "Trivia and styles"). The idea below was written
+  before that.
 
 An idea of mine: measure mdformat on a proof corpus next, and if it matches the
 draft apart from those two points, make the first Markdown style "what mdformat

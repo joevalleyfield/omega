@@ -72,7 +72,7 @@ A document's trivia is a selector naming a pinned style, plus a residual. Stage 
 
 From README; this task doesn't reopen them.
 
-- **decided:** trivia is a selector plus a residual; any proven style can be selected; ingest picks the nameable style with the smallest residual; a style is nameable only once it has passed L5 against its real formatter; a style fixes some choices and leaves others free; running a stylizer is a release; v0 has one selector per document.
+- **decided:** trivia is a selector plus a residual; any proven style can be selected; ingest picks the nameable style with the smallest residual; a style is nameable only once it has passed L5 against its real formatter (amended for Ω-native rules, see Decisions); a style fixes some choices and leaves others free; running a stylizer is a release; v0 has one selector per document.
 - **decided (Q2, Q3):** a style config is a small content-addressed TOML file; a selector is a readable name resolving to a hash; the store is searched project, user, built-in; the default is `auto` and only a deliberately chosen canon is written down; a proof is a record of style hash, corpus hash, formatter version and result.
 - **decided (Q5):** content written through a view takes the file's chosen style; if no canon has been chosen it takes the projector's default, recorded as residual.
 - **decided (user, 2026-10-12):** a cheap command re-runs inference on a document and shows what it would choose and why.
@@ -202,6 +202,8 @@ README, "Config schema and community drafts".
 
 ### Slice 4: proof of a first style
 
+Only for a style that names an external formatter. A style with Ω-native rules is proven by slice 5's tests (E2, E4; see Decisions).
+
 Depends on slice 3. The candidate style, formatter version and wrap setting are open.
 
 - D-1. On a pinned proof corpus, the formatter is idempotent.
@@ -211,11 +213,12 @@ Depends on slice 3. The candidate style, formatter version and wrap setting are 
 
 ### Slice 5: residual in place of the CST
 
-Depends on slices 3 and 4. Likely several tasks.
+Depends on slice 3, and on slice 4 for a style that names a formatter. Likely several tasks.
 
 - E1. For every corpus document, the semantic tree, selector and residual reconstruct the source byte for byte, without the original text (L2).
 - E2. Canonical text under its selector has no per-node entry for a fixed choice.
 - E3. An operation keeps every residual entry on content it didn't edit (L4).
+- E4. Text that departs from a fixed choice has a residual entry at each departure and nowhere else.
 
 ### Slice 6: inference and re-derive
 
@@ -241,6 +244,14 @@ Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-sc
   values stand as drafted, including the rST section adornments. The answer
   didn't address how a style no external formatter produces is proven.
 
+- **Proof of an Ω-native style. Tentatively decided (user, 2026-12-16):** no
+  separate proof or proof record. The style is nameable once tests on a corpus
+  show, for every choice it fixes, that conforming text keeps no residual entry,
+  departing text keeps one exactly where it departs, and the original bytes come
+  back. The user put the point as: a style that agrees makes invisible marks
+  unneeded where the text conforms and needed where it doesn't. To "that might
+  work" and then "Sure thing".
+
 ### Line endings as a style dimension (tentative, from `261201-line-ending-dialects`, closed 2026-12-13)
 
 - **tentatively decided (user, 2026-12-13):** the default for a line a write adds in a mixed document is to copy the line before it (README, "Line endings"). Letting a style say which ending a document or section uses is a later dimension, wanted only for a deliberate change such as normalizing a mixed file to LF, which is a release of trivia and belongs here. Not built; no slice depends on it.
@@ -248,8 +259,7 @@ Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-sc
 
 ### Still needed from the user
 
-- **Before slice 4:** what proves a style that no external formatter produces
-  (see `docs/styles/community-drafts.md`, "Proof"). It doesn't hold up slice 3.
+Nothing at present.
 
 ## Gap Analysis
 
@@ -266,4 +276,4 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. Settle how the first style is proven (slice 4).
+1. Slice 5: the residual in place of the CST, with E4.

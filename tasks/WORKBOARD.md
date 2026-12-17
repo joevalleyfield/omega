@@ -21,8 +21,9 @@ The finished style-config work is now on the main line (**decided (cycle)**; thi
 
 **Ω can now read a style config, hash it and find it by selector**
 (`omega-style`). Before, the accepted drafts were text nothing read. No write or
-command changed, and the drafts aren't nameable styles. Slice 4 still waits on
-what proves a style that no external formatter produces.
+command changed, and the drafts aren't nameable styles. A style with Ω's own
+rules needs no separate proof (tentatively decided by the user the same day):
+slice 5's tests cover it.
 
 *PM, 2026-12-16, fourth scheduled cycle (checked title edits in the block view).*
 

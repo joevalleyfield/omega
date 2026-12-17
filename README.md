@@ -1269,6 +1269,13 @@ nodes are equal only byte for byte.
 - **A style is nameable only once proven** (accepted). A selector is accepted
   only after its style has passed L5 against its real external formatter, on a
   proof corpus.
+  - **Amended for styles with Ω-native rules** (tentatively decided, user,
+    2026-12-16). Such a style names no formatter, so it needs no separate
+    proof. It is nameable once tests on a corpus show, for every choice it
+    fixes: text that follows the style keeps no per-node mark for that choice;
+    text that departs keeps a mark at each departure and nowhere else; and in
+    both, the meaning, the style and the marks give back the original bytes. A
+    choice the style claims and Ω can't predict fails the first test.
 - **A style is a partial function over stylistic choices** (inferred from the
   Panache evaluation). A style declares which choices it fixes; free choices
   always stay per-node residual. For example, Panache's CommonMark style
@@ -1311,7 +1318,8 @@ nodes are equal only byte for byte.
     file's bytes. Only a deliberately chosen canon is written down, in a
     project config mapping file patterns to selectors, or in the file itself
     as a carrier.
-- **Proof records** (decided, Q3). A proof is a record: style hash,
+- **Proof records** (decided, Q3), for a style that names a formatter. A proof
+  is a record: style hash,
   proof-corpus hash, formatter version, result. A new formatter release is a
   new style with its own proof, not a re-proof; old selectors stay pinned and
   proven, so documents using them never break. Growing a proof corpus is the
@@ -1467,10 +1475,9 @@ A config has these parts:
 
 Resolving a selector doesn't say that its style is proven.
 
-These drafts aren't nameable styles. A style is nameable only once it has
-passed L5 against its real formatter, and none of the formatters and style
-guides surveyed produces exactly either draft. How the decided option of
-Ω-native rules gets its proof isn't specified.
+These drafts aren't nameable styles yet. None of the formatters and style
+guides surveyed produces exactly either draft, so they would be styles with
+Ω-native rules, nameable once [the tests for those](#trivia-and-styles) pass.
 
 ## Document choices: flavor, readers, style
 
