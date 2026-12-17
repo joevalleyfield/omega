@@ -23,6 +23,7 @@ mod decode;
 mod embed;
 mod math_layout;
 mod project;
+pub mod residual;
 mod spelling;
 
 use omega_roundtrip::{Format, RoundTrip};

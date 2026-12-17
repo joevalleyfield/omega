@@ -23,6 +23,7 @@ omega-core = { path = "crates/omega-core" }
 omega-md = { path = "crates/omega-md" }
 omega-rst = { path = "crates/omega-rst" }
 omega-roundtrip = { path = "crates/omega-roundtrip" }
+omega-style = { path = "crates/omega-style" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

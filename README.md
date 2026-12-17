@@ -51,7 +51,9 @@ through them, saving a whole edited view, and loss codes on view output are
 built. Styles (a selector plus a residual in place of the whole syntax tree as
 trivia) are not: slices 1 to 3 of `tasks/open/261129-stage-1-styles.md`
 (spelling inventory, writes that copy the document, reading and resolving a
-style config) are built, and no write or command applies a config yet.
+style config) are built, with a first step of slice 5: a
+[residual](#the-residual) computed in memory for CommonMark. No write applies
+a config yet.
 
 **What you can run today** (`cargo run -q -p omega-cli -- …`; run it with
 `--help` for every command):
@@ -86,6 +88,8 @@ style config) are built, and no write or command applies a config yet.
 - `task FILE ROW open|done` ticks or unticks a checkbox ([task items](#task-items));
 - `spellings FILE` reports how a document spells some choices, such as its
   bullets and heading forms ([spelling inventory](#spelling-inventory));
+- `residual STYLE.toml FILE.md...` reports what a document spells that a style
+  doesn't predict ([the residual](#the-residual), proposed);
 - `roundtrip ADAPTER` measures byte-exact fidelity.
 
 `cargo run -q -p omega-block-view -- FILE` serves the experimental
@@ -125,7 +129,7 @@ when the server ends is stopped (proposed;
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
 | Loss codes | `view --as` reports them ([loss codes](#loss-codes)). |
-| Styles | Specified below; not applied. A style config can be read, hashed and resolved by selector (`omega-style`); no style is nameable. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
+| Styles | Specified below; not applied. A style config can be read, hashed and resolved by selector (`omega-style`); no style is nameable. For CommonMark, a [residual](#the-residual) under a config can be computed and reported, in memory. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
 
 ## Vocabulary
 
@@ -1478,7 +1482,7 @@ after a marker.
 ### Config schema and community drafts
 
 *Decided* (user, 2026-12-16; proposed by the assistant, 2026-11-29). `omega-style`
-reads it, and nothing applies a style yet. The user asked for a style drafted from what is normal and
+reads it, and no write applies a style yet. The user asked for a style drafted from what is normal and
 legible in the community. Two drafts are in `docs/styles/drafts/`, one for
 [CommonMark](docs/styles/drafts/community-commonmark.toml) and one for
 [docutils rST](docs/styles/drafts/community-rst.toml), each with a sample
@@ -1538,6 +1542,66 @@ Resolving a selector doesn't say that its style is proven.
 These drafts aren't nameable styles yet. None of the formatters and style
 guides surveyed produces exactly either draft, so they would be styles with
 Ω-native rules, nameable once [the tests for those](#trivia-and-styles) pass.
+
+### The residual
+
+*Proposed* (engineer, 2026-12-17, `tasks/closed/261217-residual-commonmark.md`),
+the choices marked *decided (cycle)* included. The first step of "selector plus
+residual": for a CommonMark document and style, what the meaning and the style
+don't give. It is computed in memory and reported by
+`omega residual STYLE.toml FILE.md...`. Nothing stores it, no write or
+projection uses it, and its names and layout are not a stored format.
+
+**One walk, two directions.** A writer goes over the meaning (the semantic
+tree). Run beside the source, it reads at each choice what the source does and
+keeps it where that isn't predicted. Run without the source, it takes the kept
+value or the prediction. So meaning, style and residual give the bytes back
+without the original text (L2).
+
+**An entry** is a choice on a node, with its place among that node's places for
+the choice (its n-th line, or a byte position in its text). Its value is a flag,
+a count, one of the choice's spellings, layout (spaces, tabs and `>`), a
+thematic break, a character reference or an item number. None can hold a
+stretch of the document.
+
+**Predictions** (*decided (cycle)*):
+- a choice the style fixes is predicted to have its value, so an entry is a
+  departure, at the place it departs;
+- a choice a config can name and this one leaves free has no prediction, so it
+  is kept at every place;
+- what no config key names is predicted by the writer's own rules, and kept
+  where the source does otherwise. The rules: a line begins with its
+  containers' markers and indentation; no trailing spaces; a character is
+  written as itself; a list in a tight list item or between list items has no
+  blank line; items number up from the list's start; a fence, a run of
+  backticks and a setext underline are as long as they need to be; a link is
+  inline, or `<...>` where its text is its own address.
+
+A list's bullet or delimiter is one choice for the list, since another one would
+begin another list.
+
+**What it doesn't cover.** A construct the writer doesn't write (math, a locked
+block, more in a fence's info string than a language, a bare carriage return as
+a line ending, and any shape it can't match) refuses the whole document with a
+line and a reason. No part of a document is carried as text outside its meaning.
+Opaque constructs are part of the meaning, as their text. Only CommonMark styles
+are read.
+
+**Measured** (observed, 2026-12-17, under `community-commonmark`): see the task.
+Size is counted as entries and the bytes of their values. What a stored entry
+would spend naming its node and place is not counted, since there is no stored
+form.
+
+**Open.**
+- The writer's own rules decide what a residual means, and they are not in the
+  config or its hash. Before a residual is stored, they have to be pinned with
+  the style (L6), for example by versioning them with the config's `schema`.
+- Whether a list is tight or loose is not in the meaning, though CommonMark
+  renders the two differently. It is in the residual.
+- Soft line breaks are in the meaning, so line wrapping costs no entry, and a
+  style that rewraps text can't be expressed against it (Q7).
+- Writing with an empty residual is not yet a release: a document that needs an
+  escape or a particular layout would change meaning.
 
 ## Document choices: flavor, readers, style
 

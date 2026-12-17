@@ -288,6 +288,7 @@ dependencies = [
  "omega-md",
  "omega-roundtrip",
  "omega-rst",
+ "omega-style",
  "proptest",
 ]
 
@@ -310,6 +311,7 @@ dependencies = [
  "omega-md",
  "omega-roundtrip",
  "omega-rst",
+ "omega-style",
  "panache-parser",
  "proptest",
 ]

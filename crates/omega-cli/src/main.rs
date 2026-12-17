@@ -11,6 +11,7 @@ use omega_roundtrip::Format;
 use omega_roundtrip::adapters::{Exec, Identity, Lossy};
 use omega_roundtrip::{ALL, CORPUS, DOGFOOD, RoundTrip, discover, run};
 use omega_rst::Rst;
+use omega_style::{Config, Value as StyleValue};
 
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
@@ -29,6 +30,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega task [--flavor FLAVOR] FILE ROW open|done
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega spellings [--flavor FLAVOR] FILE.md|FILE.rst
+       omega residual STYLE.toml FILE.md...
        omega get [--flavor FLAVOR] FILE ROW
        omega put [--flavor FLAVOR] FILE ROW CONTENT_FILE|-
        omega put-insert [--flavor FLAVOR] FILE PARENT_ROW INDEX CONTENT_FILE|-
@@ -157,6 +159,7 @@ fn main() -> ExitCode {
         Some("sem") => sem(&args[1..]),
         Some("view") => view(&args[1..]),
         Some("spellings") => spellings(&args[1..]),
+        Some("residual") => residual(&args[1..]),
         Some("get") => through_view("get", &args[1..]),
         Some("put") => through_view("put", &args[1..]),
         Some("put-insert") => through_view("put-insert", &args[1..]),
@@ -1474,6 +1477,137 @@ fn view_write<E: omega_core::Embed>(
         )
     };
     Ok((text, Some(note)))
+}
+
+/// `omega residual STYLE.toml FILE.md...`: what each document doesn't share
+/// with the style (README, "The residual"). With more than one file, only
+/// the totals and the documents without a residual are printed. Proposed: it
+/// stores nothing, and its layout may change.
+fn residual(args: &[String]) -> ExitCode {
+    let [style, files @ ..] = args else {
+        return usage_error(Some("residual takes STYLE.toml FILE.md..."));
+    };
+    if files.is_empty() {
+        return usage_error(Some("residual takes STYLE.toml FILE.md..."));
+    }
+    let style = match std::fs::read_to_string(style)
+        .map_err(|e| e.to_string())
+        .and_then(|text| Config::parse(&text).map_err(|e| e.to_string()))
+    {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("omega: {style}: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut report = ResidualReport::default();
+    for path in files {
+        let source = match std::fs::read_to_string(path) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("omega: {path}: {error}");
+                return ExitCode::from(2);
+            }
+        };
+        report.add(path, &source, &style, files.len() == 1);
+    }
+    if files.len() > 1 {
+        report.totals();
+    }
+    if report.uncovered.is_empty() && report.wrong == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+#[derive(Default)]
+struct ResidualReport {
+    covered: usize,
+    wrong: usize,
+    uncovered: Vec<(String, omega_md::residual::Uncovered)>,
+    bytes: usize,
+    opaque: usize,
+    entries: usize,
+    value_bytes: usize,
+    /// Entries and value bytes per choice.
+    by_choice: std::collections::BTreeMap<&'static str, (usize, usize)>,
+}
+
+impl ResidualReport {
+    fn add(&mut self, path: &str, source: &str, style: &Config, list: bool) {
+        use omega_md::residual;
+        let reading = match residual::residual(source, style) {
+            Ok(reading) => reading,
+            Err(why) => {
+                if list {
+                    println!("{path}: no residual, {why}");
+                }
+                self.uncovered.push((path.to_owned(), why));
+                return;
+            }
+        };
+        // Written from the meaning and the residual alone.
+        let back = residual::write(&reading.meaning, style, &reading.residual);
+        if back.as_deref() != Ok(source) {
+            println!("{path}: WRONG, the residual doesn't give the text back");
+            self.wrong += 1;
+            return;
+        }
+        self.covered += 1;
+        self.bytes += source.len();
+        self.opaque += reading
+            .meaning
+            .iter()
+            .filter(|(_, kind, _)| matches!(kind, omega_core::Kind::Opaque { .. }))
+            .map(|(_, _, attrs)| attrs.get("raw").map_or(0, String::len))
+            .sum::<usize>();
+        for (line, choice, value) in &reading.entries {
+            if list {
+                // Where the style names the choice, say what it has.
+                let has = match style.fixed(choice.name()) {
+                    Some(StyleValue::String(s)) => format!(" (the style: {s:?})"),
+                    Some(StyleValue::Integer(n)) => format!(" (the style: {n})"),
+                    Some(StyleValue::Bool(b)) => {
+                        format!(" (the style: {})", if *b { "yes" } else { "no" })
+                    }
+                    _ => String::new(),
+                };
+                println!("line {line}: {} {value}{has}", choice.name());
+            }
+            let count = self.by_choice.entry(choice.name()).or_default();
+            count.0 += 1;
+            count.1 += value.size();
+            self.entries += 1;
+            self.value_bytes += value.size();
+        }
+        if list {
+            self.totals();
+        }
+    }
+
+    fn totals(&self) {
+        let documents = self.covered + self.wrong + self.uncovered.len();
+        println!(
+            "Gave back from meaning, style and residual: {} of {documents} documents.",
+            self.covered
+        );
+        println!(
+            "In those: {} bytes of text, {} of them in opaque constructs; {} entries, {} bytes of values.",
+            self.bytes, self.opaque, self.entries, self.value_bytes
+        );
+        let mut choices: Vec<_> = self.by_choice.iter().collect();
+        choices.sort_by_key(|(name, (count, _))| (std::cmp::Reverse(*count), *name));
+        for (name, (count, bytes)) in choices {
+            println!("  {name}: {count} entries, {bytes} bytes");
+        }
+        if !self.uncovered.is_empty() {
+            println!("Not covered:");
+            for (path, why) in &self.uncovered {
+                println!("  {path}: {why}");
+            }
+        }
+    }
 }
 
 fn spellings(args: &[String]) -> ExitCode {

@@ -1,8 +1,9 @@
 //! Style configs (README, "Config schema and community drafts"): reading one,
 //! its content hash, and finding one by selector.
 //!
-//! Nothing applies a style yet, and resolving a selector doesn't say that the
-//! style is proven (L5). No write, projection or command reads this crate.
+//! Resolving a selector doesn't say that the style is proven (L5). No write or
+//! projection reads this crate; `omega-md`'s residual reads a config, and
+//! nothing stores what it finds.
 
 mod config;
 mod store;
