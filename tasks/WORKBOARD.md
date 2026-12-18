@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-18, fourth scheduled cycle (parser fork maintenance).*
+
+**The Markdown parser Ω uses is up to date with upstream again, and nothing changed for an operator.** Upstream added three commits, none touching the parser, so Ω reads documents as before. Our six fixes are all still needed and carried unchanged, and `scripts/check.sh` passed against the result. Both fork branches are pushed (task `261013-panache-local-fixes`; run record `tasks/recurring/runs/261218-panache-fork-maintenance.md`). The fork's GitHub checks did not start for the new `main`; cause unknown, and the earlier runs had passed. **Next in line (proposed):** slice 5c of `261129-stage-1-styles`, rST under `community-rst`, the second format pair. Maintenance count: 0.
+
 *PM, 2026-12-17, third scheduled cycle (styles: edits and the exceptions).*
 
 **Edits now provably leave the style exceptions of other text alone.** A test over the project's Markdown files checks 17 kinds of write (delete, insert, replace, move, retype, quote, list, sections, task, split, merge) and finds no exception changed outside the part a write touches. Exceptions are tied to their block and to a place inside it, so nothing shifts when text moves. The catch: a write also affects the block after it (blank-line exceptions), the block holding it, and a renumbered list, so the rule is stated with that explicit reach, in the README under "After a write" (task `261217-residual-survives-writes`, closed). Nothing stored, no command changed. **Next in line (proposed):** slice 5c, rST under `community-rst`, the second format pair. Noted, not fixed: a write that leaves an empty block quote gives text the residual refuses. Parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle is a maintenance cycle.
