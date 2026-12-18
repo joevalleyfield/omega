@@ -1,8 +1,8 @@
-From 2d844f1fc1eb55d6f23058527182439cbf2838c3 Mon Sep 17 00:00:00 2001
+From 1dfa3f3007d48a3e5711c70addc1a9cc00a2fe6d Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 20:49:21 -0500
-Subject: [PATCH 5/6] fix(parser): skip an escaped angle bracket in a Pandoc
- link destination
+Subject: [PATCH] fix(parser): skip an escaped angle bracket in a Pandoc link
+ destination
 
 [a](<b\>c>) ended the destination at the escaped bracket, reading the
 address as a backslash. pandoc and the CommonMark dialects take b>c.

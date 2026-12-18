@@ -1,8 +1,8 @@
-From d4d82247c1aa404d716656bb64fca4c5264074e6 Mon Sep 17 00:00:00 2001
+From 1dbae1c44aa6c872de0d58d524c0cade729fbd59 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Fri, 4 Dec 2026 20:34:04 -0500
-Subject: [PATCH 1/6] fix(parser): continue a GFM pipe table over a line
- without a pipe
+Subject: [PATCH] fix(parser): continue a GFM pipe table over a line without a
+ pipe
 
 In the CommonMark dialect a table is "broken at the first empty line, or
 beginning of another block-level structure", so a body line with no pipe

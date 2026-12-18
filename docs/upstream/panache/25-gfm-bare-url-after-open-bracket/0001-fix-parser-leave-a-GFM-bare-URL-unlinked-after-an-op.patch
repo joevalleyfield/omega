@@ -1,7 +1,7 @@
-From 98dfeadd2eea7ce92b032a344093b3e6fb83995d Mon Sep 17 00:00:00 2001
+From c6ee7ffe6958abaff26100425e5a54df895049ee Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 20:46:30 -0500
-Subject: [PATCH 4/6] fix(parser): leave a GFM bare URL unlinked after an open
+Subject: [PATCH] fix(parser): leave a GFM bare URL unlinked after an open
  bracket
 
 In the CommonMark dialects a scheme://domain address written after a [ that

@@ -1,8 +1,8 @@
-From 2e5e0db57c58a53679b58a7dd38f70d032a848d9 Mon Sep 17 00:00:00 2001
+From b8ea398707e653920bb2ad617114bf37da468a76 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Mon, 7 Dec 2026 10:42:55 -0500
-Subject: [PATCH 2/6] fix(parser): read an indented hash line as text in the
- Pandoc dialect
+Subject: [PATCH] fix(parser): read an indented hash line as text in the Pandoc
+ dialect
 
 Pandoc's ATX header starts at its container's content column. A `#` line
 with spaces past that column is paragraph text: at the top level, in a
