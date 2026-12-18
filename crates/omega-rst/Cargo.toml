@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 omega-core.workspace = true
 omega-roundtrip.workspace = true
+omega-style.workspace = true
 rowan = "0.17"
 unicode-width = "0.2"
 

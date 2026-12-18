@@ -1548,11 +1548,12 @@ guides surveyed produces exactly either draft, so they would be styles with
 
 ### The residual
 
-*Proposed* (engineer, 2026-12-17, `tasks/closed/261217-residual-commonmark.md`),
-the choices marked *decided (cycle)* included. The first step of "selector plus
-residual": for a CommonMark document and style, what the meaning and the style
+*Proposed* (engineer, 2026-12-17, `tasks/closed/261217-residual-commonmark.md`,
+and for rST 2026-12-18, `tasks/closed/261218-residual-rst.md`), the choices
+marked *decided (cycle)* included. The first step of "selector plus residual":
+for a CommonMark or an rST document and a style, what the meaning and the style
 don't give. It is computed in memory and reported by
-`omega residual STYLE.toml FILE.md...`. Nothing stores it, no write or
+`omega residual STYLE.toml FILE.md|FILE.rst...`. Nothing stores it, no write or
 projection uses it, and its names and layout are not a stored format.
 
 **One walk, two directions.** A writer goes over the meaning (the semantic
@@ -1587,13 +1588,73 @@ begin another list.
 block, more in a fence's info string than a language, a bare carriage return as
 a line ending, and any shape it can't match) refuses the whole document with a
 line and a reason. No part of a document is carried as text outside its meaning.
-Opaque constructs are part of the meaning, as their text. Only CommonMark styles
-are read.
+Opaque constructs are part of the meaning, as their text. CommonMark styles are
+read for Markdown and docutils styles for rST ("The residual in rST", below).
 
 **Measured** (observed, 2026-12-17, under `community-commonmark`): see the task.
 Size is counted as entries and the bytes of their values. What a stored entry
 would spend naming its node and place is not counted, since there is no stored
 form.
+
+**The residual in rST** (*proposed*; the choices below *decided (cycle)*,
+`tasks/closed/261218-residual-rst.md`, `crates/omega-rst/src/residual.rs`,
+under `docs/styles/drafts/community-rst.toml`). The second format pair. The
+walk, the entries (a choice of a node at its n-th place) and the three-way
+split of predictions (the style's value, Ω's rule, none) are those above; the
+value and refusal types are shared (`omega_style::residual`). What differs,
+because rST is not Markdown:
+- **Most of an rST document is opaque.** Directives, tables, definition and
+  field lists, comments and roles are 412 of the corpus's 1,921 nodes.
+  The meaning holds each as its text, so the walk writes the lines as given
+  and keeps only what surrounds them: each line's indentation against its
+  containers (`line-prefix`), trailing spaces and line endings.
+- **A section's adornment is a choice of the document, per level.** rST fixes a
+  level by the order adornments first appear, so the first title at a level
+  keeps its adornment (character, overline) against the style's list, as an
+  entry of the document, and each later title at that level is predicted to
+  match it. A level the style doesn't list is kept whatever it is. The
+  underline is predicted as long as the title as written, the overline as long
+  as the title as Ω would write it with nothing kept; a centered title keeps
+  its indentation as a `line-prefix`. Per title the corpus kept 75 character
+  entries and 47 overline ones; per level, 30 and 17.
+- **A literal block's introduction** is one choice of the block: `Text::`,
+  `Text ::` or a `::` line of its own, predicted from whether the paragraph
+  before it ends in a colon, and a block with no paragraph before it predicted
+  to have its own line. The block is indented 4 columns from its container,
+  as Ω writes it, and keeps the number where it isn't.
+- **Escapes.** A character is written as itself, except a backslash. A
+  backslash-escaped character keeps a flag at its place; the backslash-space
+  pairs and the backslash before a line ending that docutils drops from the
+  text keep a count and a flag at their place, which between two inline nodes
+  is a place of the paragraph.
+- **A comment of nothing but `..`** isn't in the meaning (it separates two
+  blocks that would join), so each keeps a flag at the block after it.
+- **Lists.** An item's bullet is the list's, as in Markdown; the style's
+  adjacent bullet is predicted for a list that follows a list with the style's
+  bullet. An enumerator's number is predicted from the list's start and kind
+  (`#` keeps an entry at each item), and its delimiter (`.`, `)` or `(n)`) is
+  the list's. Items are predicted tight, and a list in a list item is
+  separated by the style's blank lines, since rST requires them.
+- **Links** are predicted as the address alone where the text is the address,
+  else `` `text <address>`_ ``; the anonymous `__` and the address as bare
+  phrase text keep a name, and a break between the text and `<` keeps one.
+- **Refused, with the line and the reason:** a tab (the meaning holds it as the
+  spaces docutils reads), a lone carriage return, a byte order mark, a math
+  directive and display math, a hard break, a code block with a language
+  (those are written as directives), a task list, an annotation comment of
+  Ω's, a title over more than one line, and a block quote that begins a list
+  item. Inline `:math:` and the roles, references and substitutions that
+  are opaque are written.
+
+**Measured** (observed, 2026-12-18): under `community-rst`, 17 of the 18 rST
+documents of the corpus and dogfood were given back, 79,306 bytes of text
+(40,991 in opaque constructs), 194 entries with 262 bytes of values, 0.33% of
+the text. The one refused has a tab. No document keeps no entry: every one
+departs from the style's blank line between a title and its text, or its
+section adornments. Most entries: blank lines between blocks (60), section
+characters (30), literal block indentation (26: 3 where Ω writes 4), blank lines
+between items (25) and section overlines (17). The draft's own sample keeps one
+entry, the indentation of its literal block, which the style doesn't name.
 
 **After a write** (*decided (cycle)*, `tasks/open/261217-residual-survives-writes.md`,
 test `crates/omega-md/tests/residual_writes.rs`). An entry is the source's

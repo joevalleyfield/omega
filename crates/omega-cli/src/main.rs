@@ -30,7 +30,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega task [--flavor FLAVOR] FILE ROW open|done
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega spellings [--flavor FLAVOR] FILE.md|FILE.rst
-       omega residual STYLE.toml FILE.md...
+       omega residual STYLE.toml FILE.md|FILE.rst...
        omega get [--flavor FLAVOR] FILE ROW
        omega put [--flavor FLAVOR] FILE ROW CONTENT_FILE|-
        omega put-insert [--flavor FLAVOR] FILE PARENT_ROW INDEX CONTENT_FILE|-
@@ -1479,16 +1479,16 @@ fn view_write<E: omega_core::Embed>(
     Ok((text, Some(note)))
 }
 
-/// `omega residual STYLE.toml FILE.md...`: what each document doesn't share
+/// `omega residual STYLE.toml FILE.md|FILE.rst...`: what each document doesn't share
 /// with the style (README, "The residual"). With more than one file, only
 /// the totals and the documents without a residual are printed. Proposed: it
 /// stores nothing, and its layout may change.
 fn residual(args: &[String]) -> ExitCode {
     let [style, files @ ..] = args else {
-        return usage_error(Some("residual takes STYLE.toml FILE.md..."));
+        return usage_error(Some("residual takes STYLE.toml FILE.md|FILE.rst..."));
     };
     if files.is_empty() {
-        return usage_error(Some("residual takes STYLE.toml FILE.md..."));
+        return usage_error(Some("residual takes STYLE.toml FILE.md|FILE.rst..."));
     }
     let style = match std::fs::read_to_string(style)
         .map_err(|e| e.to_string())
@@ -1521,11 +1521,69 @@ fn residual(args: &[String]) -> ExitCode {
     }
 }
 
+/// What one document's residual came to, whichever format it was read in.
+struct Digest {
+    /// Whether meaning, style and residual gave the text back.
+    exact: bool,
+    bytes: usize,
+    opaque: usize,
+    /// `(line, choice name, shown value, value bytes)`.
+    entries: Vec<(usize, &'static str, String, usize)>,
+}
+
+fn digest(path: &str, source: &str, style: &Config) -> Result<Digest, String> {
+    let opaque_bytes = |meaning: &[(
+        usize,
+        omega_core::Kind,
+        std::collections::BTreeMap<String, String>,
+    )]| {
+        meaning
+            .iter()
+            .filter(|(_, kind, _)| matches!(kind, omega_core::Kind::Opaque { .. }))
+            .map(|(_, _, attrs)| attrs.get("raw").map_or(0, String::len))
+            .sum::<usize>()
+    };
+    if path.ends_with(".rst") {
+        use omega_rst::residual;
+        let reading = residual::residual(source, style).map_err(|why| why.to_string())?;
+        // Written from the meaning and the residual alone.
+        let back = residual::write(&reading.meaning, style, &reading.residual);
+        Ok(Digest {
+            exact: back.as_deref() == Ok(source),
+            bytes: source.len(),
+            opaque: opaque_bytes(&reading.meaning),
+            entries: reading
+                .entries
+                .iter()
+                .map(|(line, choice, value)| {
+                    (*line, choice.name(), value.to_string(), value.size())
+                })
+                .collect(),
+        })
+    } else {
+        use omega_md::residual;
+        let reading = residual::residual(source, style).map_err(|why| why.to_string())?;
+        let back = residual::write(&reading.meaning, style, &reading.residual);
+        Ok(Digest {
+            exact: back.as_deref() == Ok(source),
+            bytes: source.len(),
+            opaque: opaque_bytes(&reading.meaning),
+            entries: reading
+                .entries
+                .iter()
+                .map(|(line, choice, value)| {
+                    (*line, choice.name(), value.to_string(), value.size())
+                })
+                .collect(),
+        })
+    }
+}
+
 #[derive(Default)]
 struct ResidualReport {
     covered: usize,
     wrong: usize,
-    uncovered: Vec<(String, omega_md::residual::Uncovered)>,
+    uncovered: Vec<(String, String)>,
     bytes: usize,
     opaque: usize,
     entries: usize,
@@ -1536,9 +1594,8 @@ struct ResidualReport {
 
 impl ResidualReport {
     fn add(&mut self, path: &str, source: &str, style: &Config, list: bool) {
-        use omega_md::residual;
-        let reading = match residual::residual(source, style) {
-            Ok(reading) => reading,
+        let digest = match digest(path, source, style) {
+            Ok(digest) => digest,
             Err(why) => {
                 if list {
                     println!("{path}: no residual, {why}");
@@ -1547,25 +1604,18 @@ impl ResidualReport {
                 return;
             }
         };
-        // Written from the meaning and the residual alone.
-        let back = residual::write(&reading.meaning, style, &reading.residual);
-        if back.as_deref() != Ok(source) {
+        if !digest.exact {
             println!("{path}: WRONG, the residual doesn't give the text back");
             self.wrong += 1;
             return;
         }
         self.covered += 1;
-        self.bytes += source.len();
-        self.opaque += reading
-            .meaning
-            .iter()
-            .filter(|(_, kind, _)| matches!(kind, omega_core::Kind::Opaque { .. }))
-            .map(|(_, _, attrs)| attrs.get("raw").map_or(0, String::len))
-            .sum::<usize>();
-        for (line, choice, value) in &reading.entries {
+        self.bytes += digest.bytes;
+        self.opaque += digest.opaque;
+        for (line, name, shown, size) in &digest.entries {
             if list {
                 // Where the style names the choice, say what it has.
-                let has = match style.fixed(choice.name()) {
+                let has = match style.fixed(name) {
                     Some(StyleValue::String(s)) => format!(" (the style: {s:?})"),
                     Some(StyleValue::Integer(n)) => format!(" (the style: {n})"),
                     Some(StyleValue::Bool(b)) => {
@@ -1573,13 +1623,13 @@ impl ResidualReport {
                     }
                     _ => String::new(),
                 };
-                println!("line {line}: {} {value}{has}", choice.name());
+                println!("line {line}: {name} {shown}{has}");
             }
-            let count = self.by_choice.entry(choice.name()).or_default();
+            let count = self.by_choice.entry(name).or_default();
             count.0 += 1;
-            count.1 += value.size();
+            count.1 += size;
             self.entries += 1;
-            self.value_bytes += value.size();
+            self.value_bytes += size;
         }
         if list {
             self.totals();

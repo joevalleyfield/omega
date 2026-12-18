@@ -1,0 +1,1402 @@
+//! The residual of an rST document under a style: the choices the style and
+//! Ω's writing rules don't predict (README, "The residual";
+//! `tasks/open/261218-residual-rst.md`). Proposed, in memory only.
+//!
+//! The same design as `omega-md`'s: one walk over a document's meaning
+//! ([`Tree::semantic`]) runs in two modes. [`residual`] runs it beside the
+//! source: at each choice it reads what the source does and keeps it if it
+//! isn't what would be predicted. [`write`] runs it with no source: each
+//! choice takes the kept value, or else the prediction. Both make the same
+//! decisions in the same order, so whatever [`residual`] accepts, [`write`]
+//! gives back byte for byte.
+//!
+//! Every kept value has a restricted type ([`Value`]), so none can hold a
+//! stretch of the document. A document with a construct the walk doesn't
+//! write is refused as a whole ([`Uncovered`]); nothing carries part of one as
+//! text outside the meaning. Opaque constructs are part of the meaning, as
+//! their text.
+
+use std::collections::BTreeMap;
+
+use omega_core::{Embed, Kind, Tree};
+pub use omega_style::residual::{Uncovered, Value};
+use omega_style::{Config, Format, Value as Set};
+use unicode_width::UnicodeWidthStr;
+
+use crate::Rst;
+use crate::block::list::enumerator_text;
+use crate::project::QUOTE_INDENT;
+
+/// One node of a document's meaning, as [`Tree::semantic`] gives it.
+pub type Meaning = [(usize, Kind, BTreeMap<String, String>)];
+
+/// What a residual entry is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Choice {
+    /// How many blank lines come before a block, or end the document.
+    BlankLines,
+    /// The same between a list's items, where a tight list has none.
+    ListGap,
+    /// What a blank line between blocks holds.
+    BlankLine,
+    /// What comes before a line's own text: indentation.
+    LinePrefix,
+    /// Spaces at the end of a line.
+    TrailingSpace,
+    LineEnding,
+    Bullet,
+    OrderedDelimiter,
+    ItemNumber,
+    MarkerSpaces,
+    /// How far a block quote is indented from its container.
+    QuoteIndent,
+    /// How far a literal block is indented from its container.
+    CodeIndent,
+    /// How a literal block is introduced: `::` ending the paragraph before
+    /// it, ` ::` after the paragraph's text, or a `::` line of its own.
+    LiteralMarker,
+    /// A comment of nothing but `..`, which the meaning drops: it separates
+    /// two blocks that would otherwise join.
+    EmptyComment,
+    /// Whether a section title has a line over it.
+    Overline,
+    /// The punctuation character of a title's adornment.
+    SectionMark,
+    OverlineLength,
+    UnderlineLength,
+    Transition,
+    /// A character of text written with a backslash.
+    Escape,
+    /// Backslash-space pairs, which the meaning drops, at a place in the text.
+    EscapedSpace,
+    /// A backslash before a line ending, which the meaning drops with it.
+    EscapedBreak,
+    LinkForm,
+    /// What stands between a link's text and its address.
+    LinkSpace,
+}
+
+impl Choice {
+    /// The name a report gives it: a style config's key where there is one.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::BlankLines => "blank-lines-between-blocks",
+            Self::ListGap => "blank-lines-in-lists",
+            Self::BlankLine => "blank-line-content",
+            Self::LinePrefix => "line-prefix",
+            Self::TrailingSpace => "trailing-space",
+            Self::LineEnding => "line-ending",
+            Self::Bullet => "bullet",
+            Self::OrderedDelimiter => "ordered-delimiter",
+            Self::ItemNumber => "item-number",
+            Self::MarkerSpaces => "spaces-after-list-marker",
+            Self::QuoteIndent => "quote-indent",
+            Self::CodeIndent => "code-indent",
+            Self::LiteralMarker => "literal-block-marker",
+            Self::EmptyComment => "empty-comment",
+            Self::Overline => "section-overline",
+            Self::SectionMark => "section-adornment-character",
+            Self::OverlineLength => "section-overline-length",
+            Self::UnderlineLength => "section-underline-length",
+            Self::Transition => "transition",
+            Self::Escape => "escape",
+            Self::EscapedSpace => "escaped-space",
+            Self::EscapedBreak => "escaped-line-ending",
+            Self::LinkForm => "link-form",
+            Self::LinkSpace => "link-space",
+        }
+    }
+}
+
+/// A node's entries, by choice and by which of the node's places for that
+/// choice (its n-th line, or a position in its text).
+pub type Entries = BTreeMap<(Choice, usize), Value>;
+
+/// The entries of a document, per node of its [`Meaning`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Residual {
+    nodes: Vec<Entries>,
+}
+
+impl Residual {
+    /// Each node's entries, in the meaning's order.
+    pub fn nodes(&self) -> &[Entries] {
+        &self.nodes
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.iter().map(BTreeMap::len).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// A residual, with the line each entry is on for reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    pub meaning: Vec<(usize, Kind, BTreeMap<String, String>)>,
+    pub residual: Residual,
+    /// `(line, choice, value)` for each entry, in text order.
+    pub entries: Vec<(usize, Choice, Value)>,
+}
+
+/// Read `source` under `style`: its meaning, and what the style doesn't
+/// predict.
+///
+/// # Errors
+///
+/// Returns [`Uncovered`] if the style isn't an rST one, or the document has
+/// something the walk doesn't write.
+pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
+    check_style(style)?;
+    check_source(source)?;
+    let tree: Tree = Rst.embed(source);
+    let meaning = tree.semantic(source);
+    let mut walk = Walk::new(&meaning, style, Some(source), Vec::new());
+    walk.entries.resize(meaning.len(), BTreeMap::new());
+    walk.document()?;
+    if walk.out.len() != source.len() {
+        return Err(walk.fail("text is left over after the last construct"));
+    }
+    let mut at: Vec<(usize, Choice, Value)> = walk.noted;
+    at.sort_by_key(|entry| entry.0);
+    Ok(Reading {
+        residual: Residual {
+            nodes: walk.entries,
+        },
+        entries: at,
+        meaning,
+    })
+}
+
+/// The text of the document with this meaning, style and residual. The
+/// original text isn't an argument.
+///
+/// # Errors
+///
+/// Returns [`Uncovered`] if the meaning holds something the walk doesn't
+/// write, or the residual isn't one for this meaning.
+pub fn write(meaning: &Meaning, style: &Config, residual: &Residual) -> Result<String, Uncovered> {
+    check_style(style)?;
+    if residual.nodes.len() != meaning.len() {
+        return Err(Uncovered {
+            line: 1,
+            reason: "the residual is for another number of nodes".to_owned(),
+        });
+    }
+    let mut walk = Walk::new(meaning, style, None, residual.nodes.clone());
+    walk.document()?;
+    Ok(walk.out)
+}
+
+fn check_style(style: &Config) -> Result<(), Uncovered> {
+    if style.format() == Format::Rst && style.flavor() == "docutils" {
+        Ok(())
+    } else {
+        Err(Uncovered {
+            line: 1,
+            reason: "only docutils rST styles have an rST residual".to_owned(),
+        })
+    }
+}
+
+/// What the meaning can't hold, found before the walk starts: the meaning
+/// holds tabs as the spaces docutils reads them as, and a lone carriage
+/// return as a line ending that CRLF and LF don't name.
+fn check_source(source: &str) -> Result<(), Uncovered> {
+    let refuse = |at: usize, reason: &str| Uncovered {
+        line: 1 + source[..at].matches('\n').count(),
+        reason: reason.to_owned(),
+    };
+    if source.starts_with('\u{feff}') {
+        return Err(refuse(0, "a byte order mark"));
+    }
+    if let Some(at) = source.find('\t') {
+        return Err(refuse(at, "a tab, which the meaning holds as spaces"));
+    }
+    let bytes = source.as_bytes();
+    for (at, byte) in bytes.iter().enumerate() {
+        if *byte == b'\r' && bytes.get(at + 1) != Some(&b'\n') {
+            return Err(refuse(at, "a bare carriage return"));
+        }
+    }
+    Ok(())
+}
+
+/// A container whose lines carry something in front of them.
+#[derive(Debug, Clone)]
+enum Frame {
+    /// A block quote, indented by this many columns.
+    Indent(usize),
+    /// A list item; `width` is how far its content is indented, once opened.
+    Item {
+        open: bool,
+        marker: String,
+        width: usize,
+    },
+}
+
+/// What a line must go on to hold.
+#[derive(Debug, Clone, Copy)]
+enum Next<'t> {
+    /// Text whose leading spaces are not part of the meaning.
+    Text,
+    /// Something that begins with this text, which may start with spaces.
+    Starts(&'t str),
+}
+
+/// What a list hands its items.
+#[derive(Debug, Clone, Copy)]
+struct List {
+    ordered: bool,
+    mark: &'static str,
+    enumtype: Option<&'static str>,
+    start: u64,
+}
+
+struct Walk<'a> {
+    meaning: &'a Meaning,
+    /// Each node's children.
+    children: Vec<Vec<usize>>,
+    style: &'a Config,
+    /// The text being read, or `None` when writing. In read mode `out` is
+    /// always a prefix of it.
+    source: Option<&'a str>,
+    out: String,
+    entries: Vec<Entries>,
+    noted: Vec<(usize, Choice, Value)>,
+    frames: Vec<Frame>,
+    /// How many places each node has had so far, per choice.
+    places: BTreeMap<(usize, Choice), usize>,
+    /// How each literal block is introduced, once the paragraph before it has
+    /// decided.
+    markers: BTreeMap<usize, &'static str>,
+    /// The adornment each section level has in this document, once a title
+    /// at it has been written.
+    table: BTreeMap<usize, (char, bool)>,
+}
+
+/// The rest of the current line, without its ending.
+fn line_of(rest: &str) -> &str {
+    &rest[..rest.find(['\n', '\r']).unwrap_or(rest.len())]
+}
+
+fn run(text: &str, mut of: impl FnMut(char) -> bool) -> &str {
+    &text[..text.find(|c| !of(c)).unwrap_or(text.len())]
+}
+
+fn blank(c: char) -> bool {
+    c == ' ' || c == '\t'
+}
+
+fn is_blank_line(line: &str) -> bool {
+    line.chars().all(blank)
+}
+
+/// Whether `text` is a run of one punctuation character.
+fn punctuation_run(text: &str) -> Option<char> {
+    let mark = text.chars().next().filter(char::is_ascii_punctuation)?;
+    text.chars().all(|c| c == mark).then_some(mark)
+}
+
+/// Where in a node's places the escapes between its children begin.
+const GAP: usize = 1 << 40;
+
+const BULLETS: &[&str] = &["*", "-", "+", "•", "‣", "⁃"];
+const DELIMITERS: &[&str] = &[".", ")", "()"];
+
+impl<'a> Walk<'a> {
+    fn new(
+        meaning: &'a Meaning,
+        style: &'a Config,
+        source: Option<&'a str>,
+        entries: Vec<Entries>,
+    ) -> Self {
+        let mut children = vec![Vec::new(); meaning.len()];
+        let mut open: Vec<usize> = Vec::new();
+        for (node, (depth, ..)) in meaning.iter().enumerate() {
+            open.truncate(*depth);
+            if let Some(&parent) = open.last() {
+                children[parent].push(node);
+            }
+            open.push(node);
+        }
+        Self {
+            meaning,
+            children,
+            style,
+            source,
+            out: String::new(),
+            entries,
+            noted: Vec::new(),
+            frames: Vec::new(),
+            places: BTreeMap::new(),
+            markers: BTreeMap::new(),
+            table: BTreeMap::new(),
+        }
+    }
+
+    fn kind(&self, node: usize) -> &'a Kind {
+        &self.meaning[node].1
+    }
+
+    fn attr(&self, node: usize, key: &str) -> Option<&'a str> {
+        self.meaning[node].2.get(key).map(String::as_str)
+    }
+
+    fn line(&self) -> usize {
+        1 + self.out.matches('\n').count()
+    }
+
+    fn fail(&self, reason: impl Into<String>) -> Uncovered {
+        Uncovered {
+            line: self.line(),
+            reason: reason.into(),
+        }
+    }
+
+    fn wrong_type(&self) -> Uncovered {
+        self.fail("a kept value of the wrong type")
+    }
+
+    fn rest(&self) -> &'a str {
+        self.source.map_or("", |s| &s[self.out.len()..])
+    }
+
+    /// Text that follows from the meaning and the choices already made.
+    fn emit(&mut self, text: &str) -> Result<(), Uncovered> {
+        if self.source.is_some() && !self.rest().starts_with(text) {
+            let found: String = line_of(self.rest()).chars().take(30).collect();
+            return Err(self.fail(format!("expected {text:?}, found {found:?}")));
+        }
+        self.out.push_str(text);
+        Ok(())
+    }
+
+    /// The next place `node` has for `choice`.
+    fn place(&mut self, node: usize, choice: Choice) -> usize {
+        let count = self.places.entry((node, choice)).or_default();
+        *count += 1;
+        *count - 1
+    }
+
+    /// A choice at place `at` of `node`. Reading, `see` says what the source
+    /// does, and it is kept unless it is `predicted`; a choice with no
+    /// prediction is always kept. Writing, the kept value is taken, or else
+    /// the prediction.
+    fn choose_at(
+        &mut self,
+        node: usize,
+        choice: Choice,
+        at: usize,
+        predicted: Option<Value>,
+        see: impl FnOnce(&'a str) -> Option<Value>,
+    ) -> Result<Value, Uncovered> {
+        if self.source.is_some() {
+            let seen = see(self.rest())
+                .ok_or_else(|| self.fail(format!("can't read the {}", choice.name())))?;
+            if predicted.as_ref() != Some(&seen) {
+                self.entries[node].insert((choice, at), seen.clone());
+                self.noted.push((self.line(), choice, seen.clone()));
+            }
+            Ok(seen)
+        } else {
+            self.entries[node]
+                .get(&(choice, at))
+                .cloned()
+                .or(predicted)
+                .ok_or_else(|| self.fail(format!("no {} is kept", choice.name())))
+        }
+    }
+
+    fn choose(
+        &mut self,
+        node: usize,
+        choice: Choice,
+        predicted: Value,
+        see: impl FnOnce(&'a str) -> Option<Value>,
+    ) -> Result<Value, Uncovered> {
+        let at = self.place(node, choice);
+        self.choose_at(node, choice, at, Some(predicted), see)
+    }
+
+    /// A number the style may leave free, or Ω predicts.
+    fn count(
+        &mut self,
+        node: usize,
+        choice: Choice,
+        predicted: Option<usize>,
+        see: impl FnOnce(&'a str) -> usize,
+    ) -> Result<usize, Uncovered> {
+        let at = self.place(node, choice);
+        let value = self.choose_at(node, choice, at, predicted.map(Value::Count), |rest| {
+            Some(Value::Count(see(rest)))
+        })?;
+        match value {
+            Value::Count(n) => Ok(n),
+            _ => Err(self.wrong_type()),
+        }
+    }
+
+    /// The style's value for `key`, as one of `names`.
+    fn set(&self, names: &[&'static str], key: &str) -> Option<&'static str> {
+        match self.style.fixed(key)? {
+            Set::String(value) => names.iter().copied().find(|n| n == value),
+            _ => None,
+        }
+    }
+
+    /// What a numeric key predicts: nothing where the style leaves it free.
+    fn number_set(&self, key: &str) -> Option<usize> {
+        match self.style.fixed(key)? {
+            Set::Integer(n) => usize::try_from(*n).ok(),
+            _ => None,
+        }
+    }
+
+    /// The adornment the style gives sections at `level`: its character and
+    /// whether it has an overline. A level the style doesn't list is free.
+    fn adornment(&self, level: usize) -> Option<(char, bool)> {
+        let Set::Array(levels) = self.style.fixed("section-adornment")? else {
+            return None;
+        };
+        let Set::Table(table) = levels.get(level.checked_sub(1)?)? else {
+            return None;
+        };
+        let Some(Set::String(mark)) = table.get("char") else {
+            return None;
+        };
+        let overline = matches!(table.get("overline"), Some(Set::Bool(true)));
+        Some((mark.chars().next()?, overline))
+    }
+
+    /// Spaces and tabs.
+    fn line_ending(&mut self, node: usize) -> Result<(), Uncovered> {
+        let predicted = self.set(&["lf", "crlf"], "line-ending").map(Value::Name);
+        let at = self.place(node, Choice::LineEnding);
+        let value = self.choose_at(node, Choice::LineEnding, at, predicted, |rest| {
+            if rest.starts_with('\n') {
+                Some(Value::Name("lf"))
+            } else if rest.starts_with("\r\n") {
+                Some(Value::Name("crlf"))
+            } else {
+                rest.is_empty().then_some(Value::Name("none"))
+            }
+        })?;
+        let Value::Name(name) = value else {
+            return Err(self.wrong_type());
+        };
+        match name {
+            "lf" => self.emit("\n"),
+            "crlf" => self.emit("\r\n"),
+            _ => Ok(()),
+        }
+    }
+
+    fn end_line(&mut self, node: usize) -> Result<(), Uncovered> {
+        let value = self.choose(
+            node,
+            Choice::TrailingSpace,
+            Value::Layout(String::new()),
+            |rest| Some(Value::Layout(run(line_of(rest), blank).to_owned())),
+        )?;
+        let Value::Layout(text) = value else {
+            return Err(self.wrong_type());
+        };
+        self.emit(&text)?;
+        self.line_ending(node)
+    }
+
+    /// What the containers already begun put in front of a line.
+    fn continuation(&self) -> String {
+        let width: usize = self
+            .frames
+            .iter()
+            .map(|frame| match frame {
+                Frame::Indent(width)
+                | Frame::Item {
+                    open: true, width, ..
+                } => *width,
+                Frame::Item { open: false, .. } => 0,
+            })
+            .sum();
+        " ".repeat(width)
+    }
+
+    /// The part of the line ahead that follows its prefix and the markers of
+    /// the items not yet opened: where a list marker about to be opened
+    /// stands.
+    fn ahead(&self, rest: &'a str) -> &'a str {
+        let mut left = line_of(rest).trim_start_matches(blank);
+        for frame in &self.frames {
+            if let Frame::Item {
+                open: false,
+                marker,
+                ..
+            } = frame
+            {
+                left = left.strip_prefix(marker.as_str()).unwrap_or(left);
+                left = left.trim_start_matches(blank);
+            }
+        }
+        left
+    }
+
+    /// Begin a line: the prefix of the containers already begun, then the
+    /// opening of each item that isn't. `indent` is what the block itself
+    /// puts before the content.
+    fn start_line(&mut self, node: usize, indent: usize, next: Next) -> Result<(), Uncovered> {
+        // With a marker still to write, the content doesn't follow the prefix
+        // at once.
+        let opening = self
+            .frames
+            .iter()
+            .any(|frame| matches!(frame, Frame::Item { open: false, .. }));
+        let next = if opening { Next::Text } else { next };
+        let mut predicted = self.continuation();
+        predicted.extend(std::iter::repeat_n(' ', indent));
+        if matches!(next, Next::Starts("")) {
+            predicted.clear();
+        }
+        let value = self.choose(node, Choice::LinePrefix, Value::Layout(predicted), |rest| {
+            let line = line_of(rest);
+            let leading = run(line, blank).len();
+            let prefix = match next {
+                Next::Text => leading,
+                // The text's own leading spaces are not the prefix.
+                Next::Starts(content) => leading.checked_sub(run(content, blank).len())?,
+            };
+            Some(Value::Layout(line[..prefix].to_owned()))
+        })?;
+        let Value::Layout(prefix) = value else {
+            return Err(self.wrong_type());
+        };
+        self.emit(&prefix)?;
+        for at in 0..self.frames.len() {
+            let Frame::Item {
+                open: false,
+                marker,
+                ..
+            } = self.frames[at].clone()
+            else {
+                continue;
+            };
+            self.emit(&marker)?;
+            let predicted = self.number_set("spaces-after-list-marker");
+            let spaces = self.count(node, Choice::MarkerSpaces, predicted, |r| {
+                run(r, |c| c == ' ').len()
+            })?;
+            self.emit(&" ".repeat(spaces))?;
+            self.frames[at] = Frame::Item {
+                open: true,
+                width: marker.chars().count() + spaces,
+                marker,
+            };
+        }
+        Ok(())
+    }
+
+    /// The blank lines before a block, or at the end of the document.
+    fn blank_lines(
+        &mut self,
+        node: usize,
+        choice: Choice,
+        predicted: Option<usize>,
+    ) -> Result<(), Uncovered> {
+        let lines = self.count(node, choice, predicted, |rest| {
+            rest.split_inclusive('\n')
+                .take_while(|line| is_blank_line(line_of(line)))
+                .count()
+        })?;
+        for _ in 0..lines {
+            let value = self.choose(
+                node,
+                Choice::BlankLine,
+                Value::Layout(String::new()),
+                |rest| Some(Value::Layout(line_of(rest).to_owned())),
+            )?;
+            let Value::Layout(text) = value else {
+                return Err(self.wrong_type());
+            };
+            self.emit(&text)?;
+            self.line_ending(node)?;
+        }
+        self.check_dropped()
+    }
+
+    /// The separation before a block: blank lines, and any comment of
+    /// nothing but `..` with its own blank lines after it.
+    fn gap(&mut self, node: usize, predicted: Option<usize>) -> Result<(), Uncovered> {
+        self.blank_lines(node, Choice::BlankLines, predicted)?;
+        let after = self.number_set("blank-lines-between-blocks");
+        let mut index = 0;
+        // Indented more than its container, `..` is text of a block.
+        let indent = self.continuation().len();
+        loop {
+            let present = self.choose_at(
+                node,
+                Choice::EmptyComment,
+                index,
+                Some(Value::Flag(false)),
+                |rest| {
+                    let line = line_of(rest);
+                    Some(Value::Flag(
+                        line.trim() == ".." && run(line, blank).len() == indent,
+                    ))
+                },
+            )?;
+            if present != Value::Flag(true) {
+                return Ok(());
+            }
+            self.start_line(node, 0, Next::Text)?;
+            self.emit("..")?;
+            self.end_line(node)?;
+            self.blank_lines(node, Choice::BlankLines, after)?;
+            index += 1;
+        }
+    }
+
+    /// Comments that mean nothing to the document, and so have no node: the
+    /// text after the blank lines can't be one of them.
+    fn check_dropped(&self) -> Result<(), Uncovered> {
+        let line = line_of(self.rest()).trim();
+        let reason = if line.starts_with(".. omega") || crate::carrier::is_role_declaration(line) {
+            "an annotation comment of Ω's, which the meaning drops"
+        } else {
+            return Ok(());
+        };
+        Err(self.fail(reason))
+    }
+
+    fn document(&mut self) -> Result<(), Uncovered> {
+        self.blocks(0)?;
+        self.gap(0, Some(0))
+    }
+
+    /// The blocks of `parent`, a section's title and content among them.
+    fn blocks(&mut self, parent: usize) -> Result<(), Uncovered> {
+        // A section has no syntax of its own, so its blocks are written in
+        // line with their neighbours.
+        let mut flat = Vec::new();
+        let mut stack: Vec<usize> = self.children[parent].iter().rev().copied().collect();
+        while let Some(node) = stack.pop() {
+            if matches!(self.kind(node), Kind::Section { .. }) {
+                stack.extend(self.children[node].iter().rev().copied());
+                flat.push((node, true));
+            } else {
+                flat.push((node, false));
+            }
+        }
+        let mut level = 0;
+        let mut previous: Option<(&Kind, &'static str)> = None;
+        let mut first = true;
+        for (at, &(node, section)) in flat.iter().enumerate() {
+            let kind = self.kind(node);
+            if section {
+                let Kind::Section { level: of } = kind else {
+                    continue;
+                };
+                level = *of;
+                continue;
+            }
+            // One blank line between blocks (the style's), and none before
+            // the first.
+            let gap = if first {
+                Some(0)
+            } else {
+                self.number_set("blank-lines-between-blocks")
+            };
+            self.gap(node, gap)?;
+            first = false;
+            let mut mark = "";
+            match kind {
+                Kind::Title => self.title(node, level)?,
+                Kind::BulletList | Kind::OrderedList => {
+                    mark = self.list(node, previous)?;
+                }
+                _ => {
+                    // The code block a paragraph introduces, if it is the
+                    // next block.
+                    let code = flat
+                        .get(at + 1)
+                        .filter(|(next, section)| !section && *self.kind(*next) == Kind::CodeBlock)
+                        .map(|&(next, _)| next);
+                    self.block(node, code)?;
+                }
+            }
+            previous = Some((kind, mark));
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, node: usize, code: Option<usize>) -> Result<(), Uncovered> {
+        match self.kind(node) {
+            Kind::Paragraph => self.paragraph(node, code),
+            Kind::BlockQuote => self.quote(node),
+            Kind::CodeBlock => self.code_block(node),
+            Kind::ThematicBreak => self.transition(node),
+            Kind::Opaque { .. } => self.opaque_block(node),
+            Kind::Math => Err(self.fail("math written as a directive")),
+            Kind::Locked { .. } => Err(self.fail("a locked block")),
+            other => Err(self.fail(format!("{other:?} as a block"))),
+        }
+    }
+
+    fn paragraph(&mut self, node: usize, code: Option<usize>) -> Result<(), Uncovered> {
+        self.start_line(node, 0, Next::Text)?;
+        self.inlines(node)?;
+        if let Some(code) = code {
+            // `Text::` keeps one colon of the text; `Text ::` drops the
+            // marker and the space before it; a `::` line of its own leaves
+            // the paragraph as it is.
+            let colon = self.children[node]
+                .last()
+                .and_then(|&last| self.attr(last, "value"))
+                .is_some_and(|text| text.ends_with(':'));
+            let predicted = if colon { "partial" } else { "spaced" };
+            let at = self.place(code, Choice::LiteralMarker);
+            let value = self.choose_at(
+                code,
+                Choice::LiteralMarker,
+                at,
+                Some(Value::Name(predicted)),
+                |rest| {
+                    let line = line_of(rest).trim_end_matches(blank);
+                    match line {
+                        ":" => Some(Value::Name("partial")),
+                        " ::" => Some(Value::Name("spaced")),
+                        "" => Some(Value::Name("expanded")),
+                        _ => None,
+                    }
+                },
+            )?;
+            let Value::Name(how) = value else {
+                return Err(self.wrong_type());
+            };
+            match how {
+                "partial" => self.emit(":")?,
+                "spaced" => self.emit(" ::")?,
+                _ => {}
+            }
+            self.markers.insert(code, how);
+        }
+        self.end_line(node)
+    }
+
+    fn quote(&mut self, node: usize) -> Result<(), Uncovered> {
+        if self.children[node].is_empty() {
+            return Err(self.fail("an empty block quote"));
+        }
+        if self
+            .frames
+            .iter()
+            .any(|frame| matches!(frame, Frame::Item { open: false, .. }))
+        {
+            return Err(self.fail("a block quote at the start of a list item"));
+        }
+        let outer = self.continuation().len();
+        let width = self.count(node, Choice::QuoteIndent, Some(QUOTE_INDENT), |rest| {
+            run(line_of(rest), blank).len().saturating_sub(outer)
+        })?;
+        self.frames.push(Frame::Indent(width));
+        self.blocks(node)?;
+        self.frames.pop();
+        Ok(())
+    }
+
+    fn transition(&mut self, node: usize) -> Result<(), Uncovered> {
+        self.start_line(node, 0, Next::Text)?;
+        let predicted = match self.style.fixed("transition") {
+            Some(Set::String(s)) => Some(Value::Rule(s.clone())),
+            _ => None,
+        };
+        let at = self.place(node, Choice::Transition);
+        let value = self.choose_at(node, Choice::Transition, at, predicted, |rest| {
+            let line = line_of(rest).trim_end_matches(blank);
+            (line.chars().count() >= 4 && punctuation_run(line).is_some())
+                .then(|| Value::Rule(line.to_owned()))
+        })?;
+        let Value::Rule(rule) = value else {
+            return Err(self.wrong_type());
+        };
+        self.emit(&rule)?;
+        self.end_line(node)
+    }
+
+    fn opaque_block(&mut self, node: usize) -> Result<(), Uncovered> {
+        let Some(raw) = self.attr(node, "raw") else {
+            return Err(self.fail("opaque text with no meaning of its own"));
+        };
+        for line in raw.split('\n') {
+            self.start_line(node, 0, Next::Starts(line))?;
+            self.emit(line)?;
+            // The line's ending is layout here, not part of the meaning: its
+            // trailing spaces are.
+            self.line_ending(node)?;
+        }
+        Ok(())
+    }
+
+    fn code_block(&mut self, node: usize) -> Result<(), Uncovered> {
+        let value = self.attr(node, "value").unwrap_or_default();
+        if self.attr(node, "language").is_some() {
+            return Err(self.fail("a code block with a language"));
+        }
+        let lines: Vec<&str> = value.split_terminator('\n').collect();
+        if lines.is_empty() {
+            return Err(self.fail("an empty code block"));
+        }
+        // How the block was introduced, if the paragraph before it said.
+        let how = match self.markers.remove(&node) {
+            Some(how) => how,
+            None => {
+                let at = self.place(node, Choice::LiteralMarker);
+                let value = self.choose_at(
+                    node,
+                    Choice::LiteralMarker,
+                    at,
+                    Some(Value::Name("expanded")),
+                    |rest| {
+                        (line_of(rest).trim_end_matches(blank) == "::")
+                            .then_some(Value::Name("expanded"))
+                    },
+                )?;
+                let Value::Name(how) = value else {
+                    return Err(self.wrong_type());
+                };
+                how
+            }
+        };
+        if how == "expanded" {
+            self.start_line(node, 0, Next::Text)?;
+            self.emit("::")?;
+            self.end_line(node)?;
+            let gap = self.number_set("blank-lines-between-blocks");
+            self.blank_lines(node, Choice::BlankLines, gap)?;
+        }
+        let outer = self.continuation().len();
+        let wanted = lines.len();
+        let indent = self.count(node, Choice::CodeIndent, Some(4), |rest| {
+            // The block's own indentation is the least of its lines'.
+            rest.split_inclusive('\n')
+                .take(wanted)
+                .map(line_of)
+                .filter(|line| !is_blank_line(line))
+                .map(|line| run(line, blank).len())
+                .min()
+                .unwrap_or(0)
+                .saturating_sub(outer)
+        })?;
+        for line in lines {
+            if line.is_empty() {
+                self.start_line(node, 0, Next::Starts(""))?;
+                self.line_ending(node)?;
+            } else {
+                self.start_line(node, indent, Next::Starts(line))?;
+                self.emit(line)?;
+                self.end_line(node)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A section title and its adornment. rST gives a document its own
+    /// order of adornments: the first title at a level fixes what the level
+    /// looks like, and a later title at that level must look the same. So the
+    /// first title at a level keeps its adornment as a choice of the
+    /// document (against the style's), and every later one is predicted to
+    /// match it.
+    fn title(&mut self, node: usize, level: usize) -> Result<(), Uncovered> {
+        let known = self.table.get(&level).copied();
+        let (owner, spec) = match known {
+            Some(spec) => (node, Some(spec)),
+            None => (0, self.adornment(level)),
+        };
+        let text = self.written(node)?;
+        if text.contains('\n') {
+            return Err(self.fail("a title over more than one line"));
+        }
+        let width = text.width();
+        let at = if known.is_some() {
+            self.place(node, Choice::Overline)
+        } else {
+            level
+        };
+        let over = self.choose_at(
+            owner,
+            Choice::Overline,
+            at,
+            spec.map(|(_, over)| Value::Flag(over)),
+            |rest| {
+                let line = line_of(rest).trim_matches(blank);
+                Some(Value::Flag(punctuation_run(line).is_some()))
+            },
+        )?;
+        let Value::Flag(over) = over else {
+            return Err(self.wrong_type());
+        };
+        // The character is read where it first stands.
+        let mut mark = None;
+        if over {
+            self.start_line(node, 0, Next::Text)?;
+            let m = self.section_mark(node, owner, level, spec)?;
+            let length = self.count(node, Choice::OverlineLength, Some(width), |rest| {
+                run(line_of(rest), |c| c == m).len()
+            })?;
+            self.emit(&m.to_string().repeat(length))?;
+            self.end_line(node)?;
+            mark = Some(m);
+        }
+        self.start_line(node, 0, Next::Text)?;
+        let from = self.out.len();
+        self.inlines(node)?;
+        // The underline is as long as the title is, as written.
+        let written = self.out[from..].width();
+        self.end_line(node)?;
+        self.start_line(node, 0, Next::Text)?;
+        let m = match mark {
+            Some(m) => m,
+            None => self.section_mark(node, owner, level, spec)?,
+        };
+        self.table.entry(level).or_insert((m, over));
+        let length = self.count(node, Choice::UnderlineLength, Some(written), |rest| {
+            run(line_of(rest), |c| c == m).len()
+        })?;
+        self.emit(&m.to_string().repeat(length))?;
+        self.end_line(node)
+    }
+
+    /// The adornment character of the title `node`, as a choice of `owner`.
+    fn section_mark(
+        &mut self,
+        node: usize,
+        owner: usize,
+        level: usize,
+        spec: Option<(char, bool)>,
+    ) -> Result<char, Uncovered> {
+        let at = if owner == node {
+            self.place(node, Choice::SectionMark)
+        } else {
+            level
+        };
+        let value = self.choose_at(
+            owner,
+            Choice::SectionMark,
+            at,
+            spec.map(|(mark, _)| Value::Mark(mark)),
+            |rest| {
+                let line = line_of(rest).trim_end_matches(blank);
+                punctuation_run(line).map(Value::Mark)
+            },
+        )?;
+        match value {
+            Value::Mark(mark) => Ok(mark),
+            _ => Err(self.wrong_type()),
+        }
+    }
+
+    /// The text of a title, as it is written with nothing kept: what its
+    /// adornment's length is predicted from.
+    fn written(&self, title: usize) -> Result<String, Uncovered> {
+        let mut walk = Walk::new(
+            self.meaning,
+            self.style,
+            None,
+            vec![BTreeMap::new(); self.meaning.len()],
+        );
+        walk.inlines(title).map_err(|why| self.fail(why.reason))?;
+        Ok(walk.out)
+    }
+
+    fn list(
+        &mut self,
+        node: usize,
+        previous: Option<(&Kind, &'static str)>,
+    ) -> Result<&'static str, Uncovered> {
+        let ordered = *self.kind(node) == Kind::OrderedList;
+        if self.attr(node, "task").is_some() {
+            return Err(self.fail("a task list"));
+        }
+        let (choice, names, key): (_, &[&'static str], _) = if ordered {
+            (Choice::OrderedDelimiter, DELIMITERS, None)
+        } else {
+            (Choice::Bullet, BULLETS, Some("adjacent-bullet"))
+        };
+        // A list right after a list of its kind that used the style's mark
+        // would join it, so the style gives it the other one.
+        let usual = self.set(names, choice.name());
+        let follows =
+            previous.is_some_and(|(kind, mark)| kind == self.kind(node) && usual == Some(mark));
+        let predicted = match key {
+            Some(key) if follows => self.set(names, key),
+            _ => usual,
+        };
+        let items = self.children[node].clone();
+        let at = self.place(node, choice);
+        let line = self.ahead(self.rest());
+        let value = self.choose_at(node, choice, at, predicted.map(Value::Name), |_| {
+            if ordered {
+                if line.starts_with('(') {
+                    return Some(Value::Name("()"));
+                }
+                let after =
+                    line.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '#');
+                return if after.starts_with(')') {
+                    Some(Value::Name(")"))
+                } else {
+                    after.starts_with('.').then_some(Value::Name("."))
+                };
+            }
+            names
+                .iter()
+                .copied()
+                .find(|n| line.starts_with(n))
+                .map(Value::Name)
+        })?;
+        let Value::Name(mark) = value else {
+            return Err(self.wrong_type());
+        };
+        let start: u64 = match self.attr(node, "start") {
+            Some(start) => start
+                .parse()
+                .map_err(|_| self.fail("a list start too large"))?,
+            None => 1,
+        };
+        let enumtype = match self.attr(node, "enumtype") {
+            Some("loweralpha") => Some("loweralpha"),
+            Some("upperalpha") => Some("upperalpha"),
+            Some("lowerroman") => Some("lowerroman"),
+            Some("upperroman") => Some("upperroman"),
+            _ => None,
+        };
+        let list = List {
+            ordered,
+            mark,
+            enumtype,
+            start,
+        };
+        for (index, item) in items.into_iter().enumerate() {
+            // A list in a tight list has no blank line between its items.
+            if index > 0 {
+                self.blank_lines(item, Choice::ListGap, Some(0))?;
+            }
+            self.item(item, list, index as u64)?;
+        }
+        Ok(mark)
+    }
+
+    fn item(&mut self, node: usize, list: List, index: u64) -> Result<(), Uncovered> {
+        if self.attr(node, "task").is_some() {
+            return Err(self.fail("a task item"));
+        }
+        let marker = if list.ordered {
+            let line = self.ahead(self.rest());
+            let predicted = enumerator_text(list.enumtype, list.start + index).map(Value::Number);
+            let at = self.place(node, Choice::ItemNumber);
+            let value = self.choose_at(node, Choice::ItemNumber, at, predicted, |_| {
+                let line = line.strip_prefix('(').unwrap_or(line);
+                let number = run(line, |c| c.is_ascii_alphanumeric() || c == '#');
+                (!number.is_empty()).then(|| Value::Number(number.to_owned()))
+            })?;
+            let Value::Number(number) = value else {
+                return Err(self.wrong_type());
+            };
+            match list.mark {
+                "()" => format!("({number})"),
+                mark => format!("{number}{mark}"),
+            }
+        } else {
+            list.mark.to_owned()
+        };
+        self.frames.push(Frame::Item {
+            open: false,
+            marker,
+            width: 0,
+        });
+        if self.children[node].is_empty() {
+            self.start_line(node, 0, Next::Text)?;
+            self.end_line(node)?;
+        } else {
+            self.blocks(node)?;
+        }
+        self.frames.pop();
+        Ok(())
+    }
+
+    /// The inline content of `parent`. An escape between two inline nodes
+    /// belongs to no text, so it is a place of `parent`, after the nodes
+    /// before it.
+    fn inlines(&mut self, parent: usize) -> Result<(), Uncovered> {
+        let children = self.children[parent].clone();
+        for (index, node) in children.iter().enumerate() {
+            self.escapes(parent, GAP + index)?;
+            self.inline(*node)?;
+        }
+        self.escapes(parent, GAP + children.len())
+    }
+
+    fn inline(&mut self, node: usize) -> Result<(), Uncovered> {
+        match self.kind(node) {
+            Kind::Text => {
+                let value = self.attr(node, "value").unwrap_or_default();
+                self.text(node, value)
+            }
+            Kind::Emphasis => {
+                self.emit("*")?;
+                self.inlines(node)?;
+                self.emit("*")
+            }
+            Kind::Strong => {
+                self.emit("**")?;
+                self.inlines(node)?;
+                self.emit("**")
+            }
+            Kind::InlineCode => {
+                let value = self.attr(node, "value").unwrap_or_default();
+                self.emit("``")?;
+                for (index, line) in value.split('\n').enumerate() {
+                    if index > 0 {
+                        self.end_line(node)?;
+                        self.start_line(node, 0, Next::Text)?;
+                    }
+                    self.emit(line)?;
+                }
+                self.emit("``")
+            }
+            Kind::Link => self.link(node),
+            Kind::Opaque { .. } => {
+                let Some(raw) = self.attr(node, "raw") else {
+                    return Err(self.fail("opaque text with no meaning of its own"));
+                };
+                for (index, line) in raw.split('\n').enumerate() {
+                    if index > 0 {
+                        self.line_ending(node)?;
+                        self.start_line(node, 0, Next::Text)?;
+                    }
+                    self.emit(line)?;
+                }
+                Ok(())
+            }
+            Kind::HardBreak => Err(self.fail("a hard break")),
+            Kind::Math if self.attr(node, "display").is_some() => Err(self.fail("display math")),
+            Kind::Math => {
+                let source = self.attr(node, "source").unwrap_or_default();
+                self.emit(":math:`")?;
+                for (index, line) in source.split('\n').enumerate() {
+                    if index > 0 {
+                        self.line_ending(node)?;
+                        self.start_line(node, 0, Next::Starts(line))?;
+                    }
+                    self.emit(line)?;
+                }
+                self.emit("`")
+            }
+            other => Err(self.fail(format!("{other:?} in a line"))),
+        }
+    }
+
+    /// Text, as written or with characters escaped, and with its line
+    /// breaks. The escapes at its two ends are the places of the nodes
+    /// around it.
+    fn text(&mut self, node: usize, value: &str) -> Result<(), Uncovered> {
+        let mut at = 0;
+        while let Some(c) = value[at..].chars().next() {
+            if at > 0 {
+                self.escapes(node, at)?;
+            }
+            if c == '\n' {
+                self.end_line(node)?;
+                self.start_line(node, 0, Next::Text)?;
+                at += 1;
+                continue;
+            }
+            at += self.character(node, at, c)?;
+        }
+        Ok(())
+    }
+
+    /// What the meaning drops at place `at` of `node`: backslash-space
+    /// pairs, and a backslash before a line ending.
+    fn escapes(&mut self, node: usize, at: usize) -> Result<(), Uncovered> {
+        let pairs = self.choose_at(
+            node,
+            Choice::EscapedSpace,
+            at,
+            Some(Value::Count(0)),
+            |rest| {
+                let mut left = rest;
+                let mut pairs = 0;
+                while let Some(after) = left.strip_prefix("\\ ") {
+                    left = after;
+                    pairs += 1;
+                }
+                Some(Value::Count(pairs))
+            },
+        )?;
+        let Value::Count(pairs) = pairs else {
+            return Err(self.wrong_type());
+        };
+        for _ in 0..pairs {
+            self.emit("\\ ")?;
+        }
+        let broken = self.choose_at(
+            node,
+            Choice::EscapedBreak,
+            at,
+            Some(Value::Flag(false)),
+            |rest| {
+                Some(Value::Flag(
+                    rest.starts_with("\\\n") || rest.starts_with("\\\r\n"),
+                ))
+            },
+        )?;
+        if broken == Value::Flag(true) {
+            self.emit("\\")?;
+            self.line_ending(node)?;
+            self.start_line(node, 0, Next::Text)?;
+        }
+        Ok(())
+    }
+
+    /// Write `c`, found at byte `at` of its value, and say how many bytes of
+    /// the value were written. It is predicted to be written as itself,
+    /// except a backslash.
+    fn character(&mut self, node: usize, at: usize, c: char) -> Result<usize, Uncovered> {
+        let predicted = Value::Flag(c == '\\');
+        let value = self.choose_at(node, Choice::Escape, at, Some(predicted), |rest| {
+            let escaped = rest.strip_prefix('\\').is_some_and(|r| r.starts_with(c));
+            if escaped {
+                Some(Value::Flag(true))
+            } else {
+                (c != '\\' && rest.starts_with(c)).then_some(Value::Flag(false))
+            }
+        })?;
+        let Value::Flag(escaped) = value else {
+            return Err(self.wrong_type());
+        };
+        if escaped {
+            self.emit("\\")?;
+        }
+        self.emit(c.encode_utf8(&mut [0; 4]))?;
+        Ok(c.len_utf8())
+    }
+
+    /// A link: its address alone, or `` `text <address>`_ ``.
+    fn link(&mut self, node: usize) -> Result<(), Uncovered> {
+        let target = self.attr(node, "target").unwrap_or_default();
+        let own = match self.children[node].as_slice() {
+            [only] => self.attr(*only, "value").filter(|&text| {
+                (target == text && has_scheme(text))
+                    || (text.contains('@') && target.strip_prefix("mailto:") == Some(text))
+            }),
+            _ => None,
+        };
+        let predicted = if own.is_some() { "address" } else { "phrase" };
+        let at = self.place(node, Choice::LinkForm);
+        let form = self.choose_at(
+            node,
+            Choice::LinkForm,
+            at,
+            Some(Value::Name(predicted)),
+            |rest| {
+                if !rest.starts_with('`') {
+                    return Some(Value::Name("address"));
+                }
+                // `` `<address>`_ ``: the address is the text too.
+                if rest.starts_with("`<") {
+                    return Some(Value::Name("bare"));
+                }
+                let line = line_of(rest);
+                Some(Value::Name(if line.contains(">`__") {
+                    "anonymous"
+                } else {
+                    "phrase"
+                }))
+            },
+        )?;
+        let Value::Name(form) = form else {
+            return Err(self.wrong_type());
+        };
+        match form {
+            "address" => {
+                let Some(text) = own else {
+                    return Err(self.fail("an address link that isn't its own address"));
+                };
+                self.link_text(node, text)
+            }
+            "bare" => {
+                let single = match self.children[node].as_slice() {
+                    [only] => self.attr(*only, "value") == Some(target),
+                    _ => false,
+                };
+                if !single {
+                    return Err(self.fail("a bare phrase link whose text isn't its address"));
+                }
+                self.emit("`<")?;
+                self.link_target(node, target)?;
+                self.emit(">`_")
+            }
+            _ => {
+                self.emit("`")?;
+                self.inlines(node)?;
+                let at = self.place(node, Choice::LinkSpace);
+                let gap = self.choose_at(
+                    node,
+                    Choice::LinkSpace,
+                    at,
+                    Some(Value::Name("space")),
+                    |rest| {
+                        if rest.starts_with(" <") {
+                            Some(Value::Name("space"))
+                        } else {
+                            let line = line_of(rest);
+                            is_blank_line(line).then_some(Value::Name("break"))
+                        }
+                    },
+                )?;
+                if gap == Value::Name("break") {
+                    self.end_line(node)?;
+                    self.start_line(node, 0, Next::Text)?;
+                } else {
+                    self.emit(" ")?;
+                }
+                self.emit("<")?;
+                self.link_target(node, target)?;
+                self.emit(if form == "anonymous" { ">`__" } else { ">`_" })
+            }
+        }
+    }
+
+    /// An address written as it stands, which rST reads from the text as it
+    /// is, escapes and all.
+    fn link_text(&mut self, node: usize, text: &str) -> Result<(), Uncovered> {
+        self.emit(text)?;
+        let _ = node;
+        Ok(())
+    }
+
+    fn link_target(&mut self, node: usize, target: &str) -> Result<(), Uncovered> {
+        // The places follow the link's own text's: it has none of its own.
+        let mut at = 0;
+        while at < target.len() {
+            let Some(c) = target[at..].chars().next() else {
+                break;
+            };
+            at += self.character(node, at, c)?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether `address` begins with a URI scheme.
+fn has_scheme(address: &str) -> bool {
+    address.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.len() > 1
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+    })
+}

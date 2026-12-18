@@ -1,0 +1,70 @@
+//! What a residual entry holds and why a document has none (README, "The
+//! residual"). The walks that find and write residuals are in the front
+//! ends (`omega-md`, `omega-rst`), since each knows its own syntax; these are
+//! the types they share. Proposed: nothing stores them.
+
+use std::fmt;
+
+/// What the source did at a choice. Each variant is checked when it is read;
+/// none holds document text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    Flag(bool),
+    Count(usize),
+    /// One of a choice's fixed set of spellings.
+    Name(&'static str),
+    /// Spaces and tabs, and in a Markdown line prefix also `>`.
+    Layout(String),
+    /// A thematic break or a transition: a run of punctuation.
+    Rule(String),
+    /// A character reference, such as `&amp;`.
+    Reference(String),
+    /// A list item's number as written: digits (leading zeros included), or
+    /// the letters or Roman numeral of an rST enumerator, or `#`.
+    Number(String),
+    /// One punctuation character, such as an rST section adornment's.
+    Mark(char),
+}
+
+impl Value {
+    /// The bytes the value takes in the text: a measure of the residual's
+    /// size that leaves out what a stored form would spend naming the place.
+    pub fn size(&self) -> usize {
+        match self {
+            Self::Flag(_) => 1,
+            Self::Count(n) => n.to_string().len(),
+            Self::Name(s) => s.len(),
+            Self::Layout(s) | Self::Rule(s) | Self::Reference(s) | Self::Number(s) => s.len(),
+            Self::Mark(c) => c.len_utf8(),
+        }
+    }
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Flag(flag) => f.write_str(if *flag { "yes" } else { "no" }),
+            Self::Count(n) => write!(f, "{n}"),
+            Self::Name(s) => write!(f, "{s:?}"),
+            Self::Layout(s) | Self::Rule(s) | Self::Reference(s) | Self::Number(s) => {
+                write!(f, "{s:?}")
+            }
+            Self::Mark(c) => write!(f, "{c:?}"),
+        }
+    }
+}
+
+/// Why a document has no residual yet: the walk doesn't write something in
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Uncovered {
+    /// The line it was found on, counted from 1.
+    pub line: usize,
+    pub reason: String,
+}
+
+impl fmt::Display for Uncovered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.reason)
+    }
+}

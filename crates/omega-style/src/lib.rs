@@ -6,6 +6,7 @@
 //! nothing stores what it finds.
 
 mod config;
+pub mod residual;
 mod store;
 
 pub use config::{Config, ConfigError, Format, Formatter, Hash, Value, known_choices};

@@ -226,7 +226,7 @@ Depends on slice 3, and on slice 4 for a style that names a formatter. Likely se
   (`261217-residual-commonmark`, **closed** 2026-12-17: 158 of 159 corpus and
   dogfood documents given back; the math one refused).
 - 5b. E3: after each write, the entries of the nodes it didn't edit are the ones they had. Entries are per node, and by line or text position within it, so an edit disturbs only its own node's (`261217-residual-survives-writes`, **closed** 2026-12-17). It holds with a footprint, not for every node the write didn't name: a prediction can reach a neighbour (the gap before a node, the end of the document, a container's content column, a list's numbering), so those entries follow it. README, "The residual", "After a write"; 3,871 writes of seventeen kinds in the default sample and 27,035 at every fourth node, nothing outside the footprint changed.
-- 5c. rST under `community-rst`.
+- 5c. rST under `community-rst` (`261218-residual-rst`, **closed** 2026-12-18: 17 of 18 corpus and dogfood documents given back, 194 entries in 79,306 bytes; the one refused has a tab). The walk is rST's own; the value and refusal types are shared in `omega_style::residual`. rST's section adornment is an entry of the document per level, which the footprint of 5b doesn't yet cover (5e). E3 for rST not done (5e).
 - 5d. The writer as a release: writing with the free entries only must keep the meaning. Needs the writer to escape what needs escaping.
 - 5e. Before anything is stored: how a stored entry names its node, and pinning Ω's writing rules with the style (L6).
 
@@ -286,4 +286,4 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. Slice 5c to 5e as listed under slice 5. 5e takes the footprint of 5b as the rule for which entries a stored residual recomputes on a write.
+1. Slice 5d and 5e as listed under slice 5. 5e also takes E3 for rST, which node owns an rST entry that depends on another node (an adornment per level, a literal block's marker), and `omega-md` adopting the shared `omega_style::residual` types. 5e takes the footprint of 5b as the rule for which entries a stored residual recomputes on a write.

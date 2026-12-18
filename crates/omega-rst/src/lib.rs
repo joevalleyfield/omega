@@ -25,6 +25,7 @@ mod explicit;
 mod inline;
 mod losses;
 mod project;
+pub mod residual;
 mod spelling;
 mod text;
 mod tree;
