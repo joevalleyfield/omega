@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-18, fifth scheduled cycle (styles: the residual for rST).*
+
+**`omega residual STYLE.toml FILE.rst` now shows where an rST file departs from the `community-rst` style**, as it already did for Markdown. For 17 of 18 rST files in the test set, Ω can rebuild the file exactly from its meaning, the style and the exceptions; the one refusal has a tab, which the meaning holds as spaces. The exceptions are small (0.33% of the text): blank lines between blocks, heading line characters, and code indent of 3 against Ω's 4. Nothing is stored, and no write or view changed (task `261218-residual-rst`, closed). The second format shows the design is not Markdown-shaped, but some rST choices belong to more than one node (a heading's line character is per level; a literal block's `::` belongs to the paragraph before it), and the write-safety rule from slice 5b does not yet cover them. **Next in line (proposed):** slice 5e, which settles that reach and how a stored exception names its node. **An idea of mine:** let the style say whether lists are tight or loose, since real rST lists are often loose and the draft has no key for it. Parser fork did not move; nothing pushed. Maintenance count: 1.
+
 *PM, 2026-12-18, fourth scheduled cycle (parser fork maintenance).*
 
 **The Markdown parser Ω uses is up to date with upstream again, and nothing changed for an operator.** Upstream added three commits, none touching the parser, so Ω reads documents as before. Our six fixes are all still needed and carried unchanged, and `scripts/check.sh` passed against the result. Both fork branches are pushed (task `261013-panache-local-fixes`; run record `tasks/recurring/runs/261218-panache-fork-maintenance.md`). The fork's GitHub checks did not start for the new `main`; cause unknown, and the earlier runs had passed. **Next in line (proposed):** slice 5c of `261129-stage-1-styles`, rST under `community-rst`, the second format pair. Maintenance count: 0.
