@@ -1595,6 +1595,40 @@ Size is counted as entries and the bytes of their values. What a stored entry
 would spend naming its node and place is not counted, since there is no stored
 form.
 
+**After a write** (*decided (cycle)*, `tasks/open/261217-residual-survives-writes.md`,
+test `crates/omega-md/tests/residual_writes.rs`). An entry is the source's
+bytes read against a prediction, and a prediction can depend on a node's
+neighbours and containers. A write that keeps the bytes of a node it didn't
+edit (law L4) therefore keeps that node's entries, except where the prediction
+moved under them. Entries are keyed by node, choice and the n-th place within
+the node, so no entry holds a position in the document and none shifts when
+text before it changes length. The nodes a write may disturb, its footprint,
+are these, and every other node keeps its entries exactly:
+- the nodes the write was asked to edit and what is inside them;
+- the nodes that contain an edited, added, retired or moved node: their own text
+  changed;
+- the node whose predecessor changed (the node before it, its parent, or the
+  node before it in document order) and the first-child chain below it, for
+  the entries about what comes before it: blank lines, the separator lines'
+  endings and content, and the bullet or delimiter an adjacent list is
+  predicted to switch from;
+- the nodes whose successor changed, for the line ending of the last line they
+  cover (a document without a final line ending gains one when something is
+  appended after it);
+- the children of a node whose children changed, for the item number: a list's
+  numbers are predicted from the item's place in it, and a write renumbers a
+  numbered list from its first number (item V11 of the block view's findings);
+- the nodes whose containers changed, or sit in a container whose markers or
+  indentation entries changed, for the entries about where their lines start
+  (`LinePrefix`).
+
+A gap's entry belongs to the later node, so inserting or deleting a block changes
+the next block's entry for the gap between them and nothing else of it. Nothing
+outside the footprint changed over the corpus and dogfood under seventeen kinds
+of write (see the task). The footprint is a property of what writes do to the
+text. The residual doesn't enforce it: nothing stores the residual yet, and a
+stored one would have to be kept under the same footprint (slice 5e).
+
 **Open.**
 - The writer's own rules decide what a residual means, and they are not in the
   config or its hash. Before a residual is stored, they have to be pinned with

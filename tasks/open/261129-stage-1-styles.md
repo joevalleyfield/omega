@@ -225,7 +225,7 @@ Depends on slice 3, and on slice 4 for a style that names a formatter. Likely se
 - 5a. CommonMark: the residual in memory, a read-only report, E1, E2 and E4
   (`261217-residual-commonmark`, **closed** 2026-12-17: 158 of 159 corpus and
   dogfood documents given back; the math one refused).
-- 5b. E3: after each write, the entries of the nodes it didn't edit are the ones they had. Entries are per node, and by line or text position within it, so an edit disturbs only its own node's.
+- 5b. E3: after each write, the entries of the nodes it didn't edit are the ones they had. Entries are per node, and by line or text position within it, so an edit disturbs only its own node's (`261217-residual-survives-writes`, **closed** 2026-12-17). It holds with a footprint, not for every node the write didn't name: a prediction can reach a neighbour (the gap before a node, the end of the document, a container's content column, a list's numbering), so those entries follow it. README, "The residual", "After a write"; 3,871 writes of seventeen kinds in the default sample and 27,035 at every fourth node, nothing outside the footprint changed.
 - 5c. rST under `community-rst`.
 - 5d. The writer as a release: writing with the free entries only must keep the meaning. Needs the writer to escape what needs escaping.
 - 5e. Before anything is stored: how a stored entry names its node, and pinning Ω's writing rules with the style (L6).
@@ -286,4 +286,4 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. Slice 5b (E3), then 5c to 5e as listed under slice 5.
+1. Slice 5c to 5e as listed under slice 5. 5e takes the footprint of 5b as the rule for which entries a stored residual recomputes on a write.
