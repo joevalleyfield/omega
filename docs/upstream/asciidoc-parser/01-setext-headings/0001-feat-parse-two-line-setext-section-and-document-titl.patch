@@ -1,0 +1,200 @@
+diff --git a/src/blocks/block.rs b/src/blocks/block.rs
+index b895aa2..de6df0c 100644
+--- a/src/blocks/block.rs
++++ b/src/blocks/block.rs
+@@ -358,6 +358,7 @@ impl<'src> Block<'src> {
+             && !starts_with_admonition_label(first_line)
+             && parent_list_markers.is_none()
+             && parser.pending_block_title.is_none()
++            && !is_setext_candidate(source.data())
+             && let Some(MatchedItem {
+                 item: simple_block,
+                 after,
+@@ -1730,9 +1731,18 @@ fn is_plausible_style_name(style: &str) -> bool {
+ /// before `SectionBlock::parse` looks up `leveloffset`. A run of more than six
+ /// markers is still passed on, because `SectionBlock::parse` reports it as too
+ /// deep whatever follows it.
++fn is_setext_candidate(source: &str) -> bool {
++    let mut lines = source.lines();
++    match (lines.next(), lines.next()) {
++        (Some(a), Some(b)) => crate::blocks::section::setext_level(a, b).is_some(),
++        _ => false,
++    }
++}
++
+ fn may_start_section_title(source: &str) -> bool {
+     let Some(marker) = source.chars().next().filter(|c| matches!(c, '=' | '#')) else {
+-        return false;
++        // A two-line (setext) title.
++        return is_setext_candidate(source);
+     };
+ 
+     let rest = source.trim_start_matches(marker);
+diff --git a/src/blocks/mod.rs b/src/blocks/mod.rs
+index 24f0a14..a12614b 100644
+--- a/src/blocks/mod.rs
++++ b/src/blocks/mod.rs
+@@ -79,6 +79,7 @@ pub use raw_delimited::RawDelimitedBlock;
+ 
+ mod section;
+ pub use section::{SectionBlock, SectionNumber, SectionType};
++pub(crate) use section::setext_level;
+ pub(crate) use section::{root_section_sequence_warnings, strip_symmetric_title_close};
+ 
+ mod simple;
+diff --git a/src/blocks/section.rs b/src/blocks/section.rs
+index 1935b71..d43a27c 100644
+--- a/src/blocks/section.rs
++++ b/src/blocks/section.rs
+@@ -1082,6 +1082,19 @@ fn parse_title_line<'src>(
+     let mi = source.take_non_empty_line()?;
+     let mut line = mi.item;
+ 
++    // Two-line (setext) title: a title line over an underline of one repeated
++    // character.
++    let setext = if !line.starts_with('=') && !line.starts_with('#') {
++        let under = mi.after.take_non_empty_line()?;
++        let level = setext_level(line.data(), under.item.data())?;
++        Some((level, under.after))
++    } else {
++        None
++    };
++
++    let (syntactic_level, title_span, after) = if let Some((level, after)) = setext {
++        (level as i32, line, after)
++    } else {
+     let mut count = 0;
+ 
+     let marker_char = if line.starts_with('=') { '=' } else { '#' };
+@@ -1111,20 +1124,12 @@ fn parse_title_line<'src>(
+         return None;
+     }
+ 
+-    // Fold in the running `leveloffset`. `saturating_add` keeps a hostile
+-    // offset (e.g. an absolute `:leveloffset:` near `i32::MAX`) from
+-    // overflowing — a panic in debug builds and a wrap in release builds — the
+-    // syntactic level itself is at most 5.
+     let syntactic_level = (count - 1) as i32;
+-    let effective_level = syntactic_level.saturating_add(offset);
+-
+-    // The marker must be followed by whitespace to be a section title at all;
+-    // validate that before clamping the level so a non-title line such as
+-    // `==x` (or a bare `=blah`) is declined quietly, falling through to a
+-    // paragraph without a spurious warning.
+     let title = line.take_required_whitespace()?;
+-
+     let title_span = strip_symmetric_title_close(title.after, marker_char, count);
++    (syntactic_level, title_span, mi.after)
++    };
++    let effective_level = syntactic_level.saturating_add(offset);
+ 
+     // A bare `=` (syntactic level 0) that no positive offset lifts to level 1
+     // or beyond is a document title appearing in the body. Rather than the
+@@ -1179,10 +1184,36 @@ fn parse_title_line<'src>(
+ 
+     Some(MatchedItem {
+         item: (level, title_span),
+-        after: mi.after,
++        after,
+     })
+ }
+ 
++/// The level of a two-line (setext) title, or `None` when `title` over `under`
++/// is not one: the underline is one repeated `=`, `-`, `~`, `^` or `+`, its
++/// length is within one character of the title's, and the title does not start
++/// with `.` and holds an alphanumeric character (Asciidoctor's rule).
++pub(crate) fn setext_level(title: &str, under: &str) -> Option<usize> {
++    let c = under.chars().next()?;
++    let level = match c {
++        '=' => 0,
++        '-' => 1,
++        '~' => 2,
++        '^' => 3,
++        '+' => 4,
++        _ => return None,
++    };
++    if !under.chars().all(|x| x == c)
++        || title.starts_with('.')
++        || title.starts_with("//")
++        || (title.starts_with('[') && title.trim_end().ends_with(']'))
++        || !title.chars().any(char::is_alphanumeric)
++    {
++        return None;
++    }
++    let (a, b) = (title.chars().count() as isize, under.chars().count() as isize);
++    ((a - b).abs() < 2).then_some(level)
++}
++
+ fn peer_or_ancestor_section<'src>(
+     source: Span<'src>,
+     level: usize,
+diff --git a/src/document/header.rs b/src/document/header.rs
+index 075b86b..df109c0 100644
+--- a/src/document/header.rs
++++ b/src/document/header.rs
+@@ -339,15 +339,21 @@ impl<'src> Header<'src> {
+                 // no document title beneath it) is not caught here.
+                 break;
+             } else if title.is_none()
+-                && let Some((marker, count)) = document_title_marker(line, parser.level_offset())
++                && let Some((marker, count, setext_after)) =
++                    document_title_start(&line_mi, parser.level_offset())
+             {
+                 // Strip an optional symmetric close (a trailing ` ==` or ` ##`
+                 // matching the opening marker run), mirroring section titles.
+-                let title_span = crate::blocks::strip_symmetric_title_close(
+-                    line.discard(count).discard_whitespace(),
+-                    marker,
+-                    count,
+-                );
++                // A two-line title has no marker and no close.
++                let title_span = if setext_after.is_some() {
++                    line
++                } else {
++                    crate::blocks::strip_symmetric_title_close(
++                        line.discard(count).discard_whitespace(),
++                        marker,
++                        count,
++                    )
++                };
+                 saw_implicit_title = true;
+ 
+                 title_source = Some(title_span);
+@@ -399,7 +405,7 @@ impl<'src> Header<'src> {
+                     title = Some(title_str);
+                 }
+ 
+-                source = line_mi.after;
++                source = setext_after.unwrap_or(line_mi.after);
+             } else if title.is_some() && author_line.is_none() {
+                 author_line = Some(AuthorLine::parse(line, parser));
+                 source = line_mi.after;
+@@ -797,6 +803,19 @@ fn skip_block_comment<'src>(line: Span<'src>, after: Span<'src>) -> Option<(Span
+ ///
+ /// The marker character and run length are returned so the caller can strip the
+ /// markers and require a symmetric close of the same character and width.
++fn document_title_start<'a>(
++    line_mi: &crate::span::MatchedItem<'a, Span<'a>>,
++    level_offset: i32,
++) -> Option<(char, usize, Option<Span<'a>>)> {
++    if let Some((marker, count)) = document_title_marker(line_mi.item, level_offset) {
++        return Some((marker, count, None));
++    }
++    // A two-line document title (`Title` over `=====`).
++    let under = line_mi.after.take_non_empty_line()?;
++    let level = crate::blocks::setext_level(line_mi.item.data(), under.item.data())? as i32;
++    (level.saturating_add(level_offset) == 0).then_some(('=', 0, Some(under.after)))
++}
++
+ fn document_title_marker(line: Span<'_>, level_offset: i32) -> Option<(char, usize)> {
+     let data = line.data();
+ 
+@@ -871,7 +890,7 @@ fn document_title_follows_block_metadata(source: Span<'_>, level_offset: i32) ->
+         let line_mi = next.take_normalized_line();
+         let line = line_mi.item;
+ 
+-        if document_title_marker(line, level_offset).is_some() {
++        if document_title_start(&line_mi, level_offset).is_some() {
+             return !effective_style_is_discrete;
+         }
+ 
