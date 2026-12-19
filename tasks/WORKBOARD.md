@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-19, seventh scheduled cycle (styles: the writer as a release).*
+
+**A document can now let go of its style exceptions and still mean the same thing.** The writer adds the escapes a text needs (Markdown `\*`, rST `\ ` and similar) and the layouts it needs, so writing with only the free exceptions reads back as the same document, for Markdown and rST, over the whole test set and over generated text. Nothing is stored and no command changed. Rare failures remain in long generated runs (one in ten Markdown runs, three in eight rST runs); they are listed in the README under "The writer as a release". Task `261219-residual-writer-release`, closed. The page test did not run: Chrome would not start in the sandbox. **Next in line (proposed):** the first stored form (a selector plus exceptions held in place of the source), or slice 6, inference; either needs your word on whether to store anything yet. Parser fork did not move; nothing pushed. Maintenance count: 3.
+
 *PM, 2026-12-18, sixth scheduled cycle (styles: who owns an exception).*
 
 **Settled how a stored style exception will name its node, and what a write may change.** Nothing is stored yet and no command changed. A new test runs 16 kinds of write over the rST files and finds no exception changed outside the stated reach. It found two gaps (a list item's marker spacing, and an empty `..` comment), now in the README under "The residual". Both parsers now carry a named, pinned set of writing rules, so a style can later say which rules it assumed. Task `261218-residual-entry-owners`, closed. The page test did not run: Chrome would not start in the sandbox (as in earlier cycles). **Next in line (proposed):** slice 5d, a writer that keeps the meaning when it uses only the free exceptions; known cases are Markdown `\*` and rST `\ `. Parser fork did not move; nothing pushed. Maintenance count: 2.
