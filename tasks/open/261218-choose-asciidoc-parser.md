@@ -20,7 +20,11 @@ Decide whether Ω's AsciiDoc front end builds on, forks or replaces an existing 
 - observed (spike, 2026-12-18): `asciidoc-parser` 0.32.0 (crates.io, fetched into a scratch `CARGO_HOME`; 11 small documents; the throwaway code is not committed):
   - `Span` is a borrowed slice with byte offset, line and column. The header and top-level blocks all report spans, and the gaps between them held only blank lines and trailing spaces.
   - Block parsing runs on a *preprocessed* copy of the source, and spans index into that copy. The copy drops the final newline (LF or CRLF) and a BOM, deletes `ifdef` directives and their skipped branches (34 bytes became 6), and replaces an unresolved `include::` with a synthetic line (31 bytes became 38). `Document::source_map` maps copy lines back to origin lines with a fidelity label (verbatim, transformed, synthetic) but does not return the original text.
-- unobserved: spans of nested blocks and of inline nodes; whether the preprocessor can be bypassed (I skimmed `src/parser/preprocessor.rs`, about 2,000 lines, and found no switch); the size of the production code (`rg` counted about 296k lines under `src/`, tests included).
+- observed (spike 2, 2026-12-19): the same crate over 852 `.adoc` files of git's own documentation (read in place on this machine; 11,356 blocks, 6,330 paragraph-like blocks; throwaway code, not committed):
+  - Nested blocks: no sibling overlaps and none out of order. Delimiter lines (`====`, `----`), list markers (`*`, `-`, `+`) and attribute lines fall in the gap between a parent's span and its first child, or between siblings, so they are recoverable as trivia. 13 listing blocks end one byte past their parent (the parent's span stops short of a newline; `------------` heading underlines read as listing blocks there).
+  - Preprocessing: only 1 of 852 files comes back from the parser unchanged, and 765 equal the original modulo trailing newlines, so 87 differ in content (includes, conditionals, and probably tabs).
+  - Inline nodes: on small probes the spans are exact and tile the paragraph (`*bold*`, `` `code` ``, `link:…[…]`, `<<id>>`, `&amp;`, `(C)`). An escaping backslash (`\*esc*`) lies outside every inline span, so it is a gap that must be kept. In the git corpus 3,088 inline nodes arrive out of order, the first ones inside a tab-indented block: a `Styled` and `Text` node each report the span of the whole block instead of their own. I haven't found why.
+- unobserved: whether the preprocessor can be bypassed (I skimmed `src/parser/preprocessor.rs`, about 2,000 lines, and found no switch); the size of the production code (`rg` counted about 296k lines under `src/`, tests included).
 - inferred: forking means a preprocessing-free front end that holds directives opaque and parses the original, which reaches deep into the crate and probably diverges from upstream permanently.
 
 ## Desired Reality
@@ -55,4 +59,5 @@ None yet.
 All investigations above.
 
 ## Next Actions
-- Investigation 1, then 2.
+- Investigation 1 is partly done (above). Find why inline nodes report the whole block's span in the 3,088 cases, and whether that is a bug or a deliberate fallback.
+- Investigation 2: the preprocessor bypass.
