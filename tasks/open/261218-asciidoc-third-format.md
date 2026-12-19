@@ -1,0 +1,65 @@
+Filed as: 261218-asciidoc-third-format
+FKA:
+AKA: asciidoc; adoc; third format; AsciiDoc front end
+Legacy index:
+
+keywords: model, investigation, inception, research, asciidoc, roundtrip
+
+Parent: `261011-omega-requirements`
+Depends on:
+Blocks:
+Blocked by:
+Related: `261218-choose-asciidoc-parser`; `261011-omega-rst-parser`; `261011-choose-rst-concrete-syntax-parser`
+
+# AsciiDoc as a third format
+
+Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the format adds to the join, where it mismatches the other two, and what its front end must satisfy.
+
+## Current Reality
+- observed (2026-12-18): nothing in the repository mentions AsciiDoc: no task, no README row, no dependency entry.
+- observed: the README's Ω model, laws and mismatch matrix cover Markdown and rST only.
+- inferred: AsciiDoc is not an rST dialect. Its block grammar (`=` heading prefixes, delimited blocks, `[attr]` lines) and inline grammar (constrained and unconstrained forms) differ from rST's at every construct. Reuse with `omega-rst` happens at the Ω side (semantic tree, trivia and styles, residual, harness), not in the grammar. How much of that layer is factored out of the format crates is **unverified**.
+- inferred: the likely opaque constructs, under "Opaque over wrong", are attribute entries, conditionals (`ifdef`), `include::` and block macros.
+
+## Desired Reality
+- The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open questions, before code is written (RDD).
+- A front end satisfies the laws for AsciiDoc files: retraction byte for byte, and the cross-format round trip with Markdown and rST.
+- The all-pairs matrix, the corpus and an oracle (Asciidoctor, by analogy with docutils for rST) cover it.
+
+## Gap Analysis
+- No README text yet. No parser decision (child task).
+- Unknown which AsciiDoc constructs fall outside the current Ω semantic union and need new node kinds.
+- Unknown which Ω-side layers a third front end reuses unchanged.
+
+## Known Facts / Assumptions / Unknowns
+- observed: a parser spike is recorded in `261218-choose-asciidoc-parser`.
+- unknown: whether Asciidoctor can serve as an oracle for block structure the way docutils does (`tools/rst_oracle.py`).
+- unknown: the corpus. Candidates are Asciidoctor's own test documents and the user's own files (`tools/harvest.py` could count them).
+
+## Investigations
+- Read `omega-rst` and `omega-md` for what a third front end reuses and what it rebuilds.
+- Draft the matrix rows, listing each AsciiDoc construct against Markdown and rST.
+- Measure what the readers that implement each construct do before writing any refusal list (the escape-ladder pattern).
+
+## Models / Forecasts / Risks
+- risk: preprocessing (conditionals, includes, attribute substitution) rewrites source in parsers that implement it, so a lossless front end must hold those directives opaque and parse the original text.
+- risk: AsciiDoc's semantics depend on document attributes, which are computation in the sense of "Opaque over wrong".
+
+## Transformations
+- README sections for AsciiDoc, then follow-on tasks each closing one gap once a seam has an owner, an acceptance shape and a test story (Requirements Parent Pattern).
+
+## Evidence
+- The README rows exist and the all-pairs matrix includes AsciiDoc, byte-exact.
+- Operator-perspective inspection of real conversions (AGENTS.md, Verification).
+
+## Decisions
+None yet.
+
+## Open Fronts
+- Parser choice: `261218-choose-asciidoc-parser`.
+- README drafting, the corpus and the oracle.
+
+## Next Actions
+- Finish `261218-choose-asciidoc-parser`.
+- Read the Ω-side layer of `omega-rst` and `omega-md` for reuse.
+- Draft the README mismatch-matrix rows.
