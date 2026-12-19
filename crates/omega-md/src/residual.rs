@@ -15,9 +15,9 @@
 //! text outside the meaning.
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 use omega_core::{Embed, Kind, Tree};
+pub use omega_style::residual::{Uncovered, Value};
 use omega_style::{Config, Format, Value as Set};
 
 use crate::{Flavor, Panache};
@@ -118,51 +118,6 @@ impl Choice {
     }
 }
 
-/// What the source did at a choice. Each variant is checked when it is read;
-/// none holds document text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Value {
-    Flag(bool),
-    Count(usize),
-    /// One of a choice's fixed set of spellings.
-    Name(&'static str),
-    /// Spaces and tabs, and in [`Choice::LinePrefix`] and
-    /// [`Choice::BlankLine`] also `>`.
-    Layout(String),
-    /// A thematic break: three or more of one of `-`, `*` and `_`.
-    Rule(String),
-    /// A character reference, such as `&amp;`.
-    Reference(String),
-    /// A list item's number as written, leading zeros included.
-    Number(String),
-}
-
-impl Value {
-    /// The bytes the value takes in the text: a measure of the residual's
-    /// size that leaves out what a stored form would spend naming the place.
-    pub fn size(&self) -> usize {
-        match self {
-            Self::Flag(_) => 1,
-            Self::Count(n) => n.to_string().len(),
-            Self::Name(s) => s.len(),
-            Self::Layout(s) | Self::Rule(s) | Self::Reference(s) | Self::Number(s) => s.len(),
-        }
-    }
-}
-
-impl fmt::Display for Value {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Flag(flag) => f.write_str(if *flag { "yes" } else { "no" }),
-            Self::Count(n) => write!(f, "{n}"),
-            Self::Name(s) => write!(f, "{s:?}"),
-            Self::Layout(s) | Self::Rule(s) | Self::Reference(s) | Self::Number(s) => {
-                write!(f, "{s:?}")
-            }
-        }
-    }
-}
-
 /// A node's entries, by choice and by which of the node's places for that
 /// choice (its n-th line, or a position in its text).
 pub type Entries = BTreeMap<(Choice, usize), Value>;
@@ -173,7 +128,23 @@ pub struct Residual {
     nodes: Vec<Entries>,
 }
 
+/// The version of the writer's own rules: what it predicts where neither the
+/// style nor the residual says (README, "The residual", "Pinning the
+/// rules"). A residual means what it means under these. Changing a
+/// prediction means a new value here, never an edit of this one, and the
+/// test `residual_rules` fails until the fingerprint it pins is changed with
+/// it.
+pub const RULES: &str = "commonmark-1";
+
 impl Residual {
+    /// A residual of `nodes` nodes with no entry: the writer's predictions
+    /// and the style's alone.
+    pub fn empty(nodes: usize) -> Self {
+        Self {
+            nodes: vec![BTreeMap::new(); nodes],
+        }
+    }
+
     /// Each node's entries, in the meaning's order.
     pub fn nodes(&self) -> &[Entries] {
         &self.nodes
@@ -185,21 +156,6 @@ impl Residual {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
-    }
-}
-
-/// Why a document has no residual yet: the walk doesn't write something in
-/// it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Uncovered {
-    /// The line it was found on, counted from 1.
-    pub line: usize,
-    pub reason: String,
-}
-
-impl fmt::Display for Uncovered {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}: {}", self.line, self.reason)
     }
 }
 

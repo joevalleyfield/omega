@@ -118,7 +118,23 @@ pub struct Residual {
     nodes: Vec<Entries>,
 }
 
+/// The version of the writer's own rules: what it predicts where neither the
+/// style nor the residual says (README, "The residual", "Pinning the
+/// rules"). A residual means what it means under these. Changing a
+/// prediction means a new value here, never an edit of this one, and the
+/// test `residual_rules` fails until the fingerprint it pins is changed with
+/// it.
+pub const RULES: &str = "rst-1";
+
 impl Residual {
+    /// A residual of `nodes` nodes with no entry: the writer's predictions
+    /// and the style's alone.
+    pub fn empty(nodes: usize) -> Self {
+        Self {
+            nodes: vec![BTreeMap::new(); nodes],
+        }
+    }
+
     /// Each node's entries, in the meaning's order.
     pub fn nodes(&self) -> &[Entries] {
         &self.nodes

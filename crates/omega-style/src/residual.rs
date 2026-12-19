@@ -68,3 +68,36 @@ impl fmt::Display for Uncovered {
         write!(f, "line {}: {}", self.line, self.reason)
     }
 }
+
+/// A fingerprint of some texts, in order: 64-bit FNV-1a over each text and
+/// its length, in hex. It is stable across Rust versions, which the standard
+/// hashers don't promise, and is what pins a front end's writing rules
+/// (README, "The residual", "Pinning the rules"). It is not a security
+/// measure.
+pub fn fingerprint<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for text in texts {
+        feed(text.as_bytes());
+        feed(&(text.len() as u64).to_le_bytes());
+    }
+    format!("{hash:016x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fingerprint;
+
+    #[test]
+    fn a_fingerprint_depends_on_the_texts_and_where_they_divide() {
+        assert_eq!(fingerprint(["ab"]), fingerprint(["ab"]));
+        assert_ne!(fingerprint(["ab"]), fingerprint(["a", "b"]));
+        assert_ne!(fingerprint(["ab"]), fingerprint(["ba"]));
+        assert_eq!(fingerprint([]), "cbf29ce484222325");
+    }
+}

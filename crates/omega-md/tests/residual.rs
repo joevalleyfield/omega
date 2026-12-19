@@ -272,6 +272,8 @@ fn a_kept_value_is_layout_a_mark_or_a_number() {
                 Value::Rule(s) => s.chars().all(|c| matches!(c, ' ' | '\t' | '-' | '*' | '_')),
                 Value::Reference(s) => s.len() <= 34 && s.starts_with('&') && s.ends_with(';'),
                 Value::Number(s) => s.bytes().all(|b| b.is_ascii_digit()),
+                // A section adornment's character: rST's, not Markdown's.
+                Value::Mark(_) => false,
             };
             assert!(allowed, "{path}:{line}: {choice:?} {value:?}");
         }

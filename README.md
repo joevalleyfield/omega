@@ -1682,18 +1682,83 @@ are these, and every other node keeps its entries exactly:
 - the nodes whose containers changed, or sit in a container whose markers or
   indentation entries changed, for the entries about where their lines start
   (`LinePrefix`).
+- in rST, the three entries that read another node ("Who owns an entry",
+  below): the nodes that start the first line of another container than
+  before (an item's `spaces-after-list-marker`), a literal block whose
+  previous sibling was edited (its marker), and the document's entries for a
+  level whose first title changed or was edited (its adornment).
 
 A gap's entry belongs to the later node, so inserting or deleting a block changes
 the next block's entry for the gap between them and nothing else of it. Nothing
 outside the footprint changed over the corpus and dogfood under seventeen kinds
 of write (see the task). The footprint is a property of what writes do to the
 text. The residual doesn't enforce it: nothing stores the residual yet, and a
-stored one would have to be kept under the same footprint (slice 5e).
+stored one is kept under the same footprint ("A stored residual", below).
+
+For rST the same test runs (*decided (cycle)*,
+`tasks/closed/261218-residual-entry-owners.md`,
+`crates/omega-rst/tests/residual_writes.rs`): sixteen kinds of write (no task
+lists in rST), 5,521 writes at every node, nothing outside the footprint
+changed. A gap before a block also holds the empty `..` comment.
+
+**Who owns an entry** (*decided (cycle)*, same task and test). An entry is
+`(node, choice, place)`: the node is the session's `Id` for it, the choice is
+named by `Choice::name`, and the place is a count within the node. It never
+holds a position in the document. The owner is the node the walk is at when
+it reads the choice, and where the prediction reads another node the entry
+stays with the owner and the footprint names the dependency. The cases are:
+- **A section's adornment** (rST): the document, at the place that is the
+  level, since rST fixes a level by the order its adornments first appear. It
+  depends on the first title at that level. While that title is the same and
+  isn't edited, the entries stay, whatever happens to the titles after it; if
+  a write retires, moves or retypes it, the level's entries are read again
+  from the written text, where the next title becomes first. Titles after the
+  first keep no entry for the adornment, since they are predicted to match it.
+  Titles before the first (the first at a lower level) renumber the levels,
+  and so move every entry above them.
+- **A literal block's marker** (rST): the block, at place 0, predicted from
+  whether the paragraph before it ends in a colon. It depends on that
+  paragraph's text, so an edit of the paragraph can add or remove it.
+- **A list item's spaces after its marker**: the node that starts the item's
+  first line, the first child of the item (or the first child of that, for a
+  list that opens a list item), since the walk writes the marker where the line
+  starts. Retiring or moving that child hands the entry to the next node that
+  starts the line, which is how a node comes to hold the entry of a container
+  it isn't the child of.
+- **Escaped spaces between two inline nodes**: the paragraph, at a place
+  counted among the paragraph's gaps (as before).
+- **An empty `..` comment**: the block after it, as a flag.
+Everything else belongs to the node whose text it is about, and a gap before a
+block belongs to the block after it (above).
+
+**A stored residual** (*proposed*: nothing stores one). The rule for which
+entries a stored residual recomputes on a write is the footprint: entries of
+nodes outside it are carried as they are; entries of nodes inside it are read
+again from the text the write produced, against the style, which is what the
+walk does over the written text anyway. No entry is carried across an edit of
+the node it's on. Deleting a node deletes its entries, and the owners above
+that read another node change with what they read.
+
+**Pinning the rules** (*decided (cycle)*, `crates/omega-md/tests/residual_rules.rs`
+and `crates/omega-rst/tests/residual_rules.rs`). What a residual means depends
+on the writer's own rules (the list under "Predictions"), and they aren't
+in the config or its hash. Each front end has a name for its rules,
+`omega_md::residual::RULES` (`commonmark-1`) and `omega_rst::residual::RULES`
+(`rst-1`), and a stored residual holds it beside the style's selector. Changing
+what the writer predicts takes a new name, never an edit of the old one (as a
+style config does). A test writes six probe documents per format with an empty
+residual and checks a fingerprint of the text (`omega_style::residual::fingerprint`,
+FNV-1a, stable across Rust versions) against the pinned one, so a changed
+prediction fails the test until the name and the pin change together. It reads
+the drafted styles, so a change to their values moves the pin too. The probes
+show what the writer gives with no residual: a Markdown `\*` comes back as `*`
+and an rST `\ ` is dropped, which is the open item about releases (below).
 
 **Open.**
-- The writer's own rules decide what a residual means, and they are not in the
-  config or its hash. Before a residual is stored, they have to be pinned with
-  the style (L6), for example by versioning them with the config's `schema`.
+- The writer's own rules decide what a residual means. They are named and
+  pinned beside the style ("Pinning the rules"), not inside the config or its
+  hash; folding the name into the config's `schema` and hash is possible if a
+  stored form wants one key.
 - Whether a list is tight or loose is not in the meaning, though CommonMark
   renders the two differently. It is in the residual.
 - Soft line breaks are in the meaning, so line wrapping costs no entry, and a

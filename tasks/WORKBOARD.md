@@ -793,7 +793,6 @@ Markdown round trips).
 - **[`261212-docutils-oracle-refresh`]** A monthly refresh (user, 2026-12-12), defined in `tasks/recurring/templates/docutils-oracle-refresh.md`, with the first run done.
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
 - **[`261217-code-span-line-break`]** The value is what CommonMark reads, in all three flavors, and the source still prints back byte for byte.
-- **[`261218-residual-entry-owners`]** README says, for every entry that depends on another node, which node owns it and what it depends on, and the footprint covers it. The write-survives-...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -816,7 +815,6 @@ Markdown round trips).
   - `261126-toas-omega-review`: The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ... (related `261018-block-view-skeleton`, `261126-locked-blocks`)
   - `261129-foreign-view-writes`: A caller can replace a block, named by session ID, with new content spelled   in the other format, and insert such content. The write is accepted only... (depends on `261012-cross-format-projection`, `261014-structured-operations`; related `261129-stage-1-styles`, `261015-operation-spelling-style`)
   - `261129-stage-1-styles`: A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi... (depends on `261012-omega-core-stage-0`; blocks `261015-operation-spelling-style`; related `261011-style-scope-policy`, `261011-evaluate-panache-markdown-front-end`)
-    - `261218-residual-entry-owners`: README says, for every entry that depends on another node, which node owns it and what it depends on, and the footprint covers it. The write-survives-... (depends on `261217-residual-survives-writes`, `261218-residual-rst`; blocks `261129-stage-1-styles`; related `261217-residual-commonmark`)
   - `261130-rst-code-text-lost`: The code's text survives the round trip byte for byte, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-rst-literal-shared-indent`, `261201-rst-tab-indent-in-containers`)
   - `261204-spec-examples-as-oracle`: Every example's input round trips through `omega-md`, and is a case for `md_parse_check.py`, without the text being committed to the MIT tree unless t... (related `261205-rst-view-silent-meaning-changes`, `261126-lossy-markdown-parses`, `261129-stage-1-styles`, `261013-panache-local-fixes`, `261108-harvest-conversation-examples`)
   - `261205-rst-view-silent-meaning-changes`: Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor... (depends on `261012-cross-format-projection`; related `261204-spec-examples-as-oracle`, `261129-foreign-view-writes`, `261130-rst-code-text-lost`, `261126-lossy-markdown-parses`)
@@ -835,6 +833,7 @@ Markdown round trips).
 
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261218-residual-rst`]** Mirrors 5a's criteria against `omega-rst`:
+- **[`261218-residual-entry-owners`]** - E3 for rST: after each write, the entries of nodes outside the footprint are the ones they were (`crates/omega-rst/tes
 - **[`261217-residual-survives-writes`]** - E3a (met): for each write in the set (delete, insert, replace, move, retype both ways, enclose as quote and as list, i
 - **[`261217-residual-commonmark`]** - R1 (E1): every corpus Markdown document is given back from meaning, style and residual, or is refused with a reason; a
 - **[`261217-add-list-items-and-sections`]** - One command adds a list item or a section; observed on 2026-12-17.
@@ -843,5 +842,4 @@ Markdown round trips).
 - **[`261216-block-view-checked-text-edits`]** - `wire.rs`: `a_title_that_would_not_read_as_a_title_is_refused_and_changes_nothing`, `a_block_edit_that_would_change_it
 - **[`261215-sem-text-listing`]** - `crates/omega-cli/tests/sem_text.rs` (8 tests): number, depth, kind, spans and text per row; plain `sem` unchanged; he
 - **[`261215-cli-write-in-place`]** - `crates/omega-cli/tests/write.rs` (10 tests): write equals the printed result and prints nothing on stdout; `-w` and `
-- **[`261215-cli-replace-own-format`]** - `crates/omega-cli/tests/replace.rs` (24 tests): a Markdown and an rST paragraph replaced with the rest of the bytes un
 <!-- WORKBOARD:CLOSED:END -->
