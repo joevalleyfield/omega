@@ -799,7 +799,6 @@ Markdown round trips).
 - **[`261217-code-span-line-break`]** The value is what CommonMark reads, in all three flavors, and the source still prints back byte for byte.
 - **[`261218-asciidoc-third-format`]** The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest...
 - **[`261218-choose-asciidoc-parser`]** A recorded decision (build on, fork or write) with the evidence, and, if a fork or a new parser, the seam it presents to the rest of Ω.
-- **[`261219-residual-writer-release`]** Writing with the entries nothing predicts, and no other, reads back as the same meaning, over the corpus and dogfood and over generated text, for Mark...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -822,7 +821,6 @@ Markdown round trips).
   - `261126-toas-omega-review`: The block view acts only on requests from its own page, a document's text can't run script there, and the other findings are fixed or accepted by the ... (related `261018-block-view-skeleton`, `261126-locked-blocks`)
   - `261129-foreign-view-writes`: A caller can replace a block, named by session ID, with new content spelled   in the other format, and insert such content. The write is accepted only... (depends on `261012-cross-format-projection`, `261014-structured-operations`; related `261129-stage-1-styles`, `261015-operation-spelling-style`)
   - `261129-stage-1-styles`: A document's trivia is a selector naming a pinned style, plus a residual. Stage 0's laws still pass with the CST no longer serving as the stored trivi... (depends on `261012-omega-core-stage-0`; blocks `261015-operation-spelling-style`; related `261011-style-scope-policy`, `261011-evaluate-panache-markdown-front-end`)
-    - `261219-residual-writer-release`: Writing with the entries nothing predicts, and no other, reads back as the same meaning, over the corpus and dogfood and over generated text, for Mark... (depends on `261217-residual-commonmark`, `261218-residual-rst`, `261218-residual-entry-owners`; blocks `a stored residual (nothing yet)`; related `261209-pandoc-list-boundaries-in-parser`)
   - `261130-rst-code-text-lost`: The code's text survives the round trip byte for byte, or the view refuses or names the loss. (depends on `261012-cross-format-projection`; related `261130-rst-literal-shared-indent`, `261201-rst-tab-indent-in-containers`)
   - `261204-spec-examples-as-oracle`: Every example's input round trips through `omega-md`, and is a case for `md_parse_check.py`, without the text being committed to the MIT tree unless t... (related `261205-rst-view-silent-meaning-changes`, `261126-lossy-markdown-parses`, `261129-stage-1-styles`, `261013-panache-local-fixes`, `261108-harvest-conversation-examples`)
   - `261205-rst-view-silent-meaning-changes`: Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor... (depends on `261012-cross-format-projection`; related `261204-spec-examples-as-oracle`, `261129-foreign-view-writes`, `261130-rst-code-text-lost`, `261126-lossy-markdown-parses`)
@@ -842,6 +840,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261219-residual-writer-release`]** - `crates/omega-md/tests/residual_release.rs` and `crates/omega-rst/tests/residual_release.rs`: every document of the co
 - **[`261218-residual-rst`]** Mirrors 5a's criteria against `omega-rst`:
 - **[`261218-residual-entry-owners`]** - E3 for rST: after each write, the entries of nodes outside the footprint are the ones they were (`crates/omega-rst/tes
 - **[`261217-residual-survives-writes`]** - E3a (met): for each write in the set (delete, insert, replace, move, retype both ways, enclose as quote and as list, i
@@ -851,5 +850,4 @@ Markdown round trips).
 - **[`261216-block-view-enter-indent`]** - `wire.rs` `a_leaf_carries_the_indent_a_new_line_needs`; 55 passed.
 - **[`261216-block-view-checked-text-edits`]** - `wire.rs`: `a_title_that_would_not_read_as_a_title_is_refused_and_changes_nothing`, `a_block_edit_that_would_change_it
 - **[`261215-sem-text-listing`]** - `crates/omega-cli/tests/sem_text.rs` (8 tests): number, depth, kind, spans and text per row; plain `sem` unchanged; he
-- **[`261215-cli-write-in-place`]** - `crates/omega-cli/tests/write.rs` (10 tests): write equals the printed result and prints nothing on stdout; `-w` and `
 <!-- WORKBOARD:CLOSED:END -->

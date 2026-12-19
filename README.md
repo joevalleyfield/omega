@@ -1622,7 +1622,8 @@ because rST is not Markdown:
   before it ends in a colon, and a block with no paragraph before it predicted
   to have its own line. The block is indented 4 columns from its container,
   as Ω writes it, and keeps the number where it isn't.
-- **Escapes.** A character is written as itself, except a backslash. A
+- **Escapes.** A character is written as itself, except a backslash and what
+  would be read as markup there ("The writer as a release", below). A
   backslash-escaped character keeps a flag at its place; the backslash-space
   pairs and the backslash before a line ending that docutils drops from the
   text keep a count and a flag at their place, which between two inline nodes
@@ -1739,20 +1740,99 @@ walk does over the written text anyway. No entry is carried across an edit of
 the node it's on. Deleting a node deletes its entries, and the owners above
 that read another node change with what they read.
 
+**The writer as a release** (*decided (cycle)*, slice 5d of
+`tasks/open/261129-stage-1-styles.md`, `tasks/closed/261219-residual-writer-release.md`,
+tests `crates/omega-md/tests/residual_release.rs` and
+`crates/omega-rst/tests/residual_release.rs`). A release is writing a document
+with its meaning, the style and only the entries nothing predicts (a choice the
+style leaves free; `Reading::free`), dropping every exception. The law: the
+text written reads as the same meaning, under the same front end. It follows
+the escape ladder: a trivia choice where the rendering allows, a mark the
+target's own syntax already has (a backslash, an escaped space, the other
+emphasis delimiter, a fence or a bullet that can bear the content), and no
+carrier outside it. The marks are predictions, so a source that has the mark
+where the writer would put one has no entry, and a source that is plain where
+the writer would mark it has one. The rules, which are the writer's and named
+by `RULES` (`commonmark-2`, `rst-2`):
+- **Markdown.** A character is escaped where, as itself, it could be read as
+  markup: a backtick; a `\` before punctuation or a line end; `*` and `_`
+  where a delimiter run could open or close (not between spaces, not `_`
+  inside a word), next to a delimiter of the emphasis it is in, or as the first
+  character of a line that would be a bullet or a thematic break (the line's
+  own marker counts); `[` always, and `]` in a link's text; `<` where a tag or
+  an autolink could begin, and at a line start where an HTML block could; `&`
+  before what is a character reference; `!` before a link; `{` after a link;
+  at a line start `#` before a space, `>`, a bullet, `=`, `-`, `~~~`, and the
+  `.` or `)` after an item number; a final `#` of a heading. Layout: a title over several lines
+  is setext, whatever the style says; a code block with a language is fenced,
+  with `~` where the language holds a backtick, and a space after the fence
+  where the language begins with the fence's character; a bullet that would
+  make a thematic break (an item that opens with one, or three bullets alone on a
+  line) is `+`; an emphasis directly inside, or right after, another of its
+  kind uses the other delimiter; a code span with spaces at both ends is
+  padded; a line that continues a paragraph, begins with inline HTML a block
+  could begin with, and so is indented four columns.
+- **rST.** The same ladder, with rST's rules: an inline start-string needs
+  space or an opening mark before it and a non-space after, an end-string the
+  reverse, so `*`, `` ` ``, `|` and `_` (end only) are escaped where either
+  could hold, a run of them longer than a start-string too, and the backquote
+  after `_`; a colon before what would be a role, and a second one at the end of
+  a paragraph; a word that is an address or an email address; at a line start a
+  bullet, `..`, `:field:`, `>>>`, `|`, `__`, an enumerator, a line of one
+  punctuation mark, `+-`. What is between two inline nodes of the meaning,
+  where one's end-string or the other's start-string needs it, is an escaped
+  space (which the meaning doesn't hold, so it is an entry of the gap in the
+  source), and so is one at a line start before a space, or inside emphasis.
+  A block quote after a list is indented by one column (four would be in the
+  item), and one after a block that takes indented lines for its own (a
+  quote, a literal block, explicit markup) has an empty `..` comment before it.
+
+**Measured** (observed, 2026-12-19): over every Markdown and rST document of the
+corpus and dogfood that the walk reads, writing with the free entries only reads
+back as the same meaning (with line endings in opaque text, and a missing last
+one, ignored: they are trivia the release lets go of). Generated text (a
+punctuation-heavy alphabet, up to 14 pieces) is the second check, with a fixed
+seed in the suite and more draws on request (`OMEGA_RELEASE_CASES`). With other
+seeds the search still finds a failure now and then, rarely: Markdown, one in
+10 runs of 300,000 draws; rST, 3 in 8 runs of 20,000. Those are open fronts of
+`tasks/open/261129-stage-1-styles.md` along with the cases listed below.
+
+**Not covered by the search** (observed, each left out of it by a reason in the
+test, and each a named front of the task, not a loss code, since nothing is
+degraded unless something writes it):
+- Markdown: an HTML block that starts as a comment, declaration, instruction,
+  `<script`, `<style`, `<pre` or `<textarea` and is never closed, in a
+  container, so that the blank line the writer puts after it is part of its
+  text; an opaque heading over several lines that holds a container's own
+  indentation or a lazy line in its text; a code span over lines whose
+  continuation begins a block (the span's own indentation is part of its text,
+  and nothing can be put in front of it); emphasis directly inside emphasis
+  where an underscore would have to close next to a letter; and what the
+  parser reads other than CommonMark does: an HTML tag on the line after a
+  marker-only item or a reference definition, and an indented or second
+  reference definition.
+- rST: a bare address that ends in punctuation or holds a bracket, followed by
+  more; a paragraph that ends in a colon before a literal block, when it holds an
+  address or more colons; titles shorter than three characters; opaque and math
+  text with an indented line inside; a block quote inside a list item after a
+  nested one; and markup docutils reports as an error (kept as the text it was),
+  and a paragraph, title or item with nothing in it.
+
 **Pinning the rules** (*decided (cycle)*, `crates/omega-md/tests/residual_rules.rs`
 and `crates/omega-rst/tests/residual_rules.rs`). What a residual means depends
 on the writer's own rules (the list under "Predictions"), and they aren't
 in the config or its hash. Each front end has a name for its rules,
-`omega_md::residual::RULES` (`commonmark-1`) and `omega_rst::residual::RULES`
-(`rst-1`), and a stored residual holds it beside the style's selector. Changing
+`omega_md::residual::RULES` (`commonmark-2`) and `omega_rst::residual::RULES`
+(`rst-2`), and a stored residual holds it beside the style's selector. Changing
 what the writer predicts takes a new name, never an edit of the old one (as a
-style config does). A test writes six probe documents per format with an empty
+style config does). A test writes seven probe documents per format with an empty
 residual and checks a fingerprint of the text (`omega_style::residual::fingerprint`,
 FNV-1a, stable across Rust versions) against the pinned one, so a changed
 prediction fails the test until the name and the pin change together. It reads
 the drafted styles, so a change to their values moves the pin too. The probes
-show what the writer gives with no residual: a Markdown `\*` comes back as `*`
-and an rST `\ ` is dropped, which is the open item about releases (below).
+show what the writer gives with no residual, escapes included. Slice 5d moved
+both names to 2: the writer began to predict escapes and a few layouts, and the
+pins moved with them.
 
 **Open.**
 - The writer's own rules decide what a residual means. They are named and
@@ -1763,8 +1843,8 @@ and an rST `\ ` is dropped, which is the open item about releases (below).
   renders the two differently. It is in the residual.
 - Soft line breaks are in the meaning, so line wrapping costs no entry, and a
   style that rewraps text can't be expressed against it (Q7).
-- Writing with an empty residual is not yet a release: a document that needs an
-  escape or a particular layout would change meaning.
+- Writing with the free entries only is a release for what the search of "The
+  writer as a release" found, and not for the cases it names there.
 
 ## Document choices: flavor, readers, style
 

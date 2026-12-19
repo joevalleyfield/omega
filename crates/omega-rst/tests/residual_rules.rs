@@ -18,6 +18,7 @@ const PROBES: &[&str] = &[
     "Intro::\n\n    literal\n\nText ::\n\n    more\n\n::\n\n    own line\n",
     "Before\n\n----------\n\n    A quote.\n\n.. note:: opaque\n\n   body\n",
     "A `link <https://example.com>`_ and https://example.com and a\\ x.\n",
+    "An \\*escape, \\|bars\\|, x\\ *y*, snake_case and a_\\ b.\n\n\\- not a bullet\n",
 ];
 
 fn style() -> Config {
@@ -54,7 +55,7 @@ fn the_writers_rules_are_pinned() {
     let print = fingerprint(written.iter().map(String::as_str));
     assert_eq!(
         (RULES, print.as_str()),
-        ("rst-1", "e4f4a2884a772bbb"),
+        ("rst-2", "52c998a750fb5c4b"),
         "the writer's predictions changed: give RULES a new value and pin the new print"
     );
 }

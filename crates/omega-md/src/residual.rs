@@ -134,7 +134,7 @@ pub struct Residual {
 /// prediction means a new value here, never an edit of this one, and the
 /// test `residual_rules` fails until the fingerprint it pins is changed with
 /// it.
-pub const RULES: &str = "commonmark-1";
+pub const RULES: &str = "commonmark-2";
 
 impl Residual {
     /// A residual of `nodes` nodes with no entry: the writer's predictions
@@ -164,6 +164,11 @@ impl Residual {
 pub struct Reading {
     pub meaning: Vec<(usize, Kind, BTreeMap<String, String>)>,
     pub residual: Residual,
+    /// The entries of `residual` for choices nothing predicts: the style
+    /// leaves them free and the writer's rules don't say. They are what a
+    /// release keeps, since a write can't choose them (README, "The writer
+    /// as a release").
+    pub free: Residual,
     /// `(line, choice, value)` for each entry, in text order.
     pub entries: Vec<(usize, Choice, Value)>,
 }
@@ -181,6 +186,7 @@ pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
     let meaning = tree.semantic(source);
     let mut walk = Walk::new(&meaning, style, Some(source), Vec::new());
     walk.entries.resize(meaning.len(), BTreeMap::new());
+    walk.free.resize(meaning.len(), BTreeMap::new());
     walk.document()?;
     if walk.out.len() != source.len() {
         return Err(walk.fail("text is left over after the last construct"));
@@ -191,6 +197,7 @@ pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
         residual: Residual {
             nodes: walk.entries,
         },
+        free: Residual { nodes: walk.free },
         entries: at,
         meaning,
     })
@@ -271,10 +278,17 @@ struct Walk<'a> {
     source: Option<&'a str>,
     out: String,
     entries: Vec<Entries>,
+    /// The entries kept where nothing predicts the choice, read mode only.
+    free: Vec<Entries>,
     noted: Vec<(usize, Choice, Value)>,
     frames: Vec<Frame>,
     /// How many places each node has had so far, per choice.
     places: BTreeMap<(usize, Choice), usize>,
+    /// Where in `out` the content of the current line begins, after the
+    /// markers and indentation of its containers.
+    content_start: usize,
+    /// The character each emphasis or strong node is delimited with.
+    marks: BTreeMap<usize, char>,
 }
 
 /// The rest of the current line, without its ending.
@@ -323,9 +337,12 @@ impl<'a> Walk<'a> {
             source,
             out: String::new(),
             entries,
+            free: Vec::new(),
             noted: Vec::new(),
             frames: Vec::new(),
             places: BTreeMap::new(),
+            content_start: 0,
+            marks: BTreeMap::new(),
         }
     }
 
@@ -385,6 +402,9 @@ impl<'a> Walk<'a> {
             let seen = see(self.rest())
                 .ok_or_else(|| self.fail(format!("can't read the {}", choice.name())))?;
             if predicted.as_ref() != Some(&seen) {
+                if predicted.is_none() {
+                    self.free[node].insert((choice, at), seen.clone());
+                }
                 self.entries[node].insert((choice, at), seen.clone());
                 self.noted.push((self.line(), choice, seen.clone()));
             }
@@ -460,6 +480,58 @@ impl<'a> Walk<'a> {
             Value::Name(name) => Ok(name),
             _ => Err(self.fail("a kept value of the wrong type")),
         }
+    }
+
+    /// The delimiter of an emphasis or strong node: the style's, unless the
+    /// node is directly inside one that uses the same character, or right
+    /// after one, whose delimiters would run together with its own (README, "The writer as a
+    /// release").
+    fn delimiter(
+        &mut self,
+        node: usize,
+        choice: Choice,
+        names: [&'static str; 2],
+    ) -> Result<&'static str, Uncovered> {
+        let depth = self.meaning[node].0;
+        let parent = (0..node).rev().find(|&at| self.meaning[at].0 < depth);
+        // `***a***` is fine: a strong inside an emphasis, or the other way
+        // round. The same kind inside itself isn't.
+        let around = parent
+            .filter(|&p| self.kind(p) == self.kind(node))
+            .and_then(|p| self.marks.get(&p).copied());
+        // The sibling just before it, if it is another of these.
+        let before = parent
+            .and_then(|p| {
+                let siblings = &self.children[p];
+                let at = siblings.iter().position(|&s| s == node)?;
+                at.checked_sub(1).map(|i| siblings[i])
+            })
+            .and_then(|sibling| self.marks.get(&sibling).copied());
+        let predicted = self.set(&names, choice.name()).map(|usual| {
+            let same = [around, before]
+                .into_iter()
+                .flatten()
+                .any(|c| usual.starts_with(c));
+            match (same, usual == names[0]) {
+                (false, _) => usual,
+                (true, true) => names[1],
+                (true, false) => names[0],
+            }
+        });
+        let at = self.place(node, choice);
+        let value = self.choose_at(node, choice, at, predicted.map(Value::Name), |rest| {
+            names
+                .into_iter()
+                .find(|m| rest.starts_with(m))
+                .map(Value::Name)
+        })?;
+        let Value::Name(name) = value else {
+            return Err(self.fail("a kept value of the wrong type"));
+        };
+        if let Some(c) = name.chars().next() {
+            self.marks.insert(node, c);
+        }
+        Ok(name)
     }
 
     /// The style's value for `key`, as one of `names`.
@@ -674,6 +746,7 @@ impl<'a> Walk<'a> {
                 _ => {}
             }
         }
+        self.content_start = self.out.len();
         Ok(())
     }
 
@@ -836,13 +909,20 @@ impl<'a> Walk<'a> {
     fn heading(&mut self, node: usize, level: usize) -> Result<(), Uncovered> {
         self.start_line(node, 0, Next::Text)?;
         let hashes = "#".repeat(level);
-        let form = self.styled(node, Choice::HeadingForm, &["atx", "setext"], |rest| {
+        let seen = |rest: &str| {
             Some(if rest.starts_with('#') {
                 "atx"
             } else {
                 "setext"
             })
-        })?;
+        };
+        // A title over several lines can only be a setext heading, whatever
+        // the style says (README, "The writer as a release").
+        let form = if self.spans_lines(node) {
+            self.styled_as(node, Choice::HeadingForm, "setext", seen)?
+        } else {
+            self.styled(node, Choice::HeadingForm, &["atx", "setext"], seen)?
+        };
         if form == "setext" {
             let mark = match level {
                 1 => "=",
@@ -885,6 +965,40 @@ impl<'a> Walk<'a> {
         self.end_line(node)
     }
 
+    /// How many bullet markers the first line of the list `node` is made of,
+    /// when it is nothing but markers: the list's own, then those of the
+    /// lists its first items open, down to an empty item.
+    fn bare_markers(&self, node: usize) -> Option<usize> {
+        if *self.kind(node) != Kind::BulletList {
+            return None;
+        }
+        let first = *self.children[node].first()?;
+        match self.children[first].first() {
+            None => Some(1),
+            Some(&child) => self.bare_markers(child).map(|n| n + 1),
+        }
+    }
+
+    /// Whether the text under `node` has a line break in it.
+    fn spans_lines(&self, node: usize) -> bool {
+        let mut stack = self.children[node].clone();
+        while let Some(at) = stack.pop() {
+            let broken = match self.kind(at) {
+                Kind::HardBreak => true,
+                Kind::Text | Kind::InlineCode => {
+                    self.attr(at, "value").is_some_and(|v| v.contains('\n'))
+                }
+                Kind::Opaque { .. } => self.attr(at, "raw").is_some_and(|r| r.contains('\n')),
+                _ => false,
+            };
+            if broken {
+                return true;
+            }
+            stack.extend(self.children[at].iter().copied());
+        }
+        false
+    }
+
     fn list(
         &mut self,
         node: usize,
@@ -910,6 +1024,19 @@ impl<'a> Walk<'a> {
             previous.is_some_and(|(kind, mark)| kind == self.kind(node) && usual == Some(mark));
         let predicted = if follows { self.set(names, key) } else { usual };
         let items = self.children[node].clone();
+        // An item that opens with a thematic break would be one with a
+        // bullet that is itself a break's character.
+        let opens_with_break = items.iter().any(|&item| {
+            self.children[item]
+                .first()
+                .is_some_and(|&first| *self.kind(first) == Kind::ThematicBreak)
+        });
+        // Three bullets on a line with nothing else are one too.
+        let bare = self.bare_markers(node).is_some_and(|n| n >= 3);
+        let predicted = match predicted {
+            Some("-" | "*") if (opens_with_break || bare) && !ordered => Some("+"),
+            other => other,
+        };
         let at = self.place(node, choice);
         let marker = self.ahead(self.rest());
         let value = self.choose_at(node, choice, at, predicted.map(Value::Name), |_| {
@@ -1006,20 +1133,30 @@ impl<'a> Walk<'a> {
         let value = self.attr(node, "value").unwrap_or_default();
         let language = self.attr(node, "language");
         self.start_line(node, 0, Next::Text)?;
-        let form = self.styled(
-            node,
-            Choice::CodeBlockForm,
-            &["backtick-fence", "tilde-fence", "indented"],
-            |rest| {
-                Some(if rest.starts_with("```") {
-                    "backtick-fence"
-                } else if rest.starts_with("~~~") {
-                    "tilde-fence"
-                } else {
-                    "indented"
-                })
-            },
-        )?;
+        let names = ["backtick-fence", "tilde-fence", "indented"];
+        let seen = |rest: &str| {
+            Some(if rest.starts_with("```") {
+                "backtick-fence"
+            } else if rest.starts_with("~~~") {
+                "tilde-fence"
+            } else {
+                "indented"
+            })
+        };
+        // A language needs a fence, and a backtick can't be in the info
+        // string of a backtick fence, whatever the style says (README, "The
+        // writer as a release").
+        let forced = match language {
+            Some(language) if language.contains('`') => Some("tilde-fence"),
+            Some(_) if self.set(&names, "code-block-form") == Some("indented") => {
+                Some("backtick-fence")
+            }
+            _ => None,
+        };
+        let form = match forced {
+            Some(form) => self.styled_as(node, Choice::CodeBlockForm, form, seen)?,
+            None => self.styled(node, Choice::CodeBlockForm, &names, seen)?,
+        };
         let lines: Vec<&str> = value.split_terminator('\n').collect();
         if form == "indented" {
             if language.is_some() {
@@ -1050,7 +1187,9 @@ impl<'a> Walk<'a> {
         })?;
         self.emit(&mark.repeat(length))?;
         if let Some(language) = language {
-            self.space(node, Choice::FenceSpace, "")?;
+            // The language can't run on from the fence's own character.
+            let joins = language.starts_with(mark);
+            self.space(node, Choice::FenceSpace, if joins { " " } else { "" })?;
             self.emit(language)?;
         }
         if self.source.is_some() && !line_of(self.rest()).trim_end_matches(blank).is_empty() {
@@ -1096,17 +1235,13 @@ impl<'a> Walk<'a> {
                 self.text(node, value)
             }
             Kind::Emphasis => {
-                let mark = self.styled(node, Choice::Emphasis, &["*", "_"], |rest| {
-                    ["*", "_"].into_iter().find(|m| rest.starts_with(m))
-                })?;
+                let mark = self.delimiter(node, Choice::Emphasis, ["*", "_"])?;
                 self.emit(mark)?;
                 self.inlines(block, node)?;
                 self.emit(mark)
             }
             Kind::Strong => {
-                let mark = self.styled(node, Choice::Strong, &["**", "__"], |rest| {
-                    ["**", "__"].into_iter().find(|m| rest.starts_with(m))
-                })?;
+                let mark = self.delimiter(node, Choice::Strong, ["**", "__"])?;
                 self.emit(mark)?;
                 self.inlines(block, node)?;
                 self.emit(mark)
@@ -1135,7 +1270,12 @@ impl<'a> Walk<'a> {
                     _ => return Err(self.fail("a kept value of the wrong type")),
                 }
                 self.line_ending(node)?;
-                self.start_line(node, 0, Next::Text)
+                let indent = if self.html_block_start_follows(node) {
+                    4
+                } else {
+                    0
+                };
+                self.start_line(node, indent, Next::Text)
             }
             Kind::InlineCode => {
                 let value = self.attr(node, "value").unwrap_or_default();
@@ -1150,7 +1290,15 @@ impl<'a> Walk<'a> {
                     let line = line.strip_suffix('\r').unwrap_or(line);
                     if i > 0 {
                         self.line_ending(node)?;
-                        self.start_line(node, 0, Next::Text)?;
+                        // Inline HTML across lines keeps no indentation of its
+                        // own, which would keep a line from beginning a block.
+                        let inline = matches!(self.kind(node), Kind::Opaque { kind, .. } if *kind == "INLINE_HTML");
+                        let indent = if inline && self.would_begin_block(line) {
+                            4
+                        } else {
+                            0
+                        };
+                        self.start_line(node, indent, Next::Text)?;
                     }
                     self.emit(line)?;
                 }
@@ -1168,7 +1316,14 @@ impl<'a> Walk<'a> {
         while let Some(c) = value.get(at..).and_then(|left| left.chars().next()) {
             if c == '\n' {
                 self.end_line(node)?;
-                self.start_line(node, 0, Next::Text)?;
+                // A line that begins with a tag that begins an HTML block
+                // would end the paragraph, unless indented four columns.
+                let indent = if at + 1 == value.len() && self.html_block_start_follows(node) {
+                    4
+                } else {
+                    0
+                };
+                self.start_line(node, indent, Next::Text)?;
                 at += 1;
                 continue;
             }
@@ -1184,7 +1339,22 @@ impl<'a> Walk<'a> {
         let Some(c) = left.chars().next() else {
             return Ok(0);
         };
-        let plain = Value::Flag(false);
+        // Predicted: written as itself, unless that would mean something else
+        // (README, "The residual", "The writer as a release").
+        let escape = {
+            let before = Before {
+                since: &self.out[self.content_start.min(self.out.len())..],
+                line: &self.out[self.out.rfind('\n').map_or(0, |at| at + 1)..],
+                joins: at == 0,
+                bracket_next: self.bracket_follows(node),
+                more: self.more_follows(node),
+                after_link: self.link_precedes(node),
+                in_link: self.inside(node, |k| matches!(k, Kind::Link)),
+                in_heading: self.inside(node, |k| matches!(k, Kind::Title)),
+            };
+            needs_escape(&before, c, left)
+        };
+        let plain = Value::Flag(escape);
         let value = self.choose_at(node, Choice::Spelled, at, Some(plain.clone()), |rest| {
             if let Some(reference) = reference(rest)
                 && left.starts_with(&crate::decode::decode_entities(reference))
@@ -1197,7 +1367,7 @@ impl<'a> Walk<'a> {
             if escaped {
                 Some(Value::Flag(true))
             } else {
-                rest.starts_with(c).then(|| plain.clone())
+                rest.starts_with(c).then_some(Value::Flag(false))
             }
         })?;
         match value {
@@ -1214,6 +1384,101 @@ impl<'a> Walk<'a> {
             }
             _ => Err(self.fail("a kept value of the wrong type")),
         }
+    }
+
+    /// Whether something follows `node`'s text on its line: a later sibling,
+    /// or a delimiter that closes its parent.
+    fn more_follows(&self, node: usize) -> bool {
+        let depth = self.meaning[node].0;
+        let parent = (0..node).rev().find(|&at| self.meaning[at].0 < depth);
+        self.next_sibling(node).is_some()
+            || parent
+                .is_some_and(|p| matches!(self.kind(p), Kind::Emphasis | Kind::Strong | Kind::Link))
+    }
+
+    /// Whether the node before `node` among its parent's children is a link
+    /// or opaque text.
+    fn link_precedes(&self, node: usize) -> bool {
+        let depth = self.meaning[node].0;
+        let Some(parent) = (0..node).rev().find(|&at| self.meaning[at].0 < depth) else {
+            return false;
+        };
+        let siblings = &self.children[parent];
+        siblings
+            .iter()
+            .position(|&s| s == node)
+            .and_then(|at| at.checked_sub(1))
+            .is_some_and(|before| {
+                matches!(
+                    self.kind(siblings[before]),
+                    Kind::Link | Kind::Opaque { .. }
+                )
+            })
+    }
+
+    /// The node after `node` among its parent's children.
+    fn next_sibling(&self, node: usize) -> Option<usize> {
+        let depth = self.meaning[node].0;
+        let parent = (0..node).rev().find(|&at| self.meaning[at].0 < depth)?;
+        self.children[parent]
+            .iter()
+            .skip_while(|&&s| s != node)
+            .nth(1)
+            .copied()
+    }
+
+    /// Whether the node after `node` is inline HTML that, at the start of a
+    /// line, could begin an HTML block.
+    fn html_block_start_follows(&self, node: usize) -> bool {
+        let Some(next) = self.next_sibling(node) else {
+            return false;
+        };
+        let Kind::Opaque { kind, .. } = self.kind(next) else {
+            return false;
+        };
+        let Some(raw) = self.attr(next, "raw").filter(|_| *kind == "INLINE_HTML") else {
+            return false;
+        };
+        let Some(tag) = raw.strip_prefix('<') else {
+            return false;
+        };
+        if tag.starts_with(['!', '?']) {
+            return true;
+        }
+        let name: String = tag
+            .trim_start_matches('/')
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        HTML_BLOCKS.contains(&name.as_str())
+    }
+
+    /// Whether the node after `node` among its siblings is written starting
+    /// with `[`: a link, or opaque text that does.
+    fn bracket_follows(&self, node: usize) -> bool {
+        let Some(next) = self.next_sibling(node) else {
+            return false;
+        };
+        match self.kind(next) {
+            Kind::Link => true,
+            Kind::Opaque { .. } => self.attr(next, "raw").is_some_and(|r| r.starts_with('[')),
+            _ => false,
+        }
+    }
+
+    /// Whether an ancestor of `node` is a kind `is` takes.
+    fn inside(&self, node: usize, is: impl Fn(&Kind) -> bool) -> bool {
+        let mut depth = self.meaning[node].0;
+        for at in (0..node).rev() {
+            if self.meaning[at].0 < depth {
+                depth = self.meaning[at].0;
+                if is(&self.meaning[at].1) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn code_span(&mut self, node: usize, value: &str) -> Result<(), Uncovered> {
@@ -1233,7 +1498,10 @@ impl<'a> Walk<'a> {
             run(rest, |c| c == '`').len()
         })?;
         self.emit(&"`".repeat(ticks))?;
-        let needed = value.starts_with('`') || value.ends_with('`');
+        // A space at both ends is one padding the reader takes off, unless
+        // the span is only spaces.
+        let spaced = value.starts_with(' ') && value.ends_with(' ') && !value.trim().is_empty();
+        let needed = value.starts_with('`') || value.ends_with('`') || spaced;
         let padded = self.flag(node, Choice::CodePadding, needed, |rest| {
             // Padded content doesn't follow the backticks at once, even
             // where it begins with a space of its own.
@@ -1272,8 +1540,51 @@ impl<'a> Walk<'a> {
     }
 
     /// Begin a line inside a code span, whose leading spaces are content.
+    /// Nothing can be put in front of what the span holds.
     fn code_line(&mut self, node: usize, left: &str) -> Result<(), Uncovered> {
+        // What follows the content on its line is the closing backticks, which
+        // are no more than a word to what could begin a block.
         self.start_line(node, 0, Next::Blanks(run(left, blank)))
+    }
+
+    /// Whether `line`, begun a line of a paragraph as it is (inside what is
+    /// not text, so with no backslash to put in front), would begin a block
+    /// that interrupts the paragraph. Indented four columns it would not.
+    fn would_begin_block(&self, line: &str) -> bool {
+        let line = line.trim_start_matches(blank);
+        let Some(c) = line.chars().next() else {
+            return false;
+        };
+        let rest = &line[c.len_utf8()..];
+        let blank_next = rest.chars().next().is_none_or(char::is_whitespace);
+        match c {
+            '#' => {
+                let hashes = line.chars().take_while(|&h| h == '#').count();
+                hashes <= 6
+                    && line[hashes..]
+                        .chars()
+                        .next()
+                        .is_none_or(char::is_whitespace)
+            }
+            '>' => true,
+            '-' | '+' | '*' | '_' | '=' => {
+                (blank_next && c != '=' && c != '_')
+                    || thematic(c, "", line)
+                    || (c != '*' && c != '+' && c != '_' && only(c, line))
+            }
+            '`' | '~' => line.starts_with(&c.to_string().repeat(3)),
+            '<' => html_block_start(rest),
+            c if c.is_ascii_digit() => {
+                let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+                digits <= 9
+                    && line[digits..].starts_with(['.', ')'])
+                    && line[digits + 1..]
+                        .chars()
+                        .next()
+                        .is_none_or(char::is_whitespace)
+            }
+            _ => false,
+        }
     }
 
     fn link(&mut self, block: usize, node: usize) -> Result<(), Uncovered> {
@@ -1354,6 +1665,242 @@ fn has_scheme(address: &str) -> bool {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
     })
+}
+
+/// The tag names that begin an HTML block that may interrupt a paragraph
+/// (CommonMark 0.31.2, start condition 6), and the four of condition 1.
+const HTML_BLOCKS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "pre",
+    "script",
+    "search",
+    "section",
+    "style",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "textarea",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+];
+
+/// Whether `after` (the text after a `<`) begins an HTML block at the start
+/// of a line, with no closing `>` needed: a comment, declaration, instruction,
+/// or one of the block tags.
+fn html_block_start(after: &str) -> bool {
+    if after.starts_with(['!', '?']) {
+        return true;
+    }
+    let tag = after.strip_prefix('/').unwrap_or(after);
+    let name: String = tag
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    HTML_BLOCKS.contains(&name.as_str())
+        && matches!(
+            tag[name.len()..].chars().next(),
+            None | Some(' ' | '\t' | '>' | '/' | '\n')
+        )
+}
+
+/// What is already written when a character of text is about to be.
+struct Before<'a> {
+    /// The current line's content so far, after its containers' markers and
+    /// indentation: empty where the character would begin a block.
+    since: &'a str,
+    /// The whole of the current line so far.
+    line: &'a str,
+    /// Whether the character is the first of its text, so that what is
+    /// written before it is not text.
+    joins: bool,
+    /// Whether the text's next sibling begins with `[`.
+    bracket_next: bool,
+    /// Whether the text comes right after a link or some opaque text, where
+    /// a `{` would open attributes for it.
+    after_link: bool,
+    /// Whether something is written after the text on its line, besides what
+    /// is in it: a node after it, or the closing delimiter of what it is in.
+    more: bool,
+    /// Whether the character is in a link's text.
+    in_link: bool,
+    /// Whether the character is in a heading's text.
+    in_heading: bool,
+}
+
+fn is_space(c: Option<char>) -> bool {
+    c.is_none_or(char::is_whitespace)
+}
+
+fn word(c: Option<char>) -> bool {
+    c.is_some_and(char::is_alphanumeric)
+}
+
+/// Whether the character `c`, the first of `left` (the rest of the text it is
+/// in), has to be written with a backslash for the text to mean what it does:
+/// whether, written as itself, it could be read as markup. It is a rule of
+/// the writer (`commonmark-2`). It is conservative where what follows `left`
+/// (an inline node, the end of the block) decides, and escapes nothing that
+/// couldn't be read as markup where it stands.
+fn needs_escape(before: &Before, c: char, left: &str) -> bool {
+    if !c.is_ascii_punctuation() {
+        return false;
+    }
+    let rest = &left[c.len_utf8()..];
+    let next = rest.chars().next();
+    // A parser may take a space of Unicode's for indentation.
+    let at_start = before
+        .since
+        .trim_start_matches(char::is_whitespace)
+        .is_empty();
+    // The end of the text isn't the end of the line: an inline node or the
+    // line's end follows, and which is not known here.
+    let eol = rest.is_empty();
+    let ends = eol && before.more;
+    let blank_next = next.is_some_and(char::is_whitespace);
+    match c {
+        '\\' => match next {
+            Some(n) => n.is_ascii_punctuation() || n == '\n' || n == '\r',
+            None => before.more,
+        },
+        '`' => true,
+        '*' | '_' => {
+            if at_start && ((c == '*' && (blank_next || eol)) || thematic(c, before.line, left)) {
+                return true;
+            }
+            // Next to a delimiter that isn't text, it is one run with it.
+            if before.joins && before.since.ends_with(c) {
+                return true;
+            }
+            // The run of this character that this one is in.
+            let first = before.since.trim_end_matches(c);
+            let before_run = if first.is_empty() && !before.since.is_empty() || at_start {
+                None
+            } else {
+                first.chars().next_back()
+            };
+            let after_run = rest.trim_start_matches(c);
+            if after_run.is_empty() && before.more {
+                return true;
+            }
+            let after = after_run.chars().next();
+            let neutral = (is_space(before_run) && is_space(after))
+                || (c == '_' && word(before_run) && word(after));
+            !neutral
+        }
+        '[' => true,
+        ']' => before.in_link,
+        // What could be a tag or an autolink: a `<` that touches what comes
+        // after it, and whose `>` is there or may come with the next node.
+        '<' if at_start && html_block_start(rest) => true,
+        '<' => {
+            !rest.is_empty()
+                && !blank_next
+                && (rest.contains('>') || (before.more && !rest.contains(char::is_whitespace)))
+                || ends
+        }
+        '>' => at_start,
+        '&' => reference(left).is_some(),
+        '{' => before.joins && before.after_link,
+        '!' => ends && before.bracket_next,
+        // A run of them ending an ATX heading is its closing sequence.
+        '#' if before.in_heading
+            && before.since.ends_with([' ', '\t'])
+            && rest.chars().all(|h| h == '#') =>
+        {
+            true
+        }
+        '#' => {
+            at_start && {
+                let hashes = left.chars().take_while(|&h| h == '#').count();
+                hashes <= 6 && is_space(left[hashes..].chars().next())
+            }
+        }
+        '-' | '+' => at_start && (blank_next || eol || (c == '-' && only(c, left))),
+        '=' => at_start && only(c, left),
+        '~' => at_start && left.starts_with("~~~"),
+        '.' | ')' => {
+            let digits = before.since;
+            !digits.is_empty()
+                && digits.len() <= 9
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && (blank_next || eol)
+        }
+        _ => false,
+    }
+}
+
+/// Whether the rest of the line from `left` is only `c` and spaces, as a
+/// setext underline is.
+fn only(c: char, left: &str) -> bool {
+    line_of(left).chars().all(|l| l == c || l.is_whitespace())
+}
+
+/// Whether the rest of the line is a thematic break of `c`.
+fn thematic(c: char, line: &str, left: &str) -> bool {
+    // What the line has before the text counts: a list marker is one of the
+    // characters of a break.
+    let line = line.trim_start_matches(['>', ' ', '\t']);
+    let whole = format!("{line}{}", line_of(left));
+    let breaks = |text: &str| {
+        text.chars().all(|l| l == c || l.is_whitespace())
+            && text.chars().filter(|&l| l == c).count() >= 3
+    };
+    breaks(&whole) || breaks(line_of(left))
 }
 
 /// The character reference `text` begins with, if it begins with one.

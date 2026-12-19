@@ -124,7 +124,7 @@ pub struct Residual {
 /// prediction means a new value here, never an edit of this one, and the
 /// test `residual_rules` fails until the fingerprint it pins is changed with
 /// it.
-pub const RULES: &str = "rst-1";
+pub const RULES: &str = "rst-2";
 
 impl Residual {
     /// A residual of `nodes` nodes with no entry: the writer's predictions
@@ -154,6 +154,11 @@ impl Residual {
 pub struct Reading {
     pub meaning: Vec<(usize, Kind, BTreeMap<String, String>)>,
     pub residual: Residual,
+    /// The entries of `residual` for choices nothing predicts: the style
+    /// leaves them free and the writer's rules don't say. They are what a
+    /// release keeps, since a write can't choose them (README, "The writer
+    /// as a release").
+    pub free: Residual,
     /// `(line, choice, value)` for each entry, in text order.
     pub entries: Vec<(usize, Choice, Value)>,
 }
@@ -172,6 +177,7 @@ pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
     let meaning = tree.semantic(source);
     let mut walk = Walk::new(&meaning, style, Some(source), Vec::new());
     walk.entries.resize(meaning.len(), BTreeMap::new());
+    walk.free.resize(meaning.len(), BTreeMap::new());
     walk.document()?;
     if walk.out.len() != source.len() {
         return Err(walk.fail("text is left over after the last construct"));
@@ -182,6 +188,7 @@ pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
         residual: Residual {
             nodes: walk.entries,
         },
+        free: Residual { nodes: walk.free },
         entries: at,
         meaning,
     })
@@ -282,6 +289,8 @@ struct Walk<'a> {
     source: Option<&'a str>,
     out: String,
     entries: Vec<Entries>,
+    /// The entries kept where nothing predicts the choice, read mode only.
+    free: Vec<Entries>,
     noted: Vec<(usize, Choice, Value)>,
     frames: Vec<Frame>,
     /// How many places each node has had so far, per choice.
@@ -292,6 +301,273 @@ struct Walk<'a> {
     /// The adornment each section level has in this document, once a title
     /// at it has been written.
     table: BTreeMap<usize, (char, bool)>,
+    /// Where in `out` the content of the current line begins, after the
+    /// markers and indentation of its containers.
+    content_start: usize,
+}
+
+/// What may stand just before a start-string, besides whitespace.
+const OPENERS: &str = "-:/'\"<([{";
+/// What may stand just after an end-string, besides whitespace.
+const CLOSERS: &str = "-.,:;!?\\/'\")]}>";
+
+/// What is already written when a character of text is about to be.
+struct Before<'a> {
+    /// The current line's content so far, after its containers' markers and
+    /// indentation: empty where the character would begin a block.
+    since: &'a str,
+    /// Whether the character is the first of its text, so that what is
+    /// written before it is not text.
+    joins: bool,
+    /// Whether something is written after the text on its line.
+    more: bool,
+}
+
+/// Whether the character `c`, the first of `left` (the rest of the text it
+/// is in), has to be written with a backslash for the text to mean what it
+/// does. It is a rule of the writer (`rst-2`), and escapes nothing that
+/// couldn't be read as markup where it stands.
+fn needs_escape(before: &Before, c: char, left: &str) -> bool {
+    if c == '\\' {
+        return true;
+    }
+    // A word that is an address or an email address, which is a link where
+    // a word starts.
+    let word_start = before
+        .since
+        .chars()
+        .next_back()
+        .is_none_or(|p| p.is_whitespace() || OPENERS.contains(p));
+    if word_start && (c.is_alphanumeric() || c == '/' || c == '<') && address_word(left) {
+        return true;
+    }
+    // An email address is made not one by a backslash before its `@`.
+    if c == '@' {
+        let head = before
+            .since
+            .rsplit(char::is_whitespace)
+            .next()
+            .unwrap_or_default();
+        let tail = left.split(char::is_whitespace).next().unwrap_or_default();
+        return !head.is_empty() && reads_as_link(&format!("{head}{tail}"));
+    }
+    if !c.is_ascii_punctuation() {
+        return false;
+    }
+    let rest = &left[c.len_utf8()..];
+    let next = rest.chars().next();
+    let at_start = before
+        .since
+        .trim_start_matches(char::is_whitespace)
+        .is_empty();
+    let eol = rest.is_empty();
+    let blank_next = next.is_none_or(char::is_whitespace);
+    // A line of one punctuation mark is a transition or an underline.
+    if at_start && rule_line(c, left) {
+        return true;
+    }
+    match c {
+        '*' | '`' | '|' | '_' => {
+            // `_`` begins an internal target.
+            if c == '`' && before.since.ends_with('_') {
+                return true;
+            }
+            // The block a line begins.
+            if at_start {
+                if matches!(c, '*') && (blank_next || eol) {
+                    return true;
+                }
+                if c == '|' && blank_next {
+                    return true;
+                }
+                if c == '_' && left.starts_with("__") && left[2..].starts_with(char::is_whitespace)
+                {
+                    return true;
+                }
+                if rule_line(c, left) {
+                    return true;
+                }
+            }
+            // The run of this character that this one is in.
+            if before.joins && before.since.ends_with(c) {
+                return true;
+            }
+            let first = before.since.trim_end_matches(c);
+            let prev = if first.is_empty() && !before.since.is_empty() || at_start {
+                None
+            } else {
+                first.chars().next_back()
+            };
+            let after_run = rest.trim_start_matches(c);
+            if after_run.is_empty() && before.more {
+                return true;
+            }
+            // A character that is written with a backslash in front of it is
+            // one that an end-string may be followed by.
+            let after = after_run
+                .chars()
+                .next()
+                .map(|a| if "*`|_\\".contains(a) { '\\' } else { a });
+            let space_before = prev.is_none_or(char::is_whitespace);
+            // A run longer than a start-string is followed by what is left
+            // of it.
+            let run = usize::from(prev.is_none() || !before.since.ends_with(c)) + rest.len()
+                - after_run.len();
+            let starts = (space_before || prev.is_some_and(|p| OPENERS.contains(p)))
+                && (after.is_none_or(|a| !a.is_whitespace()) || run >= 3);
+            let stops = prev.is_some_and(|p| !p.is_whitespace())
+                && after.is_none_or(|a| a.is_whitespace() || CLOSERS.contains(a));
+            if c == '_' { stops } else { starts || stops }
+        }
+        ':' if before.since.ends_with('`') && role_suffix(left) => true,
+        ':' => {
+            // `::` at the end of a paragraph is a literal block's marker, and
+            // a field's name begins a line.
+            (before.since.ends_with(':') && eol && !before.more)
+                || (at_start && (field_name(left) || (eol && before.more)))
+                || role_prefix(left, before.more)
+        }
+        '-' | '+' => {
+            at_start
+                && (blank_next
+                    || eol
+                    || (c == '-'
+                        && next.is_some_and(|n| n.is_alphanumeric() || n == '-')
+                        && left.contains("  "))
+                    || (c == '+' && matches!(next, Some('-' | '=')))
+                    || rule_line(c, left))
+        }
+        '=' | '~' | '^' | '"' | '#' | '\'' | '!' | '$' | '%' | '&' | ',' | ';' | '?' | '@'
+        | '/' | '<' | '>' | '[' | ']' | '{' | '}' | ')' | '(' | '.' => {
+            if !at_start && !matches!(c, '.' | ')') {
+                return false;
+            }
+            if at_start {
+                if rule_line(c, left) {
+                    return true;
+                }
+                match c {
+                    '.' if rest.starts_with('.') => {
+                        let after = &rest[1..];
+                        if after.is_empty() || after.starts_with(char::is_whitespace) {
+                            return true;
+                        }
+                    }
+                    '>' if left.starts_with(">>>") => {
+                        let after = &left[3..];
+                        if after.is_empty() || after.starts_with(char::is_whitespace) {
+                            return true;
+                        }
+                    }
+                    '(' => {
+                        if let Some(close) = left.find(')')
+                            && enumerator(&left[1..close])
+                            && left[close + 1..]
+                                .chars()
+                                .next()
+                                .is_none_or(char::is_whitespace)
+                        {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // An enumerator's delimiter.
+            matches!(c, '.' | ')') && enumerator(before.since) && (blank_next || eol)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `text` is what an enumerator's number can be: digits, one letter,
+/// a Roman numeral, or `#`.
+fn enumerator(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 9
+        && (text == "#"
+            || text.bytes().all(|b| b.is_ascii_digit())
+            || text.chars().all(|c| "ivxlcdmIVXLCDM".contains(c))
+            || (text.len() == 1 && text.bytes().all(|b| b.is_ascii_alphabetic())))
+}
+
+/// Whether the word `left` begins with is a standalone hyperlink or an
+/// email address: it reads as a link to the parser.
+fn address_word(left: &str) -> bool {
+    let word = left.split(char::is_whitespace).next().unwrap_or_default();
+    word.contains(':') && reads_as_link(word)
+}
+
+/// Whether `word` reads as a link: an address or an email address.
+fn reads_as_link(word: &str) -> bool {
+    let tree = Rst.embed(word);
+    tree.semantic(word)
+        .iter()
+        .any(|(_, kind, _)| *kind == Kind::Link)
+}
+
+/// Whether `left` is `:name:` and then what ends a word, which after
+/// interpreted text is its role.
+fn role_suffix(left: &str) -> bool {
+    let Some(body) = left.strip_prefix(':') else {
+        return false;
+    };
+    let Some(end) = body.find(':') else {
+        return false;
+    };
+    let name = &body[..end];
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "-_.+".contains(c))
+        && body[end + 1..]
+            .chars()
+            .next()
+            .is_none_or(|a| a.is_whitespace() || CLOSERS.contains(a))
+}
+
+/// Whether `left` is a role's name, `:name:`, and then what it is a prefix to:
+/// the text it is in ends, with more to follow, or a backquote comes.
+fn role_prefix(left: &str, more: bool) -> bool {
+    let Some(body) = left.strip_prefix(':') else {
+        return false;
+    };
+    let Some(end) = body.find(':') else {
+        return false;
+    };
+    let name = &body[..end];
+    let after = &body[end + 1..];
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "-_.+".contains(c))
+        && (after.starts_with('`') || (after.is_empty() && more))
+}
+
+/// Whether the line from `left` is `:name:` and then a space or the end: a
+/// field.
+fn field_name(left: &str) -> bool {
+    let line = line_of(left);
+    let Some(body) = line.strip_prefix(':') else {
+        return false;
+    };
+    body.match_indices(':').any(|(end, _)| {
+        end > 0
+            && body[end + 1..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace)
+    })
+}
+
+/// Whether the rest of the line is only the character `c` (and spaces, in a
+/// simple table's border), at least twice: a transition, an underline, or a
+/// border.
+fn rule_line(c: char, left: &str) -> bool {
+    let line = line_of(left);
+    c.is_ascii_punctuation()
+        && line.chars().all(|l| l == c || l == ' ')
+        && line.chars().filter(|&l| l == c).count() >= 1
 }
 
 /// The rest of the current line, without its ending.
@@ -346,12 +622,44 @@ impl<'a> Walk<'a> {
             source,
             out: String::new(),
             entries,
+            free: Vec::new(),
             noted: Vec::new(),
             frames: Vec::new(),
             places: BTreeMap::new(),
             markers: BTreeMap::new(),
             table: BTreeMap::new(),
+            content_start: 0,
         }
+    }
+
+    /// The node before `node` among its parent's children.
+    fn previous_sibling(&self, node: usize) -> Option<usize> {
+        let depth = self.meaning[node].0;
+        let parent = (0..node).rev().find(|&at| self.meaning[at].0 < depth)?;
+        let siblings = &self.children[parent];
+        let at = siblings.iter().position(|&s| s == node)?;
+        at.checked_sub(1).map(|i| siblings[i])
+    }
+
+    /// The node after `node` among its parent's children.
+    fn next_sibling(&self, node: usize) -> Option<usize> {
+        let depth = self.meaning[node].0;
+        let parent = (0..node).rev().find(|&at| self.meaning[at].0 < depth)?;
+        self.children[parent]
+            .iter()
+            .skip_while(|&&s| s != node)
+            .nth(1)
+            .copied()
+    }
+
+    /// Whether something follows `node`'s text on its line: a later sibling,
+    /// or the end-string that closes its parent.
+    fn more_follows(&self, node: usize) -> bool {
+        let depth = self.meaning[node].0;
+        let parent = (0..node).rev().find(|&at| self.meaning[at].0 < depth);
+        self.next_sibling(node).is_some()
+            || parent
+                .is_some_and(|p| matches!(self.kind(p), Kind::Emphasis | Kind::Strong | Kind::Link))
     }
 
     fn kind(&self, node: usize) -> &'a Kind {
@@ -414,6 +722,9 @@ impl<'a> Walk<'a> {
             let seen = see(self.rest())
                 .ok_or_else(|| self.fail(format!("can't read the {}", choice.name())))?;
             if predicted.as_ref() != Some(&seen) {
+                if predicted.is_none() {
+                    self.free[node].insert((choice, at), seen.clone());
+                }
                 self.entries[node].insert((choice, at), seen.clone());
                 self.noted.push((self.line(), choice, seen.clone()));
             }
@@ -611,6 +922,7 @@ impl<'a> Walk<'a> {
                 marker,
             };
         }
+        self.content_start = self.out.len();
         Ok(())
     }
 
@@ -650,12 +962,21 @@ impl<'a> Walk<'a> {
         let mut index = 0;
         // Indented more than its container, `..` is text of a block.
         let indent = self.continuation().len();
+        // An indented block that follows one that takes indented lines for its
+        // own is told apart from it by a comment of nothing but `..`.
+        let joins = matches!(self.kind(node), Kind::BlockQuote)
+            && self.previous_sibling(node).is_some_and(|before| {
+                matches!(
+                    self.kind(before),
+                    Kind::BlockQuote | Kind::CodeBlock | Kind::Opaque { .. }
+                )
+            });
         loop {
             let present = self.choose_at(
                 node,
                 Choice::EmptyComment,
                 index,
-                Some(Value::Flag(false)),
+                Some(Value::Flag(joins && index == 0)),
                 |rest| {
                     let line = line_of(rest);
                     Some(Value::Flag(
@@ -813,7 +1134,12 @@ impl<'a> Walk<'a> {
             return Err(self.fail("a block quote at the start of a list item"));
         }
         let outer = self.continuation().len();
-        let width = self.count(node, Choice::QuoteIndent, Some(QUOTE_INDENT), |rest| {
+        // Four columns would be inside a list's last item, which it follows.
+        let after_list = self.previous_sibling(node).is_some_and(|before| {
+            matches!(self.kind(before), Kind::BulletList | Kind::OrderedList)
+        });
+        let predicted = if after_list { 1 } else { QUOTE_INDENT };
+        let width = self.count(node, Choice::QuoteIndent, Some(predicted), |rest| {
             run(line_of(rest), blank).len().saturating_sub(outer)
         })?;
         self.frames.push(Frame::Indent(width));
@@ -1147,10 +1473,114 @@ impl<'a> Walk<'a> {
     fn inlines(&mut self, parent: usize) -> Result<(), Uncovered> {
         let children = self.children[parent].clone();
         for (index, node) in children.iter().enumerate() {
-            self.escapes(parent, GAP + index)?;
+            let inside = matches!(self.kind(parent), Kind::Emphasis | Kind::Strong);
+            // Inside markup, a start-string is followed by what isn't space.
+            let separated = (index > 0 && self.needs_separator(children[index - 1], *node))
+                || (inside && index == 0 && self.ends(*node).0.is_some_and(char::is_whitespace));
+            // Spaces at the start of a line are indentation.
+            let indented = self.ends(*node).0.is_some_and(char::is_whitespace)
+                && self.out[self.content_start.min(self.out.len())..].is_empty();
+            self.escapes(parent, GAP + index, usize::from(separated || indented))?;
             self.inline(*node)?;
         }
-        self.escapes(parent, GAP + children.len())
+        // And an end-string is preceded by what isn't.
+        let inside = matches!(self.kind(parent), Kind::Emphasis | Kind::Strong);
+        let spaced = inside
+            && children
+                .last()
+                .is_some_and(|&last| self.ends(last).1.is_some_and(char::is_whitespace));
+        self.escapes(parent, GAP + children.len(), usize::from(spaced))
+    }
+
+    /// Whether inline markup needs a separator (an escaped space, which the
+    /// meaning doesn't hold) between the inline nodes `before` and `after`:
+    /// a start-string needs whitespace or an opening punctuation mark
+    /// before it, and an end-string whitespace or a closing one after it.
+    fn needs_separator(&self, before: usize, after: usize) -> bool {
+        let (_, last) = self.ends(before);
+        let (first, _) = self.ends(after);
+        let (Some(last), Some(first)) = (last, first) else {
+            return false;
+        };
+        let closes =
+            self.is_markup(before, false) && !(first.is_whitespace() || CLOSERS.contains(first));
+        let opens = (self.is_markup(after, true)
+            && !(last.is_whitespace() || OPENERS.contains(last)))
+            || (self.starts_a_word(after) && !(last.is_whitespace() || "'\"<([{".contains(last)));
+        // Two texts side by side were two because something was between them.
+        let split = *self.kind(before) == Kind::Text && *self.kind(after) == Kind::Text;
+        let joins = matches!(self.kind(before), Kind::Link)
+            && !self.is_markup(before, false)
+            && !first.is_whitespace();
+        closes || opens || joins || split
+    }
+
+    /// Whether `node` is written as an address, or a simple reference, which
+    /// is a word of its own.
+    fn starts_a_word(&self, node: usize) -> bool {
+        self.link_is_address(node)
+            || matches!(self.kind(node), Kind::Opaque { .. })
+                && self
+                    .attr(node, "raw")
+                    .is_some_and(|raw| raw.ends_with('_') && raw.starts_with(char::is_alphanumeric))
+    }
+
+    /// Whether `node` is written with a start-string and an end-string.
+    fn is_markup(&self, node: usize, start: bool) -> bool {
+        match self.kind(node) {
+            Kind::Emphasis | Kind::Strong | Kind::InlineCode | Kind::Math => true,
+            Kind::Link => self.attr(node, "target").is_some() && !self.link_is_address(node),
+            // A role, a substitution or a footnote reference, as written.
+            Kind::Opaque { .. } => self.attr(node, "raw").is_some_and(|raw| {
+                if start {
+                    // A simple reference has no start-string, but begins a
+                    // word all the same.
+                    raw.starts_with([':', '`', '|', '[']) || raw.ends_with('_')
+                } else {
+                    raw.ends_with(['_', '`', '|'])
+                }
+            }),
+            _ => false,
+        }
+    }
+
+    /// Whether `node`, a link, is written as its address alone.
+    fn link_is_address(&self, node: usize) -> bool {
+        let target = self.attr(node, "target").unwrap_or_default();
+        match self.children[node].as_slice() {
+            [only] => self.attr(*only, "value").is_some_and(|text| {
+                (target == text && has_scheme(text))
+                    || (text.contains('@') && target.strip_prefix("mailto:") == Some(text))
+            }),
+            _ => false,
+        }
+    }
+
+    /// The first and last characters `node` is written with, as far as they
+    /// matter to its neighbours.
+    fn ends(&self, node: usize) -> (Option<char>, Option<char>) {
+        match self.kind(node) {
+            Kind::Text => {
+                let value = self.attr(node, "value").unwrap_or_default();
+                (value.chars().next(), value.chars().next_back())
+            }
+            Kind::Emphasis | Kind::Strong => (Some('*'), Some('*')),
+            Kind::InlineCode => (Some('`'), Some('`')),
+            Kind::Math => (Some(':'), Some('`')),
+            Kind::Link if self.link_is_address(node) => {
+                let text = self.children[node]
+                    .first()
+                    .and_then(|&c| self.attr(c, "value"))
+                    .unwrap_or_default();
+                (text.chars().next(), text.chars().next_back())
+            }
+            Kind::Link => (Some('`'), Some('_')),
+            Kind::Opaque { .. } => {
+                let raw = self.attr(node, "raw").unwrap_or_default();
+                (raw.chars().next(), raw.chars().next_back())
+            }
+            _ => (None, None),
+        }
     }
 
     fn inline(&mut self, node: usize) -> Result<(), Uncovered> {
@@ -1220,7 +1650,8 @@ impl<'a> Walk<'a> {
         let mut at = 0;
         while let Some(c) = value[at..].chars().next() {
             if at > 0 {
-                self.escapes(node, at)?;
+                let indented = c.is_whitespace() && c != '\n' && value[..at].ends_with('\n');
+                self.escapes(node, at, usize::from(indented))?;
             }
             if c == '\n' {
                 self.end_line(node)?;
@@ -1228,19 +1659,19 @@ impl<'a> Walk<'a> {
                 at += 1;
                 continue;
             }
-            at += self.character(node, at, c)?;
+            at += self.character(node, at, &value[at..])?;
         }
         Ok(())
     }
 
     /// What the meaning drops at place `at` of `node`: backslash-space
     /// pairs, and a backslash before a line ending.
-    fn escapes(&mut self, node: usize, at: usize) -> Result<(), Uncovered> {
+    fn escapes(&mut self, node: usize, at: usize, separator: usize) -> Result<(), Uncovered> {
         let pairs = self.choose_at(
             node,
             Choice::EscapedSpace,
             at,
-            Some(Value::Count(0)),
+            Some(Value::Count(separator)),
             |rest| {
                 let mut left = rest;
                 let mut pairs = 0;
@@ -1279,8 +1710,25 @@ impl<'a> Walk<'a> {
     /// Write `c`, found at byte `at` of its value, and say how many bytes of
     /// the value were written. It is predicted to be written as itself,
     /// except a backslash.
-    fn character(&mut self, node: usize, at: usize, c: char) -> Result<usize, Uncovered> {
-        let predicted = Value::Flag(c == '\\');
+    fn character(&mut self, node: usize, at: usize, left: &str) -> Result<usize, Uncovered> {
+        let Some(c) = left.chars().next() else {
+            return Ok(0);
+        };
+        // Predicted: written as itself, unless that would mean something else
+        // (README, "The residual", "The writer as a release").
+        let before = Before {
+            since: &self.out[self.content_start.min(self.out.len())..],
+            joins: at == 0,
+            more: self.more_follows(node),
+        };
+        let escape = needs_escape(&before, c, left);
+        self.spell(node, at, c, escape)
+    }
+
+    /// Write `c`, found at byte `at` of its value, with a backslash before
+    /// it, or as itself where `escape` is the prediction.
+    fn spell(&mut self, node: usize, at: usize, c: char, escape: bool) -> Result<usize, Uncovered> {
+        let predicted = Value::Flag(escape);
         let value = self.choose_at(node, Choice::Escape, at, Some(predicted), |rest| {
             let escaped = rest.strip_prefix('\\').is_some_and(|r| r.starts_with(c));
             if escaped {
@@ -1400,7 +1848,7 @@ impl<'a> Walk<'a> {
             let Some(c) = target[at..].chars().next() else {
                 break;
             };
-            at += self.character(node, at, c)?;
+            at += self.spell(node, at, c, c == '\\')?;
         }
         Ok(())
     }

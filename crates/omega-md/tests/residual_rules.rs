@@ -1,4 +1,4 @@
-//! Slice 5e (`tasks/open/261221-residual-stored-entries.md`, README "The
+//! Slice 5e (`tasks/closed/261218-residual-entry-owners.md`, README "The
 //! residual", "Pinning the rules"): the writer's own rules are named and
 //! pinned. A residual means what it means under these rules, so a change to
 //! what the writer predicts has to change [`RULES`], and this test is what
@@ -18,6 +18,7 @@ const PROBES: &[&str] = &[
     "```rust\nfn main() {}\n```\n\n    indented\n",
     "> A quote\n> over two lines\n\n---\n\nAfter.\n",
     "A [link](https://example.com), <https://example.com> and a\\* star.\n",
+    "An \\`escape\\`, snake_case, \\_x\\_ and 2 * 3.\n\\# not a heading\n\n- \\- not a list\n",
 ];
 
 fn style() -> Config {
@@ -54,7 +55,7 @@ fn the_writers_rules_are_pinned() {
     let print = fingerprint(written.iter().map(String::as_str));
     assert_eq!(
         (RULES, print.as_str()),
-        ("commonmark-1", "4d242244bb56d5fa"),
+        ("commonmark-2", "c93f9fd914343d79"),
         "the writer's predictions changed: give RULES a new value and pin the new print"
     );
 }

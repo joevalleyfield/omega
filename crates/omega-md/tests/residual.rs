@@ -187,7 +187,12 @@ fn other_choices_are_kept_where_omega_would_write_otherwise() {
         ("- a\nlazy\n", &[(2, C::LinePrefix, layout(""))]),
         ("> a\nlazy\n", &[(2, C::LinePrefix, layout(""))]),
         ("a \nb\n", &[(1, C::TrailingSpace, layout(" "))]),
-        ("\\*a\n", &[(1, C::Spelled, Value::Flag(true))]),
+        // An escape the writer would make is no entry; one it wouldn't, and
+        // a character it would escape that is written plain, are.
+        ("a\\#b\n", &[(1, C::Spelled, Value::Flag(true))]),
+        ("\\*a\n", &[]),
+        ("*a\n", &[(1, C::Spelled, Value::Flag(false))]),
+        ("a * b\n", &[]),
         (
             "a &amp; b\n",
             &[(1, C::Spelled, Value::Reference("&amp;".into()))],
