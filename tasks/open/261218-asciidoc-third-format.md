@@ -16,8 +16,8 @@ Related: `261218-choose-asciidoc-parser`; `261011-omega-rst-parser`; `261011-cho
 Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the format adds to the join, where it mismatches the other two, and what its front end must satisfy.
 
 ## Current Reality
-- observed (2026-12-18): nothing in the repository mentions AsciiDoc: no task, no README row, no dependency entry.
-- observed: the README's Ω model, laws and mismatch matrix cover Markdown and rST only.
+- observed (2026-12-18): nothing in the repository mentioned AsciiDoc: no task, no README row, no dependency entry. Since 2026-12-19 there are the two tasks, a dependency row, a patch draft (`docs/upstream/asciidoc-parser/`) and the README draft below.
+- observed: the README's Ω model and laws cover Markdown and rST; its original mismatch matrix is CommonMark × rST. The draft AsciiDoc section ("AsciiDoc (proposed)", under the escape hatches) adds a three-way matrix, escape hatches, the levels question, directive lines and the spellings to inventory.
 - inferred: AsciiDoc is not an rST dialect. Its block grammar (`=` heading prefixes, delimited blocks, `[attr]` lines) and inline grammar (constrained and unconstrained forms) differ from rST's at every construct. Reuse with `omega-rst` happens at the Ω side (semantic tree, trivia and styles, residual, harness), not in the grammar. How much of that layer is factored out of the format crates is **unverified**.
 - inferred: the likely opaque constructs, under "Opaque over wrong", are attribute entries, conditionals (`ifdef`), `include::` and block macros.
 
@@ -60,6 +60,9 @@ Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the f
 - README drafting, the corpus and the oracle.
 
 ## Next Actions
-- Finish `261218-choose-asciidoc-parser`.
-- Read the Ω-side layer of `omega-rst` and `omega-md` for reuse.
-- Draft the README mismatch-matrix rows.
+- Done 2026-12-19: the README draft (matrix, escape hatches, levels, directive lines, spellings), labeled proposed.
+- For the user: the **levels** question in the README draft (heading depth as the marker count, so Markdown `#` and AsciiDoc `=` are both depth 1; the other reading would cross Markdown `#` as `==`). Recommended: the marker count. Nothing is built on either reading yet.
+- Finish `261218-choose-asciidoc-parser` (the fork's home, BOM and CRLF, the four off-by-one files).
+- Read the Ω-side layer of `omega-rst` and `omega-md` for reuse (still not done): how much a third front end rebuilds.
+- Decide the directive-line node (one node, or trivia between lines when a directive sits inside a paragraph), then open the first implementation follow-on (`omega-adoc`, stage 0: parse, print back byte for byte, `omega tree` and `omega sem`).
+- AsciiMath: no notation in `omega-math`; decide whether `stem` blocks are opaque with a notation tag until it exists.

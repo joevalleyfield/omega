@@ -2776,6 +2776,128 @@ mismatches.
 | Inline target | none | `` _`name` `` | → MD: inline HTML anchor |
 | Escapes | `\` before ASCII punctuation | `\` before any character; `\ ` is a zero-width separator | trivia; each projector escapes for its own format |
 
+### AsciiDoc (proposed)
+
+*Proposed, 2026-12-19* (`tasks/open/261218-asciidoc-third-format.md`; parser
+choice and measurements in `tasks/open/261218-choose-asciidoc-parser.md`).
+Nothing in this section is built, and every carrier is a proposal until L3 tests
+over real documents prove it. AsciiDoc joins Markdown and rST as a third
+format; it is not an rST dialect: its block grammar (`=` heading prefixes,
+delimited blocks, `[attr]` lines) and inline grammar (constrained and
+unconstrained marks) differ from rST's at every construct.
+
+**The front end** (*decided, user, 2026-12-19*): `asciidoc-parser`, forked for
+one rule (two-line headings, which upstream declares unsupported) and used
+unmodified otherwise, behind an Ω-side pass that holds preprocessor directives,
+the byte order mark and the final newline outside the parser's text
+(`docs/upstream/asciidoc-parser/`, `docs/dependencies.md`).
+
+**Observed on real documents** (git's own documentation, 852 files, and
+Asciidoctor's own, 178 files):
+- Two-line headings are 3,608 of the 3,987 sections of the first set (90%), and
+  1 of 766 in the second. A front end that reads only the single-line form
+  reads old man-page-style AsciiDoc wrongly throughout.
+- The underline is exactly as long as its title in 3,607 of those 3,608 cases.
+- Preprocessor directives (`include::`, `ifdef::`, `ifndef::`, `ifeval::`,
+  `endif::`) occur in 87 of 852 files and in 75 of 178. Parsing every branch of
+  a conditional, with the directive lines taken out, gives the same block
+  structure as the parser's own preprocessing in 841 of 852 and 160 of 178
+  files; the others differ because the branches are alternatives.
+- With the directive lines taken out and a line table kept, every block that
+  contains none of them maps back to byte-exact source: 11,292 of 11,292 and
+  9,397 of 9,397. 201 and 85 blocks contain a directive line.
+
+**Escape hatches available** (inferred from the language description and
+Asciidoctor's behavior; not yet measured):
+- **Comments:** `//` lines and `////` blocks (invisible), the first rung.
+- **Attribute entries:** `:name: value` renders nothing, and a reference to an
+  attribute that was never set is left as text. An entry with an `omega-` name
+  is an inert place that holds a value.
+- **Block attribute lines:** `[...]` carry an id, roles and options. Roles
+  become CSS classes and unknown options are ignored, so `[.omega-x]` is inert
+  in common renderers.
+- **Passthrough:** `++++` blocks, `pass:[]` and `+++x+++` (raw output to a
+  matching backend only, as rST's `raw`).
+- **Unknown block styles and macros:** an unknown style falls back to the
+  block's own type; an unknown macro renders as text.
+
+**Draft mismatch matrix, AsciiDoc × CommonMark × rST** (proposed, draft v0).
+Differences that are only spelling are trivia and are listed after the table.
+
+| Construct | AsciiDoc | CommonMark | rST | Carrier where not native (proposed) |
+|---|---|---|---|---|
+| Paragraph | native | native | native | — |
+| Section heading | `=` to `======` (single-line), or a title over an underline of `=` `-` `~` `^` `+` (two-line); the single `=` is the document title | ATX `#` to `######`, or setext (two levels) | adornment style; level by order of first use | native in all three. **Questioned**: how the levels line up (below). |
+| Document header | title, author line, revision line, then attribute entries | none (front matter is a flavor extension) | docinfo field list; the first section may become the title | → AD: a header of title and attribute entries. → MD/rST: the title is a level-1 heading; author and revision lines and entries need a carrier. Open. |
+| Discrete heading | `[discrete]` over a heading: a title that is not a section | none | `.. rubric::` | native both ways to rST. → MD: a bold paragraph, or a heading with an HTML-comment marker. Open. |
+| Block attributes | `[#id.role%option]`, `[key=value]` on any block | none (Pandoc and MyST: `{#id .class}`) | directive options on directives only | → AD: native. → MD: Pandoc attributes where the flavor has them, else an HTML-comment marker before the block. → rST: a comment marker before the block. |
+| Block title | `.Title` line before a block | none | directive argument or caption | → MD, rST: open; same family as block attributes. |
+| Admonition | `NOTE:` paragraph, or `[NOTE]` over an example block | GFM alert (`> [!NOTE]`); none in core | `.. note::` and the other directives | native to rST. → MD: a GFM alert where the flavor has it, else a block quote with a marker. |
+| Listing / source block | `----` fence, `[source,lang]`, callouts `<1>` | fenced (info string) or indented | literal block, `code` directive | native for the language. Callouts → MD, rST: a marker comment line, open. |
+| Literal block | `....` fence, or an indented paragraph | indented code | literal block | native. |
+| Example, sidebar, open, quote, verse blocks | `====` `****` `--` `____`; `[verse]` | none (quote is `>`) | none (`.. sidebar::`, `.. topic::`, block quote, line block) | → MD, rST: a marker carrier naming the kind. `[verse]` ↔ line block (rST), paragraph with hard breaks (MD). Open. |
+| Bullet list | `*` `**` `***` or `-`; depth by marker repetition | `-` `+` `*`; depth by indentation | `-` `+` `*` `•` `‣` `⁃`; depth by indentation | native; the marker per depth is trivia. |
+| Ordered list | `.` `..` or `1.`; styles `[loweralpha]`, `[start=n]` | arabic, `.` or `)` | arabic, alpha, roman; `#` | the numbering style → MD: an enumerator-kind marker, as for rST. |
+| Description list | `term::` (`:::` nests); horizontal and Q&A styles | none | definition list | native to rST. → MD: same open question as rST definition lists. |
+| Checklist | `* [x]` | GFM task list | none (carrier: `.. omega:tasks`) | native to GFM; → rST: the existing task-list carrier. |
+| Callout list | `<1> text` after a listing | none | none | → MD, rST: open. |
+| List continuation | `+` attaches the next block to an item; `--` encloses several | indentation | indentation | native as child blocks; the spelling is trivia (`+`, `--`, or none where the item continues). |
+| Table | `\|===` with `cols`, header row, spans, cell styles; `a\|` cells hold blocks; CSV and DSV forms | none in core (GFM pipe) | grid and simple, spans | → rST grid: native, cells hold blocks. → GFM: pipe cells hold inlines only; spans and `a\|` cells need raw HTML or a marker. Open. |
+| Footnote | inline `footnote:[text]` at the reference | none in core (`[^1]` in GFM and Pandoc) | `[#]_` with the body elsewhere | the text's position differs (inline against a definition elsewhere): Ω holds the content once and the AsciiDoc inline form is the spelling. → rST, MD: native footnotes lose the position unless a marker records it. Open. |
+| Thematic break; page break | `'''`; `<<<` | `***` etc.; none | transition; none | breaks native; page break → MD: HTML `<div style="page-break-after: always">`; → rST: a comment marker. |
+| Comment | `//`, `////` | HTML comment | `..` comment | native all ways. |
+| Preprocessor directive | `include::`, `ifdef::`, `ifndef::`, `ifeval::`, `endif::`: lines read before parsing | none | `include` directive (block level); Sphinx adds `only` | **New kind of node**: see "Directive lines" below. |
+| Attribute entry | `:name: value`, anywhere in the document | none | substitution definition; field | → AD: native. → rST: a substitution definition for a value; open for the rest. Opaque. |
+| Attribute reference | `{name}` in text, macros and attribute values | none | `\|name\|` substitution reference | opaque (computation); never expanded by Ω. |
+| Block macros | `image::path[alt]`, `video::`, `audio::`, `toc::[]` | image only, in a paragraph | `image`, `figure`, `contents` directives | image: native with a partial carrier. The rest: opaque. |
+| Emphasis, strong, mono | `_x_`, `*x*`, `` `x` ``; constrained, or doubled to act inside a word; nestable | native, nestable | native, **not nestable** | native to MD; → rST: the existing `omega-nest` carrier. |
+| Mark, superscript, subscript | `#x#`, `^x^`, `~x~`, `[.role]#x#` | none (HTML `<mark>`, `<sup>`, `<sub>`) | `:sup:`, `:sub:` roles | → MD: inline HTML. → rST: roles; mark via a role. |
+| Inline macros | `link:`, `xref:`, `image:`, `kbd:[]`, `btn:[]`, `menu:[]`, `stem:[]`, `footnote:[]` | link, image | roles (`:kbd:`, `:ref:`, `:math:`) | link, xref, image: native. `kbd`, `btn`, `menu`: → rST: roles; → MD: HTML `<kbd>` or a code span. |
+| Cross reference, anchor | `<<id,text>>`, `[[id]]`, `[#id]` | link to `#id`, heading ids by flavor | `` `name`_ ``, `.. _name:` | native; internal anchors → MD: an inline HTML anchor, as for rST. |
+| Hard line break | ` +` at the end of a line, or `[%hardbreaks]` | backslash or two spaces | none | → rST: the existing hard-break carrier; the AsciiDoc spelling is trivia. |
+| Math | `stem:[]`, `[stem]`; AsciiMath or LaTeX by `stem` setting | none (`$…$` by flavor) | `:math:`, `.. math::` | `latexmath` notation: native as a `Math` node. **AsciiMath: no notation in `omega-math` yet**; carry as opaque source with a notation tag. Open. |
+| Escapes | `\` before markup and macros; passthroughs | `\` before ASCII punctuation | `\` | trivia; each projector escapes for its own format. |
+
+**Levels** (*questioned*, for the user). Markdown's ATX headings run `#` to
+`######`; AsciiDoc's run `=` to `======`, the first being the document title.
+The two line up if Ω's heading depth is the marker count: Markdown `#` and
+AsciiDoc `=` are depth 1, and a document whose header has a title keeps it as
+its depth-1 heading. This is also how Pandoc and Asciidoctor render them (HTML
+`h1`, `h2`, …). The AsciiDoc setext underlines `=` `-` `~` `^` `+` are depths 1
+to 5. The other reading counts AsciiDoc sections from the document title as
+depth 0, which makes Markdown `#` cross as `==`. Recommended resolution: depth
+is the marker count, resting on "Lossless embedding" (the depth must survive
+both ways) and the rendered rank, which the user sees. It changes no existing
+contract.
+
+**Directive lines** (*proposed*). The five preprocessor directives act on
+lines before the parser reads blocks, so they can fall anywhere: between
+blocks, inside a paragraph, inside a list item or a table. Ω holds each as an
+opaque node that carries its exact line, and the parser reads the rest with
+those lines removed. Both branches of a conditional are therefore parsed, which
+changes the meaning of a conditional that selects between two alternatives
+(11 of 87 files of git's documentation). The node records that. Ω never
+evaluates a condition, and never expands an `include::`. *Not decided:* whether
+a directive inside a paragraph is one node or trivia between its lines. The
+opaque-node smell ("opaque carriers are a smell") applies, but these are
+computation by definition, so the node stays until a task shows a structure Ω
+can model instead.
+
+**AsciiDoc spellings to inventory** (*proposed*, for `omega spellings`):
+the heading form by depth (single-line, two-line, and for single-line
+whether it closes with markers); for a two-line heading, the underline's
+character (a function of depth) and its length (equal to the title's in 3,607
+of 3,608 cases, so a selector can carry "same length" and the residual holds
+the exceptions); the marker by list depth (`*` `-`, doubled or tripled) and for
+ordered lists (`.` or numbers); the description-list marker (`::` `:::` `;;`);
+delimiter lengths (`----` and `------`); the admonition form; the hard-break
+form; the cross-reference form (`<<id>>` or `xref:`); the block attribute form
+(shorthand or `key=value`); and the table delimiter and cell separator.
+
+**Not yet looked at:** Ω's annotation carriers in AsciiDoc, which of
+the inert places is idiomatic enough for a community to leave alone, and the
+`adoc/` loss-code namespace (no code defined).
+
 ## Loss codes
 
 **Decided (user, 2026-12-08): losses are reported on view output**, the text
