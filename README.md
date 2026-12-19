@@ -2827,7 +2827,7 @@ Differences that are only spelling are trivia and are listed after the table.
 | Construct | AsciiDoc | CommonMark | rST | Carrier where not native (proposed) |
 |---|---|---|---|---|
 | Paragraph | native | native | native | — |
-| Section heading | `=` to `======` (single-line), or a title over an underline of `=` `-` `~` `^` `+` (two-line); the single `=` is the document title | ATX `#` to `######`, or setext (two levels) | adornment style; level by order of first use | native in all three. **Questioned**: how the levels line up (below). |
+| Section heading | `=` to `======` (single-line), or a title over an underline of `=` `-` `~` `^` `+` (two-line); the single `=` is the document title | ATX `#` to `######`, or setext (two levels) | adornment style; level by order of first use | native in all three. The levels line up by marker count (below). |
 | Document header | title, author line, revision line, then attribute entries | none (front matter is a flavor extension) | docinfo field list; the first section may become the title | → AD: a header of title and attribute entries. → MD/rST: the title is a level-1 heading; author and revision lines and entries need a carrier. Open. |
 | Discrete heading | `[discrete]` over a heading: a title that is not a section | none | `.. rubric::` | native both ways to rST. → MD: a bold paragraph, or a heading with an HTML-comment marker. Open. |
 | Block attributes | `[#id.role%option]`, `[key=value]` on any block | none (Pandoc and MyST: `{#id .class}`) | directive options on directives only | → AD: native. → MD: Pandoc attributes where the flavor has them, else an HTML-comment marker before the block. → rST: a comment marker before the block. |
@@ -2858,17 +2858,22 @@ Differences that are only spelling are trivia and are listed after the table.
 | Math | `stem:[]`, `[stem]`; AsciiMath or LaTeX by `stem` setting | none (`$…$` by flavor) | `:math:`, `.. math::` | `latexmath` notation: native as a `Math` node. **AsciiMath: no notation in `omega-math` yet**; carry as opaque source with a notation tag. Open. |
 | Escapes | `\` before markup and macros; passthroughs | `\` before ASCII punctuation | `\` | trivia; each projector escapes for its own format. |
 
-**Levels** (*questioned*, for the user). Markdown's ATX headings run `#` to
-`######`; AsciiDoc's run `=` to `======`, the first being the document title.
-The two line up if Ω's heading depth is the marker count: Markdown `#` and
-AsciiDoc `=` are depth 1, and a document whose header has a title keeps it as
-its depth-1 heading. This is also how Pandoc and Asciidoctor render them (HTML
-`h1`, `h2`, …). The AsciiDoc setext underlines `=` `-` `~` `^` `+` are depths 1
-to 5. The other reading counts AsciiDoc sections from the document title as
-depth 0, which makes Markdown `#` cross as `==`. Recommended resolution: depth
-is the marker count, resting on "Lossless embedding" (the depth must survive
-both ways) and the rendered rank, which the user sees. It changes no existing
-contract.
+**Levels** (*tentatively decided*, user, 2026-12-19). Markdown and HTML have no
+document title: a Markdown `#` is a depth-1 heading, `h1`. AsciiDoc's `=` is a
+document title, and it maps to the same depth-1 heading. So the mapping is
+title ↔ `h1` ↔ `#` ↔ `=`, then `##` ↔ `==`, up to six markers in both. Ω's
+heading depth is the marker count, and a document whose header has a title
+keeps it as its depth-1 heading. The AsciiDoc setext underlines `=` `-` `~` `^`
+`+` are depths 1 to 5. There is no choice to make, because the other reading
+(counting AsciiDoc sections from the title as depth 0, so that Markdown `#`
+crosses as `==`) needs a notion of title that Markdown does not have.
+
+One consequence is a diagnostic, not a loss. A Markdown document with several
+`#` headings becomes an AsciiDoc document with several `=` lines, and
+AsciiDoc has one title: a second `=` is a level-0 section, which Asciidoctor
+reports outside book documents (and `asciidoc-parser` warns of the same). The
+file still parses and round-trips, so this belongs in a style's diagnostics
+when it is projected to AsciiDoc, and nowhere in the model.
 
 **Directive lines** (*proposed*). The five preprocessor directives act on
 lines before the parser reads blocks, so they can fall anywhere: between

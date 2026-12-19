@@ -61,7 +61,7 @@ Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the f
 
 ## Next Actions
 - Done 2026-12-19: the README draft (matrix, escape hatches, levels, directive lines, spellings), labeled proposed.
-- For the user: the **levels** question in the README draft (heading depth as the marker count, so Markdown `#` and AsciiDoc `=` are both depth 1; the other reading would cross Markdown `#` as `==`). Recommended: the marker count. Nothing is built on either reading yet.
+- Levels: tentatively decided (user, 2026-12-19): heading depth is the marker count, so title ↔ `h1` ↔ Markdown `#` ↔ AsciiDoc `=`. It is not a choice (Markdown has no title). Residual: a Markdown document with several `#` becomes AsciiDoc with several `=`, which Asciidoctor reports outside book documents; that is a projection diagnostic, not a model question.
 - Finish `261218-choose-asciidoc-parser` (the fork's home, BOM and CRLF, the four off-by-one files).
 - Read the Ω-side layer of `omega-rst` and `omega-md` for reuse (still not done): how much a third front end rebuilds.
 - Decide the directive-line node (one node, or trivia between lines when a directive sits inside a paragraph), then open the first implementation follow-on (`omega-adoc`, stage 0: parse, print back byte for byte, `omega tree` and `omega sem`).
