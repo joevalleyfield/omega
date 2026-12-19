@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-19, eighth scheduled cycle (third format: choosing the AsciiDoc parser).*
+
+**Ω will read AsciiDoc with an existing Rust parser, unmodified, and not a fork or one we write.** Run over all 852 AsciiDoc files of git's documentation, the parser's blocks tile each file exactly once the conditional and include lines are set aside by a small pass of our own, which puts them back byte for byte in every file. Its inline spans are wrong for indented paragraphs (about 15% of inline nodes), so Ω keeps those paragraphs as plain block text and loses nothing. The other candidate, a tree-sitter grammar, had errors in 808 of 852 files. Task `261218-choose-asciidoc-parser` stays open for the oracle check against Asciidoctor, CRLF and BOM files, and other corpora. No command changed for an operator. **Waiting on you:** whether to store a style selector plus exceptions yet (the styles work cannot go further without it). Parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle is fork maintenance.
+
 *PM, 2026-12-19, seventh scheduled cycle (styles: the writer as a release).*
 
 **A document can now let go of its style exceptions and still mean the same thing.** The writer adds the escapes a text needs (Markdown `\*`, rST `\ ` and similar) and the layouts it needs, so writing with only the free exceptions reads back as the same document, for Markdown and rST, over the whole test set and over generated text. Nothing is stored and no command changed. Rare failures remain in long generated runs (one in ten Markdown runs, three in eight rST runs); they are listed in the README under "The writer as a release". Task `261219-residual-writer-release`, closed. The page test did not run: Chrome would not start in the sandbox. **Next in line (proposed):** the first stored form (a selector plus exceptions held in place of the source), or slice 6, inference; either needs your word on whether to store anything yet. Parser fork did not move; nothing pushed. Maintenance count: 3.
