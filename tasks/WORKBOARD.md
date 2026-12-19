@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-18, sixth scheduled cycle (styles: who owns an exception).*
+
+**Settled how a stored style exception will name its node, and what a write may change.** Nothing is stored yet and no command changed. A new test runs 16 kinds of write over the rST files and finds no exception changed outside the stated reach. It found two gaps (a list item's marker spacing, and an empty `..` comment), now in the README under "The residual". Both parsers now carry a named, pinned set of writing rules, so a style can later say which rules it assumed. Task `261218-residual-entry-owners`, closed. The page test did not run: Chrome would not start in the sandbox (as in earlier cycles). **Next in line (proposed):** slice 5d, a writer that keeps the meaning when it uses only the free exceptions; known cases are Markdown `\*` and rST `\ `. Parser fork did not move; nothing pushed. Maintenance count: 2.
+
 *PM, 2026-12-18, fifth scheduled cycle (styles: the residual for rST).*
 
 **`omega residual STYLE.toml FILE.rst` now shows where an rST file departs from the `community-rst` style**, as it already did for Markdown. For 17 of 18 rST files in the test set, Ω can rebuild the file exactly from its meaning, the style and the exceptions; the one refusal has a tab, which the meaning holds as spaces. The exceptions are small (0.33% of the text): blank lines between blocks, heading line characters, and code indent of 3 against Ω's 4. Nothing is stored, and no write or view changed (task `261218-residual-rst`, closed). The second format shows the design is not Markdown-shaped, but some rST choices belong to more than one node (a heading's line character is per level; a literal block's `::` belongs to the paragraph before it), and the write-safety rule from slice 5b does not yet cover them. **Next in line (proposed):** slice 5e, which settles that reach and how a stored exception names its node. **An idea of mine:** let the style say whether lists are tight or loose, since real rST lists are often loose and the draft has no key for it. Parser fork did not move; nothing pushed. Maintenance count: 1.
