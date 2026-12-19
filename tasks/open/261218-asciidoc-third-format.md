@@ -53,10 +53,10 @@ Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the f
 - Operator-perspective inspection of real conversions (AGENTS.md, Verification).
 
 ## Decisions
-None yet.
+- **decided (user, 2026-12-19): fork `asciidoc-parser` for the two-line heading rule; otherwise build on it unmodified, behind an Ω-side pass for directives, BOM and final newline** (reasoning and measurements: `261218-choose-asciidoc-parser`). Consequence for the README rows: two-line headings are part of AsciiDoc's heading forms (like Markdown's ATX and setext), so the style selector holds the underline's character and its length (equal to the title's in 3,607 of 3,608 real cases), and a heading carries `retype` between the two forms as Markdown's does. Conditionals and includes are opaque nodes held outside the parser's text; both branches of a conditional are parsed.
 
 ## Open Fronts
-- Parser choice: `261218-choose-asciidoc-parser`.
+- Parser choice: decided (above); the fork's home and the remaining small checks are in `261218-choose-asciidoc-parser`.
 - README drafting, the corpus and the oracle.
 
 ## Next Actions

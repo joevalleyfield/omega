@@ -104,7 +104,7 @@ Pin notes:
 | `panache-parser` | 0.38.0 | MIT | Markdown CST | **adopted via the local fork** (`omega-md`, exact version, path dependency) |
 | `toml` | 1.2.3 | MIT OR Apache-2.0 | reads style configs | **adopted** (`omega-style`) |
 | `sha2` | 0.10.9 | MIT OR Apache-2.0 | SHA-256 of a style config | **adopted** (`omega-style`) |
-| `asciidoc-parser` | 0.32.0 | MIT OR Apache-2.0 | AsciiDoc front end: semantic parser with byte spans, tracking Asciidoctor 2.0.26; used unmodified behind an Ω-side pass | **chosen, decided (cycle) 2026-12-19** (build on; not yet in `Cargo.toml`; measurements in `tasks/open/261218-choose-asciidoc-parser.md`) |
+| `asciidoc-parser` | 0.32.0 | MIT OR Apache-2.0 | AsciiDoc front end: semantic parser with byte spans, tracking Asciidoctor 2.0.26; behind an Ω-side pass for directives, BOM and final newline | **chosen; forked for one rule** (decided, user, 2026-12-19: two-line headings, about 82 lines in four files, which upstream declares unsupported; otherwise unmodified; not yet in `Cargo.toml`, and the fork's home is undecided; measurements in `tasks/open/261218-choose-asciidoc-parser.md`) |
 | `tree-sitter-asciidoc` (cathaysia; Zed's grammar, crate 0.9.0) | 0.9.0 | Apache-2.0 | AsciiDoc block grammar (`parser.c` committed; a separate inline grammar) | not chosen: 808 of 852 git documentation files contain ERROR or MISSING nodes, and indented-line text is left outside every node |
 | `rowan` | 0.17.0 | MIT OR Apache-2.0 | lossless tree infrastructure (rust-analyzer's); Panache uses it, and `omega-rst` will | candidate (planned for `omega-rst`) |
 | `cstree` | 0.14.0 | MIT OR Apache-2.0 | rowan alternative with interning and thread safety | candidate |
