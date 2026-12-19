@@ -24,7 +24,11 @@ Decide whether Ω's AsciiDoc front end builds on, forks or replaces an existing 
   - Nested blocks: no sibling overlaps and none out of order. Delimiter lines (`====`, `----`), list markers (`*`, `-`, `+`) and attribute lines fall in the gap between a parent's span and its first child, or between siblings, so they are recoverable as trivia. 13 listing blocks end one byte past their parent (the parent's span stops short of a newline; `------------` heading underlines read as listing blocks there).
   - Preprocessing: only 1 of 852 files comes back from the parser unchanged, and 765 equal the original modulo trailing newlines, so 87 differ in content (includes, conditionals, and probably tabs).
   - Inline nodes: on small probes the spans are exact and tile the paragraph (`*bold*`, `` `code` ``, `link:…[…]`, `<<id>>`, `&amp;`, `(C)`). An escaping backslash (`\*esc*`) lies outside every inline span, so it is a gap that must be kept. In the git corpus 3,088 inline nodes arrive out of order, the first ones inside a tab-indented block: a `Styled` and `Text` node each report the span of the whole block instead of their own. I haven't found why.
-- unobserved: whether the preprocessor can be bypassed (I skimmed `src/parser/preprocessor.rs`, about 2,000 lines, and found no switch); the size of the production code (`rg` counted about 296k lines under `src/`, tests included).
+- observed (spike 3, 2026-12-19; same corpus, same throwaway status):
+  - Preprocessing is one call, `preprocess(source, self)` in `Parser::parse_deferred`, whose result `Document::parse` takes as the source. Replacing it with the identity (a one-line patch to a scratch copy of the crate, `ADOC_NO_PREPROCESS`) made all 852 files equal to the original modulo trailing newlines (was 765), with no panic. But then directive lines are read as paragraph text, and they swallow the lines that follow (`ifndef::a[]` / `* li` became one paragraph, so the list was lost).
+  - A pass outside the crate works with no fork: delete the directive lines (`ifdef::`, `ifndef::`, `ifeval::`, `endif::`, `include::`, with an optional leading backslash) before calling the unmodified parser, and keep a line table. On a probe the list survived, and the parser's spans map back to the original by line offsets; the deleted lines are then Ω's own opaque nodes. Both branches of a conditional are parsed, which is a change in meaning that the opaque node must record. The parser's own BOM and final-newline stripping can be handled the same way, outside it. This is a probe over four tiny inputs, not a corpus run.
+  - Inline nodes that report the whole block's span: observed on the text line under a description-list term when it is indented (`term::` / `\tGen _a_ and ``b```), where every inline node reports the same span. A paragraph attached by `+` has one node. Inferred cause (unverified): the parser strips the leading indentation and then cannot map the nodes back, so it falls back to the block's span.
+- unobserved: the size of the production code (`rg` counted about 296k lines under `src/`, tests included).
 - inferred: forking means a preprocessing-free front end that holds directives opaque and parses the original, which reaches deep into the crate and probably diverges from upstream permanently.
 
 ## Desired Reality
@@ -59,5 +63,7 @@ None yet.
 All investigations above.
 
 ## Next Actions
-- Investigation 1 is partly done (above). Find why inline nodes report the whole block's span in the 3,088 cases, and whether that is a bug or a deliberate fallback.
-- Investigation 2: the preprocessor bypass.
+- Investigation 2 is answered in part: a fork is not needed for preprocessing (above). Run the directive-stripping pass over the whole corpus and compare the parser's block structure with the crate's own preprocessing.
+- Read the span fallback in the crate's description-list code and decide whether it is a bug to report upstream or a gap a fork would fill.
+- Investigations 3 and 4: the cathaysia grammar and the corpus run.
+- decided (cycle) to recommend, pending those: **build on** `asciidoc-parser` unmodified, behind an Ω-side pass for directives, BOM and trailing newline, rather than fork. Revisit if the corpus run or the span fallback says otherwise.
