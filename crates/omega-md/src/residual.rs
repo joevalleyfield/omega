@@ -257,8 +257,6 @@ enum Next<'t> {
     Text,
     /// The whole of the rest of the line.
     Line(&'t str),
-    /// Something that begins with these spaces and tabs.
-    Blanks(&'t str),
 }
 
 /// What a list hands its items.
@@ -298,6 +296,27 @@ fn line_of(rest: &str) -> &str {
 
 fn run(text: &str, mut of: impl FnMut(char) -> bool) -> &str {
     &text[..text.find(|c| !of(c)).unwrap_or(text.len())]
+}
+
+/// How many spaces a code span's content begins with as the reader takes
+/// them: each space one, and each line ending one with the next line's prefix
+/// and leading spaces and tabs, which the reader leaves out.
+fn space_units(rest: &str, quotes: usize) -> usize {
+    let mut units = 0;
+    let mut rest = rest;
+    loop {
+        if let Some(after) = rest.strip_prefix(' ') {
+            rest = after;
+        } else if let Some(after) = rest
+            .strip_prefix("\r\n")
+            .or_else(|| rest.strip_prefix(['\n', '\r']))
+        {
+            rest = &after[prefix_of(line_of(after), quotes).len()..];
+        } else {
+            return units;
+        }
+        units += 1;
+    }
 }
 
 fn blank(c: char) -> bool {
@@ -697,7 +716,6 @@ impl<'a> Walk<'a> {
                     let prefix = line.strip_suffix(content)?;
                     (prefix_of(prefix, quotes) == prefix).then_some(prefix)?
                 }
-                Next::Blanks(blanks) => prefix_of(line, quotes).strip_suffix(blanks)?,
             };
             Some(Value::Layout(prefix.to_owned()))
         })?;
@@ -1279,6 +1297,11 @@ impl<'a> Walk<'a> {
             }
             Kind::InlineCode => {
                 let value = self.attr(node, "value").unwrap_or_default();
+                // A code span reads a line ending as a space, so such a
+                // value (from another format) has no spelling here.
+                if value.contains(['\n', '\r']) {
+                    return Err(self.fail("a line ending in a code span's value"));
+                }
                 self.code_span(node, value)
             }
             Kind::Link => self.link(block, node),
@@ -1502,21 +1525,22 @@ impl<'a> Walk<'a> {
         // the span is only spaces.
         let spaced = value.starts_with(' ') && value.ends_with(' ') && !value.trim().is_empty();
         let needed = value.starts_with('`') || value.ends_with('`') || spaced;
+        let quotes = self.continuation().1;
+        let leading = value.len() - value.trim_start_matches(' ').len();
         let padded = self.flag(node, Choice::CodePadding, needed, |rest| {
-            // Padded content doesn't follow the backticks at once, even
-            // where it begins with a space of its own.
-            rest.starts_with(' ') && !rest.starts_with(value.split('\n').next().unwrap_or(value))
+            // Padded content begins with one space more than the value does,
+            // where a line break and the next line's prefix count as one.
+            space_units(rest, quotes) > leading
         })?;
-        if padded {
-            self.emit(" ")?;
-        }
-        for (at, c) in value.char_indices() {
-            // A line break can reach the value as itself or as a space.
-            if c == '\n' {
-                self.line_ending(node)?;
-                self.code_line(node, &value[at + 1..])?;
-                continue;
-            }
+        let content = if padded {
+            format!(" {value} ")
+        } else {
+            value.to_owned()
+        };
+        for (at, c) in content.char_indices() {
+            // The reader takes a line break in a span for a space, so a space,
+            // the padding's included, may be written as one (an entry of the
+            // residual at its place in what the backticks hold).
             if c == ' ' {
                 let broken = self.choose_at(
                     node,
@@ -1527,24 +1551,20 @@ impl<'a> Walk<'a> {
                 )?;
                 if broken == Value::Flag(true) {
                     self.line_ending(node)?;
-                    self.code_line(node, &value[at + 1..])?;
+                    self.code_line(node)?;
                     continue;
                 }
             }
             self.emit(c.encode_utf8(&mut [0; 4]))?;
         }
-        if padded {
-            self.emit(" ")?;
-        }
         self.emit(&"`".repeat(ticks))
     }
 
-    /// Begin a line inside a code span, whose leading spaces are content.
-    /// Nothing can be put in front of what the span holds.
-    fn code_line(&mut self, node: usize, left: &str) -> Result<(), Uncovered> {
-        // What follows the content on its line is the closing backticks, which
-        // are no more than a word to what could begin a block.
-        self.start_line(node, 0, Next::Blanks(run(left, blank)))
+    /// Begin a line inside a code span. Its leading spaces and tabs are not
+    /// content (a paragraph's lines are read without them), so they are
+    /// layout, like a continuation line of text.
+    fn code_line(&mut self, node: usize) -> Result<(), Uncovered> {
+        self.start_line(node, 0, Next::Text)
     }
 
     /// Whether `line`, begun a line of a paragraph as it is (inside what is

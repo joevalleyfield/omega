@@ -42,6 +42,10 @@
 //!   break, the target is `omega64:FORMAT:KIND` and the text is base64. (An
 //!   inline HTML comment would be invisible, but one at the start of a line
 //!   would open an HTML block.)
+//! - **Code:** a code span whose value holds a line ending, which a code span
+//!   reads as a space (an rST literal wrapped over lines), is an inline
+//!   carrier with the format `code` and the kind `INLINE`, base64 since it
+//!   has a line break: `[YQpi](omega64:code:INLINE)`.
 //! - **Math:** inline, a link with the format `math` and the kind `INLINE`;
 //!   the raw text is the LaTeX source (`[x\^2](omega:math:INLINE)`). A
 //!   displayed equation is a fenced block labeled `math`, with a fence longer
@@ -274,9 +278,6 @@ struct Writer<'t> {
 /// differently only where the default spelling is read otherwise.
 #[derive(Debug, Default, Clone)]
 struct Spelling {
-    /// A code span over several lines takes the shortest delimiter that holds
-    /// it, so that no line starts with the three backquotes of a fence.
-    short_code: bool,
     /// A continuation line that would open a block is indented four columns,
     /// where no block can start.
     indent: bool,
@@ -289,7 +290,6 @@ struct Spelling {
 /// One change to a [`Spelling`].
 #[derive(Clone, Copy)]
 enum Choice {
-    ShortCode,
     Indent,
     /// One pattern of underscores for every node that may need one.
     All(u8),
@@ -496,7 +496,7 @@ impl Writer<'_> {
             // much that stays misread gets fewer.
             let bytes: usize = lines.iter().map(String::len).sum();
             let tries = 64 + 1_000_000 / (bytes + 1);
-            for choice in [Choice::ShortCode, Choice::Indent]
+            for choice in [Choice::Indent]
                 .into_iter()
                 .chain(all)
                 .chain(each)
@@ -507,7 +507,6 @@ impl Writer<'_> {
                 }
                 let mut trial = kept.clone();
                 match choice {
-                    Choice::ShortCode => trial.short_code = true,
                     Choice::Indent => trial.indent = true,
                     Choice::All(mask) => {
                         trial.underscores = crowded.iter().map(|&n| (n, mask)).collect();
@@ -849,8 +848,15 @@ impl Writer<'_> {
             Kind::Math => self.math_inline(id, false),
             Kind::Emphasis | Kind::Strong => self.emphasis(id),
             Kind::InlineCode => {
-                let short = self.spelling.borrow().short_code;
-                code_span(self.attr(id, "value").unwrap_or(""), short)
+                let value = self.attr(id, "value").unwrap_or("");
+                // A code span reads each line ending in it as a space, so a
+                // value with one (an rST literal wrapped over lines) is
+                // carried.
+                if value.contains(['\n', '\r']) {
+                    inline_carrier("code", "INLINE", value)
+                } else {
+                    code_span(value)
+                }
             }
             Kind::HardBreak => "\\\n".to_owned(),
             Kind::Link => self.link(id),
@@ -958,16 +964,10 @@ fn longest_run(text: &str, c: char) -> usize {
     text.split(|x| x != c).map(str::len).max().unwrap_or(0)
 }
 
-/// A code span that reads back as `value`. Its delimiter is longer than any
-/// run of backquotes in it, or, if `short` and the span has several lines, the
-/// shortest run that it doesn't hold.
-fn code_span(value: &str, short: bool) -> String {
-    let longest = longest_run(value, '`');
-    let width = (short && value.contains('\n'))
-        .then(|| (1..=longest).find(|&n| value.split(|c| c != '`').all(|run| run.len() != n)))
-        .flatten()
-        .unwrap_or(longest + 1);
-    let fence = "`".repeat(width);
+/// A code span that reads back as `value`, which holds no line ending. Its
+/// delimiter is longer than any run of backquotes in it.
+fn code_span(value: &str) -> String {
+    let fence = "`".repeat(longest_run(value, '`') + 1);
     let pad = value.starts_with('`')
         || value.ends_with('`')
         || (value.starts_with(' ') && value.ends_with(' ') && value.trim() != "");

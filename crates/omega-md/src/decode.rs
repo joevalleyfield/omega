@@ -156,11 +156,15 @@ pub(crate) fn normalize(value: &str, first: bool, last: bool) -> String {
     out
 }
 
-/// An inline code span's value, per CommonMark: line endings become spaces,
-/// and one space is stripped from each end if both ends have one and the
-/// content isn't all spaces.
+/// An inline code span's value, per CommonMark: each line after the first
+/// loses its container prefix and its leading spaces and tabs (a paragraph's
+/// lines are read without them), line endings become spaces, and one space is
+/// stripped from each end if both ends have one and the content isn't all
+/// spaces.
 pub(crate) fn inline_code_value(code: &SyntaxNode) -> String {
     let mut value = String::new();
+    // After a line ending, until the line's first character that isn't blank.
+    let mut line_start = false;
     for token in code
         .descendants_with_tokens()
         .filter_map(|e| e.into_token())
@@ -168,8 +172,29 @@ pub(crate) fn inline_code_value(code: &SyntaxNode) -> String {
         match token.kind() {
             Md::INLINE_CODE_MARKER => {}
             kind if is_prefix(kind) => {}
-            Md::NEWLINE => value.push(' '),
-            _ => value.push_str(token.text()),
+            Md::NEWLINE => {
+                value.push(' ');
+                line_start = true;
+            }
+            _ => {
+                let mut chars = token.text().chars().peekable();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\r' | '\n' => {
+                            if c == '\r' && chars.peek() == Some(&'\n') {
+                                chars.next();
+                            }
+                            value.push(' ');
+                            line_start = true;
+                        }
+                        ' ' | '\t' if line_start => {}
+                        _ => {
+                            line_start = false;
+                            value.push(c);
+                        }
+                    }
+                }
+            }
         }
     }
     if value.len() >= 2 && value.starts_with(' ') && value.ends_with(' ') && value.trim() != "" {
@@ -681,7 +706,11 @@ pub(crate) fn decode_link_carrier(target: &str, text: &str) -> Option<Carried> {
         None => (false, target.strip_prefix("omega:")?),
     };
     let (format, kind) = rest.split_once(':')?;
-    let format = known_format(format)?;
+    // Not a format either: a code span's value that holds a line ending.
+    let format = match (format, kind) {
+        ("code", "INLINE") => "code",
+        _ => known_format(format)?,
+    };
     if kind.is_empty() || kind.contains(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
         return None;
     }

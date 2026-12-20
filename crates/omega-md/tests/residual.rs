@@ -211,6 +211,17 @@ fn other_choices_are_kept_where_omega_would_write_otherwise() {
             ],
         ),
         (">a\n", &[(1, C::QuoteSpace, Value::Flag(false))]),
+        // A code span's value holds a space where the source wraps it; the
+        // break is an entry, and the next line's indentation is layout like
+        // a text line's.
+        ("a `p\nq` b\n", &[(1, C::CodeBreak, Value::Flag(true))]),
+        (
+            "a `p\n   q` b\n",
+            &[
+                (1, C::CodeBreak, Value::Flag(true)),
+                (2, C::LinePrefix, layout("   ")),
+            ],
+        ),
     ];
     for (source, expected) in cases {
         assert_eq!(entries(source), *expected, "{source:?}");
@@ -229,6 +240,9 @@ fn awkward_shapes_come_back() {
         "> ```\n>   x\n>\n> ```\n",
         "- a\n\n  ```\n    x\n  ```\n",
         "- `a\n      b` c\n",
+        "a `p  \n\t q` b\r\nc `x\r\ny`\r\n",
+        "> - a ` p\n>   q `\n> `\n> foo\n> `\n",
+        "> a `p\nq` lazy\n",
         "`  a`\n\n` a `\n\n` `\n",
         "-\n  a\n",
         "- \n\nb\n",

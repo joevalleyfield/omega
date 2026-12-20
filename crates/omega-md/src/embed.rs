@@ -410,9 +410,14 @@ fn link_carrier(node: &SyntaxNode) -> Option<decode::Carried> {
     decode::decode_link_carrier(&target, &value)
 }
 
-/// A decoded carrier: the opaque construct of another format, or math that
-/// the flavor's own spellings could not hold.
+/// A decoded carrier: the opaque construct of another format, or math or a
+/// code value that the flavor's own spellings could not hold.
 fn push_carried(tree: &mut Tree, parent: NodeId, carried: decode::Carried, at: Range<usize>) {
+    if carried.format == "code" && carried.kind == "INLINE" {
+        let id = tree.push(parent, Kind::InlineCode, vec![at]);
+        tree.set_attr(id, "value", carried.raw);
+        return;
+    }
     if carried.format == "math" {
         let id = tree.push(parent, Kind::Math, vec![at]);
         tree.set_attr(id, "source", carried.raw);

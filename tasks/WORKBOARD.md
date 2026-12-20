@@ -812,7 +812,6 @@ Markdown round trips).
 - **[`261209-pandoc-list-boundaries-in-parser`]** The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one.
 - **[`261212-docutils-oracle-refresh`]** A monthly refresh (user, 2026-12-12), defined in `tasks/recurring/templates/docutils-oracle-refresh.md`, with the first run done.
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
-- **[`261217-code-span-line-break`]** The value is what CommonMark reads, in all three flavors, and the source still prints back byte for byte.
 - **[`261218-asciidoc-third-format`]** The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest...
 <!-- WORKBOARD:NOW:END -->
 
@@ -841,7 +840,6 @@ Markdown round trips).
   - `261205-rst-view-silent-meaning-changes`: Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor... (depends on `261012-cross-format-projection`; related `261204-spec-examples-as-oracle`, `261129-foreign-view-writes`, `261130-rst-code-text-lost`, `261126-lossy-markdown-parses`)
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
-  - `261217-code-span-line-break`: The value is what CommonMark reads, in all three flavors, and the source still prints back byte for byte. (related `261217-residual-commonmark`)
   - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
@@ -861,7 +859,7 @@ Markdown round trips).
 - **[`261218-choose-asciidoc-parser`]** The decision is recorded with measurements for each candidate it rejects or adopts.
 - **[`261217-residual-survives-writes`]** - E3a (met): for each write in the set (delete, insert, replace, move, retype both ways, enclose as quote and as list, i
 - **[`261217-residual-commonmark`]** - R1 (E1): every corpus Markdown document is given back from meaning, style and residual, or is refused with a reason; a
+- **[`261217-code-span-line-break`]** - Before: `omega sem --values` on the repro: `2 InlineCode 2..7 value="p\u000aq"`. After: `2 InlineCode 2..7 value="p q"
 - **[`261217-add-list-items-and-sections`]** - One command adds a list item or a section; observed on 2026-12-17.
 - **[`261216-task-item-checkbox-state`]** Observed on 2026-12-16.
-- **[`261216-block-view-enter-indent`]** - `wire.rs` `a_leaf_carries_the_indent_a_new_line_needs`; 55 passed.
 <!-- WORKBOARD:CLOSED:END -->

@@ -87,15 +87,24 @@ fn a_hard_break_in_a_paragraph_is_carried_and_reports_nothing() {
 
 #[test]
 fn a_cause_found_twice_is_one_line_with_a_count() {
-    // A hard break beside a line end inside an inline literal, which the
-    // paragraph's comment can't count.
-    let (text, said) = view("twice.md", "a\\\n`x\ny`\n\nb\\\n`x\ny`\n");
+    let (text, said) = view("twice.md", "- a\n\n  ***\n\n- b\n\n  ***\n");
     assert!(text.contains('a'), "{text}");
     assert_eq!(
         said,
-        "omega: FILE:1: rst/hard-break-dropped: \
-         a hard line break is read as an ordinary line end (and 1 more)\n"
+        "omega: FILE:3: rst/transition-in-container: \
+         a thematic break inside a list or quote becomes a paragraph of dashes (and 1 more)\n"
     );
+}
+
+#[test]
+fn a_hard_break_beside_a_wrapped_code_span_reports_nothing() {
+    // A code span's line ending is a space in its value, so the rST view
+    // writes the literal on one line and the paragraph's comment counts the
+    // hard break (until 2026-12-20 the literal kept the line end, and the
+    // break was reported as dropped; `tasks/closed/261217-code-span-line-break.md`).
+    let (text, said) = view("wrapped.md", "a\\\n`x\ny`\n\nb\\\n`x\ny`\n");
+    assert!(text.contains("``x y``"), "{text}");
+    assert_eq!(said, "");
 }
 
 #[test]

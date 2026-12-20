@@ -549,6 +549,60 @@ fn deleting_a_quote_in_a_list_item_keeps_the_quote_after_the_list() {
     }
 }
 
+/// The values of a document's code spans, in order.
+fn code_span_values(source: &str, flavor: Flavor) -> Vec<String> {
+    let tree = Panache::new(flavor).embed(source);
+    tree.check(source.len())
+        .unwrap_or_else(|e| panic!("{} {source:?}: {e}", flavor.name()));
+    tree.preorder()
+        .into_iter()
+        .filter(|&n| tree.node(n).kind == Kind::InlineCode)
+        .map(|n| tree.node(n).attrs["value"].clone())
+        .collect()
+}
+
+/// A code span wrapped over lines means what CommonMark reads: each line
+/// after the first without its container prefix and its leading spaces and
+/// tabs (a paragraph's lines are read without them), and each line ending a
+/// space. Spaces before a line ending are content. The values agree with
+/// `pandoc -f commonmark` on each case
+/// (`tasks/closed/261217-code-span-line-break.md`).
+#[test]
+fn a_wrapped_code_span_reads_its_line_breaks_as_spaces() {
+    let cases: &[(&str, &[&str])] = &[
+        ("a `p\nq` b\n", &["p q"]),
+        ("a `p  \n   q` b\n", &["p   q"]),
+        ("a `p\n        q` b\n", &["p q"]),
+        ("a `p\n\t q` b\n", &["p q"]),
+        ("- a `p\n  q` b\n", &["p q"]),
+        ("- a `p\n     q` b\n", &["p q"]),
+        ("> a `p\n> q` b\n", &["p q"]),
+        ("> a `p\nq` lazy\n", &["p q"]),
+        ("> - a `p\n>   q` b\n", &["p q"]),
+        // The padding is taken off after the line endings are spaces.
+        ("- a ` p\n  q `\n", &["p q"]),
+        ("`\nfoo\n`\n", &["foo"]),
+        ("``\nfoo\nbar  \nbaz\n``\n", &["foo bar   baz"]),
+    ];
+    for flavor in [Flavor::CommonMark, Flavor::Gfm, Flavor::Pandoc] {
+        for (source, expected) in cases {
+            assert_eq!(
+                code_span_values(source, flavor),
+                *expected,
+                "{} {source:?}",
+                flavor.name()
+            );
+            let crlf = source.replace('\n', "\r\n");
+            assert_eq!(
+                code_span_values(&crlf, flavor),
+                *expected,
+                "{} {crlf:?}",
+                flavor.name()
+            );
+        }
+    }
+}
+
 /// The values of a document's code blocks, in order.
 fn code_values(source: &str, flavor: Flavor) -> Vec<String> {
     let tree = Panache::new(flavor).embed(source);

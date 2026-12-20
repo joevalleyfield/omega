@@ -1805,9 +1805,7 @@ degraded unless something writes it):
   `<script`, `<style`, `<pre` or `<textarea` and is never closed, in a
   container, so that the blank line the writer puts after it is part of its
   text; an opaque heading over several lines that holds a container's own
-  indentation or a lazy line in its text; a code span over lines whose
-  continuation begins a block (the span's own indentation is part of its text,
-  and nothing can be put in front of it); emphasis directly inside emphasis
+  indentation or a lazy line in its text; emphasis directly inside emphasis
   where an underscore would have to close next to a letter; and what the
   parser reads other than CommonMark does: an HTML tag on the line after a
   marker-only item or a reference definition, and an indented or second
@@ -1844,6 +1842,18 @@ pins moved with them.
   renders the two differently. It is in the residual.
 - Soft line breaks are in the meaning, so line wrapping costs no entry, and a
   style that rewraps text can't be expressed against it (Q7).
+- A code span is the exception (*decided (cycle)*,
+  `tasks/closed/261217-code-span-line-break.md`, tests
+  `a_wrapped_code_span_reads_its_line_breaks_as_spaces` in
+  `crates/omega-md/tests/omega.rs` and `crates/omega-md/tests/residual.rs`).
+  Its value is what CommonMark reads: each line ending a space, and each line
+  after the first without its prefix and its leading spaces and tabs. Where the
+  source wraps it, the break is a `code-span-line-break` entry at that space
+  (the padding's spaces included) and the next line's indentation a
+  `line-prefix` entry, so a release writes the span on one line. Pandoc's own
+  Markdown reader keeps the leading spaces of such a line in the code, so for
+  the Pandoc flavor the value follows CommonMark there, as its padding rule
+  already did.
 - Writing with the free entries only is a release for what the search of "The
   writer as a release" found, and not for the cases it names there.
 
@@ -2030,6 +2040,13 @@ says its items' leading boxes are checkboxes ([task items](#task-items)).
     role carried into a GFM view was read back as an ordinary link).
   - It keeps the content visible to Markdown readers.
   - Raw text with a line break uses `omega64:FORMAT:KIND` with base64 text.
+- **Code carrier** (*decided (cycle)*, `tasks/closed/261217-code-span-line-break.md`,
+  test `an_rst_literal_over_lines_crosses_markdown_as_a_carrier` in
+  `crates/omega-cli/tests/cross.rs`): a code span reads each line ending in it
+  as a space, so a code value holding one (an rST inline literal wrapped over
+  lines, which keeps its line ending) is the inline carrier with the format
+  `code` and the kind `INLINE`, base64 since it has a line break, and reads
+  back as the code span's value. The residual walk refuses such a value.
 - **Annotations** (Ω-native, on the block that follows):
   - `<!-- omega:level N -->` before an `######` heading gives section depth
     past six;
@@ -2456,7 +2473,9 @@ fourth
   to another line end.
 - **Still lost, and reported** (`rst/hard-break-dropped`): a hard break in a
   paragraph whose lines are not the ones the text gives: an inline literal,
-  math or an opaque node that is written with a physical line end inside.
+  math or an opaque node that is written with a physical line end inside. (A
+  Markdown code span no longer is one: since 2026-12-20 its value holds a
+  space where it was wrapped, `tasks/closed/261217-code-span-line-break.md`.)
   *proposed* (engineer, 2026-12-11): a line end inside such a node that is
   written on one line (a carrier, which escapes it) is not a line end of the
   text, so the count skips it and the break is carried; before, any such node
@@ -2693,15 +2712,16 @@ over real documents and not by the spec examples):
 **Spellings the Markdown view reads back** (*observed*, 2026-12-08, same task,
 causes 21 and 29 to 31). Which delimiter an emphasis takes, how long a code
 span's delimiter is and how a continuation line is indented are trivia, and the
-default choice is sometimes read as something else. The view (*proposed*,
+default choice is sometimes read as something else. (A code span over several
+lines no longer needs a shorter delimiter: since 2026-12-20 its value holds no
+line ending, so the view writes it on one line,
+`tasks/closed/261217-code-span-line-break.md`.) The view (*proposed*,
 engineer) therefore reads a paragraph or heading with Ω's own reader for the
 flavor when it holds emphasis within or against emphasis, or a line that looks
 like the start of a block. Where the default spelling is not read as the
 document means, it tries these, and keeps what brings the meaning back:
 - underscores for some of the nested or neighbouring emphasis (`*(_a_)*`, which
   `pandoc` needs; `*(*a*)*` stays where the reader takes it);
-- for a code span over several lines, the shortest run of backquotes that it
-  does not hold, so that no line starts with a fence's three;
 - four columns of indentation on a continuation line that would open a block
   (a line of `~` inside a strikethrough);
 - one space before the first line when it starts with `<!`, `<?` or a tag

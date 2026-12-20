@@ -307,6 +307,9 @@ fn a_code_span_rst_cannot_hold_crosses_as_a_carrier_and_not_as_text() {
         "`` a\\`b ``\n",
         "x `foo   bar\nbaz` y\n",
         "x `` a ` `` y\n",
+        // A line ending in a span is a space, so one after a space is not
+        // at the edge of a line in the value.
+        "`foo \nbar`\n",
     ];
     for markdown in held_natively {
         let (before, after, rst) = trip(markdown, &Panache::default(), &RstProjector, &Rst);
@@ -319,7 +322,6 @@ fn a_code_span_rst_cannot_hold_crosses_as_a_carrier_and_not_as_text() {
         "` `` `\n",
         "``  ``  ``\n",
         "`` a``\n",
-        "`foo \nbar`\n",
         "`\u{a0}b\u{a0}`\n",
     ];
     for markdown in carried {
@@ -1102,4 +1104,23 @@ fn a_hard_break_in_emphasis_with_raw_html_keeps_both_through_rst() {
         let rst = keeps_meaning_through_rst("*a  \nb*\n", flavor);
         assert!(!rst.contains("omega-nest"), "{rst:?}");
     }
+}
+
+#[test]
+fn an_rst_literal_over_lines_crosses_markdown_as_a_carrier() {
+    // A code span reads a line ending as a space (CommonMark), and an rST
+    // inline literal keeps its own, so a wrapped literal is carried
+    // (`tasks/closed/261217-code-span-line-break.md`).
+    let rst = "A ``wrapped\nliteral`` here.\n";
+    let (before, after, markdown) = trip(rst, &Rst, &CommonMark, &Panache::default());
+    assert_eq!(before, after, "{markdown}");
+    assert!(markdown.contains("(omega64:code:INLINE)"), "{markdown}");
+    // One on one line is a code span.
+    let (_, _, markdown) = trip(
+        "A ``literal`` here.\n",
+        &Rst,
+        &CommonMark,
+        &Panache::default(),
+    );
+    assert_eq!(markdown, "A `literal` here.\n");
 }
