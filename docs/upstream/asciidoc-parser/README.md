@@ -4,7 +4,7 @@ Changes to [asciidoc-parser](https://github.com/asciidoc-rs/asciidoc-parser)
 that Ω's AsciiDoc front end needs. Each is a patch against a released crate
 version, plus a PR-shaped description. **Nothing here is offered or posted
 upstream**; the user decides what goes upstream, and when. Task:
-`tasks/open/261218-choose-asciidoc-parser.md`; parent
+`tasks/closed/261218-choose-asciidoc-parser.md`; parent
 `tasks/open/261218-asciidoc-third-format.md`.
 
 | Draft | Change | Base | Status |

@@ -1,0 +1,24 @@
+git-example(1)
+==============
+
+NAME
+----
+git-example - show two-line headings
+
+SYNOPSIS
+--------
+[verse]
+'git example' [--flag]
+
+DESCRIPTION
+-----------
+The parser reads these as paragraphs until Ω's fork carries the
+two-line heading rule.
+
+Subsection
+~~~~~~~~~~
+Text under a third-level heading.
+
+Deeper
+^^^^^^
+Text under a fourth-level heading.

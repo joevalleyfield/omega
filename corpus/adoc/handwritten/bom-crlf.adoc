@@ -1,0 +1,14 @@
+﻿= BOM and CRLF
+:attr: value
+
+== Section
+
+A paragraph
+over two lines.
+
+* item
+* item two
+
+----
+listing
+----

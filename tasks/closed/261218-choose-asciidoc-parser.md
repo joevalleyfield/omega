@@ -99,9 +99,20 @@ The decision is recorded with measurements for each candidate it rejects or adop
 - **inferred (not measured here), for the record:** description-list terms are not nodes, so the Ω front end owns term lexing whatever parser is under it.
 
 ## Open Fronts
-All investigations above.
+None in this task (closed 2026-12-20). Each remainder moved, as routine cleanup (**decided (cycle), 2026-12-20**: the acceptance below is met, and the remainders each have an owner that is better placed to act on them):
+- **Where the fork lives** (proposed above, undecided, the user's call): moved to `261218-asciidoc-third-format` (Open Fronts) and `docs/dependencies.md` (the `asciidoc-parser` row).
+- **The four off-by-one files** (`rev-list-options.adoc` in git's documentation; `asciidoctor.adoc`, `man-asciidoctor.adoc`, `manpage.adoc` in Asciidoctor's), section counts against Asciidoctor with the setext patch: moved to `261218-asciidoc-third-format` (Next Actions), with the oracle and the fork, which they measure.
+- **A third corpus** (the user's own `.adoc` files, if wanted) and the 80 unclassified gaps / description-list terms: moved to `261218-asciidoc-third-format`.
+- **BOM and CRLF through the Ω-side pass:** done in `261220-omega-adoc-stage-0` (below).
+
+## Acceptance (2026-12-20)
+- The decision is recorded with measurements for each candidate (Decisions above): build on `asciidoc-parser`, forked for one rule; `cathaysia/tree-sitter-asciidoc` rejected.
+- The seam it presents to Ω exists in code: `crates/omega-adoc` (`tasks/closed/261220-omega-adoc-stage-0.md`), the Ω-side pass in `src/pass.rs`. observed there: 852 of 852 files of git's documentation print back byte for byte, and also when read with CRLF endings, with a byte order mark and without the final newline, each variant with the same nodes as the file itself. So the last measured remainder of this task, BOM and CRLF through the pass, holds. The crate is used unmodified until the fork's home is chosen.
 
 ## Next Actions
+- None for this task; see Open Fronts for where each remainder went.
+
+Previous next actions, for the record:
 - Done 2026-12-19 (spikes 4 to 10): the directive pass over all 852 files, the span fallback read, the cathaysia grammar measured, a second corpus (Asciidoctor's own `.adoc` files), Asciidoctor as an oracle (below), the setext patch sized, prototyped and measured. Decisions above.
 - Asciidoctor as the oracle: the repository's own `lib/` runs on the system Ruby (2.6.10, `ruby -Ilib`, no gem install), and `Asciidoctor.load(src, safe: :secure, sourcemap: true)` with `find_by(context: :section)` gave section counts and line numbers. Its header title appears there as a level-0 section, so a count against the crate must add one for a document title. A real oracle script, in the style of `tools/rst_oracle.py`, is for the follow-on.
 - Remaining before this task closes: BOM and CRLF through the Ω-side pass; the four off-by-one files (`rev-list-options.adoc`; `asciidoctor.adoc`, `man-asciidoctor.adoc`, `manpage.adoc`); the decision on where the fork lives; the third corpus, if the user wants it (their own `.adoc` files in other projects were left unread). Then close the task and move the front-end work into a narrower follow-on (an `omega-adoc` crate under `261218-asciidoc-third-format`, once its README rows exist).

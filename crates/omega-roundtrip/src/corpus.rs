@@ -10,14 +10,16 @@ use std::path::{Path, PathBuf};
 pub enum Format {
     Markdown,
     Rst,
+    AsciiDoc,
 }
 
 impl Format {
-    /// Classify a path by extension: `.md` or `.rst`.
+    /// Classify a path by extension: `.md`, `.rst` or `.adoc`.
     pub fn from_path(path: &Path) -> Option<Self> {
         match path.extension()?.to_str()? {
             "md" => Some(Self::Markdown),
             "rst" => Some(Self::Rst),
+            "adoc" => Some(Self::AsciiDoc),
             _ => None,
         }
     }
@@ -28,6 +30,7 @@ impl fmt::Display for Format {
         f.write_str(match self {
             Self::Markdown => "md",
             Self::Rst => "rst",
+            Self::AsciiDoc => "adoc",
         })
     }
 }
@@ -72,7 +75,7 @@ pub struct Document {
     pub format: Format,
 }
 
-/// Find every `.md` and `.rst` file under `sources`, relative to `root`,
+/// Find every `.md`, `.rst` and `.adoc` file under `sources`, relative to `root`,
 /// sorted by path. Missing source directories are skipped; hidden entries
 /// are ignored.
 ///
@@ -129,6 +132,10 @@ mod tests {
             Some(Format::Markdown)
         );
         assert_eq!(Format::from_path(Path::new("b.rst")), Some(Format::Rst));
+        assert_eq!(
+            Format::from_path(Path::new("c.adoc")),
+            Some(Format::AsciiDoc)
+        );
         assert_eq!(Format::from_path(Path::new("b.txt")), None);
         assert_eq!(Format::from_path(Path::new("Makefile")), None);
     }

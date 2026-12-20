@@ -124,7 +124,8 @@ when the server ends is stopped (proposed;
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.38.0, upstream `bb538f5d` plus six local fixes) | Byte-exact on 22/22 corpus Markdown files, and 136/136 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Observed 2026-12-09: every example of the CommonMark 0.31.2 and GFM 0.29 specs (1,324) prints back in all three flavors, and so does every one of 13,974 distinct real documents in CommonMark and GFM; Pandoc panics on 3 of those (inline punctuation, `inlines/core.rs`), and its inputs of that kind open as [locked blocks](#locked-blocks) (a panic locks the whole file). Against the references over the same documents CommonMark differs in block structure from cmark-gfm in 18: 16 where markdown-it agrees with Ω (a closing tag right after a list item's text) and 2 with lone CR line endings, which Ω does not read as line ends. GFM differs in the same 18, one alert quote, and 17 with front matter or math. Pandoc differs from `pandoc` in 15: raw HTML and rare shapes. Misreadings that print back are known and nothing contains them; among them, lone CR line endings, noted above. Text that fails the checks opens as locked blocks, which doesn't repair the parser. The tests of locked blocks fail the front end by a mark (`omega-md`'s `test-failures` feature) and don't rest on a parser bug; `crates/omega-md/tests/canary.rs` lists the real failures. Measure with `tools/md_parse_check.py` and `tools/spec_examples.py`. See `tasks/open/261126-lossy-markdown-parses.md` and `tasks/open/261013-panache-local-fixes.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
-| Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (39 files) and the project's own documents (154 files in all). |
+| AsciiDoc front end (`omega-adoc`, stage 0, on `asciidoc-parser` 0.32.0 unmodified) | Print-back and `omega tree` only (`tasks/closed/261220-omega-adoc-stage-0.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Blocks are the crate's, so two-line headings, which it does not read, misstructure old man-page-style files until Ω's fork carries the setext patch; no structural oracle yet. Every other command refuses an `.adoc` file. |
+| Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (45 files) and the project's own documents (195 files in all, 2026-12-20). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
 | Writes through a foreign view | A first slice: replace or insert blocks spelled in the other format, both directions. PutGet holds byte for byte for content in the view's own spelling and by meaning otherwise, which is what it promises (see [Writes through a foreign view](#writes-through-a-foreign-view-proposed)). Saving a whole edited view is a first slice too (see [Saving a whole edited view](#saving-a-whole-edited-view-proposed)). |
@@ -2779,9 +2780,10 @@ mismatches.
 ### AsciiDoc (proposed)
 
 *Proposed, 2026-12-19* (`tasks/open/261218-asciidoc-third-format.md`; parser
-choice and measurements in `tasks/open/261218-choose-asciidoc-parser.md`).
-Nothing in this section is built, and every carrier is a proposal until L3 tests
-over real documents prove it. AsciiDoc joins Markdown and rST as a third
+choice and measurements in `tasks/closed/261218-choose-asciidoc-parser.md`).
+Of this section only stage 0 of the front end is built (print-back and
+`omega tree`, `tasks/closed/261220-omega-adoc-stage-0.md`); every carrier is a
+proposal until L3 tests over real documents prove it. AsciiDoc joins Markdown and rST as a third
 format; it is not an rST dialect: its block grammar (`=` heading prefixes,
 delimited blocks, `[attr]` lines) and inline grammar (constrained and
 unconstrained marks) differ from rST's at every construct.
@@ -2882,8 +2884,12 @@ opaque node that carries its exact line, and the parser reads the rest with
 those lines removed. Both branches of a conditional are therefore parsed, which
 changes the meaning of a conditional that selects between two alternatives
 (11 of 87 files of git's documentation). The node records that. Ω never
-evaluates a condition, and never expands an `include::`. *Not decided:* whether
-a directive inside a paragraph is one node or trivia between its lines. The
+evaluates a condition, and never expands an `include::`. In the stage 0 CST each
+directive line is one `DIRECTIVE` node, in the innermost block whose lines
+surround it (between two lines of a paragraph, it is a child of the paragraph);
+*decided (cycle), 2026-12-20, for the CST only*, because a node is the simplest
+form that loses nothing. *Not decided:* whether, in the semantic tree, a
+directive inside a paragraph is one node or trivia between its lines. The
 opaque-node smell ("opaque carriers are a smell") applies, but these are
 computation by definition, so the node stays until a task shows a structure Ω
 can model instead.
@@ -3956,8 +3962,9 @@ unsettled; its own label says how far it is accepted.*
 | `omega-md` | Markdown front end over `panache-parser` (a fork is expected for a while) |
 | `omega-math` | math expressions: a lossless LaTeX syntax tree, the expression tree it means, and a canonical encoder (the front ends hold math as LaTeX text in a `Math` node and do not depend on it) |
 | `omega-rst` | rST front end: own lossless `rowan` parser; `table::structure`; `outline` / `inline_outline` for the oracle |
+| `omega-adoc` | AsciiDoc front end, stage 0: a lossless `rowan` CST over `asciidoc-parser`'s blocks, behind a pass that holds directive lines, the byte order mark and line endings outside the crate's text |
 | `omega-roundtrip` | round-trip harness and corpus discovery |
-| `omega-cli` | `omega roundtrip`, `tree`, `sem` (with `--text`), `view`, `spellings` (the [spelling inventory](#spelling-inventory)), the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`, `replace`), `get`, `put` and `put-insert` through a [foreign view](#writes-through-a-foreign-view-proposed), and the oracle's `outline`, `tables`, `inlines` |
+| `omega-cli` | `omega roundtrip`, `tree` (also of `.adoc`), `sem` (with `--text`), `view`, `spellings` (the [spelling inventory](#spelling-inventory)), the single checked writes (`delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift`, `replace`), `get`, `put` and `put-insert` through a [foreign view](#writes-through-a-foreign-view-proposed), and the oracle's `outline`, `tables`, `inlines` |
 | `omega-block-view` | the experimental [block view](#block-view): a local web server and page over a session |
 | `tools/rst_oracle.py` | compares `omega-rst` with docutils (blocks, tables, inlines), applying documented deviations as patches |
 | `corpus/` | round-trip corpus; never reformatted (see `corpus/SOURCES.md`) |

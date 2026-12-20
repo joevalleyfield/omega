@@ -5,7 +5,7 @@ byte for byte, so **never reformat, re-encode, or "fix" anything in
 `corpus/`**. `.gitattributes` marks `corpus/**` as `-text` so no Git or jj
 setting can rewrite line endings.
 
-Total size: about 270 KB on disk, 38 files (plus this one).
+Total size: about 270 KB on disk, 44 files (plus this one).
 
 ## Dogfood (read in place, not copied)
 
@@ -106,6 +106,22 @@ things:
 | `md/adversarial/mixed-style-crlf.md` | CRLF line endings, no final newline, setext + ATX headings (closing hashes), `*`/`-`/`+` bullets, `)` and `.` ordered lists starting at 7, two-space / backslash hard breaks, trailing tab, both emphasis delimiters, tab-indented code, tilde fence, inline / full / collapsed / auto links with both title quote styles |
 | `md/adversarial/fence-in-quoted-list.md` | fenced code in a block quote in a list item (backtick, tilde and math fences, one and two quote levels, a list in the quote, a fence on a quoted marker line), half in CRLF, ending in an unclosed fence (added 2026-11-26 after Panache printed these back with extra bytes) |
 | `rst/adversarial/mixed-style.rst` | over+underline title, `~` subtitle, mixed bullets, `#.` and `(a)` enumerations, substitution, role, trailing spaces and tab, both literal-block forms, unknown directive with options and content (must be kept exactly as an opaque node), multi-line comment, no final newline |
+
+## `adoc/handwritten/`: hand-written AsciiDoc
+
+Written for this project on 2026-12-20, MIT like the rest of the repo, for
+`omega-adoc` stage 0 (`tasks/closed/261220-omega-adoc-stage-0.md`). They test
+print-back and the pass in front of the parser, not real-world spread; git's
+documentation, the measurement corpus, is not copied here (GPL-2.0).
+
+| File | Covers |
+|---|---|
+| `constructs.adoc` | header (title, author, revision, attribute entries), preamble, nested sections, anchor, block title, `[source]` listing, admonition paragraph and `[TIP]` example block, nested and continued lists, ordered and description lists with an indented definition, checklist, table, breaks, line and block comments, literal block and indented literal paragraph, quote and verse blocks, image macro, body attribute entry, trailing spaces after a heading, a tab |
+| `bom-crlf.adoc` | a byte order mark and CRLF line endings throughout |
+| `mixed-endings.adoc` | CRLF and LF in one file, a CRLF blank line, and a last line that ends in a lone CR (text, not a line ending) |
+| `no-final-newline.adoc` | no final newline, inside an unterminated listing block |
+| `directives.adoc` | `include::`, `ifdef::`, `ifndef::`, `ifeval::`, `endif::` between blocks, inside a paragraph, between list items and inside a listing block; an escaped include; a one-line `ifdef` with text; an unclosed conditional at the end |
+| `two-line-headings.adoc` | man-page-style two-line headings (`=`, `-`, `~`, `^` underlines), which the unmodified parser does not read as headings |
 
 ## `md/dogfood-dirty/`: dogfood with deliberate dirt
 

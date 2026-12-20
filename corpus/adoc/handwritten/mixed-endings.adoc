@@ -1,0 +1,6 @@
+= Mixed endings
+
+CRLF and LF lines
+in one paragraph
+
+last line ends in a lone CR

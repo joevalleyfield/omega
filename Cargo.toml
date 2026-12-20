@@ -19,6 +19,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+omega-adoc = { path = "crates/omega-adoc" }
 omega-core = { path = "crates/omega-core" }
 omega-md = { path = "crates/omega-md" }
 omega-rst = { path = "crates/omega-rst" }

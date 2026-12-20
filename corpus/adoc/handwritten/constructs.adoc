@@ -1,0 +1,91 @@
+= Omega Field Notes
+Ada Writer <ada@example.org>
+v1.2, 2026-12-20
+:toc:
+:icons: font
+:experimental:
+
+A preamble paragraph with *bold*, _emphasis_, `mono` and a
+link:https://example.org[link] across two lines.
+
+== First section
+
+[[anchor-id]]
+A paragraph with an anchor above it.
+
+.A titled listing
+[source,rust]
+----
+fn main() {
+    println!("hi");
+}
+----
+
+NOTE: An admonition paragraph.
+
+[TIP]
+====
+An example block styled as a tip.
+
+* with a list
+** nested two deep
+* and a continuation
++
+attached paragraph
+====
+
+=== Lists and terms
+
+. one
+. two
+.. two a
+
+term one:: definition one
+term two::
+  indented definition text
+  with a hanging second line
+
+* [x] done
+* [ ] open
+
+=== Tables and breaks
+
+[cols="1,2"]
+|===
+|Cell A |Cell B
+|Cell C |Cell D
+|===
+
+'''
+
+<<<
+
+// a line comment
+
+////
+a comment block
+////
+
+....
+literal block
+....
+
+  indented literal paragraph
+
+____
+A quote block.
+____
+
+[verse]
+____
+A verse,
+with lines.
+____
+
+image::diagram.png[A diagram]
+
+:late-attribute: set in the body
+
+== Last section   
+
+Trailing spaces on the heading above, and a tab	inside.

@@ -39,9 +39,11 @@ fn lossy_exits_one_and_names_the_mismatches() {
         text.contains("MISMATCH  corpus/md/adversarial/mixed-style-crlf.md:1:13"),
         "{text}"
     );
-    // The adversarial and dirty files, and two harvested messages that end a
-    // line in a stray space (`corpus/md/harvested/`), which `lossy` trims.
-    assert!(text.contains("7 mismatched"), "{text}");
+    // The adversarial and dirty files, two harvested messages that end a
+    // line in a stray space (`corpus/md/harvested/`), which `lossy` trims,
+    // and four AsciiDoc files (`corpus/adoc/handwritten/`: CRLF, mixed
+    // endings, no final newline, a heading with trailing spaces).
+    assert!(text.contains("11 mismatched"), "{text}");
 }
 
 #[test]
@@ -79,14 +81,53 @@ fn empty_root_exits_two() {
 }
 
 #[test]
-fn panache_adapter_is_exact_on_markdown_and_skips_rst() {
+fn panache_adapter_is_exact_on_markdown_and_skips_the_rest() {
     for adapter in ["panache", "panache:gfm", "panache:pandoc"] {
         let out = omega(&["roundtrip", "--only", "corpus", adapter]);
         assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
         assert!(
-            stdout(&out).contains("0 mismatched, 0 failed, 17 skipped"),
+            stdout(&out).contains("0 mismatched, 0 failed, 23 skipped"),
             "{}",
             stdout(&out)
+        );
+    }
+}
+
+#[test]
+fn adoc_adapter_is_exact_on_asciidoc_and_skips_the_rest() {
+    let out = omega(&["roundtrip", "--only", "corpus", "adoc"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    assert!(
+        stdout(&out).starts_with("adoc: 6/6 exact (0 mismatched, 0 failed, 39 skipped)"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn tree_reads_asciidoc_and_other_commands_refuse_it() {
+    let file = "corpus/adoc/handwritten/directives.adoc";
+    let out = omega(&["tree", file]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = stdout(&out);
+    assert!(
+        text.starts_with("DOCUMENT@0..584\n  HEADER@0..25\n"),
+        "{text}"
+    );
+    assert!(text.contains("DIRECTIVE@"), "{text}");
+    for args in [
+        &["sem", file][..],
+        &["spellings", file],
+        &["view", "--as", "md", file],
+        &["delete", file, "1"],
+        &["replace", file, "1", "x"],
+    ] {
+        let out = omega(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            said.contains("doesn't read AsciiDoc yet"),
+            "{args:?}: {said}"
         );
     }
 }

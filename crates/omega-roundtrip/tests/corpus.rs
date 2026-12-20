@@ -54,6 +54,34 @@ fn lossy_fails_exactly_the_dirty_files_at_the_right_bytes() {
     assert_eq!(
         mismatches,
         [
+            // CRLF after the first line (after the byte order mark).
+            (
+                "corpus/adoc/handwritten/bom-crlf.adoc".to_owned(),
+                1,
+                18,
+                17
+            ),
+            // Trailing spaces after a heading.
+            (
+                "corpus/adoc/handwritten/constructs.adoc".to_owned(),
+                89,
+                16,
+                1012
+            ),
+            // CRLF after the first line.
+            (
+                "corpus/adoc/handwritten/mixed-endings.adoc".to_owned(),
+                1,
+                16,
+                15
+            ),
+            // No final newline.
+            (
+                "corpus/adoc/handwritten/no-final-newline.adoc".to_owned(),
+                6,
+                21,
+                80
+            ),
             // The first CRLF, in the second half.
             (
                 "corpus/md/adversarial/fence-in-quoted-list.md".to_owned(),
@@ -125,8 +153,9 @@ impl RoundTrip for MarkdownOnly {
 #[test]
 fn unhandled_formats_are_skipped_not_failed() {
     let docs = discover(&root(), CORPUS).unwrap();
-    let rst = docs.iter().filter(|d| d.format == Format::Rst).count();
+    let others = docs.iter().filter(|d| d.format != Format::Markdown).count();
+    assert!(docs.iter().any(|d| d.format == Format::AsciiDoc));
     let report = run(&MarkdownOnly, &root(), &docs).unwrap();
-    assert_eq!(report.skipped(), rst);
+    assert_eq!(report.skipped(), others);
     assert!(report.is_clean(), "{report}");
 }

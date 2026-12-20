@@ -1,0 +1,38 @@
+= Directives
+:backend-x:
+
+include::attributes.adoc[]
+
+Before the conditional.
+
+ifdef::backend-x[]
+A paragraph only for backend x.
+endif::backend-x[]
+ifndef::backend-x[]
+A paragraph for every other backend.
+endif::[]
+
+A paragraph whose middle line
+ifdef::extra[]
+is conditional
+endif::extra[]
+ends here.
+
+* item one
+ifeval::[{level} > 1]
+* item two, conditional
+endif::[]
+* item three
+
+----
+listing line
+include::snippet.rs[lines=1..3]
+listing line after
+----
+
+\include::escaped.adoc[]
+
+ifdef::inline[A one-line conditional.]
+
+Text after an unclosed conditional.
+ifdef::never-closed[]

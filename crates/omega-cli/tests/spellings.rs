@@ -186,6 +186,8 @@ fn every_counted_node_in_the_corpus_and_dogfood_is_listed() {
                 let inventory = omega_rst::spellings(&tree, &source);
                 (tree, inventory)
             }
+            // No AsciiDoc spellings yet (stage 0: print-back and tree only).
+            Format::AsciiDoc => continue,
         };
         let mut listed: BTreeMap<&str, usize> = BTreeMap::new();
         for (choice, spellings) in inventory.choices() {

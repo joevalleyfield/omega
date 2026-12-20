@@ -810,8 +810,6 @@ Markdown round trips).
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
 - **[`261217-code-span-line-break`]** The value is what CommonMark reads, in all three flavors, and the source still prints back byte for byte.
 - **[`261218-asciidoc-third-format`]** The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest...
-- **[`261218-choose-asciidoc-parser`]** A recorded decision (build on, fork or write) with the evidence, and, if a fork or a new parser, the seam it presents to the rest of Ω.
-- **[`261220-omega-adoc-stage-0`]** `crates/omega-adoc` parses `.adoc` text into a `rowan` CST whose text is the input, byte for byte, for every input (BOM, CRLF, no final newline and di...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -840,9 +838,7 @@ Markdown round trips).
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
   - `261217-code-span-line-break`: The value is what CommonMark reads, in all three flavors, and the source still prints back byte for byte. (related `261217-residual-commonmark`)
-  - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
-    - `261218-choose-asciidoc-parser`: A recorded decision (build on, fork or write) with the evidence, and, if a fork or a new parser, the seam it presents to the rest of Ω. (related `261011-choose-rst-concrete-syntax-parser`, `261011-evaluate-panache-markdown-front-end`)
-    - `261220-omega-adoc-stage-0`: `crates/omega-adoc` parses `.adoc` text into a `rowan` CST whose text is the input, byte for byte, for every input (BOM, CRLF, no final newline and di... (depends on `261218-choose-asciidoc-parser`; related `261011-omega-rst-parser`)
+  - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -854,14 +850,14 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261220-omega-adoc-stage-0`]** - `omega roundtrip adoc`: 6/6 exact (corpus and dogfood; 189 skipped).
 - **[`261219-residual-writer-release`]** - `crates/omega-md/tests/residual_release.rs` and `crates/omega-rst/tests/residual_release.rs`: every document of the co
 - **[`261218-residual-rst`]** Mirrors 5a's criteria against `omega-rst`:
 - **[`261218-residual-entry-owners`]** - E3 for rST: after each write, the entries of nodes outside the footprint are the ones they were (`crates/omega-rst/tes
+- **[`261218-choose-asciidoc-parser`]** The decision is recorded with measurements for each candidate it rejects or adopts.
 - **[`261217-residual-survives-writes`]** - E3a (met): for each write in the set (delete, insert, replace, move, retype both ways, enclose as quote and as list, i
 - **[`261217-residual-commonmark`]** - R1 (E1): every corpus Markdown document is given back from meaning, style and residual, or is refused with a reason; a
 - **[`261217-add-list-items-and-sections`]** - One command adds a list item or a section; observed on 2026-12-17.
 - **[`261216-task-item-checkbox-state`]** Observed on 2026-12-16.
 - **[`261216-block-view-enter-indent`]** - `wire.rs` `a_leaf_carries_the_indent_a_new_line_needs`; 55 passed.
-- **[`261216-block-view-checked-text-edits`]** - `wire.rs`: `a_title_that_would_not_read_as_a_title_is_refused_and_changes_nothing`, `a_block_edit_that_would_change_it
-- **[`261215-sem-text-listing`]** - `crates/omega-cli/tests/sem_text.rs` (8 tests): number, depth, kind, spans and text per row; plain `sem` unchanged; he
 <!-- WORKBOARD:CLOSED:END -->

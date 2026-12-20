@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use omega_adoc::Adoc;
 use omega_core::Via;
 use omega_md::{Flavor, Panache};
 use omega_roundtrip::Format;
@@ -15,7 +16,7 @@ use omega_style::{Config, Value as StyleValue};
 
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
-       omega tree [--flavor FLAVOR] FILE.md|FILE.rst
+       omega tree [--flavor FLAVOR] FILE.md|FILE.rst|FILE.adoc
        omega sem [--flavor FLAVOR] [--values] [--text] FILE.md|FILE.rst
        omega delete [--flavor FLAVOR] FILE.md|FILE.rst N
        omega insert [--flavor FLAVOR] FILE PARENT_ROW INDEX|end TEXT
@@ -52,9 +53,12 @@ ADAPTER:
   panache[:FLAVOR]      Markdown front end (panache-parser); FLAVOR is
                         commonmark (default), gfm or pandoc
   rst                   reStructuredText front end (omega-rst)
+  adoc                  AsciiDoc front end (omega-adoc; stage 0: print-back only)
   exec -- PROGRAM ARGS  runs PROGRAM as a stdin -> stdout filter
 
-tree prints the lossless CST of a .md (default flavor commonmark) or .rst file.
+tree prints the lossless CST of a .md (default flavor commonmark), .rst or
+.adoc file. AsciiDoc is at stage 0: roundtrip and tree read .adoc files, and
+every other command refuses them (exit 2). README, \"AsciiDoc (proposed)\".
 sem prints the semantic tree (Ω stage 0) of a .md or .rst file, one node per
 line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
 `Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges; --values adds
@@ -152,6 +156,15 @@ fn main() -> ExitCode {
         && EDITING.contains(&command.as_str())
     {
         take_write_flag(&mut args);
+    }
+    if let Some(command) = args.first()
+        && command != "roundtrip"
+        && command != "tree"
+        && args[1..]
+            .iter()
+            .any(|arg| Format::from_path(std::path::Path::new(arg)) == Some(Format::AsciiDoc))
+    {
+        return asciidoc_not_yet(command);
     }
     match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
@@ -331,6 +344,7 @@ fn roundtrip(args: &[String]) -> ExitCode {
             Some("identity") => break Box::new(Identity),
             Some("lossy") => break Box::new(Lossy),
             Some("rst") => break Box::new(Rst),
+            Some("adoc") => break Box::new(Adoc),
             Some(name) if name == "panache" || name.starts_with("panache:") => {
                 let flavor = match name.strip_prefix("panache:") {
                     None => Flavor::default(),
@@ -368,7 +382,7 @@ fn roundtrip(args: &[String]) -> ExitCode {
     };
     if report.results.is_empty() {
         eprintln!(
-            "omega: no .md or .rst documents found under {}",
+            "omega: no .md, .rst or .adoc documents found under {}",
             root.display()
         );
         return ExitCode::from(2);
@@ -388,16 +402,21 @@ fn tree(args: &[String]) -> ExitCode {
             Some(flavor) => (flavor, path),
             None => return usage_error(Some(&format!("unknown flavor: {flavor}"))),
         },
-        _ => return usage_error(Some("tree takes [--flavor FLAVOR] FILE.md|FILE.rst")),
+        _ => {
+            return usage_error(Some(
+                "tree takes [--flavor FLAVOR] FILE.md|FILE.rst|FILE.adoc",
+            ));
+        }
     };
     let format = Format::from_path(std::path::Path::new(path));
     if format.is_none() {
-        return usage_error(Some("tree needs a .md or .rst file"));
+        return usage_error(Some("tree needs a .md, .rst or .adoc file"));
     }
     match std::fs::read_to_string(path) {
         Ok(source) => {
             match format {
                 Some(Format::Rst) => println!("{:#?}", omega_rst::parse(&source)),
+                Some(Format::AsciiDoc) => println!("{:#?}", omega_adoc::parse(&source)),
                 _ => println!("{:#?}", omega_md::parse(&source, flavor)),
             }
             ExitCode::SUCCESS
@@ -918,6 +937,7 @@ fn insert_section(args: &[String]) -> ExitCode {
     };
     let result = match format {
         Format::Rst => section_at(Rst, source, row, index, title, body),
+        Format::AsciiDoc => return asciidoc_not_yet("insert-section"),
         Format::Markdown => section_at(Panache::new(flavor), source, row, index, title, body),
     };
     match result {
@@ -991,6 +1011,7 @@ fn replace(args: &[String]) -> ExitCode {
     };
     let result = match format {
         Format::Rst => replace_row(Rst, source, row, &text),
+        Format::AsciiDoc => return asciidoc_not_yet("replace"),
         Format::Markdown => replace_row(Panache::new(flavor), source, row, &text),
     };
     match result {
@@ -1066,6 +1087,7 @@ fn task(args: &[String]) -> ExitCode {
     };
     let result = match format {
         Format::Rst => task_row(Rst, source, row, done),
+        Format::AsciiDoc => return asciidoc_not_yet("task"),
         Format::Markdown => task_row(Panache::new(flavor), source, row, done),
     };
     match result {
@@ -1335,6 +1357,7 @@ fn through_view(op: &str, args: &[String]) -> ExitCode {
             };
             view_write(Rst, source, &at, via, &omega_rst::RstProjector)
         }
+        Format::AsciiDoc => return asciidoc_not_yet(op),
     };
     match result {
         Ok((text, note)) => finish(path, &text, note.as_slice()),
@@ -1401,6 +1424,7 @@ fn save_view(args: &[String]) -> ExitCode {
             };
             save_across(Rst, source, &edited, via, &omega_rst::RstProjector)
         }
+        Format::AsciiDoc => return asciidoc_not_yet("save-view"),
     };
     match result {
         Ok((text, note)) => finish(path, &text, &[note]),
@@ -1683,6 +1707,7 @@ fn spellings(args: &[String]) -> ExitCode {
                     let tree = omega_core::Embed::embed(&Rst, &source);
                     omega_rst::spellings(&tree, &source)
                 }
+                Format::AsciiDoc => return asciidoc_not_yet("spellings"),
             };
             print!("{inventory}");
             ExitCode::SUCCESS
@@ -1800,6 +1825,15 @@ fn json_string(text: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// Every command but `roundtrip` and `tree` refuses an AsciiDoc file until
+/// its stage reaches that command (`tasks/closed/261220-omega-adoc-stage-0.md`).
+fn asciidoc_not_yet(command: &str) -> ExitCode {
+    eprintln!(
+        "omega: {command} doesn't read AsciiDoc yet (stage 0 has `omega roundtrip adoc` and `omega tree FILE.adoc`)"
+    );
+    ExitCode::from(2)
 }
 
 fn usage_error(message: Option<&str>) -> ExitCode {

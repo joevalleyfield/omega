@@ -9,7 +9,7 @@ Parent: `261011-omega-requirements`
 Depends on:
 Blocks:
 Blocked by:
-Related: `261218-choose-asciidoc-parser`; `261011-omega-rst-parser`; `261011-choose-rst-concrete-syntax-parser`
+Related: `261218-choose-asciidoc-parser` (closed); `261220-omega-adoc-stage-0`; `261011-omega-rst-parser`; `261011-choose-rst-concrete-syntax-parser`
 
 # AsciiDoc as a third format
 
@@ -18,6 +18,7 @@ Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the f
 ## Current Reality
 - observed (2026-12-18): nothing in the repository mentioned AsciiDoc: no task, no README row, no dependency entry. Since 2026-12-19 there are the two tasks, a dependency row, a patch draft (`docs/upstream/asciidoc-parser/`) and the README draft below.
 - observed: the README's Ω model and laws cover Markdown and rST; its original mismatch matrix is CommonMark × rST. The draft AsciiDoc section ("AsciiDoc (proposed)", under the escape hatches) adds a three-way matrix, escape hatches, the levels question, directive lines and the spellings to inventory.
+- observed (2026-12-20): `crates/omega-adoc` reads `.adoc` files into a lossless CST over the unmodified crate (stage 0, `261220-omega-adoc-stage-0`): `omega roundtrip adoc` and `omega tree FILE.adoc`; 852/852 files of git's documentation print back, also with CRLF, a BOM and no final newline. Every other command refuses `.adoc`.
 - inferred: AsciiDoc is not an rST dialect. Its block grammar (`=` heading prefixes, delimited blocks, `[attr]` lines) and inline grammar (constrained and unconstrained forms) differ from rST's at every construct. Reuse with `omega-rst` happens at the Ω side (semantic tree, trivia and styles, residual, harness), not in the grammar. How much of that layer is factored out of the format crates is **unverified**.
 - inferred: the likely opaque constructs, under "Opaque over wrong", are attribute entries, conditionals (`ifdef`), `include::` and block macros.
 
@@ -32,7 +33,7 @@ Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the f
 - Unknown which Ω-side layers a third front end reuses unchanged.
 
 ## Known Facts / Assumptions / Unknowns
-- observed: a parser spike is recorded in `261218-choose-asciidoc-parser`.
+- observed: a parser spike is recorded in `tasks/closed/261218-choose-asciidoc-parser.md`.
 - unknown: whether Asciidoctor can serve as an oracle for block structure the way docutils does (`tools/rst_oracle.py`).
 - unknown: the corpus. Candidates are Asciidoctor's own test documents and the user's own files (`tools/harvest.py` could count them).
 
@@ -53,16 +54,19 @@ Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the f
 - Operator-perspective inspection of real conversions (AGENTS.md, Verification).
 
 ## Decisions
-- **decided (user, 2026-12-19): fork `asciidoc-parser` for the two-line heading rule; otherwise build on it unmodified, behind an Ω-side pass for directives, BOM and final newline** (reasoning and measurements: `261218-choose-asciidoc-parser`). Consequence for the README rows: two-line headings are part of AsciiDoc's heading forms (like Markdown's ATX and setext), so the style selector holds the underline's character and its length (equal to the title's in 3,607 of 3,608 real cases), and a heading carries `retype` between the two forms as Markdown's does. Conditionals and includes are opaque nodes held outside the parser's text; both branches of a conditional are parsed.
+- **decided (user, 2026-12-19): fork `asciidoc-parser` for the two-line heading rule; otherwise build on it unmodified, behind an Ω-side pass for directives, BOM and final newline** (reasoning and measurements: `tasks/closed/261218-choose-asciidoc-parser.md`). Consequence for the README rows: two-line headings are part of AsciiDoc's heading forms (like Markdown's ATX and setext), so the style selector holds the underline's character and its length (equal to the title's in 3,607 of 3,608 real cases), and a heading carries `retype` between the two forms as Markdown's does. Conditionals and includes are opaque nodes held outside the parser's text; both branches of a conditional are parsed.
 
 ## Open Fronts
-- Parser choice: decided (above); the fork's home and the remaining small checks are in `261218-choose-asciidoc-parser`.
+- Parser choice: decided (above). **Where the fork lives: proposed, undecided, the user's call** (moved here from the parser task, 2026-12-20). Options: (a) a branch of a public fork of `asciidoc-parser`, with the patch also kept as a diff under `docs/upstream/asciidoc-parser/` and a path dependency (as the Panache fork is kept, with a sibling checkout); (b) a vendored copy of the crate in the repository with the patch applied. Either drops into `omega-adoc` by a `[patch.crates-io]` entry or a `path`, with no other change. Until then `omega-adoc` uses the crate unmodified (`261220-omega-adoc-stage-0`, Decisions), so two-line headings are misread. Recommendation (mine, not decided): (a), because it is the arrangement already maintained for Panache (one recurring maintenance template, upstream-shaped branches, the patch reviewable as a diff), and a vendored copy of a crate of about 296k lines would dwarf the repository and hide the one patch in it.
+- Remainders moved from the parser task (2026-12-20): the four files whose section count is one off Asciidoctor's with the setext patch (`rev-list-options.adoc` in git's documentation; `asciidoctor.adoc`, `man-asciidoctor.adoc`, `manpage.adoc` in Asciidoctor's), for when the fork and the oracle exist; description-list terms and the 80 gaps the parser task could not classify, for the CST marks slice; a third corpus (the user's own `.adoc` files), if the user wants it.
 - README drafting, the corpus and the oracle.
 
 ## Next Actions
 - Done 2026-12-19: the README draft (matrix, escape hatches, levels, directive lines, spellings), labeled proposed.
 - Levels: tentatively decided (user, 2026-12-19): heading depth is the marker count, so title ↔ `h1` ↔ Markdown `#` ↔ AsciiDoc `=`. It is not a choice (Markdown has no title). Residual: a Markdown document with several `#` becomes AsciiDoc with several `=`, which Asciidoctor reports outside book documents; that is a projection diagnostic, not a model question.
-- Finish `261218-choose-asciidoc-parser` (the fork's home, BOM and CRLF, the four off-by-one files).
-- Read the Ω-side layer of `omega-rst` and `omega-md` for reuse (still not done): how much a third front end rebuilds.
-- Decide the directive-line node (one node, or trivia between lines when a directive sits inside a paragraph), then open the first implementation follow-on (`omega-adoc`, stage 0: parse, print back byte for byte, `omega tree` and `omega sem`).
+- Done 2026-12-20: `261218-choose-asciidoc-parser` closed (BOM and CRLF measured through the pass in stage 0; the other remainders moved to Open Fronts above).
+- Done 2026-12-20: the Ω-side layer of `omega-rst` and `omega-md` read for reuse, while building stage 0. What a third front end **reuses unchanged**: the harness (`omega-roundtrip`: `RoundTrip`, discovery, reports; one `Format` variant added), `rowan`, and the CLI's shape (`roundtrip` adapter, `tree` printing the `rowan` tree). What it **copies**: `omega-rst`'s CST convention and gap filler (`tree.rs`: generic per-line `WHITESPACE`/`TEXT`/`NEWLINE` tokens and `BLANK_LINE` nodes, so every byte is in a token), adapted in `omega-adoc/src/tree.rs`; worth factoring out at a third use. What it **rebuilds** per format, as both existing front ends do, against `omega-core`'s two traits (`Embed`, `Project`) and `omega-style`: the semantic embedding (`embed.rs`), projection and carriers (`project.rs`, `carrier.rs`), residual (`residual.rs`), spellings (`spelling.rs`) and losses (`losses.rs`); none of those is factored out of the format crates today. And the CLI's other commands, which match on `Format` per command (stage 0 makes each refuse `.adoc`).
+- Done 2026-12-20 for the CST: each directive line is one `DIRECTIVE` node in the innermost block around it (`261220-omega-adoc-stage-0`, decided (cycle)). **Still open for the semantic tree**: one node, or trivia between lines when a directive sits inside a paragraph.
+- Done 2026-12-20: the first implementation follow-on, `omega-adoc` stage 0 (print-back and `omega tree`; `omega sem` moved to the next slice).
+- Next slices: the setext fork once its home is chosen; CST marks for delimiters, markers, attribute lines, titles and terms; `omega sem` for AsciiDoc; inline structure; an Asciidoctor oracle (`261220-omega-adoc-stage-0`, Open Fronts).
 - AsciiMath: no notation in `omega-math`; decide whether `stem` blocks are opaque with a notation tag until it exists.
