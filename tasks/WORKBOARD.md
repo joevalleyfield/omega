@@ -1,7 +1,7 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; styles are not applied (a config can be read, hashed and resolved by selector since 2026-12-16; no style is nameable yet)
-> **Last Sync:** 2026-12-19
+> **Last Sync:** 2026-12-20
 
 ## Current Focus (manual triage)
 
@@ -811,6 +811,7 @@ Markdown round trips).
 - **[`261217-code-span-line-break`]** The value is what CommonMark reads, in all three flavors, and the source still prints back byte for byte.
 - **[`261218-asciidoc-third-format`]** The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest...
 - **[`261218-choose-asciidoc-parser`]** A recorded decision (build on, fork or write) with the evidence, and, if a fork or a new parser, the seam it presents to the rest of Ω.
+- **[`261220-omega-adoc-stage-0`]** `crates/omega-adoc` parses `.adoc` text into a `rowan` CST whose text is the input, byte for byte, for every input (BOM, CRLF, no final newline and di...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -841,6 +842,7 @@ Markdown round trips).
   - `261217-code-span-line-break`: The value is what CommonMark reads, in all three flavors, and the source still prints back byte for byte. (related `261217-residual-commonmark`)
   - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
     - `261218-choose-asciidoc-parser`: A recorded decision (build on, fork or write) with the evidence, and, if a fork or a new parser, the seam it presents to the rest of Ω. (related `261011-choose-rst-concrete-syntax-parser`, `261011-evaluate-panache-markdown-front-end`)
+    - `261220-omega-adoc-stage-0`: `crates/omega-adoc` parses `.adoc` text into a `rowan` CST whose text is the input, byte for byte, for every input (BOM, CRLF, no final newline and di... (depends on `261218-choose-asciidoc-parser`; related `261011-omega-rst-parser`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
