@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-19, ninth scheduled cycle (parser fork maintenance).*
+
+**The Markdown parser Ω uses is up to date with upstream again, and nothing changed for an operator.** Upstream added three commits (a language-server fix and two dependency bumps), none in the parser, so Ω reads documents as before. Our six fixes are all still needed and carried unchanged, and `scripts/check.sh` passed against the result. Both fork branches are pushed (task `261013-panache-local-fixes`; run record `tasks/recurring/runs/261219-panache-fork-maintenance.md`). The fork's GitHub checks again did not start for the new `main`, as in the last two maintenance cycles. **Still waiting on you:** whether to store a style selector plus exceptions yet (from the seventh and eighth cycles). **Next in line (proposed):** the AsciiDoc oracle check against Asciidoctor (`261218-choose-asciidoc-parser`), unless your answer on storing opens the styles work first. Maintenance count: 0.
+
 *PM, 2026-12-19, eighth scheduled cycle (third format: choosing the AsciiDoc parser).*
 
 **Ω will read AsciiDoc with an existing Rust parser, unmodified, and not a fork or one we write.** Run over all 852 AsciiDoc files of git's documentation, the parser's blocks tile each file exactly once the conditional and include lines are set aside by a small pass of our own, which puts them back byte for byte in every file. Its inline spans are wrong for indented paragraphs (about 15% of inline nodes), so Ω keeps those paragraphs as plain block text and loses nothing. The other candidate, a tree-sitter grammar, had errors in 808 of 852 files. Task `261218-choose-asciidoc-parser` stays open for the oracle check against Asciidoctor, CRLF and BOM files, and other corpora. No command changed for an operator. **Waiting on you:** whether to store a style selector plus exceptions yet (the styles work cannot go further without it). Parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle is fork maintenance.

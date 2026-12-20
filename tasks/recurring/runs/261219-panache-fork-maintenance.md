@@ -56,12 +56,17 @@ unchanged. Messages hold no `@` mention, issue or PR reference or upstream link
 - Saved patches of drafts 22 to 27 regenerated (commit hashes only).
 - The maintenance count is reset to 0.
 
-## Not pushed
+## Pushed
 
-The PM pushes after review:
+The PM reviewed the result and pushed, outside the sandbox:
 
-- `git push --force-with-lease=omega:69cc1714969ebe63482dc5f4439c722ff28362ae fork omega`
-- the fork's `main`, a fast-forward from `ea92742f` to `bb538f5d`:
-  `git push fork refs/remotes/upstream/main:refs/heads/main`
+- `git push --force-with-lease=omega:69cc1714... fork omega`: the fork's
+  `omega` is now `a87b03ae`.
+- the fork's `main`, a fast-forward from `ea92742f` to `bb538f5d`.
+- No tags, no other branch.
 
-No workflow runs to read, since nothing was pushed.
+## The fork's workflow runs
+
+Read with `gh` about 20 seconds after the push: the latest listed runs are
+still those of 2026-12-10, as in the two previous records. No run is listed for
+the pushes of `main` since. Cause unknown.
