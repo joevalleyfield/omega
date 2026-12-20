@@ -1,4 +1,4 @@
-From 1dbae1c44aa6c872de0d58d524c0cade729fbd59 Mon Sep 17 00:00:00 2001
+From 589d6fed0acecb108faa6c5ef59c853333ab0190 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Fri, 4 Dec 2026 20:34:04 -0500
 Subject: [PATCH] fix(parser): continue a GFM pipe table over a line without a
