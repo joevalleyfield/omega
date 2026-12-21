@@ -817,6 +817,7 @@ Markdown round trips).
 - **[`261212-docutils-oracle-refresh`]** A monthly refresh (user, 2026-12-12), defined in `tasks/recurring/templates/docutils-oracle-refresh.md`, with the first run done.
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
 - **[`261218-asciidoc-third-format`]** The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest...
+- **[`261220-omega-adoc-sem`]** `omega_adoc::Adoc` implements `omega_core::Embed` (`format() == "adoc"`), and `omega sem [--values] [--text] FILE.adoc` prints its tree. Mapped to exi...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -845,6 +846,7 @@ Markdown round trips).
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
   - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
+    - `261220-omega-adoc-sem`: `omega_adoc::Adoc` implements `omega_core::Embed` (`format() == "adoc"`), and `omega sem [--values] [--text] FILE.adoc` prints its tree. Mapped to exi... (depends on `261220-omega-adoc-stage-0`; related `261011-omega-rst-parser`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
