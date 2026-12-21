@@ -39,7 +39,7 @@ Counting sections the way Asciidoctor's `find_by(context: :section)` does (a doc
 
 ## Tests
 
-None added yet. To write before this could go anywhere: the crate's ports of Asciidoctor's setext tests in `src/tests/asciidoctor_rb/sections_test.rs` are marked unsupported or ignored (search the notes "Setext"), and should be switched on; plus the two non-title cases above, an underline of the wrong length, a mixed underline, and the document title with an author line below it.
+On the fork's `omega` branch (`8e3e7e78`), `parser/src/tests/setext_titles.rs`, 11 tests: each underline level, the document title, the document title with an author line below it, an underline one character off either way (a title) and two off (not), a mixed underline, a block attribute line and a line comment over a delimiter, a title with no alphanumeric character and one starting with `.`. The crate's suite passes with them (6087 passed, 0 failed, 57 ignored, 2026-12-20). Still to do before this could go anywhere: switch on the crate's ports of Asciidoctor's setext tests in `src/tests/asciidoctor_rb/sections_test.rs`, which are marked unsupported or ignored (search the notes "Setext").
 
 ## Known gaps
 

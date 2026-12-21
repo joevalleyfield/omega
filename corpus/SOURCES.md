@@ -121,7 +121,7 @@ documentation, the measurement corpus, is not copied here (GPL-2.0).
 | `mixed-endings.adoc` | CRLF and LF in one file, a CRLF blank line, and a last line that ends in a lone CR (text, not a line ending) |
 | `no-final-newline.adoc` | no final newline, inside an unterminated listing block |
 | `directives.adoc` | `include::`, `ifdef::`, `ifndef::`, `ifeval::`, `endif::` between blocks, inside a paragraph, between list items and inside a listing block; an escaped include; a one-line `ifdef` with text; an unclosed conditional at the end |
-| `two-line-headings.adoc` | man-page-style two-line headings (`=`, `-`, `~`, `^` underlines), which the unmodified parser does not read as headings |
+| `two-line-headings.adoc` | man-page-style two-line headings (`=`, `-`, `~`, `^` underlines), which the unmodified parser did not read as headings and Ω's fork does |
 
 ## `md/dogfood-dirty/`: dogfood with deliberate dirt
 

@@ -1842,7 +1842,7 @@ fn unread_two_line_heading(path: &str, tree: &omega_core::Tree, source: &str) {
         let at = tree.node(node).extent().start;
         let line = source[..at].matches('\n').count() + 1;
         eprintln!(
-            "omega: {path}:{line}: a two-line heading: from here on the text is one opaque node, because omega-adoc doesn't read two-line headings yet"
+            "omega: {path}:{line}: a two-line heading: from here on the text is one opaque node, because the parser did not read it as a heading"
         );
     }
 }

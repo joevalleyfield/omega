@@ -10,12 +10,12 @@ publish.workspace = true
 omega-core.workspace = true
 omega-roundtrip.workspace = true
 # The AsciiDoc front end's parser (tasks/closed/261218-choose-asciidoc-parser.md).
-# Unmodified from crates.io for stage 0. Exact version: the crate moves quickly
-# and its spans are what the tree builder rests on. Ω's fork (the two-line
-# heading patch, docs/upstream/asciidoc-parser/) replaces it later by a
-# `[patch.crates-io]` entry in the workspace Cargo.toml or a `path` here, with
-# no other change. See docs/dependencies.md.
-asciidoc-parser = "=0.32.0"
+# Ω's fork: upstream's 0.32.0 release plus the two-line (setext) heading patch
+# (docs/upstream/asciidoc-parser/), built from the sibling checkout
+# `../asciidoc-parser-omega` (its `omega` branch), as `panache-parser` is
+# built from `../panache-omega` (decided, user, 2026-12-20). Exact version: its
+# spans are what the tree builder rests on. See docs/dependencies.md.
+asciidoc-parser = { version = "=0.32.0", path = "../../../asciidoc-parser-omega/parser" }
 rowan = "0.17"
 
 [dev-dependencies]

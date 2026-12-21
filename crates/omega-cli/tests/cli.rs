@@ -148,18 +148,27 @@ fn sem_reads_asciidoc() {
     );
     assert!(out.stderr.is_empty());
 
-    // A two-line heading: the rest is one opaque node, and stderr says so.
-    let out = omega(&["sem", "corpus/adoc/handwritten/two-line-headings.adoc"]);
+    // Two-line headings (a man page): sections at their underline's level,
+    // with nothing on stderr.
+    let out = omega(&[
+        "sem",
+        "--values",
+        "corpus/adoc/handwritten/two-line-headings.adoc",
+    ]);
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(
-        stdout(&out),
-        "0 Document 0..348\n1 Opaque:adoc:TWO_LINE_HEADING 0..347\n"
-    );
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        said.contains("two-line-headings.adoc:1: a two-line heading"),
-        "{said}"
-    );
+    let text = stdout(&out);
+    for row in [
+        "1 Section:1 0..",
+        "3 Text 0..14 value=\"git-example(1)\"",
+        "2 Section:2 31..",
+        "4 Text 31..35 value=\"NAME\"",
+        "3 Section:3 ",
+        "4 Section:4 ",
+    ] {
+        assert!(text.contains(row), "{row}\n{text}");
+    }
+    assert!(!text.contains("TWO_LINE_HEADING"), "{text}");
+    assert!(out.stderr.is_empty());
 }
 
 #[test]

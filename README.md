@@ -124,7 +124,7 @@ when the server ends is stopped (proposed;
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.38.0, upstream `bb538f5d` plus six local fixes) | Byte-exact on 22/22 corpus Markdown files, and 136/136 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Observed 2026-12-09: every example of the CommonMark 0.31.2 and GFM 0.29 specs (1,324) prints back in all three flavors, and so does every one of 13,974 distinct real documents in CommonMark and GFM; Pandoc panics on 3 of those (inline punctuation, `inlines/core.rs`), and its inputs of that kind open as [locked blocks](#locked-blocks) (a panic locks the whole file). Against the references over the same documents CommonMark differs in block structure from cmark-gfm in 18: 16 where markdown-it agrees with Ω (a closing tag right after a list item's text) and 2 with lone CR line endings, which Ω does not read as line ends. GFM differs in the same 18, one alert quote, and 17 with front matter or math. Pandoc differs from `pandoc` in 15: raw HTML and rare shapes. Misreadings that print back are known and nothing contains them; among them, lone CR line endings, noted above. Text that fails the checks opens as locked blocks, which doesn't repair the parser. The tests of locked blocks fail the front end by a mark (`omega-md`'s `test-failures` feature) and don't rest on a parser bug; `crates/omega-md/tests/canary.rs` lists the real failures. Measure with `tools/md_parse_check.py` and `tools/spec_examples.py`. See `tasks/open/261126-lossy-markdown-parses.md` and `tasks/open/261013-panache-local-fixes.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
-| AsciiDoc front end (`omega-adoc`, stage 0, on `asciidoc-parser` 0.32.0 unmodified) | Print-back, `omega tree` and `omega sem` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Blocks are the crate's, so two-line headings, which it does not read, misstructure old man-page-style files until Ω's fork carries the setext patch; `omega sem` shows the text from the first one on as one opaque node instead ([semantic tree](#asciidoc-proposed)), which is 800 of git's 852 files. The semantic tree is conservative: inline markup and most block kinds are opaque. No structural oracle yet. Every other command refuses an `.adoc` file. |
+| AsciiDoc front end (`omega-adoc`, stage 0, on Ω's fork of `asciidoc-parser` 0.32.0) | Print-back, `omega tree` and `omega sem` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Two-line (man-page-style) headings read as sections through Ω's fork of the parser, which adds that one rule (`tasks/closed/261220-asciidoc-parser-fork.md`): over git's 852 files `omega sem` finds 3,988 section titles, where Asciidoctor counts 3,987 sections, and leaves no file unread. The semantic tree is conservative: inline markup and most block kinds are opaque. No structural oracle yet. Every other command refuses an `.adoc` file. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (45 files) and the project's own documents (195 files in all, 2026-12-20). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
@@ -2927,12 +2927,16 @@ opaque (`Opaque:adoc:KIND`, by the CST's kind name) rather than guess:
   attribute entries) are one `HEADER` opaque after the title; attribute and
   anchor lines above a section title are a `BLOCK_ATTRIBUTES` opaque just
   before the section, as rST's label targets are.
-- *Two-line headings*, until the fork: from the top-level block that holds the
-  first one (by Asciidoctor's test: an underline of one of `=` `-` `~` `^` `+`
-  within one character of the title's length, outside a verbatim block and
-  not a delimited block's closing line) to the end of the document, the text
-  is one `TWO_LINE_HEADING` opaque, and `omega sem` says so on standard
-  error, rather than report the structure the unmodified parser gives.
+- *Two-line headings* are sections, read by Ω's fork of the parser
+  (Asciidoctor's test: an underline of one of `=` `-` `~` `^` `+` within one
+  character of the title's length); the underline's character gives the level
+  (`=` 1, `-` 2, `~` 3, `^` 4, `+` 5), and the underline is part of the
+  title's spelling, not text of the section. A safety net stays: a pair of
+  lines that passes the test outside a verbatim block, not a delimited
+  block's closing line, and that the parser did not read as a title, makes
+  the text from its top-level block to the end one `TWO_LINE_HEADING` opaque,
+  and `omega sem` says so on standard error (none in git's 852 files;
+  `tasks/closed/261220-asciidoc-parser-fork.md`).
 - *Inline content* is coarse: a paragraph's or title's text is a `Text` node
   only when no inline mark, macro, attribute reference, replacement (`--`,
   `...`, `(C)`, `->`, the typographic apostrophe) or autolink can start in it;

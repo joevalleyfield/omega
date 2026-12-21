@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-20, after the twelfth cycle (your answer: where the AsciiDoc fork lives).*
+
+**Old man-page-style AsciiDoc now reads as sections: `omega sem` leaves none of git's 852 documentation files unread (800 before).** On your answer (a public fork with a path dependency), Ω builds its AsciiDoc parser from a sibling checkout, `../asciidoc-parser-omega`, whose `omega` branch is upstream's 0.32.0 release plus the two-line heading rule, now with tests. Ω finds 3,988 section titles there, against Asciidoctor's 3,987; printing back is still exact. Anyone building Ω now needs that checkout beside the repository, as for Panache (`AGENTS.md`). **Waiting on you:** the go-ahead to create the public fork on GitHub and push `omega` to it; until then the branch is local only. **An idea of mine:** let the Panache maintenance cycle also sync this fork, since it is kept the same way (task `261220-asciidoc-parser-fork`, closed).
+
 *PM, 2026-12-20, twelfth scheduled cycle (third format: AsciiDoc meaning).*
 
 **`omega sem FILE.adoc` now shows an AsciiDoc file's meaning in Ω's shared tree, the same tree Markdown and rST files have.** Sections, titles, paragraphs, bullet and numbered lists (with checkboxes), code blocks, quotes and breaks map to the kinds the other formats use, with no new kind. Everything Ω cannot yet read faithfully (description lists, tables, admonitions, inline markup, blocks with attribute lines) stays one opaque node that keeps its text exactly, rather than a guess. Chosen because styles and the AsciiDoc parser fork both wait on your answers, and this was the next AsciiDoc step that waits on neither. The catch: the parser misreads old man-page-style two-line headings, so from the first such heading to the end of the file Ω reports one opaque node and says why on standard error. That covers most of 800 of git's 852 documentation files, so the parser fork is now what limits AsciiDoc. Other commands still refuse `.adoc`; printing back is still exact. The engineer's choices (levels, attribute lines, when a verbatim block counts as code) are **decided (cycle)**, README "AsciiDoc (proposed)", "The semantic tree, stage 0" (task `261220-omega-adoc-sem`, closed). **Still waiting on you:** (1) where the AsciiDoc parser fork lives (**an idea of mine:** a public fork with a path dependency, as Panache is kept; it now unblocks `sem` on man pages); (2) whether to store a style selector plus exceptions yet. **Next in line (proposed):** AsciiDoc inline structure, or the fork once you choose its home. An intake note arrived mid-cycle (`tasks/in/261220-check-publishing-visibility.md`); it is left uncommitted for triage. The block-view page test did not run (Chrome would not start in the sandbox); everything else in `scripts/check.sh` passed. Parser fork did not move; nothing pushed. Maintenance count: 3.
@@ -821,7 +825,6 @@ Markdown round trips).
 - **[`261212-docutils-oracle-refresh`]** A monthly refresh (user, 2026-12-12), defined in `tasks/recurring/templates/docutils-oracle-refresh.md`, with the first run done.
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
 - **[`261218-asciidoc-third-format`]** The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest...
-- **[`261220-asciidoc-parser-fork`]** A sibling checkout `../asciidoc-parser-omega` with an `omega` branch: upstream's `v0.32.0` plus the patch and tests for it; the crate's suite passes. ...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -850,7 +853,6 @@ Markdown round trips).
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
   - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261220-omega-adoc-sem`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
-    - `261220-asciidoc-parser-fork`: A sibling checkout `../asciidoc-parser-omega` with an `omega` branch: upstream's `v0.32.0` plus the patch and tests for it; the crate's suite passes. ... (related `261220-omega-adoc-sem`, `261218-choose-asciidoc-parser`, `261013-panache-local-fixes`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -864,6 +866,7 @@ Markdown round trips).
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261220-omega-adoc-stage-0`]** - `omega roundtrip adoc`: 6/6 exact (corpus and dogfood; 189 skipped).
 - **[`261220-omega-adoc-sem`]** - `cargo test -p omega-adoc`: 23 unit tests (11 new for the embedder: section levels with and without a document title, 
+- **[`261220-asciidoc-parser-fork`]** - observed (2026-12-20): fork, `cargo test --release -p asciidoc-parser --lib`: 6087 passed, 0 failed, 57 ignored (6076 
 - **[`261219-residual-writer-release`]** - `crates/omega-md/tests/residual_release.rs` and `crates/omega-rst/tests/residual_release.rs`: every document of the co
 - **[`261218-residual-rst`]** Mirrors 5a's criteria against `omega-rst`:
 - **[`261218-residual-entry-owners`]** - E3 for rST: after each write, the entries of nodes outside the footprint are the ones they were (`crates/omega-rst/tes
@@ -871,5 +874,4 @@ Markdown round trips).
 - **[`261217-residual-survives-writes`]** - E3a (met): for each write in the set (delete, insert, replace, move, retype both ways, enclose as quote and as list, i
 - **[`261217-residual-commonmark`]** - R1 (E1): every corpus Markdown document is given back from meaning, style and residual, or is refused with a reason; a
 - **[`261217-code-span-line-break`]** - Before: `omega sem --values` on the repro: `2 InlineCode 2..7 value="p\u000aq"`. After: `2 InlineCode 2..7 value="p q"
-- **[`261217-add-list-items-and-sections`]** - One command adds a list item or a section; observed on 2026-12-17.
 <!-- WORKBOARD:CLOSED:END -->

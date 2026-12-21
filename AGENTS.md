@@ -305,6 +305,15 @@ After changing a fix branch, push it to the public fork, restack `omega`
 in `../panache-omega`, and rerun `scripts/check.sh` (see
 [docs/dependencies.md](docs/dependencies.md) and `docs/upstream/panache/`).
 
+AsciiDoc fork note: `omega-adoc` builds `asciidoc-parser` from
+`../asciidoc-parser-omega/parser` (sibling of this repo; its `omega` branch),
+kept the way the Panache fork is (**decided**, user, 2026-12-20: a public fork
+with a path dependency). The build fails without it. Remote `upstream` is
+`asciidoc-rs/asciidoc-parser` with pushing disabled; `omega` is upstream's
+`v0.32.0` plus the two-line heading patch (`docs/upstream/asciidoc-parser/`).
+The public fork on GitHub does not exist yet, so `omega` is local only until
+the user has it created. Nothing is pushed or posted upstream.
+
 ### Mechanical vs. Operator-Perspective Verification
 
 Passing tests is necessary but not sufficient. Tests only check what their

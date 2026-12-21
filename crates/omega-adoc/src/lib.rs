@@ -24,10 +24,8 @@
 //! What stage 0 does not do (`tasks/closed/261220-omega-adoc-stage-0.md`):
 //! inline structure (paragraph text is one `TEXT` token per line), marks for
 //! delimiter lines, list markers, attribute lines, block titles and
-//! description-list terms (they are gap text inside their block), and
-//! two-line headings (the crate reads them as a paragraph until Ω's fork
-//! carries the setext patch; the semantic tree holds the text from the first
-//! one on as one opaque node).
+//! description-list terms (they are gap text inside their block; so is a
+//! two-line title's underline, which Ω's fork of the parser reads).
 
 mod embed;
 mod pass;
@@ -373,15 +371,14 @@ DOCUMENT@0..47
         );
     }
 
-    /// Pins the unmodified crate's reading of a two-line heading: a
-    /// paragraph, and an underline of four or more `-` opens a listing block.
-    /// Ω's fork (`docs/upstream/asciidoc-parser/01-setext-headings/`) reads a
-    /// section; when it lands, this test changes with it.
+    /// Ω's fork of the parser (`docs/upstream/asciidoc-parser/01-setext-headings/`)
+    /// reads a two-line heading as a section; the unmodified crate read a
+    /// paragraph, and let an underline of four or more `-` open a listing.
     #[test]
-    fn two_line_heading_is_not_a_section_until_the_fork() {
+    fn two_line_heading_is_a_section() {
         assert_eq!(
             outline("Name\n----\ntext\n"),
-            "DOCUMENT@0..15\n  PARAGRAPH@0..5\n  LISTING_BLOCK@5..15\n"
+            "DOCUMENT@0..15\n  SECTION@0..15\n    PARAGRAPH@10..15\n"
         );
     }
 

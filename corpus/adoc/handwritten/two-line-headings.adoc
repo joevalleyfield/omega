@@ -12,8 +12,8 @@ SYNOPSIS
 
 DESCRIPTION
 -----------
-The parser reads these as paragraphs until Ω's fork carries the
-two-line heading rule.
+Ω's fork of the parser reads these as section titles; the
+unmodified crate read them as paragraphs.
 
 Subsection
 ~~~~~~~~~~

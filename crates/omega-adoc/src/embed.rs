@@ -8,7 +8,9 @@
 //! something this stage doesn't read, the construct is opaque rather than
 //! guessed (decision record: `tasks/closed/261220-omega-adoc-sem.md`).
 //!
-//! - **Sections**: the level is the title's marker count (`==` is 2), and a
+//! - **Sections**: the level is the title's marker count (`==` is 2), or
+//!   for a two-line title its underline's character (`=` 1, `-` 2, `~` 3,
+//!   `^` 4, `+` 5, as Ω's fork of the parser reads it), and a
 //!   document title (`= T` in the header) is a level-1 section that holds
 //!   the rest of the document up to the next level-1 section (README,
 //!   "Levels"). The header's other lines (author, revision, attribute
@@ -16,10 +18,11 @@
 //!   anchor lines above a section title (`[[id]]`, `[appendix]`) are a
 //!   `BLOCK_ATTRIBUTES` opaque just before the section, as rST's label
 //!   targets are.
-//! - **Two-line headings**, which the unmodified parser misreads: from the
-//!   top-level block that holds the first one to the end of the document,
-//!   the text is one `TWO_LINE_HEADING` opaque, so no structure the parser
-//!   got wrong is reported (see [`two_line_heading`]).
+//! - **A two-line heading the parser did not read as one** (a safety net
+//!   since the fork reads them; none is known): from the top-level block
+//!   that holds it to the end of the document, the text is one
+//!   `TWO_LINE_HEADING` opaque, so no structure the parser got wrong is
+//!   reported (see [`two_line_heading`]).
 //! - **Inline content** is coarse at this stage: a paragraph's or title's
 //!   text is a `Text` node only where no inline construct, replacement or
 //!   attribute reference can start in it (see [`plain`]); otherwise it is one
@@ -165,6 +168,29 @@ fn single_line_title(line: &str) -> Option<(usize, Range<usize>)> {
     (!text.is_empty()).then(|| (count, start..start + text.len()))
 }
 
+/// A two-line title, `title` over `under`, by Asciidoctor's rule as Ω's fork
+/// of the parser applies it: the underline is one repeated `=` `-` `~` `^`
+/// `+` (levels 1 to 5 here, counted as the one-line marker count), at most
+/// one character longer or shorter than the title, which starts with no `.`
+/// and holds an alphanumeric character. Returns the level and the title
+/// text's range in `title`.
+fn two_line_title(title: &str, under: &str) -> Option<(usize, Range<usize>)> {
+    let t = title.trim_end_matches([' ', '\t']);
+    let u = under.trim_end_matches([' ', '\t']);
+    let ch = u.chars().next()?;
+    let level = ['=', '-', '~', '^', '+'].iter().position(|&c| c == ch)? + 1;
+    if !uniform(u, ch, 1)
+        || t.chars().count().abs_diff(u.chars().count()) > 1
+        || t.starts_with(['.', ' ', '\t'])
+        || t.starts_with("//")
+        || attribute_or_title_line(t)
+        || !t.chars().any(char::is_alphanumeric)
+    {
+        return None;
+    }
+    Some((level, 0..t.len()))
+}
+
 /// Whether `text` (a paragraph's or title's, possibly several lines) holds
 /// nothing AsciiDoc's inline substitutions could change, so its `Text` value
 /// is its characters: letters, digits, spaces, a few punctuation marks
@@ -250,9 +276,12 @@ const VERBATIM: [SyntaxKind; 6] = [
 /// `=` `-` `~` `^` `+`, at most one character longer or shorter than a
 /// title that contains a word character and starts with no `.`), outside
 /// the inside of a verbatim block, not a block attribute line or a comment,
-/// and not over the closing delimiter of a block around it. The unmodified parser reads such a heading as a paragraph and
-/// lets its underline open a delimited block, so the CST is right only up to
-/// the first one (`tasks/closed/261220-omega-adoc-stage-0.md`).
+/// not over the closing delimiter of a block around it, and not already a
+/// section or document title in the CST. The unmodified parser read such a
+/// heading as a paragraph and let its underline open a delimited block; Ω's
+/// fork reads it as a title, so this finds only a heading the parser and
+/// this rule disagree on, and the CST is trusted only up to it
+/// (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-asciidoc-parser-fork.md`).
 pub(crate) fn two_line_heading(cst: &SyntaxNode, source: &str, lines: &[Line]) -> Option<usize> {
     lines.windows(2).find_map(|pair| {
         let (title, under) = (pair[0], pair[1]);
@@ -273,6 +302,10 @@ pub(crate) fn two_line_heading(cst: &SyntaxNode, source: &str, lines: &[Line]) -
             return None;
         }
         let inner = innermost(cst, title.start);
+        // A title line is a direct child of its section or of the header.
+        if matches!(inner.kind(), SyntaxKind::SECTION | SyntaxKind::HEADER) {
+            return None;
+        }
         let verbatim = inner.ancestors().find(|n| VERBATIM.contains(&n.kind()));
         if let Some(block) = verbatim
             && node_range(&block).start < title.start
@@ -460,7 +493,7 @@ impl Embedder<'_> {
         if node.kind() != SyntaxKind::SECTION {
             return None;
         }
-        self.title_line(node).map(|(_, level, _)| level)
+        self.title_line(node).map(|(_, level, _, _)| level)
     }
 
     /// The header: a document title becomes a level-1 section over
@@ -468,11 +501,19 @@ impl Embedder<'_> {
     fn header(&mut self, parent: NodeId, header: &SyntaxNode, end: usize) -> Option<NodeId> {
         let range = node_range(header);
         let lines = self.lines_in(&range);
-        let title = lines.iter().position(|line| {
+        // The title, its text, and how many lines it takes.
+        let title = lines.iter().enumerate().find_map(|(i, line)| {
             let content = line.content(self.source);
-            single_line_title(content).is_some_and(|(count, _)| count == 1)
+            if let Some((1, text)) = single_line_title(content) {
+                return Some((i, text, 1));
+            }
+            let under = lines.get(i + 1)?.content(self.source);
+            match two_line_title(content, under) {
+                Some((1, text)) => Some((i, text, 2)),
+                _ => None,
+            }
         });
-        let Some(t) = title else {
+        let Some((t, text, taken)) = title else {
             self.opaque(parent, "HEADER", range);
             return None;
         };
@@ -483,9 +524,8 @@ impl Embedder<'_> {
         let section = self
             .tree
             .push(parent, Kind::Section { level: 1 }, vec![line.start..end]);
-        let (_, text) = single_line_title(line.content(self.source)).expect("a title");
         self.title(section, line.start + text.start..line.start + text.end);
-        if let Some(next) = lines.get(t + 1)
+        if let Some(next) = lines.get(t + taken)
             && !self.source[next.start..range.end].trim().is_empty()
         {
             self.opaque(section, "HEADER", next.start..range.end);
@@ -646,7 +686,7 @@ impl Embedder<'_> {
     }
 
     fn section(&mut self, parent: NodeId, node: &SyntaxNode) {
-        let Some((line, level, text)) = self.title_line(node) else {
+        let Some((line, level, text, title_end)) = self.title_line(node) else {
             self.opaque_node(parent, node);
             return;
         };
@@ -658,18 +698,28 @@ impl Embedder<'_> {
             .tree
             .push(parent, Kind::Section { level }, vec![line.start..range.end]);
         self.title(section, text);
-        let items = self.items(node, line.end, &|_| false);
+        let items = self.items(node, title_end, &|_| false);
         self.emit(section, &items);
     }
 
     /// A section's title line, its marker count and its text, after any
     /// attribute, anchor or comment lines.
-    fn title_line(&self, node: &SyntaxNode) -> Option<(Line, usize, Range<usize>)> {
+    /// The title line, the level, the title text's range, and where the title's
+    /// lines end (after the underline of a two-line title).
+    fn title_line(&self, node: &SyntaxNode) -> Option<(Line, usize, Range<usize>, usize)> {
         let range = node_range(node);
-        for line in self.lines_in(&range) {
+        let lines = self.lines_in(&range);
+        for (i, &line) in lines.iter().enumerate() {
             let content = line.content(self.source);
             if let Some((level, text)) = single_line_title(content) {
-                return Some((line, level, line.start + text.start..line.start + text.end));
+                let text = line.start + text.start..line.start + text.end;
+                return Some((line, level, text, line.end));
+            }
+            if let Some(under) = lines.get(i + 1)
+                && let Some((level, text)) = two_line_title(content, under.content(self.source))
+            {
+                let text = line.start + text.start..line.start + text.end;
+                return Some((line, level, text, under.end));
             }
             let lead = content.trim();
             if !(lead.is_empty() || attribute_or_title_line(lead) || lead.starts_with("//")) {
@@ -884,7 +934,7 @@ Paragraph
     }
 
     #[test]
-    fn a_two_line_heading_leaves_the_rest_of_the_document_opaque() {
+    fn a_two_line_heading_is_a_section_at_its_underline_level() {
         assert_eq!(
             sem("= T\n\nintro\n\nName\n----\ntext\n\n== Later\n"),
             "\
@@ -893,22 +943,45 @@ Section:1
     Text value=\"T\"
   Paragraph
     Text value=\"intro\"
-  Opaque:TWO_LINE_HEADING
+  Section:2
+    Title
+      Text value=\"Name\"
+    Paragraph
+      Text value=\"text\"
+  Section:2
+    Title
+      Text value=\"Later\"
 "
         );
-        // A man page: all of it.
+        // A man page: the document title, then sections, with no underline
+        // left over as text.
         assert_eq!(
-            sem("git-x(1)\n========\n\nNAME\n----\ngit-x - y\n"),
-            "Opaque:TWO_LINE_HEADING\n"
+            sem("git-x(1)\n========\n\nNAME\n----\ngit-x - y\n\nMore\n~~~~\nz\n"),
+            "\
+Section:1
+  Title
+    Text value=\"git-x(1)\"
+  Section:2
+    Title
+      Text value=\"NAME\"
+    Paragraph
+      Text value=\"git-x - y\"
+    Section:3
+      Title
+        Text value=\"More\"
+      Paragraph
+        Text value=\"z\"
+"
         );
     }
 
     #[test]
-    fn lines_inside_a_verbatim_block_or_with_attributes_are_no_two_line_heading() {
+    fn lines_inside_a_verbatim_block_with_attributes_or_read_as_titles_are_no_unread_heading() {
+        // `ab` over `--` is a title the parser read, so the safety net is quiet.
         let source = "----\ncode\n----\n\n[NOTE]\n====\nnote\n====\n\nab\n--\nopen\n";
         assert_eq!(
             two_line_heading(&crate::parse(source), source, &pass::lines(source, 0)),
-            Some(source.find("ab\n").unwrap()),
+            None,
         );
         let source = "----\ncode\n----\n\n[NOTE]\n====\nnote\n====\n";
         assert_eq!(
