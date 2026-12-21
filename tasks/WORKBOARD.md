@@ -1,7 +1,7 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; styles are not applied (a config can be read, hashed and resolved by selector since 2026-12-16; no style is nameable yet)
-> **Last Sync:** 2026-12-20
+> **Last Sync:** 2026-12-21
 
 ## Current Focus (manual triage)
 
@@ -858,7 +858,7 @@ Markdown round trips).
 ## 2. Inbox
 
 <!-- WORKBOARD:INBOX:START -->
-- _Inbox is empty._
+- **[Inbox]** `261220-check-publishing-visibility`
 <!-- WORKBOARD:INBOX:END -->
 
 ## 3. Recent Closures
