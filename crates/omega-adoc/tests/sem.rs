@@ -97,6 +97,12 @@ const LINES: &[&str] = &[
     "NOTE: admonition",
     "plain text",
     "text with *bold* and `mono`",
+    "a _b_ c +",
+    "see {x}[y] and https://x.org[X]",
+    "  *hang* `+lit+` \\*esc*",
+    "x <<id>> link:a[] doc@x.test",
+    "~sub~ #m# don't -- (C) &amp; &hellip;",
+    "**u**nc __e__m `a{u}` *_n_ s*",
     "  indented text",
     "'''",
     "include::a.adoc[]",
@@ -130,6 +136,13 @@ proptest! {
 
     #[test]
     fn generated_documents_embed_without_locks(source in document()) {
+        embedded(&source);
+    }
+
+    /// Paragraphs of inline markup characters: the inline reading is well
+    /// formed whatever the parser makes of them, and never locks.
+    #[test]
+    fn inline_markup_embeds(source in "[ab *_`+#^~{}\\[\\]<>:/.'\\\\\n-]{0,60}") {
         embedded(&source);
     }
 

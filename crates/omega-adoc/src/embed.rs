@@ -23,10 +23,10 @@
 //!   that holds it to the end of the document, the text is one
 //!   `TWO_LINE_HEADING` opaque, so no structure the parser got wrong is
 //!   reported (see [`two_line_heading`]).
-//! - **Inline content** is coarse at this stage: a paragraph's or title's
-//!   text is a `Text` node only where no inline construct, replacement or
-//!   attribute reference can start in it (see [`plain`]); otherwise it is one
-//!   `INLINE` opaque.
+//! - **Inline content**: text where no inline construct can start in it
+//!   (see [`plain`]); otherwise the parser's inline tree read into Ω's inline
+//!   kinds, with the constructs Ω doesn't read as inline opaques (see
+//!   [`crate::inline`]); and where that reading fails, one `INLINE` opaque.
 //! - **Leaf blocks** with block attribute or title lines (`[%hardbreaks]`,
 //!   `.Title`), or with a directive line inside, are opaque whole, because
 //!   those lines can change what the content means. The exception is a
@@ -54,6 +54,7 @@ use std::ops::Range;
 use omega_core::{Block, Embed, Kind, NodeId, Reading, Tree};
 use rowan::NodeOrToken;
 
+use crate::inline::{self, Piece, Seed};
 use crate::pass::{self, Line};
 use crate::{Adoc, SyntaxKind, SyntaxNode, SyntaxToken};
 
@@ -73,6 +74,7 @@ impl Embed for Adoc {
             source,
             lines: pass::lines(source, 0),
             tree: Tree::new(source.len()),
+            inlines: !inline::sets_inline_attribute(source),
         };
         embedder.document(&cst);
         Reading {
@@ -344,6 +346,9 @@ struct Embedder<'s> {
     source: &'s str,
     lines: Vec<Line>,
     tree: Tree,
+    /// Whether inline structure is read: not in a document that sets an
+    /// attribute changing inline reading ([`inline::INLINE_ATTRIBUTES`]).
+    inlines: bool,
 }
 
 impl Embedder<'_> {
@@ -538,7 +543,8 @@ impl Embedder<'_> {
         self.inline(title, text);
     }
 
-    /// Text where it is [`plain`], else one `INLINE` opaque.
+    /// Text where it is [`plain`], else the inline reading
+    /// ([`crate::inline`]), else one `INLINE` opaque.
     fn inline(&mut self, parent: NodeId, range: Range<usize>) {
         let range = self.trimmed(range);
         let text = &self.source[range.clone()];
@@ -548,8 +554,58 @@ impl Embedder<'_> {
         if plain(text) {
             let id = self.tree.push(parent, Kind::Text, vec![range]);
             self.tree.set_attr(id, "value", text_value(text));
-        } else {
-            self.opaque(parent, "INLINE", range);
+            return;
+        }
+        let seed = Seed::new(self.source, &self.lines, range.clone());
+        match self.inlines.then(|| inline::read(&seed.text)).flatten() {
+            Some(pieces) => self.pieces(parent, &pieces, &seed),
+            None => {
+                self.opaque(parent, "INLINE", range);
+            }
+        }
+    }
+
+    /// The inline reading's pieces as nodes, their spans mapped from the
+    /// seed back to the source.
+    fn pieces(&mut self, parent: NodeId, pieces: &[Piece], seed: &Seed) {
+        for piece in pieces {
+            let span = piece.span();
+            let span = seed.to_source(span.start)..seed.to_source(span.end);
+            let (kind, children) = match piece {
+                Piece::Text(value, _) => {
+                    let id = self.tree.push(parent, Kind::Text, vec![span]);
+                    self.tree.set_attr(id, "value", value.clone());
+                    continue;
+                }
+                Piece::Code(value, _) => {
+                    let id = self.tree.push(parent, Kind::InlineCode, vec![span]);
+                    self.tree.set_attr(id, "value", value.clone());
+                    continue;
+                }
+                Piece::Break(_) => {
+                    self.tree.push(parent, Kind::HardBreak, vec![span]);
+                    continue;
+                }
+                Piece::Opaque(kind, _) => {
+                    self.tree.push(
+                        parent,
+                        Kind::Opaque {
+                            format: "adoc",
+                            kind: (*kind).to_owned(),
+                        },
+                        vec![span],
+                    );
+                    continue;
+                }
+                Piece::Strong(children, _) => (Kind::Strong, children),
+                Piece::Emphasis(children, _) => (Kind::Emphasis, children),
+                Piece::Link(_, children, _) => (Kind::Link, children),
+            };
+            let id = self.tree.push(parent, kind, vec![span]);
+            if let Piece::Link(target, _, _) = piece {
+                self.tree.set_attr(id, "target", target.clone());
+            }
+            self.pieces(id, children, seed);
         }
     }
 
@@ -913,7 +969,7 @@ Section:1
     }
 
     #[test]
-    fn text_is_decoded_only_where_no_inline_construct_can_start() {
+    fn plain_text_is_text_and_the_rest_is_read_by_the_inline_reader() {
         assert_eq!(
             sem(
                 "plain words,\n  over two lines.\n\nwith *bold*\n\ndon't\n\na -- b\n\nsee https://x.org\n"
@@ -922,14 +978,24 @@ Section:1
 Paragraph
   Text value=\"plain words,\\nover two lines.\"
 Paragraph
-  Opaque:INLINE
+  Text value=\"with \"
+  Strong
+    Text value=\"bold\"
 Paragraph
-  Opaque:INLINE
+  Text value=\"don’t\"
 Paragraph
-  Opaque:INLINE
+  Text value=\"a\\u{2009}—\\u{2009}b\"
 Paragraph
-  Opaque:INLINE
+  Text value=\"see \"
+  Link target=\"https://x.org\"
+    Text value=\"https://x.org\"
 "
+        );
+        // A document that sets an attribute changing inline reading keeps
+        // each text whole.
+        assert_eq!(
+            sem(":compat-mode:\n\nwith *bold*\n"),
+            "Opaque:HEADER\nParagraph\n  Opaque:INLINE\n"
         );
     }
 

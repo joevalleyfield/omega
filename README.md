@@ -171,7 +171,7 @@ when the server ends is stopped (proposed;
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.38.1, upstream `d6e8eae2` plus six local fixes) | Byte-exact on 22/22 corpus Markdown files, and 136/136 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Observed 2026-12-09: every example of the CommonMark 0.31.2 and GFM 0.29 specs (1,324) prints back in all three flavors, and so does every one of 13,974 distinct real documents in CommonMark and GFM; Pandoc panics on 3 of those (inline punctuation, `inlines/core.rs`), and its inputs of that kind open as [locked blocks](#locked-blocks) (a panic locks the whole file). Against the references over the same documents CommonMark differs in block structure from cmark-gfm in 18: 16 where markdown-it agrees with Ω (a closing tag right after a list item's text) and 2 with lone CR line endings, which Ω does not read as line ends. GFM differs in the same 18, one alert quote, and 17 with front matter or math. Pandoc differs from `pandoc` in 15: raw HTML and rare shapes. Misreadings that print back are known and nothing contains them; among them, lone CR line endings, noted above. Text that fails the checks opens as locked blocks, which doesn't repair the parser. The tests of locked blocks fail the front end by a mark (`omega-md`'s `test-failures` feature) and don't rest on a parser bug; `crates/omega-md/tests/canary.rs` lists the real failures. Measure with `tools/md_parse_check.py` and `tools/spec_examples.py`. See `tasks/open/261126-lossy-markdown-parses.md` and `tasks/open/261013-panache-local-fixes.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
-| AsciiDoc front end (`omega-adoc`, stage 0, on Ω's fork of `asciidoc-parser` 0.32.0) | Print-back, `omega tree` and `omega sem` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Two-line (man-page-style) headings read as sections through Ω's fork of the parser, which adds that one rule (`tasks/closed/261220-asciidoc-parser-fork.md`): over git's 852 files `omega sem` finds 3,988 section titles, where Asciidoctor counts 3,987 sections, and leaves no file unread. The semantic tree is conservative: inline markup and most block kinds are opaque. No structural oracle yet. Every other command refuses an `.adoc` file. |
+| AsciiDoc front end (`omega-adoc`, stage 0, on Ω's fork of `asciidoc-parser` 0.32.0) | Print-back, `omega tree` and `omega sem` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Two-line (man-page-style) headings read as sections through Ω's fork of the parser, which adds that one rule (`tasks/closed/261220-asciidoc-parser-fork.md`): over git's 852 files `omega sem` finds 3,988 section titles, where Asciidoctor counts 3,987 sections, and leaves no file unread. The semantic tree is conservative: most block kinds are opaque; inline markup is read into strong, emphasis, code, links and hard breaks, with attribute references, macros, cross references and the rest opaque piece by piece (`tasks/closed/261221-adoc-inline-structure.md`; measured against Asciidoctor's HTML for git's documentation). No structural oracle yet. Every other command refuses an `.adoc` file. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (45 files) and the project's own documents (195 files in all, 2026-12-20). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
@@ -3462,8 +3462,9 @@ mismatches.
 *Proposed, 2026-12-19* (`tasks/open/261218-asciidoc-third-format.md`; parser
 choice and measurements in `tasks/closed/261218-choose-asciidoc-parser.md`).
 Of this section only stage 0 of the front end is built (print-back,
-`omega tree` and `omega sem`, `tasks/closed/261220-omega-adoc-stage-0.md` and
-`tasks/closed/261220-omega-adoc-sem.md`); every carrier is a
+`omega tree` and `omega sem`, `tasks/closed/261220-omega-adoc-stage-0.md`,
+`tasks/closed/261220-omega-adoc-sem.md` and
+`tasks/closed/261221-adoc-inline-structure.md`); every carrier is a
 proposal until L3 tests over real documents prove it. AsciiDoc joins Markdown and rST as a third
 format; it is not an rST dialect: its block grammar (`=` heading prefixes,
 delimited blocks, `[attr]` lines) and inline grammar (constrained and
@@ -3597,10 +3598,73 @@ opaque (`Opaque:adoc:KIND`, by the CST's kind name) rather than guess:
   the text from its top-level block to the end one `TWO_LINE_HEADING` opaque,
   and `omega sem` says so on standard error (none in git's 852 files;
   `tasks/closed/261220-asciidoc-parser-fork.md`).
-- *Inline content* is coarse: a paragraph's or title's text is a `Text` node
-  only when no inline mark, macro, attribute reference, replacement (`--`,
-  `...`, `(C)`, `->`, the typographic apostrophe) or autolink can start in it;
-  otherwise it is one `INLINE` opaque. Inline structure is the next slice.
+- *Inline content* (*decided (cycle), 2026-12-21*,
+  `tasks/closed/261221-adoc-inline-structure.md`; tests in
+  `crates/omega-adoc/src/inline.rs`) is the parser's inline tree, read into
+  the kinds Markdown and rST use. The parser reads a *seed*: the paragraph's or
+  title's lines without their indentation and trailing whitespace, joined by
+  line feeds, with a map from each seed line back to the source, so an
+  indented or hanging-indent paragraph gets true spans too (the parser's own
+  spans for those are not trusted). What is read:
+  - `*strong*` and `**strong**` → `Strong`; `_emphasis_` and `__emphasis__`
+    → `Emphasis`, nested as written, when they carry no role, id or
+    attribute (`[.role]*x*` is not plain strong).
+  - `` `code` `` → `InlineCode`, when its content is text alone (a `+…+`
+    passthrough inside it, the literal-monospace idiom, is text); a code span
+    with markup inside is opaque, since `InlineCode` holds a value and no
+    children.
+  - URLs (`https://x`, `https://x[text]`, `<https://x>`), `link:` and
+    `mailto:` macros and bare e-mail addresses → `Link` with the target as
+    written (`mailto:` added for an address), when the link carries no
+    attributes (window, role, id). Its children are its text, or the address
+    as written when it has none.
+  - A trailing ` +` → `HardBreak`, its span through the line ending.
+  - `Text` values are the reader's text: replacements decoded as Asciidoctor
+    decodes them (`--` between words an em dash and a zero-width space,
+    `...` an ellipsis, `(C)` ©, the apostrophe between letters ’, arrows),
+    character references decoded (`&amp;`, `&#8217;`, `&#x2014;`), escaping
+    backslashes dropped; soft breaks, trimming and runs by the shared
+    conventions on `Kind`.
+
+  What stays an inline opaque, each holding exactly its source and named for
+  what it is (opaque kind names, not node kinds; no node kind is added): an
+  attribute reference with the rest of the word it stands in and any `[…]`
+  right after (`ATTRIBUTE_REFERENCE`: its value is computation, and it can
+  complete a URL or macro with the text around it); a link or code span with
+  a reference in it (as one `ATTRIBUTE_REFERENCE`); text shaped like an
+  inline macro that the parser left as text, such as `kbd:[…]` or an
+  extension's `linkgit:git-config[1]` (`MACRO`: an extension can define
+  any name); passthroughs outside a code span (`PASSTHROUGH`); cross
+  references `<<id>>` and `xref:` (`XREF`, as Markdown's reference links are
+  opaque); marks, superscripts, subscripts, smart-quote spans, code spans
+  with markup inside and anything with a role, id or attribute (`SPAN`); a
+  named entity other than the XML five (`CHARACTER_REFERENCE`); images,
+  footnotes, anchors, index terms, UI macros and `stem:` (`IMAGE`,
+  `FOOTNOTE`, `ANCHOR`, `INDEX_TERM`, `UI_MACRO`, `STEM`); and an em dash
+  the parser makes of `--` where Asciidoctor wouldn't, before a third `-`
+  (`REPLACEMENT`; a parser divergence, pinned by a canary test).
+  The whole text stays one `INLINE` opaque, as before, where the seed doesn't
+  read as one plain paragraph or holds a `//` comment line, where the parser's nodes leave a gap that is
+  not an escaping backslash or say something Ω can't place, and in a document
+  that sets an attribute changing inline reading (`compat-mode`,
+  `hardbreaks`, `hardbreaks-option`, `hide-uri-scheme`). A
+  document is read under the default attributes: what a build sets outside the
+  file (git's builds pass attributes on the command line) is not in the
+  reading.
+
+  *Measured* (2026-12-21, `tools/adoc_inline_oracle.py`, git 2.53.0's 852
+  documentation files): the text of 9,845 of 24,315 paragraphs and titles
+  was one `INLINE` opaque before; now 8 are (the parser's spans overlap, the
+  text read alone would be a list, or a `//` comment line sits inside the
+  paragraph, which Asciidoctor drops and the parser keeps), and the rest is
+  read, with 1,584 inline opaques of their own. Against Asciidoctor 2.0.23's HTML for the 264 files that
+  have it, 6,048 of the 7,359 paragraphs read with no opaque inside are found
+  exactly and 461 more when `<code>` and `<em>` tags are ignored (git's build
+  rewrites code spans with an extension of its own). Of the 846 not found,
+  811 hold a construct that `compat-mode`, which git's build sets, reads
+  differently from the defaults; the 35 others are mail headers and man-page
+  `NAME` lines the build treats specially, git's code-span rewriting, and
+  six `` `x`'s `` possessives whose default reading is unverified.
 - *Leaf blocks* with block attribute or title lines, or a directive line
   inside, are opaque whole, because `[%hardbreaks]`, `[subs=…]` and a
   conditional change what the content means. A listing's lone `[source,LANG]`

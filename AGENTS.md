@@ -220,6 +220,11 @@ counts the files that print back, the places the parser's tree had to be
 repaired, with `--variants` the same files read with CRLF, a byte order
 mark and no final newline, and with `--sem` the semantic trees (malformed,
 locked, unread from a two-line heading on, node kinds).
+`python3 tools/adoc_inline_oracle.py [-v] DIR` compares `omega sem`'s inline
+reading with Asciidoctor's HTML for each `.adoc` that has one beside it
+(git's installed documentation has 264); a report, not a gate (build
+attributes such as git's `compat-mode` aren't in Ω's reading). It runs
+`target/release/omega` unless `--omega` names another.
 
 Spec print-back gate: `python3 tools/spec_examples.py gate` sends every example
 input of the CommonMark 0.31.2 and GFM 0.29 specs through `omega-md` in all

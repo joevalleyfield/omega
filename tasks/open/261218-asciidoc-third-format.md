@@ -9,7 +9,7 @@ Parent: `261011-omega-requirements`
 Depends on:
 Blocks:
 Blocked by:
-Related: `261218-choose-asciidoc-parser` (closed); `261220-omega-adoc-stage-0`; `261220-omega-adoc-sem`; `261011-omega-rst-parser`; `261011-choose-rst-concrete-syntax-parser`
+Related: `261218-choose-asciidoc-parser` (closed); `261220-omega-adoc-stage-0`; `261220-omega-adoc-sem`; `261221-adoc-inline-structure`; `261011-omega-rst-parser`; `261011-choose-rst-concrete-syntax-parser`
 
 # AsciiDoc as a third format
 
@@ -19,6 +19,7 @@ Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the f
 - observed (2026-12-18): nothing in the repository mentioned AsciiDoc: no task, no README row, no dependency entry. Since 2026-12-19 there are the two tasks, a dependency row, a patch draft (`docs/upstream/asciidoc-parser/`) and the README draft below.
 - observed: the README's Ω model and laws cover Markdown and rST; its original mismatch matrix is CommonMark × rST. The draft AsciiDoc section ("AsciiDoc (proposed)", under the escape hatches) adds a three-way matrix, escape hatches, the levels question, directive lines and the spellings to inventory.
 - observed (2026-12-20): `crates/omega-adoc` reads `.adoc` files into a lossless CST over the unmodified crate (stage 0, `261220-omega-adoc-stage-0`): `omega roundtrip adoc` and `omega tree FILE.adoc`; 852/852 files of git's documentation print back, also with CRLF, a BOM and no final newline.
+- observed (2026-12-21): `omega sem FILE.adoc` reads inline markup into Ω's inline kinds, with the constructs it doesn't read opaque piece by piece (`261221-adoc-inline-structure`).
 - observed (2026-12-20): `omega sem FILE.adoc` reads the semantic tree through `omega_core::Embed`, into existing node kinds only, conservatively (`261220-omega-adoc-sem`): inline content is `Text` or one opaque, most block kinds opaque, and the text from the first two-line heading on one `TWO_LINE_HEADING` opaque until the fork (800 of git's 852 files). Every other command refuses `.adoc`.
 - inferred: AsciiDoc is not an rST dialect. Its block grammar (`=` heading prefixes, delimited blocks, `[attr]` lines) and inline grammar (constrained and unconstrained forms) differ from rST's at every construct. Reuse with `omega-rst` happens at the Ω side (semantic tree, trivia and styles, residual, harness), not in the grammar. How much of that layer is factored out of the format crates is **unverified**.
 - inferred: the likely opaque constructs, under "Opaque over wrong", are attribute entries, conditionals (`ifdef`), `include::` and block macros.
@@ -35,7 +36,7 @@ Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the f
 
 ## Known Facts / Assumptions / Unknowns
 - observed: a parser spike is recorded in `tasks/closed/261218-choose-asciidoc-parser.md`.
-- unknown: whether Asciidoctor can serve as an oracle for block structure the way docutils does (`tools/rst_oracle.py`).
+- unknown: whether Asciidoctor can serve as an oracle for block structure the way docutils does (`tools/rst_oracle.py`). observed (2026-12-21): no Asciidoctor is installed here, but git's installed documentation carries Asciidoctor 2.0.23's HTML for 264 files, which `tools/adoc_inline_oracle.py` uses for inline reading (rendered with git's `compat-mode` and extensions).
 - unknown: the corpus. Candidates are Asciidoctor's own test documents and the user's own files (`tools/harvest.py` could count them).
 
 ## Investigations
@@ -70,5 +71,6 @@ Requirements parent for adding AsciiDoc to Ω after Markdown and rST: what the f
 - Done 2026-12-20 for the CST: each directive line is one `DIRECTIVE` node in the innermost block around it (`261220-omega-adoc-stage-0`, decided (cycle)). For the semantic tree's stage 0, a directive between blocks is a `DIRECTIVE` opaque and one inside a paragraph, listing or list makes that block opaque whole (`261220-omega-adoc-sem`, decided (cycle)). **Still open**: one node, or trivia between lines when a directive sits inside a paragraph.
 - Done 2026-12-20: the first implementation follow-on, `omega-adoc` stage 0 (print-back and `omega tree`; `omega sem` moved to the next slice).
 - Done 2026-12-20: `omega sem` for AsciiDoc (`261220-omega-adoc-sem`).
-- Next slices: ~~the setext fork~~ (done locally 2026-12-20, `261220-asciidoc-parser-fork`; the region stays only as a safety net, none hit in git's documentation); inline structure (most AsciiDoc prose is one `INLINE` opaque until then); CST marks for delimiters, markers, attribute lines, titles and terms; mismatch-matrix decisions for description lists, admonitions, example and sidebar blocks and tables, which are opaque in the semantic tree until then; an Asciidoctor oracle, also to measure the verbatim cases `sem` leaves opaque (blank edge lines, tabs, trailing whitespace, `[source]` without a language) and lists numbered from other than 1; spellings and views into Markdown and rST (`261220-omega-adoc-stage-0` and `261220-omega-adoc-sem`, Open Fronts).
+- Done 2026-12-21: inline structure (`tasks/closed/261221-adoc-inline-structure.md`): strong, emphasis, code, links and hard breaks read through the parser's inline tree on a seed mapped back to the source; attribute references, macros, cross references, passthroughs and marks opaque piece by piece; `INLINE` 9,845 → 8 over git's documentation; measured against Asciidoctor's HTML (`tools/adoc_inline_oracle.py`). Its remainders: reading attributes set outside the file (git's `compat-mode`; a CLI question for the user), matrix decisions for marks, superscript and subscript, cross references, footnotes and `stem:`, code spans with markup inside, the `` `x`'s `` possessive and the parser's dash before `-` (measure with a local Asciidoctor), and the text inside opaque blocks (description lists, admonitions, tables).
+- Next slices: ~~the setext fork~~ (done locally 2026-12-20, `261220-asciidoc-parser-fork`; the region stays only as a safety net, none hit in git's documentation); CST marks for delimiters, markers, attribute lines, titles and terms; mismatch-matrix decisions for description lists, admonitions, example and sidebar blocks and tables, which are opaque in the semantic tree until then; an Asciidoctor oracle, also to measure the verbatim cases `sem` leaves opaque (blank edge lines, tabs, trailing whitespace, `[source]` without a language) and lists numbered from other than 1; spellings and views into Markdown and rST (`261220-omega-adoc-stage-0` and `261220-omega-adoc-sem`, Open Fronts).
 - AsciiMath: no notation in `omega-math`; decide whether `stem` blocks are opaque with a notation tag until it exists.

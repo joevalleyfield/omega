@@ -28,6 +28,7 @@
 //! two-line title's underline, which Ω's fork of the parser reads).
 
 mod embed;
+mod inline;
 mod pass;
 mod tree;
 
