@@ -1,7 +1,11 @@
 //! Measure `omega-adoc` over a directory of `.adoc` files: how many print
 //! back byte for byte, and where the crate's tree had to be repaired.
 //!
-//! `cargo run --release -p omega-adoc --example repairs -- DIR [-v] [--variants]`
+//! `cargo run --release -p omega-adoc --example repairs -- DIR [-v] [--variants] [--sem]`
+//!
+//! `--sem` also reads each file into Ω's semantic tree (`omega sem`) and
+//! counts malformed trees, locked text, files whose text is unread from a
+//! two-line heading on, and the semantic node kinds.
 //!
 //! `--variants` also reads each file with CRLF line endings, with a byte
 //! order mark, and without its final newline, and checks that each variant
@@ -21,8 +25,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let verbose = args.iter().any(|a| a == "-v");
     let variants = args.iter().any(|a| a == "--variants");
+    let sem = args.iter().any(|a| a == "--sem");
+    let mut sem_kinds: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut malformed, mut locked, mut unread) = (0, 0, 0);
     let Some(dir) = args.iter().find(|a| !a.starts_with('-')) else {
-        eprintln!("usage: repairs DIR [-v] [--variants]");
+        eprintln!("usage: repairs DIR [-v] [--variants] [--sem]");
         std::process::exit(2);
     };
     let mut files = Vec::new();
@@ -61,6 +68,36 @@ fn main() {
                 }
             }
         }
+        if sem {
+            use omega_core::{Embed, Kind};
+            let tree = omega_adoc::Adoc.embed(&source);
+            if tree.check(source.len()).is_err() {
+                malformed += 1;
+                println!("MALFORMED {}", path.display());
+            }
+            let mut file_locked = false;
+            for id in tree.preorder() {
+                let key = match &tree.node(id).kind {
+                    Kind::Opaque { kind, .. } => {
+                        if kind == omega_adoc::TWO_LINE_HEADING {
+                            unread += 1;
+                        }
+                        format!("Opaque:{kind}")
+                    }
+                    Kind::Locked { .. } => {
+                        file_locked = true;
+                        "Locked".to_owned()
+                    }
+                    Kind::Section { level } => format!("Section:{level}"),
+                    other => format!("{other:?}"),
+                };
+                *sem_kinds.entry(key).or_default() += 1;
+            }
+            if file_locked {
+                locked += 1;
+                println!("LOCKED {}", path.display());
+            }
+        }
         if variants {
             let nodes = shape(&tree);
             let crlf = source.replace('\n', "\r\n");
@@ -97,6 +134,14 @@ fn main() {
     }
     if variants {
         println!("variants (CRLF, BOM, no final newline): {variant_failures} failed");
+    }
+    if sem {
+        println!(
+            "sem: {malformed} malformed, {locked} with locked text, {unread} unread from a two-line heading on"
+        );
+        for (kind, count) in sem_kinds {
+            println!("  {count:6} {kind}");
+        }
     }
 }
 

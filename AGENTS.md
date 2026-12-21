@@ -209,16 +209,17 @@ fidelity (exit 0 only if everything is exact). Built-in adapters: `identity`
 `exec -- PROGRAM ARGS` for any stdin → stdout tool, and `panache[:FLAVOR]`,
 the Markdown front end in `omega-md`, `rst`, Ω's own rST parser in
 `omega-rst`, and `adoc`, the AsciiDoc front end in `omega-adoc` (stage 0:
-print-back and `tree` only; every other command refuses `.adoc`).
+print-back, `tree` and `sem`; every other command refuses `.adoc`).
 `omega tree FILE.md|FILE.rst|FILE.adoc` dumps the lossless CST,
-`omega sem [--flavor F] FILE.md|FILE.rst` the Ω stage 0 semantic tree, and
+`omega sem [--flavor F] FILE.md|FILE.rst|FILE.adoc` the Ω stage 0 semantic tree, and
 `omega spellings [--flavor F] FILE.md|FILE.rst` how the document spells some
 choices (README, "Spelling inventory"). Parser candidates implement `omega_roundtrip::RoundTrip` in a spike.
 For AsciiDoc outside the repository (git's documentation, say),
-`cargo run --release -p omega-adoc --example repairs -- DIR [-v] [--variants]`
+`cargo run --release -p omega-adoc --example repairs -- DIR [-v] [--variants] [--sem]`
 counts the files that print back, the places the parser's tree had to be
-repaired, and with `--variants` the same files read with CRLF, a byte order
-mark and no final newline.
+repaired, with `--variants` the same files read with CRLF, a byte order
+mark and no final newline, and with `--sem` the semantic trees (malformed,
+locked, unread from a two-line heading on, node kinds).
 
 Spec print-back gate: `python3 tools/spec_examples.py gate` sends every example
 input of the CommonMark 0.31.2 and GFM 0.29 specs through `omega-md` in all

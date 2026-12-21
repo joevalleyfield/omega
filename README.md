@@ -124,7 +124,7 @@ when the server ends is stopped (proposed;
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.38.0, upstream `bb538f5d` plus six local fixes) | Byte-exact on 22/22 corpus Markdown files, and 136/136 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Observed 2026-12-09: every example of the CommonMark 0.31.2 and GFM 0.29 specs (1,324) prints back in all three flavors, and so does every one of 13,974 distinct real documents in CommonMark and GFM; Pandoc panics on 3 of those (inline punctuation, `inlines/core.rs`), and its inputs of that kind open as [locked blocks](#locked-blocks) (a panic locks the whole file). Against the references over the same documents CommonMark differs in block structure from cmark-gfm in 18: 16 where markdown-it agrees with Ω (a closing tag right after a list item's text) and 2 with lone CR line endings, which Ω does not read as line ends. GFM differs in the same 18, one alert quote, and 17 with front matter or math. Pandoc differs from `pandoc` in 15: raw HTML and rare shapes. Misreadings that print back are known and nothing contains them; among them, lone CR line endings, noted above. Text that fails the checks opens as locked blocks, which doesn't repair the parser. The tests of locked blocks fail the front end by a mark (`omega-md`'s `test-failures` feature) and don't rest on a parser bug; `crates/omega-md/tests/canary.rs` lists the real failures. Measure with `tools/md_parse_check.py` and `tools/spec_examples.py`. See `tasks/open/261126-lossy-markdown-parses.md` and `tasks/open/261013-panache-local-fixes.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
-| AsciiDoc front end (`omega-adoc`, stage 0, on `asciidoc-parser` 0.32.0 unmodified) | Print-back and `omega tree` only (`tasks/closed/261220-omega-adoc-stage-0.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Blocks are the crate's, so two-line headings, which it does not read, misstructure old man-page-style files until Ω's fork carries the setext patch; no structural oracle yet. Every other command refuses an `.adoc` file. |
+| AsciiDoc front end (`omega-adoc`, stage 0, on `asciidoc-parser` 0.32.0 unmodified) | Print-back, `omega tree` and `omega sem` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Blocks are the crate's, so two-line headings, which it does not read, misstructure old man-page-style files until Ω's fork carries the setext patch; `omega sem` shows the text from the first one on as one opaque node instead ([semantic tree](#asciidoc-proposed)), which is 800 of git's 852 files. The semantic tree is conservative: inline markup and most block kinds are opaque. No structural oracle yet. Every other command refuses an `.adoc` file. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (45 files) and the project's own documents (195 files in all, 2026-12-20). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
@@ -2801,8 +2801,9 @@ mismatches.
 
 *Proposed, 2026-12-19* (`tasks/open/261218-asciidoc-third-format.md`; parser
 choice and measurements in `tasks/closed/261218-choose-asciidoc-parser.md`).
-Of this section only stage 0 of the front end is built (print-back and
-`omega tree`, `tasks/closed/261220-omega-adoc-stage-0.md`); every carrier is a
+Of this section only stage 0 of the front end is built (print-back,
+`omega tree` and `omega sem`, `tasks/closed/261220-omega-adoc-stage-0.md` and
+`tasks/closed/261220-omega-adoc-sem.md`); every carrier is a
 proposal until L3 tests over real documents prove it. AsciiDoc joins Markdown and rST as a third
 format; it is not an rST dialect: its block grammar (`=` heading prefixes,
 delimited blocks, `[attr]` lines) and inline grammar (constrained and
@@ -2913,6 +2914,51 @@ directive inside a paragraph is one node or trivia between its lines. The
 opaque-node smell ("opaque carriers are a smell") applies, but these are
 computation by definition, so the node stays until a task shows a structure Ω
 can model instead.
+
+**The semantic tree, stage 0** (*decided (cycle), 2026-12-20*,
+`tasks/closed/261220-omega-adoc-sem.md`; tests in
+`crates/omega-adoc/src/embed.rs`). `omega sem FILE.adoc` reads the stage 0 CST
+into the existing node kinds and adds none. What it maps, and what it keeps
+opaque (`Opaque:adoc:KIND`, by the CST's kind name) rather than guess:
+
+- *Sections* by the rule in "Levels": the level is the marker count, and a
+  header's `= Title` is a level-1 section holding the rest of the document up
+  to the next level-1 section. The header's other lines (author, revision,
+  attribute entries) are one `HEADER` opaque after the title; attribute and
+  anchor lines above a section title are a `BLOCK_ATTRIBUTES` opaque just
+  before the section, as rST's label targets are.
+- *Two-line headings*, until the fork: from the top-level block that holds the
+  first one (by Asciidoctor's test: an underline of one of `=` `-` `~` `^` `+`
+  within one character of the title's length, outside a verbatim block and
+  not a delimited block's closing line) to the end of the document, the text
+  is one `TWO_LINE_HEADING` opaque, and `omega sem` says so on standard
+  error, rather than report the structure the unmodified parser gives.
+- *Inline content* is coarse: a paragraph's or title's text is a `Text` node
+  only when no inline mark, macro, attribute reference, replacement (`--`,
+  `...`, `(C)`, `->`, the typographic apostrophe) or autolink can start in it;
+  otherwise it is one `INLINE` opaque. Inline structure is the next slice.
+- *Leaf blocks* with block attribute or title lines, or a directive line
+  inside, are opaque whole, because `[%hardbreaks]`, `[subs=…]` and a
+  conditional change what the content means. A listing's lone `[source,LANG]`
+  line is its `language`.
+- *Code blocks*: `----` listings, `` ``` `` fences with a language, `....`
+  literal blocks and indented literal paragraphs (dedented), unless a line
+  holds a tab, trailing whitespace or a callout, or the content starts or ends
+  with a blank line, where Asciidoctor's reading is not measured.
+- *Lists*: bullet lists with one marker throughout (with `task` for `[x]`,
+  `[*]` and `[ ]`) and ordered lists numbered by `.` or from `1.`; `+`
+  continuation lines are trivia. Description, callout and other numbered
+  lists are opaque, and so is a list with attribute lines or a directive line
+  between its items.
+- *Block quotes* delimited by `____` with no attribute line; `'''` and the
+  Markdown-style breaks are thematic breaks; `//` comment paragraphs are a
+  `COMMENT` opaque.
+- *Directive lines* between blocks are `DIRECTIVE` opaques where they stand.
+  Inside a paragraph the paragraph is opaque, which keeps the open question
+  under "Directive lines" open rather than settling it.
+- Everything else (admonitions, example, sidebar, open, verse, pass, stem and
+  comment blocks, tables, media, breaks, attribute entries, discrete headings)
+  is an opaque node of its CST kind.
 
 **AsciiDoc spellings to inventory** (*proposed*, for `omega spellings`):
 the heading form by depth (single-line, two-line, and for single-line

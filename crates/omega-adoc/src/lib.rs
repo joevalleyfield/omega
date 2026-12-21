@@ -1,4 +1,5 @@
-//! AsciiDoc embedding into Ω. Stage 0: a lossless CST and its print-back.
+//! AsciiDoc embedding into Ω. Stage 0: a lossless CST, its print-back, and
+//! a first semantic tree.
 //!
 //! Block structure comes from `asciidoc-parser` (decision record:
 //! `tasks/closed/261218-choose-asciidoc-parser.md`), unmodified for now, behind
@@ -15,16 +16,24 @@
 //! `parse(s).to_string() == s` for every input, whatever the crate reports;
 //! where its tree can't be taken as it is, [`parse_with_repairs`] says how.
 //!
+//! The semantic tree (`omega sem`) is read off the CST by [`Adoc`]'s
+//! `omega_core::Embed` implementation (`embed.rs`,
+//! `tasks/closed/261220-omega-adoc-sem.md`), conservatively: what it can't
+//! map faithfully to Ω's node kinds is opaque.
+//!
 //! What stage 0 does not do (`tasks/closed/261220-omega-adoc-stage-0.md`):
 //! inline structure (paragraph text is one `TEXT` token per line), marks for
 //! delimiter lines, list markers, attribute lines, block titles and
-//! description-list terms (they are gap text inside their block), two-line
-//! headings (the crate reads them as a paragraph until Ω's fork carries the
-//! setext patch), and the semantic tree.
+//! description-list terms (they are gap text inside their block), and
+//! two-line headings (the crate reads them as a paragraph until Ω's fork
+//! carries the setext patch; the semantic tree holds the text from the first
+//! one on as one opaque node).
 
+mod embed;
 mod pass;
 mod tree;
 
+pub use embed::TWO_LINE_HEADING;
 pub use tree::Repair;
 
 use asciidoc_parser::Parser;

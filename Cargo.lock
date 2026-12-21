@@ -349,6 +349,7 @@ name = "omega-adoc"
 version = "0.0.0"
 dependencies = [
  "asciidoc-parser",
+ "omega-core",
  "omega-roundtrip",
  "proptest",
  "rowan",

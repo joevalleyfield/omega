@@ -17,7 +17,7 @@ use omega_style::{Config, Value as StyleValue};
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega tree [--flavor FLAVOR] FILE.md|FILE.rst|FILE.adoc
-       omega sem [--flavor FLAVOR] [--values] [--text] FILE.md|FILE.rst
+       omega sem [--flavor FLAVOR] [--values] [--text] FILE.md|FILE.rst|FILE.adoc
        omega delete [--flavor FLAVOR] FILE.md|FILE.rst N
        omega insert [--flavor FLAVOR] FILE PARENT_ROW INDEX|end TEXT
        omega insert [--flavor FLAVOR] FILE ITEM_ROW sub TEXT
@@ -53,13 +53,13 @@ ADAPTER:
   panache[:FLAVOR]      Markdown front end (panache-parser); FLAVOR is
                         commonmark (default), gfm or pandoc
   rst                   reStructuredText front end (omega-rst)
-  adoc                  AsciiDoc front end (omega-adoc; stage 0: print-back only)
+  adoc                  AsciiDoc front end (omega-adoc; stage 0: print-back, tree and sem)
   exec -- PROGRAM ARGS  runs PROGRAM as a stdin -> stdout filter
 
 tree prints the lossless CST of a .md (default flavor commonmark), .rst or
-.adoc file. AsciiDoc is at stage 0: roundtrip and tree read .adoc files, and
-every other command refuses them (exit 2). README, \"AsciiDoc (proposed)\".
-sem prints the semantic tree (Ω stage 0) of a .md or .rst file, one node per
+.adoc file. AsciiDoc is at stage 0: roundtrip, tree and sem read .adoc files,
+and every other command refuses them (exit 2). README, \"AsciiDoc (proposed)\".
+sem prints the semantic tree (Ω stage 0) of a .md, .rst or .adoc file, one node per
 line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
 `Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges; --values adds
 each node's attributes as key=JSON-string pairs. --text prints
@@ -160,6 +160,7 @@ fn main() -> ExitCode {
     if let Some(command) = args.first()
         && command != "roundtrip"
         && command != "tree"
+        && command != "sem"
         && args[1..]
             .iter()
             .any(|arg| Format::from_path(std::path::Path::new(arg)) == Some(Format::AsciiDoc))
@@ -453,21 +454,23 @@ fn sem(args: &[String]) -> ExitCode {
             [path] => break path,
             _ => {
                 return usage_error(Some(
-                    "sem takes [--flavor FLAVOR] [--values] [--text] FILE.md|FILE.rst",
+                    "sem takes [--flavor FLAVOR] [--values] [--text] FILE.md|FILE.rst|FILE.adoc",
                 ));
             }
         }
     };
     let format = Format::from_path(std::path::Path::new(path));
     if format.is_none() {
-        return usage_error(Some("sem needs a .md or .rst file"));
+        return usage_error(Some("sem needs a .md, .rst or .adoc file"));
     }
     match std::fs::read_to_string(path) {
         Ok(source) => {
             let tree = match format {
                 Some(Format::Rst) => omega_core::Embed::embed(&Rst, &source),
+                Some(Format::AsciiDoc) => omega_core::Embed::embed(&Adoc, &source),
                 _ => omega_core::Embed::embed(&Panache::new(flavor), &source),
             };
+            unread_two_line_heading(path, &tree, &source);
             if let Err(problem) = tree.check(source.len()) {
                 eprintln!("omega: {path}: malformed semantic tree: {problem}");
                 return ExitCode::from(1);
@@ -1827,11 +1830,28 @@ fn json_string(text: &str) -> String {
     out
 }
 
-/// Every command but `roundtrip` and `tree` refuses an AsciiDoc file until
+/// Say where an AsciiDoc document's text stops being read because of a
+/// two-line heading, which `omega-adoc` doesn't read until its parser fork
+/// lands: from there on `sem` shows one opaque node, not a wrong structure.
+fn unread_two_line_heading(path: &str, tree: &omega_core::Tree, source: &str) {
+    let unread = tree.preorder().into_iter().find(|&n| {
+        matches!(&tree.node(n).kind, omega_core::Kind::Opaque { format: "adoc", kind }
+            if kind == omega_adoc::TWO_LINE_HEADING)
+    });
+    if let Some(node) = unread {
+        let at = tree.node(node).extent().start;
+        let line = source[..at].matches('\n').count() + 1;
+        eprintln!(
+            "omega: {path}:{line}: a two-line heading: from here on the text is one opaque node, because omega-adoc doesn't read two-line headings yet"
+        );
+    }
+}
+
+/// Every command but `roundtrip`, `tree` and `sem` refuses an AsciiDoc file until
 /// its stage reaches that command (`tasks/closed/261220-omega-adoc-stage-0.md`).
 fn asciidoc_not_yet(command: &str) -> ExitCode {
     eprintln!(
-        "omega: {command} doesn't read AsciiDoc yet (stage 0 has `omega roundtrip adoc` and `omega tree FILE.adoc`)"
+        "omega: {command} doesn't read AsciiDoc yet (stage 0 has `omega roundtrip adoc`, `omega tree FILE.adoc` and `omega sem FILE.adoc`)"
     );
     ExitCode::from(2)
 }

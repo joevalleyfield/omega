@@ -1,12 +1,13 @@
 [package]
 name = "omega-adoc"
-description = "AsciiDoc embedding into Ω (stage 0: lossless CST and print-back)."
+description = "AsciiDoc embedding into Ω (stage 0: lossless CST, print-back and semantic tree)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+omega-core.workspace = true
 omega-roundtrip.workspace = true
 # The AsciiDoc front end's parser (tasks/closed/261218-choose-asciidoc-parser.md).
 # Unmodified from crates.io for stage 0. Exact version: the crate moves quickly

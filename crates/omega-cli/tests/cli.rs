@@ -116,8 +116,7 @@ fn tree_reads_asciidoc_and_other_commands_refuse_it() {
     );
     assert!(text.contains("DIRECTIVE@"), "{text}");
     for args in [
-        &["sem", file][..],
-        &["spellings", file],
+        &["spellings", file][..],
         &["view", "--as", "md", file],
         &["delete", file, "1"],
         &["replace", file, "1", "x"],
@@ -130,6 +129,37 @@ fn tree_reads_asciidoc_and_other_commands_refuse_it() {
             "{args:?}: {said}"
         );
     }
+}
+
+#[test]
+fn sem_reads_asciidoc() {
+    let out = omega(&["sem", "--values", "corpus/adoc/handwritten/bom-crlf.adoc"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = stdout(&out);
+    assert!(
+        text.starts_with(
+            "0 Document 0..124\n1 Section:1 3..124\n2 Title 5..17\n3 Text 5..17 value=\"BOM and CRLF\"\n2 Opaque:adoc:HEADER 19..31\n2 Section:2 35..124\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("CodeBlock 103..124 value=\"listing\\u000a\""),
+        "{text}"
+    );
+    assert!(out.stderr.is_empty());
+
+    // A two-line heading: the rest is one opaque node, and stderr says so.
+    let out = omega(&["sem", "corpus/adoc/handwritten/two-line-headings.adoc"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        stdout(&out),
+        "0 Document 0..348\n1 Opaque:adoc:TWO_LINE_HEADING 0..347\n"
+    );
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("two-line-headings.adoc:1: a two-line heading"),
+        "{said}"
+    );
 }
 
 #[test]
