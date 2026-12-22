@@ -5,9 +5,9 @@
 
 ## Current Focus (manual triage)
 
-*Engineer, 2026-12-22, scheduled maintenance cycle (parser fork).*
+*PM, 2026-12-22, fourteenth scheduled cycle (parser fork maintenance).*
 
-**`omega` in `../panache-omega` is now `09ed5151`: upstream `f9ee0432` (`panache-parser` 0.38.1, only the version and changelog changed in the parser crate) plus our six patches, all still needed** (old tip `omega-pre-f9ee0432`; run record `tasks/recurring/runs/261222-panache-fork-maintenance.md`; task `261013-panache-local-fixes`). The three fork branches are pushed and Ω pins `09ed5151`. Fork tests 8134 passed; `scripts/check.sh` against the pinned dependency passed. Maintenance count: 0.
+**The Markdown parser Ω uses is up to date with upstream again, and nothing changes for an operator.** Upstream made one release and a few dependency bumps without touching parser code, so Ω reads documents as before. Our six fixes are still needed and carried unchanged. All checks pass against the new pin, and the fork's branches are pushed (task `261013-panache-local-fixes`; run record `tasks/recurring/runs/261222-panache-fork-maintenance.md`). The fork's GitHub checks have not run since 2026-12-10, nightly ones included; cause unknown. **Still waiting on you:** whether to store a style selector plus exceptions yet. **Next in line (proposed):** the blocks that `show` prints and `replace` refuses (`261221-replace-refuses-own-text`). Maintenance count: 0.
 
 *PM, 2026-12-21, thirteenth scheduled cycle (agents: reading one block).*
 
