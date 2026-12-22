@@ -262,6 +262,13 @@ Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-sc
   unneeded where the text conforms and needed where it doesn't. To "that might
   work" and then "Sure thing".
 
+- **Styles proceed; the source is not thrown away. Decided (user,
+  2026-12-22):** asked whether Ω should start storing a style name plus
+  exceptions, the user answered that this didn't need a decision: "Styles are
+  where we're going, original source isn't meant to be thrown away." So work on
+  styles doesn't wait for a go-ahead to store. Inferred: a stored form, where
+  one is ever needed, doesn't stand in for the user's file.
+
 ### Line endings as a style dimension (tentative, from `261201-line-ending-dialects`, closed 2026-12-13)
 
 - **tentatively decided (user, 2026-12-13):** the default for a line a write adds in a mixed document is to copy the line before it (README, "Line endings"). Letting a style say which ending a document or section uses is a later dimension, wanted only for a deliberate change such as normalizing a mixed file to LF, which is a release of trivia and belongs here. Not built; no slice depends on it.
@@ -286,4 +293,4 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. Slices 5a to 5e are done. A stored form (not yet filed) takes its entry naming and the footprint rule from README, "The residual", and holds `RULES` (`commonmark-2`, `rst-2`) beside the style's selector. The open fronts under 5d are for whoever hits one.
+1. Slice 6, inference and re-derive, is next (proposed): it computes the selector and residual on load and changes no file. Slices 5a to 5e are done. A stored form (not yet filed) takes its entry naming and the footprint rule from README, "The residual", and holds `RULES` (`commonmark-2`, `rst-2`) beside the style's selector. The open fronts under 5d are for whoever hits one.
