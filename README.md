@@ -68,18 +68,19 @@ when Node and Chrome are installed.
 
 ## Status
 
-*Observed, 2026-12-17.*
+*Observed, 2026-12-22.*
 
 Both front ends produce lossless concrete syntax trees, and both embed into
 Ω's stage 0 semantic tree (`omega-core`), with sessions and checked structured
 writes that can replace the file itself. Views in the other format, writes
 through them, saving a whole edited view, and loss codes on view output are
-built. Styles (a selector plus a residual in place of the whole syntax tree as
-trivia) are not: slices 1 to 3 of `tasks/open/261129-stage-1-styles.md`
-(spelling inventory, writes that copy the document, reading and resolving a
-style config) are built, with a first step of slice 5: a
-[residual](#the-residual) computed in memory for CommonMark. No write applies
-a config yet.
+built. Of styles (a selector plus a residual in place of the whole syntax tree
+as trivia), the reading side is built (`tasks/open/261129-stage-1-styles.md`):
+two styles can be [named](#which-styles-can-be-named), a
+[residual](#the-residual) is computed in memory for CommonMark and rST, and
+`omega style FILE` says [which style a document is closest
+to](#inferring-a-documents-style) and where it differs. Nothing stores a
+selector or a residual, and no write applies a style yet.
 
 **What you can run today** (`cargo run -q -p omega-cli -- …`; run it with
 `--help` for every command):
@@ -117,9 +118,12 @@ a config yet.
 - `task FILE ROW open|done` ticks or unticks a checkbox ([task items](#task-items));
 - `spellings FILE` reports how a document spells some choices, such as its
   bullets and heading forms ([spelling inventory](#spelling-inventory));
-- `residual STYLE.toml FILE...` reports what a CommonMark or rST file spells
-  that a style config doesn't predict; it stores and changes nothing
-  ([the residual](#the-residual), proposed);
+- `style FILE` says which style a CommonMark or rST file is closest to, how
+  far from it the file is, and on which lines
+  ([inferring a document's style](#inferring-a-documents-style));
+- `residual STYLE FILE...` (a style's name or a `.toml` file) lists every
+  choice of a CommonMark or rST file that the style doesn't predict; it stores
+  and changes nothing ([the residual](#the-residual), proposed);
 - `roundtrip ADAPTER` measures byte-exact fidelity.
 
 `cargo run -q -p omega-block-view -- FILE` serves the experimental
@@ -160,7 +164,7 @@ when the server ends is stopped (proposed;
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
 | Loss codes | `view --as` reports them ([loss codes](#loss-codes)). |
-| Styles | Specified below; not applied. A style config can be read, hashed and resolved by selector (`omega-style`); no style is nameable. For CommonMark, a [residual](#the-residual) under a config can be computed and reported, in memory. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
+| Styles | Not applied by any write. A config can be read, hashed and resolved by selector (`omega-style`); `community-commonmark` and `community-rst` are built in and [nameable](#which-styles-can-be-named). `omega style` [infers](#inferring-a-documents-style) the closest one for a CommonMark or rST file, from [residuals](#the-residual) computed in memory. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
 
 ## Vocabulary
 
@@ -1561,7 +1565,8 @@ after a marker.
 ### Config schema and community drafts
 
 *Decided* (user, 2026-12-16; proposed by the assistant, 2026-11-29). `omega-style`
-reads it, and no write applies a style yet. The user asked for a style drafted from what is normal and
+reads it, both drafts are built in under their file names, and no write applies
+a style yet. The user asked for a style drafted from what is normal and
 legible in the community. Two drafts are in `docs/styles/drafts/`, one for
 [CommonMark](docs/styles/drafts/community-commonmark.toml) and one for
 [docutils rST](docs/styles/drafts/community-rst.toml), each with a sample
@@ -1613,14 +1618,87 @@ A config has these parts:
   names no config.
 - Where the config a name stands for is unusable, that is reported. A layer
   further down isn't tried, since that would change what the name means.
-- Where the project and user directories are on disk is left to the first
-  command that needs them. No built-in config exists yet.
+- Where the project and user directories are on disk is settled by the first
+  command that needed them ([inferring a document's
+  style](#inferring-a-documents-style)). The built-in configs are the two
+  drafts.
 
 Resolving a selector doesn't say that its style is proven.
 
-These drafts aren't nameable styles yet. None of the formatters and style
-guides surveyed produces exactly either draft, so they would be styles with
-Ω-native rules, nameable once [the tests for those](#trivia-and-styles) pass.
+### Which styles can be named
+
+*Decided (cycle)*, 2026-12-22, applying the user's tentative decision on
+[styles with Ω-native rules](#trivia-and-styles)
+(`tasks/open/261129-stage-1-styles.md`, slice 6; `omega_style::unnameable`).
+
+The test is run per value of each choice. Each value is put into the accepted
+draft in turn; text that follows it must keep no entry, text that departs must
+keep one exactly at each departure, and both must come back byte for byte
+(`crates/omega-md/tests/nameable.rs`, `crates/omega-rst/tests/nameable.rs`,
+which go through the list the command uses, `omega_style::proven`). A config is
+nameable when all of these hold:
+- its flavor is `commonmark` or `docutils`, the two that have a residual;
+- it names no `[formatter]`: no proof of agreement with one exists;
+- every value it fixes is in the tested list;
+- `adjacent-bullet` and `adjacent-ordered-delimiter` are fixed only together
+  with the choice they alternate with, and differ from it.
+
+A config that isn't nameable can still be given to `omega residual`; `omega
+style` lists it with the reason and doesn't choose it.
+
+Values that the syntax has and the tests don't pass, so no nameable style fixes
+them:
+- `heading-form = "setext"`: a level-3 heading has no setext form and keeps an
+  entry, though the document follows the style as far as Markdown allows;
+- `code-block-form = "indented"`: each code block keeps its indentation;
+- `final-newline = false`: the writer predicts a final newline whatever the
+  config says;
+- rST `adjacent-ordered-delimiter`: the rST writer doesn't read it;
+- numbers and lines outside what was tried, such as three blank lines between
+  blocks or a `-----` thematic break. These are untested, not known to fail.
+
+Two readings are built into the tests (*decided (cycle)*). A section
+adornment is one choice per level, so a level that departs keeps one entry, at
+its first title, however many titles use it. `line-wrap = "preserve"` has no
+departing text, since soft line breaks are part of the meaning. Values are
+tried one at a time beside the draft's other values; a further test respells a
+document with many other values at once, which checks that they combine but
+doesn't prove it for every combination. So `omega style` also checks, for each
+file and style, that the bytes come back, and never chooses a style where they
+don't.
+
+### Inferring a document's style
+
+*Decided (cycle)*, 2026-12-22, the command's name, places and ranking included
+(same task; test `crates/omega-cli/tests/style.rs`). The user decided on
+2026-10-12 that a cheap command shows what inference would choose and why.
+
+`omega style [-v] [--flavor FLAVOR] FILE` reads FILE, computes its
+[residual](#the-residual) under each nameable style of its format, and reports
+the one that leaves the least. It changes no file, and nothing records the
+choice: it is computed again each time, so adding a style never changes a
+file's bytes.
+
+- **Where styles come from.** `.omega/styles/*.toml` in the nearest directory,
+  from FILE's own upwards, that has one (the project); `omega/styles/` under
+  `$XDG_CONFIG_HOME`, or else `~/.config` (the user); then the built-ins. The
+  first of these to have a name decides what the name means.
+- **Ranking.** Fewest residual entries, then fewest bytes of values, then
+  project before user before built-in, then name. What a stored form would
+  spend on naming each entry's place isn't counted.
+- **The report** names the style chosen, each candidate's count, why the first
+  beat the second, and what was not considered and why. Then, with line
+  numbers: where the file differs from what the style fixes; the choices the
+  style leaves open; and the other details no style covers, against Ω's usual
+  way of writing. It shows eight lines of each, or all with `-v`. Bytes in
+  opaque constructs are counted and said not to be compared.
+- **No style** (exit 1): AsciiDoc and other files; Markdown read as `gfm` or
+  `pandoc`; and a file that holds something the residual walk doesn't write,
+  reported with the line.
+
+With the built-ins alone there is one candidate per format, so the choice says
+nothing and the distance and the list of places are what is useful. A Markdown
+file is read as CommonMark, so a table is a paragraph to it.
 
 ### The residual
 
@@ -1629,7 +1707,8 @@ and for rST 2026-12-18, `tasks/closed/261218-residual-rst.md`), the choices
 marked *decided (cycle)* included. The first step of "selector plus residual":
 for a CommonMark or an rST document and a style, what the meaning and the style
 don't give. It is computed in memory and reported by
-`omega residual STYLE.toml FILE.md|FILE.rst...`. Nothing stores it, no write or
+`omega residual STYLE FILE.md|FILE.rst...`, and `omega style` chooses a style
+by it. Nothing stores it, no write or
 projection uses it, and its names and layout are not a stored format.
 
 **One walk, two directions.** A writer goes over the meaning (the semantic

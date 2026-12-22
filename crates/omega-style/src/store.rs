@@ -8,9 +8,18 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, ConfigError, Hash};
 
-/// The configs that come with Ω. None yet: a style is nameable only once
-/// proven, and the drafts in `docs/styles/drafts/` aren't.
-const BUILT_IN: &[(&str, &str)] = &[];
+/// The configs that come with Ω: the two accepted drafts, which pass the
+/// tests for a style with Ω-native rules (`crate::nameable`).
+const BUILT_IN: &[(&str, &str)] = &[
+    (
+        "community-commonmark",
+        include_str!("../../../docs/styles/drafts/community-commonmark.toml"),
+    ),
+    (
+        "community-rst",
+        include_str!("../../../docs/styles/drafts/community-rst.toml"),
+    ),
+];
 
 /// Where a config was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +35,17 @@ pub struct Store {
     project: Option<PathBuf>,
     user: Option<PathBuf>,
     built_in: &'static [(&'static str, &'static str)],
+}
+
+/// One name of the store, as [`Store::candidates`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub name: String,
+    pub layer: Layer,
+    /// The file it was read from, or `built-in` and its name.
+    pub source: String,
+    /// The config, or why the file can't be used.
+    pub config: Result<Config, ConfigError>,
 }
 
 /// What a selector resolved to.
@@ -163,6 +183,27 @@ impl Store {
     pub fn with_built_in(mut self, built_in: &'static [(&'static str, &'static str)]) -> Self {
         self.built_in = built_in;
         self
+    }
+
+    /// Every name of the store with the config it stands for: the first
+    /// layer that has a name decides it, as [`Store::resolve`] does. In
+    /// layer order, then by name.
+    pub fn candidates(&self) -> Result<Vec<Candidate>, ResolveError> {
+        let mut found: Vec<Candidate> = Vec::new();
+        for layer in [Layer::Project, Layer::User, Layer::BuiltIn] {
+            for entry in self.entries(layer)? {
+                if found.iter().any(|c| c.name == entry.name) {
+                    continue;
+                }
+                found.push(Candidate {
+                    source: entry.source(),
+                    config: entry.read()?,
+                    name: entry.name,
+                    layer,
+                });
+            }
+        }
+        Ok(found)
     }
 
     /// Find the config `selector` stands for: a name, or the `sha256:` hash

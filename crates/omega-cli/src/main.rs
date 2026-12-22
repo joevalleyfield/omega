@@ -41,6 +41,9 @@ macro_rules! note {
     };
 }
 
+// After the macros, which it uses.
+mod style;
+
 /// Writes to a standard stream. When its reader has gone away
 /// (`omega sem FILE | head`) the rest is dropped without a word, and the
 /// command ends with the status it would have had. Any other failure to
@@ -74,7 +77,8 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega show [--flavor FLAVOR] FILE.md|FILE.rst ROW
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega spellings [--flavor FLAVOR] FILE.md|FILE.rst
-       omega residual STYLE.toml FILE.md|FILE.rst...
+       omega residual STYLE|STYLE.toml FILE.md|FILE.rst...
+       omega style [-v] [--flavor FLAVOR] FILE.md|FILE.rst
        omega get [--flavor FLAVOR] FILE ROW
        omega put [--flavor FLAVOR] FILE ROW CONTENT_FILE|-
        omega put-insert [--flavor FLAVOR] FILE PARENT_ROW INDEX CONTENT_FILE|-
@@ -162,6 +166,13 @@ forms and so on): each spelling used, how often, and the first line that has
 it, with `mixed` where a choice has more than one. In an ordered delimiter,
 `1` stands for any number. It changes nothing, and no write follows it.
 README, \"Spelling inventory\", lists the choices and what it doesn't see.
+style says which of the styles Ω can name FILE is closest to, and why: for
+each, how many items it would have to remember besides the style and the
+content to give the file back, then where the file differs from the chosen
+one, with line numbers (-v lists every line). Styles are built in, or are
+.toml files in .omega/styles/ above the file, or in ~/.config/omega/styles/
+(under $XDG_CONFIG_HOME if set). It changes no file. Exit 1 if no style
+applies. README, \"Inferring a document's style\".
 get, put and put-insert read and write one document through a view in the
 other format: rST for a .md file, Markdown for an .rst file (FLAVOR picks the
 Markdown front end and projector, for either). get prints the block at ROW as
@@ -208,6 +219,7 @@ fn main() -> ExitCode {
         && command != "roundtrip"
         && command != "tree"
         && command != "sem"
+        && command != "style"
         && args[1..]
             .iter()
             .any(|arg| Format::from_path(std::path::Path::new(arg)) == Some(Format::AsciiDoc))
@@ -221,6 +233,7 @@ fn main() -> ExitCode {
         Some("view") => view(&args[1..]),
         Some("spellings") => spellings(&args[1..]),
         Some("residual") => residual(&args[1..]),
+        Some("style") => style::run(&args[1..]),
         Some("get") => through_view("get", &args[1..]),
         Some("put") => through_view("put", &args[1..]),
         Some("put-insert") => through_view("put-insert", &args[1..]),
@@ -1614,21 +1627,31 @@ fn view_write<E: omega_core::Embed>(
     Ok((text, Some(note)))
 }
 
-/// `omega residual STYLE.toml FILE.md|FILE.rst...`: what each document doesn't share
+/// `omega residual STYLE FILE.md|FILE.rst...`, STYLE being a config file or a
+/// style's name: what each document doesn't share
 /// with the style (README, "The residual"). With more than one file, only
 /// the totals and the documents without a residual are printed. Proposed: it
 /// stores nothing, and its layout may change.
 fn residual(args: &[String]) -> ExitCode {
     let [style, files @ ..] = args else {
-        return usage_error(Some("residual takes STYLE.toml FILE.md|FILE.rst..."));
+        return usage_error(Some("residual takes STYLE FILE.md|FILE.rst..."));
     };
     if files.is_empty() {
-        return usage_error(Some("residual takes STYLE.toml FILE.md|FILE.rst..."));
+        return usage_error(Some("residual takes STYLE FILE.md|FILE.rst..."));
     }
-    let style = match std::fs::read_to_string(style)
-        .map_err(|e| e.to_string())
-        .and_then(|text| Config::parse(&text).map_err(|e| e.to_string()))
-    {
+    // A path is read; anything else is a style's name, found as for the
+    // first file.
+    let config = if style.ends_with(".toml") || style.contains(std::path::MAIN_SEPARATOR) {
+        std::fs::read_to_string(style)
+            .map_err(|e| e.to_string())
+            .and_then(|text| Config::parse(&text).map_err(|e| e.to_string()))
+    } else {
+        style::store_for(&files[0])
+            .resolve(style)
+            .map(|found| found.config)
+            .map_err(|e| e.to_string())
+    };
+    let style = match config {
         Ok(config) => config,
         Err(error) => {
             note!("omega: {style}: {error}");
@@ -1656,64 +1679,6 @@ fn residual(args: &[String]) -> ExitCode {
     }
 }
 
-/// What one document's residual came to, whichever format it was read in.
-struct Digest {
-    /// Whether meaning, style and residual gave the text back.
-    exact: bool,
-    bytes: usize,
-    opaque: usize,
-    /// `(line, choice name, shown value, value bytes)`.
-    entries: Vec<(usize, &'static str, String, usize)>,
-}
-
-fn digest(path: &str, source: &str, style: &Config) -> Result<Digest, String> {
-    let opaque_bytes = |meaning: &[(
-        usize,
-        omega_core::Kind,
-        std::collections::BTreeMap<String, String>,
-    )]| {
-        meaning
-            .iter()
-            .filter(|(_, kind, _)| matches!(kind, omega_core::Kind::Opaque { .. }))
-            .map(|(_, _, attrs)| attrs.get("raw").map_or(0, String::len))
-            .sum::<usize>()
-    };
-    if path.ends_with(".rst") {
-        use omega_rst::residual;
-        let reading = residual::residual(source, style).map_err(|why| why.to_string())?;
-        // Written from the meaning and the residual alone.
-        let back = residual::write(&reading.meaning, style, &reading.residual);
-        Ok(Digest {
-            exact: back.as_deref() == Ok(source),
-            bytes: source.len(),
-            opaque: opaque_bytes(&reading.meaning),
-            entries: reading
-                .entries
-                .iter()
-                .map(|(line, choice, value)| {
-                    (*line, choice.name(), value.to_string(), value.size())
-                })
-                .collect(),
-        })
-    } else {
-        use omega_md::residual;
-        let reading = residual::residual(source, style).map_err(|why| why.to_string())?;
-        let back = residual::write(&reading.meaning, style, &reading.residual);
-        Ok(Digest {
-            exact: back.as_deref() == Ok(source),
-            bytes: source.len(),
-            opaque: opaque_bytes(&reading.meaning),
-            entries: reading
-                .entries
-                .iter()
-                .map(|(line, choice, value)| {
-                    (*line, choice.name(), value.to_string(), value.size())
-                })
-                .collect(),
-        })
-    }
-}
-
 #[derive(Default)]
 struct ResidualReport {
     covered: usize,
@@ -1729,7 +1694,7 @@ struct ResidualReport {
 
 impl ResidualReport {
     fn add(&mut self, path: &str, source: &str, style: &Config, list: bool) {
-        let digest = match digest(path, source, style) {
+        let digest = match style::digest(path.ends_with(".rst"), source, style) {
             Ok(digest) => digest,
             Err(why) => {
                 if list {
@@ -1745,9 +1710,11 @@ impl ResidualReport {
             return;
         }
         self.covered += 1;
-        self.bytes += digest.bytes;
+        self.bytes += source.len();
         self.opaque += digest.opaque;
-        for (line, name, shown, size) in &digest.entries {
+        for entry in &digest.entries {
+            let (line, name, shown, size) =
+                (entry.line, entry.choice, &entry.value, entry.value.size());
             if list {
                 // Where the style names the choice, say what it has.
                 let has = match style.fixed(name) {

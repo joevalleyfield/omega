@@ -161,6 +161,9 @@ pub struct Reading {
     pub free: Residual,
     /// `(line, choice, value)` for each entry, in text order.
     pub entries: Vec<(usize, Choice, Value)>,
+    /// For each of `entries`, whether nothing predicted the choice: the
+    /// style leaves it open, rather than the document departing.
+    pub open: Vec<bool>,
 }
 
 /// Read `source` under `style`: its meaning, and what the style doesn't
@@ -182,9 +185,15 @@ pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
     if walk.out.len() != source.len() {
         return Err(walk.fail("text is left over after the last construct"));
     }
-    let mut at: Vec<(usize, Choice, Value)> = walk.noted;
+    let mut at = walk.noted;
     at.sort_by_key(|entry| entry.0);
+    let open = at.iter().map(|entry| entry.3).collect();
+    let at = at
+        .into_iter()
+        .map(|(line, choice, value, _)| (line, choice, value))
+        .collect();
     Ok(Reading {
+        open,
         residual: Residual {
             nodes: walk.entries,
         },
@@ -291,7 +300,7 @@ struct Walk<'a> {
     entries: Vec<Entries>,
     /// The entries kept where nothing predicts the choice, read mode only.
     free: Vec<Entries>,
-    noted: Vec<(usize, Choice, Value)>,
+    noted: Vec<(usize, Choice, Value, bool)>,
     frames: Vec<Frame>,
     /// How many places each node has had so far, per choice.
     places: BTreeMap<(usize, Choice), usize>,
@@ -726,7 +735,8 @@ impl<'a> Walk<'a> {
                     self.free[node].insert((choice, at), seen.clone());
                 }
                 self.entries[node].insert((choice, at), seen.clone());
-                self.noted.push((self.line(), choice, seen.clone()));
+                self.noted
+                    .push((self.line(), choice, seen.clone(), predicted.is_none()));
             }
             Ok(seen)
         } else {

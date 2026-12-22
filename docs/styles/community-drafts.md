@@ -107,6 +107,9 @@ An idea of mine: measure mdformat on a proof corpus next, and if it matches the
 draft apart from those two points, make the first Markdown style "what mdformat
 writes". That needs installing it.
 
+2026-12-22: both drafts pass the tests for Ω's own rules and are built in
+(README, "Which styles can be named"). mdformat still hasn't been measured.
+
 ## Not covered
 
 GFM would be a separate config (tables and task lists). Link and reference

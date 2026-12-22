@@ -238,6 +238,49 @@ Depends on slice 5, or on a residual size that can be computed without it.
 - F2. Adding a style never changes a file's bytes.
 - F3. The command shows the selected style and the reason.
 
+**Built (observed, 2026-12-22).** `omega style [-v] [--flavor FLAVOR] FILE`
+(`crates/omega-cli/src/style.rs`). README, "Which styles can be named" and
+"Inferring a document's style". The command's name, the style directories, the
+ranking and the nameability rule are `decided (cycle)` there.
+- The two drafts are built in as `community-commonmark` and `community-rst`.
+  `crates/omega-md/tests/nameable.rs` and `crates/omega-rst/tests/nameable.rs`
+  run the three checks of the Ω-native test for every value
+  `omega_style::proven` lists, each put into the draft in turn, and require the
+  list to name exactly the choices the draft fixes. `line-wrap` has no
+  departing case.
+- The tests rejected values the config schema accepts: `code-block-form =
+  "indented"` (conforming text kept `line-prefix` and `code-indent` entries),
+  `heading-form = "setext"` (no setext form below level 2) and `final-newline =
+  false` (the walk doesn't read the key); rST `adjacent-ordered-delimiter` is
+  not read by the rST walk. No nameable style fixes these.
+- Directories: `.omega/styles/` above the file, then `$XDG_CONFIG_HOME` or
+  `~/.config` `omega/styles/`, then built-in. A config that isn't nameable is
+  listed with the reason and not chosen. Each candidate is also required to
+  give the file back before it can be chosen.
+- F1: ranked by (entries, value bytes, layer, name). `Reading::open` in both
+  walks tells a departure from a choice the style leaves open; no prediction
+  changed, so `RULES` didn't.
+- F2: the command writes nothing and no selector is recorded. `tests/style.rs`
+  checks that the file is unchanged.
+- F3: the report gives the choice, the counts, why the first beat the second,
+  what was skipped, and the differences with line numbers.
+- `omega residual` also takes a style's name.
+- Read on `README.md`, `AGENTS.md`, `sphinx/basics.rst`,
+  `docutils/standard.rst` and harvested Markdown. In `README.md` most
+  departures are a list with no blank line after the paragraph that introduces
+  it (51 places). Lines checked against the source were right.
+- A release build ran it over 3,100 `.md` and `.rst` files of the repository,
+  `harvest/` and `third_party/`: 2,911 got a style, 183 were refused with a
+  reason, 6 weren't UTF-8 (exit 2), and none failed to give the file back. The
+  commonest refusals are shapes the walk can't match (67 "expected .., found
+  ..", 41 "can't read the escape") and a code fence's info string (29). These
+  are gaps of the residual walk (slice 5), now visible to an operator.
+- Cost: 1.7 s on `README.md` (270 KB, 4,151 lines), 0.33 s on its first 2,000
+  lines; the time grows faster than the size, in the residual walk. Not
+  investigated.
+- Not done: no write follows the selected style, no canon can be recorded, and
+  nothing is stored.
+
 Explicit release (Q4) stays deferred, wider scopes stay parked (`261011-style-scope-policy`), and loss codes are outside this task.
 
 ## Decisions
@@ -280,7 +323,9 @@ Nothing at present.
 
 ## Gap Analysis
 
-Everything in slices 1 to 6 was missing when the task was filed. Slices 1 and 2 are now built, and neither fixes a stored format.
+Everything in slices 1 to 6 was missing when the task was filed. Slices 1, 2,
+3, 5 and 6 are built, and nothing fixes a stored format. Slice 4 (proof against
+a formatter) has no style that needs it. No write applies a style.
 
 ## Models / Forecasts / Risks
 
@@ -293,4 +338,14 @@ Each slice's criteria above, with `scripts/check.sh`.
 
 ## Next Actions
 
-1. Slice 6, inference and re-derive, is next (proposed): it computes the selector and residual on load and changes no file. Slices 5a to 5e are done. A stored form (not yet filed) takes its entry naming and the footprint rule from README, "The residual", and holds `RULES` (`commonmark-2`, `rst-2`) beside the style's selector. The open fronts under 5d are for whoever hits one.
+Proposed. None is started.
+1. Make writes follow a style: let a document's canon be chosen (a project
+   config mapping file patterns to selectors, per the README), and have Q5's
+   "content written through a view takes the file's chosen style" use it.
+   Whether `auto`'s choice should steer writes without a recorded canon is a
+   question for then; decision D1 (copy the document) holds meanwhile.
+2. Widen what the walk reads, starting from the refusals counted under slice 6.
+3. A stored form, when something needs one, takes its entry naming and the
+   footprint rule from README, "The residual", and holds `RULES`
+   (`commonmark-2`, `rst-2`) beside the style's selector.
+4. The open fronts under 5d are for whoever hits one.

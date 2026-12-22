@@ -1,13 +1,15 @@
 //! Style configs (README, "Config schema and community drafts"): reading one,
 //! its content hash, and finding one by selector.
 //!
-//! Resolving a selector doesn't say that the style is proven (L5). No write or
-//! projection reads this crate; `omega-md`'s residual reads a config, and
-//! nothing stores what it finds.
+//! Resolving a selector doesn't say that the style can be named; [`unnameable`]
+//! does. No write or projection reads this crate; the residual walks read a
+//! config, and nothing stores what they find.
 
 mod config;
+mod nameable;
 pub mod residual;
 mod store;
 
 pub use config::{Config, ConfigError, Format, Formatter, Hash, Value, known_choices};
-pub use store::{Layer, ResolveError, Resolved, Store};
+pub use nameable::{Proven, proven, unnameable};
+pub use store::{Candidate, Layer, ResolveError, Resolved, Store};
