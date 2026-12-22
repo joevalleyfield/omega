@@ -5,6 +5,14 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-21, thirteenth scheduled cycle (agents: reading one block).*
+
+**An agent can now read one block of a file in full: `omega show FILE ROW`.** Before, the row listing cut text at 72 characters, so an agent had to slice the file by byte ranges before it could use `omega replace`. `show` works on any row, from a paragraph to a whole section. Listing commands piped into `head` no longer crash. Chosen because reading, editing and replacing a block is the basic loop for an agent working on documents, and the styles work still waits on your answer. What is left: `replace` refuses a few blocks that `show` prints, mostly rST literal blocks written after `::` (task `261221-replace-refuses-own-text`); that is the next proposed step. The choices are **decided (cycle)**, README "Reading a block" (task `261221-cli-read-one-block`, closed).
+
+**Publishing check (your note of 2026-12-20):** the GitHub repository `joevalleyfield/omega` is public, MIT licensed, with `main` as its branch. Nothing is on crates.io (`publish = false`), there is no docs site, and the repository has no topics or homepage. Its description names Markdown and rST but not AsciiDoc. It can be referenced publicly. Both parser forks are public and pinned by commit, so the sibling checkouts and the fork go-ahead in the entry below are settled.
+
+**Still waiting on you:** whether to store a style selector plus exceptions yet. Parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle is fork maintenance.
+
 *PM, 2026-12-20, after the twelfth cycle (your answer: where the AsciiDoc fork lives).*
 
 **Old man-page-style AsciiDoc now reads as sections: `omega sem` leaves none of git's 852 documentation files unread (800 before).** On your answer (a public fork with a path dependency), Ω builds its AsciiDoc parser from a sibling checkout, `../asciidoc-parser-omega`, whose `omega` branch is upstream's 0.32.0 release plus the two-line heading rule, now with tests. Ω finds 3,988 section titles there, against Asciidoctor's 3,987; printing back is still exact. Anyone building Ω now needs that checkout beside the repository, as for Panache (`AGENTS.md`). **Waiting on you:** the go-ahead to create the public fork on GitHub and push `omega` to it; until then the branch is local only. **An idea of mine:** let the Panache maintenance cycle also sync this fork, since it is kept the same way (task `261220-asciidoc-parser-fork`, closed).
@@ -864,7 +872,7 @@ Markdown round trips).
 ## 2. Inbox
 
 <!-- WORKBOARD:INBOX:START -->
-- **[Inbox]** `261220-check-publishing-visibility`
+- _Inbox is empty._
 <!-- WORKBOARD:INBOX:END -->
 
 ## 3. Recent Closures
