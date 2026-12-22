@@ -840,6 +840,7 @@ Markdown round trips).
 - **[`261221-egress-audit-gate`]** No push happens without that examination. The user's words: "I don't want pushing to be more automatic than checking if what we're pushing is appropri...
 - **[`261221-pin-parser-forks`]** A single clone of Ω builds, and every commit names its parser commits.
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
+- **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -871,6 +872,7 @@ Markdown round trips).
   - `261221-egress-audit-gate`: No push happens without that examination. The user's words: "I don't want pushing to be more automatic than checking if what we're pushing is appropri... (depends on `261221-pin-parser-forks`)
   - `261221-pin-parser-forks`: A single clone of Ω builds, and every commit names its parser commits. (related `261013-panache-local-fixes`)
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
+  - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
