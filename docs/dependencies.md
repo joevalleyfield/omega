@@ -106,7 +106,7 @@ Pin notes:
 | `panache-parser` | 0.38.0 | MIT | Markdown CST | **adopted via the fork** (`omega-md`, exact version, Git dependency pinned by commit) |
 | `toml` | 1.2.3 | MIT OR Apache-2.0 | reads style configs | **adopted** (`omega-style`) |
 | `sha2` | 0.10.9 | MIT OR Apache-2.0 | SHA-256 of a style config | **adopted** (`omega-style`) |
-| `asciidoc-parser` | 0.32.0 | MIT OR Apache-2.0 | AsciiDoc front end: semantic parser with byte spans, tracking Asciidoctor 2.0.26; behind an Ω-side pass for directives, BOM and final newline | **adopted via the local fork** (`omega-adoc`, exact version, path dependency on `../asciidoc-parser-omega/parser`). Where the fork lives: a public fork with a path dependency, as Panache is kept (decided, user, 2026-12-20). The sibling checkout `../asciidoc-parser-omega` has remote `upstream` (`asciidoc-rs/asciidoc-parser`, push disabled) and branch `omega`: upstream tag `v0.32.0` (`35e85327`) plus one commit, the two-line (setext) heading patch with its tests (`8e3e7e78`; `docs/upstream/asciidoc-parser/01-setext-headings/`). The public fork on GitHub is not created yet, so `omega` is local only (`tasks/closed/261220-asciidoc-parser-fork.md`). Measurements: `tasks/closed/261218-choose-asciidoc-parser.md` |
+| `asciidoc-parser` | 0.32.0 | MIT OR Apache-2.0 | AsciiDoc front end: semantic parser with byte spans, tracking Asciidoctor 2.0.26; behind an Ω-side pass for directives, BOM and final newline | **adopted via the local fork** (`omega-adoc`, exact version, Git dependency pinned by commit). Where the fork lives: the public fork [`joevalleyfield/asciidoc-parser`](https://github.com/joevalleyfield/asciidoc-parser), as Panache is kept (decided, user, 2026-12-20; pinned by commit in place of a path dependency, user, 2026-12-21). The sibling checkout `../asciidoc-parser-omega` has remote `upstream` (`asciidoc-rs/asciidoc-parser`, push disabled) and branch `omega`: upstream tag `v0.32.0` (`35e85327`) plus one commit, the two-line (setext) heading patch with its tests (`8e3e7e78`; `docs/upstream/asciidoc-parser/01-setext-headings/`). The public fork was created on 2026-12-21 with upstream's `main` and `omega`; the checkout's `fork` remote is it. Measurements: `tasks/closed/261218-choose-asciidoc-parser.md` |
 | `tree-sitter-asciidoc` (cathaysia; Zed's grammar, crate 0.9.0) | 0.9.0 | Apache-2.0 | AsciiDoc block grammar (`parser.c` committed; a separate inline grammar) | not chosen: 808 of 852 git documentation files contain ERROR or MISSING nodes, and indented-line text is left outside every node |
 | `rowan` | 0.17.0 | MIT OR Apache-2.0 | lossless tree infrastructure (rust-analyzer's); Panache uses it, and `omega-rst` will | candidate (planned for `omega-rst`) |
 | `cstree` | 0.14.0 | MIT OR Apache-2.0 | rowan alternative with interning and thread safety | candidate |
@@ -139,8 +139,8 @@ its NOTICE terms kept; depending on it doesn't.
 
 ## Building against a local fork
 
-Ω builds the Panache parser from the commit pinned in
-`crates/omega-md/Cargo.toml`. To try uncommitted or unpushed work in
+Ω builds its parsers from the commits pinned in `crates/omega-md/Cargo.toml`
+and `crates/omega-adoc/Cargo.toml`. To try uncommitted or unpushed work in
 `../panache-omega`, override the pin for one command:
 
 ```bash
@@ -148,5 +148,13 @@ cargo --config 'patch."https://github.com/joevalleyfield/panache".panache-parser
 ```
 
 The override rewrites the parser's entry in `Cargo.lock`; don't commit that
-(`jj restore Cargo.lock`). To adopt the work, push `omega`, set `rev` to the full
-new hash, run `cargo fetch`, and commit `Cargo.toml` and `Cargo.lock` together.
+(`jj restore Cargo.lock`). To adopt the work, push `omega` and a
+`pin/<8-character hash>` branch at the same commit, set `rev` to the full new
+hash, run `cargo fetch`, and commit `Cargo.toml` and `Cargo.lock` together.
+
+The AsciiDoc parser works the same way, with
+`patch."https://github.com/joevalleyfield/asciidoc-parser".asciidoc-parser.path="../asciidoc-parser-omega/parser"`.
+
+Each pinned commit keeps its `pin/` branch for good (decided, user,
+2026-12-21), so that a rebased and force-pushed `omega` doesn't leave an older Ω
+commit pointing at a commit GitHub may discard.

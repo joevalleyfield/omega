@@ -31,14 +31,19 @@ A single clone of Ω builds, and every commit names its parser commits.
   not with a committed or persistent config file, which would rewrite
   `Cargo.lock`.
 
+- **decided (user, 2026-12-21):** every pinned commit gets a `pin/<hash>` branch
+  on its fork, from the first pin. Pushed: `pin/a87b03ae` (panache),
+  `pin/8e3e7e78` (asciidoc-parser).
+
 ## Acceptance
 - [x] `panache-parser` is pinned to a commit of the public fork; `scripts/check.sh` passes.
-- [ ] `asciidoc-parser` is pinned the same way (its public fork doesn't exist yet).
-- [ ] A clone with no sibling checkouts builds.
+- [x] `asciidoc-parser` is pinned the same way (public fork created and pushed with the user's go-ahead, 2026-12-21).
+- [x] A clone with no sibling checkouts builds (2026-12-21: a copy of the
+  commit with an empty `CARGO_HOME`, `cargo build --locked`).
 
-## Open Fronts
-- Rebasing `omega` and force-pushing leaves earlier pinned commits unreachable,
-  and GitHub may eventually discard them, so older Ω commits would stop building.
-  **proposed:** before each such push, push a `pin/<short-hash>` branch for the
-  old pinned commit. The maintenance rules currently allow pushing no branch but
-  `omega` and `main`.
+## Evidence
+- observed (2026-12-21): `scripts/check.sh` passed with both pins.
+- observed: in that clone, four `omega-rst` projection tests fail without
+  `third_party/` (no `docutils`); with it, `cargo test --no-fail-fast` passed
+  1290 tests. README doesn't tell a cloner to run
+  `scripts/fetch-third-party.sh`.

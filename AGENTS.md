@@ -265,7 +265,8 @@ skips sessions about this project unless `--include-omega`. It is not part of
 Dependency candidates: `scripts/fetch-third-party.sh` fetches source-level
 candidates into git-ignored `third_party/` at the pins in
 [docs/dependencies.md](docs/dependencies.md). It's for reading and spikes,
-not a build input; keep the script and the manifest in sync.
+not a build input, though some tests import docutils from it; keep the script and
+the manifest in sync.
 
 Tests of locked blocks don't rest on a parser bug: `omega-md`'s `test-failures`
 feature (`crates/omega-md/src/failures.rs`; the crates' tests turn it on,
@@ -305,17 +306,17 @@ The main checkout stays on `omega`, where local overrides read it. Work
 on `main` or a `fix/*` branch in a separate Git worktree.
 
 After changing a fix branch, push it to the public fork, restack `omega`
-in `../panache-omega`, push `omega`, move the pin, and rerun `scripts/check.sh` (see
+in `../panache-omega`, push `omega` and its `pin/<hash>` branch, move the pin, and rerun `scripts/check.sh` (see
 [docs/dependencies.md](docs/dependencies.md) and `docs/upstream/panache/`).
 
-AsciiDoc fork note: `omega-adoc` builds `asciidoc-parser` from
-`../asciidoc-parser-omega/parser` (sibling of this repo; its `omega` branch),
-kept the way the Panache fork is (**decided**, user, 2026-12-20: a public fork
-with a path dependency). The build fails without it. Remote `upstream` is
-`asciidoc-rs/asciidoc-parser` with pushing disabled; `omega` is upstream's
+AsciiDoc fork note: `omega-adoc` builds `asciidoc-parser` from the `omega`
+branch of the public fork `joevalleyfield/asciidoc-parser`, pinned to a commit
+in `crates/omega-adoc/Cargo.toml` (**decided**, user, 2026-12-21).
+`../asciidoc-parser-omega` (sibling of this repo) is where the fork is worked
+on: remote `fork` is the public fork, and `upstream` is
+`asciidoc-rs/asciidoc-parser` with pushing disabled. `omega` is upstream's
 `v0.32.0` plus the two-line heading patch (`docs/upstream/asciidoc-parser/`).
-The public fork on GitHub does not exist yet, so `omega` is local only until
-the user has it created. Nothing is pushed or posted upstream.
+Nothing is pushed or posted upstream.
 
 ### Mechanical vs. Operator-Perspective Verification
 

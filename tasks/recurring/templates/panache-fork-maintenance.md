@@ -90,7 +90,13 @@ polished."
 This applies after any cycle that moves `omega`, maintenance or not, once the
 change has passed its checks.
 
-- Push `omega` alone, to the `fork` remote of `../panache-omega`
+- **Pin branches** (decided, user, 2026-12-21: "pin/<hash> is good. arguably
+  we should use those right out of the gate."). Every commit Ω pins has a
+  branch `pin/<8-character hash>` on the public fork, pushed before Ω commits
+  the pin: `git push fork FULL_SHA:refs/heads/pin/SHORT_SHA`. Never move or
+  delete one, or older Ω commits may stop building. The AsciiDoc fork follows
+  the same rule.
+- Apart from its pin branch, push `omega` alone, to the `fork` remote of `../panache-omega`
   (`joevalleyfield/panache`). After a rebase, use
   `git push --force-with-lease=omega:LAST_PUSHED_SHA fork omega`. If the lease
   fails, stop and report.
@@ -98,6 +104,6 @@ change has passed its checks.
   issue or PR references (`#123`, `owner/repo#123`) or upstream links, which can
   notify people upstream. Messages must describe the branch as it is. Test
   inputs must be synthetic, with no transcript text or private paths.
-- Don't push tags, which start publishing workflows, or any other branch
-  (`fix/*` needs the user's request; `main` moves as described above). Don't push to `upstream`, whose
+- Don't push tags, which start publishing workflows, or any branch other than
+  `omega` and `pin/*` (`fix/*` needs the user's request; `main` moves as described above). Don't push to `upstream`, whose
   push URL stays disabled. Don't open or comment on pull requests or issues.

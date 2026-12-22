@@ -37,6 +37,7 @@ dependencies = [
 [[package]]
 name = "asciidoc-parser"
 version = "0.32.0"
+source = "git+https://github.com/joevalleyfield/asciidoc-parser?rev=8e3e7e786e8bf78d67cb3cbe55e5c6f977281c9f#8e3e7e786e8bf78d67cb3cbe55e5c6f977281c9f"
 dependencies = [
  "ahash",
  "bytecount",
