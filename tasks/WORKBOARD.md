@@ -1,9 +1,13 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; styles are not applied (a config can be read, hashed and resolved by selector since 2026-12-16; no style is nameable yet)
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; two community styles are built in and `omega style` reports how far a file is from them; no write follows a style yet
 > **Last Sync:** 2026-12-22
 
 ## Current Focus (manual triage)
+
+*PM, 2026-12-22, fifteenth scheduled cycle (styles: which style is this file in).*
+
+**You can now ask Ω how far a file is from a style: `omega style FILE`.** It names the closest style for a Markdown (read as CommonMark) or rST file, counts what Ω would have to remember to give the file back exactly, and lists by line where the file differs. It changes nothing. Your two accepted community styles are built in, and you can add your own in a project or user folder. Chosen because you settled that styles are where Ω is going, and this is the first time they say something about a real document. What is left: with only the built-in styles there is one candidate per format, so the useful part is the line list; no write follows a style; and about 6% of 3,100 real files cannot be measured yet, mostly shapes the measuring code does not match. The names, folders and ranking rules are **decided (cycle)**, README "Inferring a document's style" (task `261129-stage-1-styles`, slice 6, still open). **Next in line (an idea of mine):** measure more of those files before writes follow a style, since writes that depend on a style should cover the files you have; then the blocks that `show` prints and `replace` refuses (`261221-replace-refuses-own-text`). Parser fork did not move; nothing pushed. Maintenance count: 1.
 
 *PM, 2026-12-22, fourteenth scheduled cycle (parser fork maintenance).*
 
