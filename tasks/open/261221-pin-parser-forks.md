@@ -45,5 +45,5 @@ A single clone of Ω builds, and every commit names its parser commits.
 - observed (2026-12-21): `scripts/check.sh` passed with both pins.
 - observed: in that clone, four `omega-rst` projection tests fail without
   `third_party/` (no `docutils`); with it, `cargo test --no-fail-fast` passed
-  1290 tests. README doesn't tell a cloner to run
-  `scripts/fetch-third-party.sh`.
+  1290 tests. The README's "Building" section now says to fetch it first
+  (user, 2026-12-21).

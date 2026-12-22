@@ -25,6 +25,32 @@ distinction matters:
 
 An unlabelled sentence is explanation, not a new commitment.
 
+## Building
+
+You need [rustup](https://rustup.rs) (the toolchain is pinned in
+`rust-toolchain.toml`), Git and Python 3, and network access the first time.
+
+```bash
+git clone https://github.com/joevalleyfield/omega
+cd omega
+cargo build
+```
+
+The parsers come from forks of
+[Panache](https://github.com/joevalleyfield/panache) and
+[asciidoc-parser](https://github.com/joevalleyfield/asciidoc-parser), which
+Cargo fetches at pinned commits.
+
+Some tests compare Ω with docutils, so fetch it before running them:
+
+```bash
+scripts/fetch-third-party.sh docutils
+cargo test
+```
+
+`scripts/check.sh` runs every check, including browser tests of the block view
+when Node and Chrome are installed.
+
 ## Contents
 
 1. [Status](#status)
