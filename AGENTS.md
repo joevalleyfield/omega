@@ -318,6 +318,20 @@ on: remote `fork` is the public fork, and `upstream` is
 `v0.32.0` plus the two-line heading patch (`docs/upstream/asciidoc-parser/`).
 Nothing is pushed or posted upstream.
 
+### Publishing
+
+`main` is pushed to `joevalleyfield/omega` only through `scripts/publish.sh`
+(`--dry-run` stops before the push), never with `jj git push` or `git push`
+(**decided**, user, 2026-12-21: pushing must not be more automatic than checking
+that what is pushed is appropriate). It runs a site-local egress audit and
+`scripts/check.sh` first, and refuses when no audit is installed.
+
+The audit is any program at `~/.config/omega/egress-audit` (or
+`$OMEGA_EGRESS_AUDIT`), run as `AUDIT BASE TARGET` with `GIT_DIR` set; a
+non-zero exit refuses (`scripts/egress-audit.sh`). `check.sh` runs it too and
+does nothing when there is none. A refusal is for the user to judge: don't edit
+the audit or its approved list to get past one.
+
 ### Mechanical vs. Operator-Perspective Verification
 
 Passing tests is necessary but not sufficient. Tests only check what their

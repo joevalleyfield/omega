@@ -25,6 +25,8 @@ fi
 
 step() { echo "==> $*"; "$@"; }
 
+# What a push would publish, judged by a site-local audit if one is installed.
+step scripts/egress-audit.sh
 step cargo build --quiet
 step cargo test --quiet
 step cargo clippy --quiet --all-targets -- -D warnings
