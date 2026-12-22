@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Publish the last commit (@-) as origin's main, after the checks and the
-# egress audit. The only way Ω is pushed (AGENTS.md, "Publishing").
+# egress audit. Push Ω this way (AGENTS.md, "Publishing"); nothing stops a
+# plain `jj git push`, which skips both.
 #
 #   scripts/publish.sh [--dry-run]
 set -euo pipefail

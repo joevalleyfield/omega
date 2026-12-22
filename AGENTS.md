@@ -320,8 +320,9 @@ Nothing is pushed or posted upstream.
 
 ### Publishing
 
-`main` is pushed to `joevalleyfield/omega` only through `scripts/publish.sh`
-(`--dry-run` stops before the push), never with `jj git push` or `git push`
+Push `main` to `joevalleyfield/omega` with `scripts/publish.sh` (`--dry-run`
+stops before the push), not with `jj git push` or `git push`, which nothing
+prevents and which skip the checks
 (**decided**, user, 2026-12-21: pushing must not be more automatic than checking
 that what is pushed is appropriate). It runs a site-local egress audit and
 `scripts/check.sh` first, and refuses when no audit is installed.
