@@ -84,8 +84,9 @@ a config yet.
 **What you can run today** (`cargo run -q -p omega-cli -- …`; run it with
 `--help` for every command):
 
-- `sem FILE` and `tree FILE` show a `.md` or `.rst` file's semantic tree and
-  lossless syntax tree; `sem --text FILE` adds each row's number and a
+- `sem FILE` and `tree FILE` show a `.md`, `.rst` or `.adoc` file's semantic
+  tree and lossless syntax tree (AsciiDoc has these two and `roundtrip adoc`;
+  the other commands refuse it); `sem --text FILE` adds each row's number and a
   one-line excerpt of its text, so a program can find the row an editing
   command takes ([listing rows with text](#listing-rows-with-text));
 - `show FILE ROW` prints that row's own text in full, in the form `replace`
@@ -114,13 +115,11 @@ a config yet.
 - `insert` also takes a list row, adding one item to it, and `insert-section`
   adds a section ([adding items and sections](#adding-items-and-sections));
 - `task FILE ROW open|done` ticks or unticks a checkbox ([task items](#task-items));
-- `residual STYLE.toml FILE.md...` reports where CommonMark files depart from a
-  style config; it stores and changes nothing ([the residual](#the-residual),
-  proposed);
 - `spellings FILE` reports how a document spells some choices, such as its
   bullets and heading forms ([spelling inventory](#spelling-inventory));
-- `residual STYLE.toml FILE.md...` reports what a document spells that a style
-  doesn't predict ([the residual](#the-residual), proposed);
+- `residual STYLE.toml FILE...` reports what a CommonMark or rST file spells
+  that a style config doesn't predict; it stores and changes nothing
+  ([the residual](#the-residual), proposed);
 - `roundtrip ADAPTER` measures byte-exact fidelity.
 
 `cargo run -q -p omega-block-view -- FILE` serves the experimental
