@@ -31,7 +31,7 @@ Decisions (2026-10-11):
 
 Fork (2026-10-13, `tasks/open/261013-panache-local-fixes.md`): **depend → fork**. `omega-md` moved from crates.io to a local fork (then `panache-parser` 0.33.0; 0.37.0 as of 2026-11-28), because the fork fixed seven parser bugs `omega-md` had been working around. The current stack is under *Ω's fork of the fork* below.
 - **Public fork** [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache) (decided, user, 2026-10-13, as a fork carrying only what we choose to offer upstream; widened by the user on 2026-11-28 to carry `omega` too, so that the work is visible without being offered): `main` (tracks upstream by fast-forward; user, 2026-11-28), `omega`, and one `fix/*` branch per bug, each shaped as an upstream PR. Mirrored upstream branches were removed. The local checkout is `../panache-omega`, with `fork` = the public fork and `upstream` = jolars/panache; `main` and `fix/*` work happens in its worktrees (decided, user, 2026-12-16; the separate `../panache` clone is removed).
-- **Ω's fork of the fork** `../panache-omega`: the local checkout whose `omega` branch is also pushed to the public fork (pushing to `upstream` stays disabled). The branch is, since 2026-12-06, upstream `80c2e399` (`panache-parser` 0.37.0) plus one of our commits (two since 2026-12-07, on upstream `ac0bd340` from 2026-12-08, six since the same day's later commits, on upstream `8dd5c511` since 2026-12-09, on `b4b86f13` since 2026-12-11, on `e65ecf1c` since 2026-12-13, and on `08a6c18c` since 2026-12-14), not offered upstream yet; from 2026-11-28 to 2026-12-05 it was upstream `v3.20.0` (`70aa767c`) plus eight, later thirteen, of our commits, listed below as history. `omega-md` path-depends on it, and it's the customization point for anything Ω-only. In order:
+- **Ω's fork of the fork** `../panache-omega`: the local checkout whose `omega` branch is also pushed to the public fork (pushing to `upstream` stays disabled). The branch is, since 2026-12-06, upstream `80c2e399` (`panache-parser` 0.37.0) plus one of our commits (two since 2026-12-07, on upstream `ac0bd340` from 2026-12-08, six since the same day's later commits, on upstream `8dd5c511` since 2026-12-09, on `b4b86f13` since 2026-12-11, on `e65ecf1c` since 2026-12-13, and on `08a6c18c` since 2026-12-14), not offered upstream yet; from 2026-11-28 to 2026-12-05 it was upstream `v3.20.0` (`70aa767c`) plus eight, later thirteen, of our commits, listed below as history. `omega-md` depends on the public copy of that branch by commit (decided, user, 2026-12-21; a path dependency before), and it's the customization point for anything Ω-only. In order:
   - `af4cf02f`, `78f22326`: fenced code that didn't print back inside a quote and a list (`tasks/closed/261126-fence-in-quoted-list-item.md`; draft 11);
   - `beab8962`: fold a multi-line setext heading in a list item (draft 12);
   - `756179ff`: end a quoted paragraph at a CommonMark list item (draft 13);
@@ -103,7 +103,7 @@ Pin notes:
 
 | Crate | Version | License | Role | Status |
 |---|---|---|---|---|
-| `panache-parser` | 0.38.0 | MIT | Markdown CST | **adopted via the local fork** (`omega-md`, exact version, path dependency) |
+| `panache-parser` | 0.38.0 | MIT | Markdown CST | **adopted via the fork** (`omega-md`, exact version, Git dependency pinned by commit) |
 | `toml` | 1.2.3 | MIT OR Apache-2.0 | reads style configs | **adopted** (`omega-style`) |
 | `sha2` | 0.10.9 | MIT OR Apache-2.0 | SHA-256 of a style config | **adopted** (`omega-style`) |
 | `asciidoc-parser` | 0.32.0 | MIT OR Apache-2.0 | AsciiDoc front end: semantic parser with byte spans, tracking Asciidoctor 2.0.26; behind an Ω-side pass for directives, BOM and final newline | **adopted via the local fork** (`omega-adoc`, exact version, path dependency on `../asciidoc-parser-omega/parser`). Where the fork lives: a public fork with a path dependency, as Panache is kept (decided, user, 2026-12-20). The sibling checkout `../asciidoc-parser-omega` has remote `upstream` (`asciidoc-rs/asciidoc-parser`, push disabled) and branch `omega`: upstream tag `v0.32.0` (`35e85327`) plus one commit, the two-line (setext) heading patch with its tests (`8e3e7e78`; `docs/upstream/asciidoc-parser/01-setext-headings/`). The public fork on GitHub is not created yet, so `omega` is local only (`tasks/closed/261220-asciidoc-parser-fork.md`). Measurements: `tasks/closed/261218-choose-asciidoc-parser.md` |
@@ -136,3 +136,17 @@ Pin notes:
 MIT/Apache, or public domain, all compatible with an MIT project as
 dependencies. Copying code from Apache-2.0 sources (e.g. `insta`) would need
 its NOTICE terms kept; depending on it doesn't.
+
+## Building against a local fork
+
+Ω builds the Panache parser from the commit pinned in
+`crates/omega-md/Cargo.toml`. To try uncommitted or unpushed work in
+`../panache-omega`, override the pin for one command:
+
+```bash
+cargo --config 'patch."https://github.com/joevalleyfield/panache".panache-parser.path="../panache-omega/crates/panache-parser"' test
+```
+
+The override rewrites the parser's entry in `Cargo.lock`; don't commit that
+(`jj restore Cargo.lock`). To adopt the work, push `omega`, set `rev` to the full
+new hash, run `cargo fetch`, and commit `Cargo.toml` and `Cargo.lock` together.

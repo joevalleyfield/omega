@@ -285,9 +285,12 @@ Local runner note: on the user's machine `rustup` comes from Homebrew and is
 keg-only. If `cargo` isn't found, prepend `/opt/homebrew/opt/rustup/bin` to
 `PATH`. Shared scripts and task instructions should still just say `cargo`.
 
-Panache fork note: `omega-md` builds `panache-parser` from
-`../panache-omega` (sibling of this repo; its `omega` branch). The build
-fails without it. It is the one local checkout of the public fork
+Panache fork note: `omega-md` builds `panache-parser` from the public fork's
+`omega` branch, pinned to a commit in `crates/omega-md/Cargo.toml` (**decided**,
+user, 2026-12-21), so a build needs no sibling checkout. `../panache-omega`
+(sibling of this repo) is where the fork is worked on; see
+[docs/dependencies.md](docs/dependencies.md), "Building against a local fork".
+It is the one local checkout of the public fork
 `joevalleyfield/panache` (remotes `fork` and `upstream`), and serves two jobs
 (**decided**, user, 2026-12-16; the separate `../panache` clone is removed):
 - `main`, which tracks upstream's by fast-forward (user, 2026-11-28), and the
@@ -298,11 +301,11 @@ fails without it. It is the one local checkout of the public fork
   Nothing is pushed or posted upstream without the user's request. That file
   also sets the recurring maintenance of the fork.
 
-The main checkout stays on `omega`, because Ω builds from its working tree. Work
+The main checkout stays on `omega`, where local overrides read it. Work
 on `main` or a `fix/*` branch in a separate Git worktree.
 
 After changing a fix branch, push it to the public fork, restack `omega`
-in `../panache-omega`, and rerun `scripts/check.sh` (see
+in `../panache-omega`, push `omega`, move the pin, and rerun `scripts/check.sh` (see
 [docs/dependencies.md](docs/dependencies.md) and `docs/upstream/panache/`).
 
 AsciiDoc fork note: `omega-adoc` builds `asciidoc-parser` from

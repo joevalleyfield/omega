@@ -46,11 +46,14 @@ Cycles since last maintenance: 3
    comparison of the old and new parsers over real documents (`tools/md_parse_check.py`
    in release and debug, plus per-document outlines and syntax trees) and over
    generated inputs. No generated-input comparison tool is committed; earlier
-   ones were throwaway scripts. A scratch `jj` workspace needs the
-   `panache-parser` path in `crates/omega-md/Cargo.toml` pointed at the trial
-   worktree, and a link to `third_party/`.
+   ones were throwaway scripts. Point Ω at the trial worktree with
+   the override in `docs/dependencies.md`, "Building against a local fork"
+   (`scripts/check.sh` runs several `cargo` commands, so put the same `patch`
+   table in a temporary `.cargo/config.toml` in a scratch `jj` workspace, with a
+   link to `third_party/`).
 5. **Land or park.** If the checks pass and nothing newly fails to print back,
-   panics or is misread, move `omega`, update the version pin, and commit. If
+   panics or is misread, move `omega`, push it (below), then update the version
+   and `rev` pins and commit. If
    something does, leave `omega` where it is, keep the trial branch, and report
    the numbers: that trade-off is the user's.
 6. **Records.** `docs/dependencies.md` (hashes, what each patch is),

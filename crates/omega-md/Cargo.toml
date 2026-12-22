@@ -12,9 +12,10 @@ omega-roundtrip.workspace = true
 omega-style.workspace = true
 # Ω's Panache fork: upstream `bb538f5d` (`panache-parser` 0.38.0) plus six
 # fixes, tasks/open/261013-panache-local-fixes.md, from the `omega` branch of the
-# sibling repository ../panache-omega. Exact version: the README says the API "is still early and
+# public fork, pinned by commit (docs/dependencies.md, "Building against a local
+# fork"). Exact version: the README says the API "is still early and
 # may change between releases". See docs/dependencies.md.
-panache-parser = { version = "=0.38.0", path = "../../../panache-omega/crates/panache-parser" }
+panache-parser = { version = "=0.38.0", git = "https://github.com/joevalleyfield/panache", rev = "a87b03ae8c4d8f478cef11df213fdbb5d111bc03" }
 
 [features]
 # Makes the front end fail on request, for tests of locked blocks

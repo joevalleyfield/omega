@@ -12,8 +12,9 @@ omega-roundtrip.workspace = true
 # The AsciiDoc front end's parser (tasks/closed/261218-choose-asciidoc-parser.md).
 # Ω's fork: upstream's 0.32.0 release plus the two-line (setext) heading patch
 # (docs/upstream/asciidoc-parser/), built from the sibling checkout
-# `../asciidoc-parser-omega` (its `omega` branch), as `panache-parser` is
-# built from `../panache-omega` (decided, user, 2026-12-20). Exact version: its
+# `../asciidoc-parser-omega` (its `omega` branch), until its public fork exists
+# and can be pinned by commit (tasks/open/261221-pin-parser-forks.md).
+# Exact version: its
 # spans are what the tree builder rests on. See docs/dependencies.md.
 asciidoc-parser = { version = "=0.32.0", path = "../../../asciidoc-parser-omega/parser" }
 rowan = "0.17"
