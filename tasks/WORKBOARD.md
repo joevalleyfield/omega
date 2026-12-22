@@ -825,9 +825,9 @@ Markdown round trips).
 - **[`261212-docutils-oracle-refresh`]** A monthly refresh (user, 2026-12-12), defined in `tasks/recurring/templates/docutils-oracle-refresh.md`, with the first run done.
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
 - **[`261218-asciidoc-third-format`]** The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest...
-- **[`261221-cli-read-one-block`]** One command prints what a row holds, in the form `replace` takes. No command panics when its reader goes away.
 - **[`261221-egress-audit-gate`]** No push happens without that examination. The user's words: "I don't want pushing to be more automatic than checking if what we're pushing is appropri...
 - **[`261221-pin-parser-forks`]** A single clone of Ω builds, and every commit names its parser commits.
+- **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -856,9 +856,9 @@ Markdown round trips).
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
   - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261220-omega-adoc-sem`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
-  - `261221-cli-read-one-block`: One command prints what a row holds, in the form `replace` takes. No command panics when its reader goes away. (related `261216-task-item-checkbox-state`, `261215-cli-replace-own-format`, `261215-sem-text-listing`)
   - `261221-egress-audit-gate`: No push happens without that examination. The user's words: "I don't want pushing to be more automatic than checking if what we're pushing is appropri... (depends on `261221-pin-parser-forks`)
   - `261221-pin-parser-forks`: A single clone of Ω builds, and every commit names its parser commits. (related `261013-panache-local-fixes`)
+  - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -870,6 +870,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261221-cli-read-one-block`]** Observed on 2026-12-21.
 - **[`261220-omega-adoc-stage-0`]** - `omega roundtrip adoc`: 6/6 exact (corpus and dogfood; 189 skipped).
 - **[`261220-omega-adoc-sem`]** - `cargo test -p omega-adoc`: 23 unit tests (11 new for the embedder: section levels with and without a document title, 
 - **[`261220-asciidoc-parser-fork`]** - observed (2026-12-20): fork, `cargo test --release -p asciidoc-parser --lib`: 6087 passed, 0 failed, 57 ignored (6076 
@@ -879,5 +880,4 @@ Markdown round trips).
 - **[`261218-choose-asciidoc-parser`]** The decision is recorded with measurements for each candidate it rejects or adopts.
 - **[`261217-residual-survives-writes`]** - E3a (met): for each write in the set (delete, insert, replace, move, retype both ways, enclose as quote and as list, i
 - **[`261217-residual-commonmark`]** - R1 (E1): every corpus Markdown document is given back from meaning, style and residual, or is refused with a reason; a
-- **[`261217-code-span-line-break`]** - Before: `omega sem --values` on the repro: `2 InlineCode 2..7 value="p\u000aq"`. After: `2 InlineCode 2..7 value="p q"
 <!-- WORKBOARD:CLOSED:END -->

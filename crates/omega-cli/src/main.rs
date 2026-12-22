@@ -1,5 +1,10 @@
 //! `omega`: thin command-line front end.
 
+// The standard print macros panic when the reader has gone away; `out!`,
+// `outln!` and `note!` are used instead.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Mutex;
@@ -13,6 +18,43 @@ use omega_roundtrip::adapters::{Exec, Identity, Lossy};
 use omega_roundtrip::{ALL, CORPUS, DOGFOOD, RoundTrip, discover, run};
 use omega_rst::Rst;
 use omega_style::{Config, Value as StyleValue};
+
+/// Writes to standard output, as `print!` does, but stays quiet when the
+/// reader has closed the pipe (README, "Reading a block").
+macro_rules! out {
+    ($($arg:tt)*) => {
+        emit(&mut std::io::stdout().lock(), format_args!($($arg)*))
+    };
+}
+
+/// [`out!`] with a line ending.
+macro_rules! outln {
+    ($($arg:tt)*) => {
+        out!("{}\n", format_args!($($arg)*))
+    };
+}
+
+/// [`outln!`] to standard error.
+macro_rules! note {
+    ($($arg:tt)*) => {
+        emit(&mut std::io::stderr().lock(), format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
+/// Writes to a standard stream. When its reader has gone away
+/// (`omega sem FILE | head`) the rest is dropped without a word, and the
+/// command ends with the status it would have had. Any other failure to
+/// write ends it with status 2.
+fn emit(stream: &mut dyn std::io::Write, args: std::fmt::Arguments<'_>) {
+    let written = stream.write_fmt(args).and_then(|()| stream.flush());
+    if let Err(error) = written
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        // Standard error may be the stream that failed.
+        let _ = writeln!(std::io::stderr(), "omega: can't write: {error}");
+        std::process::exit(2);
+    }
+}
 
 const USAGE: &str = "\
 usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
@@ -29,6 +71,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega shift [--flavor FLAVOR] FILE ROW BY
        omega replace [--flavor FLAVOR] FILE ROW TEXT|-
        omega task [--flavor FLAVOR] FILE ROW open|done
+       omega show [--flavor FLAVOR] FILE.md|FILE.rst ROW
        omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
        omega spellings [--flavor FLAVOR] FILE.md|FILE.rst
        omega residual STYLE.toml FILE.md|FILE.rst...
@@ -91,6 +134,10 @@ would change what the paragraph says (through emphasis or a link).
 retype turns the paragraph at ROW into a heading of LEVEL (taking the blocks
 after it, up to the next heading of its level or higher), or the heading at
 ROW into a paragraph.
+show prints what the block at ROW holds, whole, from the file's own bytes and
+in the form replace takes: without the prefixes of the quotes and list items
+around it, and for a section's Title row without the heading's markers. Every
+row can be shown. README, \"Reading a block\".
 replace writes TEXT (`-` for standard input), spelled in the file's own
 format, in place of the block at ROW: a paragraph, list, quote, code block or
 other block, one block of a list item (the item's paragraph row) included. On a
@@ -180,6 +227,7 @@ fn main() -> ExitCode {
         Some("save-view") => save_view(&args[1..]),
         Some("delete") => delete(&args[1..]),
         Some("replace") => replace(&args[1..]),
+        Some("show") => show(&args[1..]),
         Some("task") => task(&args[1..]),
         Some("insert") => edit("insert", &args[1..]),
         Some("insert-section") => insert_section(&args[1..]),
@@ -192,7 +240,7 @@ fn main() -> ExitCode {
         Some("tables") => tables(&args[1..]),
         Some("inlines") => inlines(&args[1..]),
         Some("--version") => {
-            println!("omega {}", env!("CARGO_PKG_VERSION"));
+            outln!("omega {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         _ => usage_error(None),
@@ -249,9 +297,9 @@ fn read_source(path: &str) -> Result<String, String> {
 /// it and says so on standard error. `notes` go to standard error either way.
 fn finish(path: &str, text: &str, notes: &[String]) -> ExitCode {
     if !WRITE.load(Ordering::SeqCst) {
-        print!("{text}");
+        out!("{text}");
         for note in notes {
-            eprintln!("omega: {note}");
+            note!("omega: {note}");
         }
         return ExitCode::SUCCESS;
     }
@@ -262,14 +310,14 @@ fn finish(path: &str, text: &str, notes: &[String]) -> ExitCode {
             } else {
                 "unchanged, not written"
             };
-            eprintln!("omega: {path}: {line}");
+            note!("omega: {path}: {line}");
             for note in notes {
-                eprintln!("omega: {note}");
+                note!("omega: {note}");
             }
             ExitCode::SUCCESS
         }
         Err(problem) => {
-            eprintln!("omega: {path}: not written: {problem}");
+            note!("omega: {path}: not written: {problem}");
             ExitCode::from(2)
         }
     }
@@ -301,7 +349,6 @@ fn replace_file(path: &str, text: &str) -> Result<bool, String> {
         .unwrap_or("file");
     let temp = target.with_file_name(format!(".{name}.omega-{}.tmp", std::process::id()));
     let staged = (|| -> std::io::Result<()> {
-        use std::io::Write;
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -377,18 +424,18 @@ fn roundtrip(args: &[String]) -> ExitCode {
     {
         Ok(report) => report,
         Err(error) => {
-            eprintln!("omega: {error}");
+            note!("omega: {error}");
             return ExitCode::from(2);
         }
     };
     if report.results.is_empty() {
-        eprintln!(
+        note!(
             "omega: no .md, .rst or .adoc documents found under {}",
             root.display()
         );
         return ExitCode::from(2);
     }
-    print!("{}", report.render(verbose));
+    out!("{}", report.render(verbose));
     if report.is_clean() {
         ExitCode::SUCCESS
     } else {
@@ -416,14 +463,14 @@ fn tree(args: &[String]) -> ExitCode {
     match std::fs::read_to_string(path) {
         Ok(source) => {
             match format {
-                Some(Format::Rst) => println!("{:#?}", omega_rst::parse(&source)),
-                Some(Format::AsciiDoc) => println!("{:#?}", omega_adoc::parse(&source)),
-                _ => println!("{:#?}", omega_md::parse(&source, flavor)),
+                Some(Format::Rst) => outln!("{:#?}", omega_rst::parse(&source)),
+                Some(Format::AsciiDoc) => outln!("{:#?}", omega_adoc::parse(&source)),
+                _ => outln!("{:#?}", omega_md::parse(&source, flavor)),
             }
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("omega: {path}: {error}");
+            note!("omega: {path}: {error}");
             ExitCode::from(2)
         }
     }
@@ -472,7 +519,7 @@ fn sem(args: &[String]) -> ExitCode {
             };
             unread_two_line_heading(path, &tree, &source);
             if let Err(problem) = tree.check(source.len()) {
-                eprintln!("omega: {path}: malformed semantic tree: {problem}");
+                note!("omega: {path}: malformed semantic tree: {problem}");
                 return ExitCode::from(1);
             }
             let attrs: Vec<_> = tree
@@ -515,12 +562,12 @@ fn sem(args: &[String]) -> ExitCode {
                         line.push_str(&format!(" {key}={}", json_string(&value)));
                     }
                 }
-                println!("{line}");
+                outln!("{line}");
             }
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("omega: {path}: {error}");
+            note!("omega: {path}: {error}");
             ExitCode::from(2)
         }
     }
@@ -614,7 +661,7 @@ fn delete(args: &[String]) -> ExitCode {
     let source = match read_source(path) {
         Ok(source) => source,
         Err(problem) => {
-            eprintln!("{problem}");
+            note!("{problem}");
             return ExitCode::from(2);
         }
     };
@@ -626,7 +673,7 @@ fn delete(args: &[String]) -> ExitCode {
     match result {
         Ok(text) => finish(path, &text, &[]),
         Err(problem) => {
-            eprintln!("omega: {path}: {problem}");
+            note!("omega: {path}: {problem}");
             ExitCode::from(1)
         }
     }
@@ -657,7 +704,7 @@ fn edit(op: &str, args: &[String]) -> ExitCode {
     let source = match read_source(path) {
         Ok(source) => source,
         Err(problem) => {
-            eprintln!("{problem}");
+            note!("{problem}");
             return ExitCode::from(2);
         }
     };
@@ -668,7 +715,7 @@ fn edit(op: &str, args: &[String]) -> ExitCode {
     match result {
         Ok((text, notes)) => finish(path, &text, &notes),
         Err(problem) => {
-            eprintln!("omega: {path}: {problem}");
+            note!("omega: {path}: {problem}");
             ExitCode::from(1)
         }
     }
@@ -934,7 +981,7 @@ fn insert_section(args: &[String]) -> ExitCode {
     let source = match read_source(path) {
         Ok(source) => source,
         Err(problem) => {
-            eprintln!("{problem}");
+            note!("{problem}");
             return ExitCode::from(2);
         }
     };
@@ -946,7 +993,7 @@ fn insert_section(args: &[String]) -> ExitCode {
     match result {
         Ok(text) => finish(path, &text, &[]),
         Err(problem) => {
-            eprintln!("omega: {path}: {problem}");
+            note!("omega: {path}: {problem}");
             ExitCode::from(1)
         }
     }
@@ -1008,7 +1055,7 @@ fn replace(args: &[String]) -> ExitCode {
     let (source, text) = match texts {
         Ok(texts) => texts,
         Err(problem) => {
-            eprintln!("{problem}");
+            note!("{problem}");
             return ExitCode::from(2);
         }
     };
@@ -1020,7 +1067,7 @@ fn replace(args: &[String]) -> ExitCode {
     match result {
         Ok((text, notes)) => finish(path, &text, &notes),
         Err(problem) => {
-            eprintln!("omega: {path}: {problem}");
+            note!("omega: {path}: {problem}");
             ExitCode::from(1)
         }
     }
@@ -1084,7 +1131,7 @@ fn task(args: &[String]) -> ExitCode {
     let source = match read_source(path) {
         Ok(source) => source,
         Err(problem) => {
-            eprintln!("{problem}");
+            note!("{problem}");
             return ExitCode::from(2);
         }
     };
@@ -1096,10 +1143,71 @@ fn task(args: &[String]) -> ExitCode {
     match result {
         Ok(text) => finish(path, &text, &[]),
         Err(problem) => {
-            eprintln!("omega: {path}: {problem}");
+            note!("omega: {path}: {problem}");
             ExitCode::from(1)
         }
     }
+}
+
+/// `show`: one row's own text.
+fn show(args: &[String]) -> ExitCode {
+    let mut flavor = Flavor::default();
+    let mut rest = args;
+    let (path, row) = loop {
+        match rest {
+            [flag, name, tail @ ..] if flag == "--flavor" => match Flavor::from_name(name) {
+                Some(f) => {
+                    flavor = f;
+                    rest = tail;
+                }
+                None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+            },
+            [path, row] => break (path, row),
+            _ => return usage_error(Some("show takes [--flavor FLAVOR] FILE ROW")),
+        }
+    };
+    let Ok(row) = row.parse::<usize>() else {
+        return usage_error(Some("show needs a row number from `omega sem`"));
+    };
+    let Some(format) = Format::from_path(std::path::Path::new(path)) else {
+        return usage_error(Some("show needs a .md or .rst file"));
+    };
+    let source = match read_source(path) {
+        Ok(source) => source,
+        Err(problem) => {
+            note!("{problem}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match format {
+        Format::Rst => show_row(Rst, source, row),
+        Format::AsciiDoc => return asciidoc_not_yet("show"),
+        Format::Markdown => show_row(Panache::new(flavor), source, row),
+    };
+    match result {
+        Ok(text) => {
+            out!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            note!("omega: {path}: {problem}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn show_row<E: omega_core::Embed>(
+    embedder: E,
+    source: String,
+    row: usize,
+) -> Result<String, String> {
+    let session = omega_core::Session::open(embedder, source);
+    let Some(&node) = session.tree().preorder().get(row) else {
+        return Err(format!("no row {row}"));
+    };
+    session
+        .own_text(session.id(node))
+        .map_err(|_| format!("no row {row}"))
 }
 
 fn task_row<E: omega_core::Embed>(
@@ -1190,14 +1298,14 @@ fn view(args: &[String]) -> ExitCode {
                 }
                 _ => (source, Vec::new()),
             };
-            print!("{text}");
+            out!("{text}");
             for line in said {
-                eprintln!("{line}");
+                note!("{line}");
             }
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("omega: {path}: {error}");
+            note!("omega: {path}: {error}");
             ExitCode::from(2)
         }
     }
@@ -1330,7 +1438,7 @@ fn through_view(op: &str, args: &[String]) -> ExitCode {
     let (source, content) = match texts {
         Ok(texts) => texts,
         Err(problem) => {
-            eprintln!("{problem}");
+            note!("{problem}");
             return ExitCode::from(2);
         }
     };
@@ -1365,7 +1473,7 @@ fn through_view(op: &str, args: &[String]) -> ExitCode {
     match result {
         Ok((text, note)) => finish(path, &text, note.as_slice()),
         Err(problem) => {
-            eprintln!("omega: {path}: {problem}");
+            note!("omega: {path}: {problem}");
             ExitCode::from(1)
         }
     }
@@ -1402,7 +1510,7 @@ fn save_view(args: &[String]) -> ExitCode {
     let (source, edited) = match read_source(path).and_then(|source| Ok((source, read(edited)?))) {
         Ok(texts) => texts,
         Err(problem) => {
-            eprintln!("{problem}");
+            note!("{problem}");
             return ExitCode::from(2);
         }
     };
@@ -1432,7 +1540,7 @@ fn save_view(args: &[String]) -> ExitCode {
     match result {
         Ok((text, note)) => finish(path, &text, &[note]),
         Err(problem) => {
-            eprintln!("omega: {path}: not saved: {problem}");
+            note!("omega: {path}: not saved: {problem}");
             ExitCode::from(1)
         }
     }
@@ -1523,7 +1631,7 @@ fn residual(args: &[String]) -> ExitCode {
     {
         Ok(config) => config,
         Err(error) => {
-            eprintln!("omega: {style}: {error}");
+            note!("omega: {style}: {error}");
             return ExitCode::from(2);
         }
     };
@@ -1532,7 +1640,7 @@ fn residual(args: &[String]) -> ExitCode {
         let source = match std::fs::read_to_string(path) {
             Ok(source) => source,
             Err(error) => {
-                eprintln!("omega: {path}: {error}");
+                note!("omega: {path}: {error}");
                 return ExitCode::from(2);
             }
         };
@@ -1625,14 +1733,14 @@ impl ResidualReport {
             Ok(digest) => digest,
             Err(why) => {
                 if list {
-                    println!("{path}: no residual, {why}");
+                    outln!("{path}: no residual, {why}");
                 }
                 self.uncovered.push((path.to_owned(), why));
                 return;
             }
         };
         if !digest.exact {
-            println!("{path}: WRONG, the residual doesn't give the text back");
+            outln!("{path}: WRONG, the residual doesn't give the text back");
             self.wrong += 1;
             return;
         }
@@ -1650,7 +1758,7 @@ impl ResidualReport {
                     }
                     _ => String::new(),
                 };
-                println!("line {line}: {name} {shown}{has}");
+                outln!("line {line}: {name} {shown}{has}");
             }
             let count = self.by_choice.entry(name).or_default();
             count.0 += 1;
@@ -1665,23 +1773,26 @@ impl ResidualReport {
 
     fn totals(&self) {
         let documents = self.covered + self.wrong + self.uncovered.len();
-        println!(
+        outln!(
             "Gave back from meaning, style and residual: {} of {documents} documents.",
             self.covered
         );
-        println!(
+        outln!(
             "In those: {} bytes of text, {} of them in opaque constructs; {} entries, {} bytes of values.",
-            self.bytes, self.opaque, self.entries, self.value_bytes
+            self.bytes,
+            self.opaque,
+            self.entries,
+            self.value_bytes
         );
         let mut choices: Vec<_> = self.by_choice.iter().collect();
         choices.sort_by_key(|(name, (count, _))| (std::cmp::Reverse(*count), *name));
         for (name, (count, bytes)) in choices {
-            println!("  {name}: {count} entries, {bytes} bytes");
+            outln!("  {name}: {count} entries, {bytes} bytes");
         }
         if !self.uncovered.is_empty() {
-            println!("Not covered:");
+            outln!("Not covered:");
             for (path, why) in &self.uncovered {
-                println!("  {path}: {why}");
+                outln!("  {path}: {why}");
             }
         }
     }
@@ -1712,11 +1823,11 @@ fn spellings(args: &[String]) -> ExitCode {
                 }
                 Format::AsciiDoc => return asciidoc_not_yet("spellings"),
             };
-            print!("{inventory}");
+            out!("{inventory}");
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("omega: {path}: {error}");
+            note!("omega: {path}: {error}");
             ExitCode::from(2)
         }
     }
@@ -1729,12 +1840,12 @@ fn outline(args: &[String]) -> ExitCode {
     match std::fs::read_to_string(path) {
         Ok(source) => {
             for entry in omega_rst::outline(&omega_rst::parse(&source)) {
-                println!("{} {} {}", entry.depth, entry.kind, entry.line);
+                outln!("{} {} {}", entry.depth, entry.kind, entry.line);
             }
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("omega: {path}: {error}");
+            note!("omega: {path}: {error}");
             ExitCode::from(2)
         }
     }
@@ -1749,13 +1860,13 @@ fn tables(args: &[String]) -> ExitCode {
             let tree = omega_rst::parse(&source);
             for node in tree.descendants() {
                 if let Some(table) = omega_rst::table::structure(&node) {
-                    println!("{}", table_json(&table));
+                    outln!("{}", table_json(&table));
                 }
             }
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("omega: {path}: {error}");
+            note!("omega: {path}: {error}");
             ExitCode::from(2)
         }
     }
@@ -1768,7 +1879,7 @@ fn inlines(args: &[String]) -> ExitCode {
     match std::fs::read_to_string(path) {
         Ok(source) => {
             for entry in omega_rst::inline_outline(&omega_rst::parse(&source)) {
-                println!(
+                outln!(
                     "{} {} {} {}",
                     entry.block,
                     entry.depth,
@@ -1779,7 +1890,7 @@ fn inlines(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("omega: {path}: {error}");
+            note!("omega: {path}: {error}");
             ExitCode::from(2)
         }
     }
@@ -1841,7 +1952,7 @@ fn unread_two_line_heading(path: &str, tree: &omega_core::Tree, source: &str) {
     if let Some(node) = unread {
         let at = tree.node(node).extent().start;
         let line = source[..at].matches('\n').count() + 1;
-        eprintln!(
+        note!(
             "omega: {path}:{line}: a two-line heading: from here on the text is one opaque node, because the parser did not read it as a heading"
         );
     }
@@ -1850,7 +1961,7 @@ fn unread_two_line_heading(path: &str, tree: &omega_core::Tree, source: &str) {
 /// Every command but `roundtrip`, `tree` and `sem` refuses an AsciiDoc file until
 /// its stage reaches that command (`tasks/closed/261220-omega-adoc-stage-0.md`).
 fn asciidoc_not_yet(command: &str) -> ExitCode {
-    eprintln!(
+    note!(
         "omega: {command} doesn't read AsciiDoc yet (stage 0 has `omega roundtrip adoc`, `omega tree FILE.adoc` and `omega sem FILE.adoc`)"
     );
     ExitCode::from(2)
@@ -1858,8 +1969,8 @@ fn asciidoc_not_yet(command: &str) -> ExitCode {
 
 fn usage_error(message: Option<&str>) -> ExitCode {
     if let Some(message) = message {
-        eprintln!("omega: {message}");
+        note!("omega: {message}");
     }
-    eprintln!("{USAGE}");
+    note!("{USAGE}");
     ExitCode::from(2)
 }

@@ -18,6 +18,7 @@ mod add;
 mod put;
 mod replace;
 mod save;
+mod show;
 mod task;
 
 pub use add::AddError;

@@ -88,6 +88,8 @@ a config yet.
   lossless syntax tree; `sem --text FILE` adds each row's number and a
   one-line excerpt of its text, so a program can find the row an editing
   command takes ([listing rows with text](#listing-rows-with-text));
+- `show FILE ROW` prints that row's own text in full, in the form `replace`
+  takes ([reading a block](#reading-a-block));
 - `view --as md|rst FILE` prints it as viewed in the other format, and names on
   standard error what the printed text, read on its own, loses
   ([loss codes](#loss-codes)). It doesn't check the trip back: on 15,145
@@ -1147,6 +1149,54 @@ what it always did.
 - `decided (cycle)`: a locked or opaque row prints the marker `<locked>` or
   `<opaque>` in place of an excerpt: Ω doesn't read its content, so the
   listing doesn't present it ([locked blocks](#locked-blocks)).
+
+### Reading a block
+
+*Proposed*, with the rules below `decided (cycle)` (engineer, 2026-12-21,
+`tasks/closed/261221-cli-read-one-block.md`). `sem --text` cuts an excerpt short
+and `get` answers in the other format, so neither lets a program read what it
+is about to replace. `omega show [--flavor F] FILE ROW` prints what row ROW of
+`omega sem --text FILE` holds, whole, from the file's own bytes. It is
+`Session::own_text` and writes nothing.
+
+- `decided (cycle)`: **which rows.** Every row, since reading interprets
+  nothing: sections, lists, items, quotes and inline rows that
+  [`replace`](#replacing-a-block-in-the-files-own-format) refuses, and locked
+  and opaque blocks too. The document's row is the file as it stands.
+- `decided (cycle)`: **the form is the one `replace` takes.** The text starts
+  where the block starts, after the markers of its containers, and each later
+  line loses the container's prefix (a quote's `> `, a list item's indent; in
+  rST a quote's indent is such a prefix). Indentation that is the block's own,
+  an indented code block's included, stays. A list item's paragraph is shown
+  without the marker or checkbox; the item's row shows both. A section is
+  shown from its heading to its last block. So for a block at the top level the
+  output is a slice of the file.
+- `decided (cycle)`: **a `Title` row** shows the heading's inline text, which
+  is what `replace` takes there; the section's row shows the markers.
+- `decided (cycle)`: **line endings.** Nothing is converted. Blank lines after
+  the block are left off, and the output ends with the line ending that follows
+  the text in the file, or with none where the file has none. A locked block is
+  printed exactly as it is held. A node of several spans (a table cell) is its
+  spans joined.
+- `decided (cycle)`: **the round trip.** Where `replace` accepts a row,
+  `omega show FILE ROW | omega replace -w FILE ROW -` leaves the file byte for
+  byte. `replace` writes nothing when its TEXT means what the block means, so
+  the stronger statement is also tested: after replacing the block with other
+  text, replacing that with the shown text gives the first file back
+  (`crates/omega-cli/tests/show.rs`, which also lists where it doesn't hold).
+- *Known limits* (*observed*, 2026-12-21, on 10,401 block and title rows of the
+  corpus and project files; none is a fault in what is shown, and no file was
+  changed by feeding a row straight back). `replace` refuses its own shown text
+  on 40 rows: an rST literal block introduced by `::`, which on its own reads as
+  a quote; a heading inside a list item; a paragraph using a reference defined
+  elsewhere; a few others. Writing something else and then the shown text again
+  does not restore 50 rows, those included: a lazy continuation line comes back
+  with its container's prefix. An indented code block in a quote can be shown
+  but not changed. `tasks/open/261221-replace-refuses-own-text.md` has them.
+- `decided (cycle)`: **closed pipes.** When the reader of standard output or
+  standard error goes away (`omega sem --text FILE | head`), every command
+  stops writing there, says nothing about it, and exits with the status it
+  would have had.
 
 ### Task items
 
