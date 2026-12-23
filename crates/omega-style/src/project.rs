@@ -168,6 +168,18 @@ fn entries(text: &str) -> Result<Vec<(String, String)>, String> {
             let toml::Value::Table(mut entry) = entry else {
                 return Err("`files` is a list of entries, written [[files]]".to_owned());
             };
+            // Before the missing keys: a misspelt one is both.
+            let unknown: Vec<String> = entry
+                .keys()
+                .filter(|key| !["match", "style"].contains(&key.as_str()))
+                .map(|key| format!("`{key}`"))
+                .collect();
+            if !unknown.is_empty() {
+                return Err(format!(
+                    "entry {number}: unknown key {}; an entry has `match` and `style`",
+                    unknown.join(", ")
+                ));
+            }
             let mut take = |key: &str| match entry.remove(key) {
                 Some(toml::Value::String(value)) if !value.is_empty() => Ok(value),
                 Some(_) => Err(format!("entry {number}: `{key}` is a non-empty string")),
@@ -175,11 +187,6 @@ fn entries(text: &str) -> Result<Vec<(String, String)>, String> {
             };
             let pattern = take("match")?;
             let selector = take("style")?;
-            if let Some(key) = entry.keys().next() {
-                return Err(format!(
-                    "entry {number}: unknown key `{key}`; an entry has `match` and `style`"
-                ));
-            }
             if let Some(c) = pattern.chars().find(|c| "[]{}\\".contains(*c)) {
                 return Err(format!(
                     "entry {number}: `{c}` in the pattern \"{pattern}\": only `*`, `**` and `?` \

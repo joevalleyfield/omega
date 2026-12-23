@@ -214,6 +214,8 @@ fn a_project_file_that_cannot_be_used_stops_the_write_and_says_why() {
         ("files = 1\n".to_owned(), "`files` is a list of entries"),
         (format!("{entry}[other]\n"), "unknown key `other`"),
         (format!("{entry}styel = \"x\"\n"), "unknown key `styel`"),
+        // A misspelt key is named, though `style` is then missing too.
+        (entry.replace("style =", "styel ="), "unknown key `styel`"),
         (
             "[[files]]\nstyle = \"auto\"\n".to_owned(),
             "`match` is missing",
