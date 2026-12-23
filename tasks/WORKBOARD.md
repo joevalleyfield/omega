@@ -1,9 +1,13 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; two community styles are built in and `omega style` reports how far a file is from them; no write follows a style yet
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; two community styles are built in, `omega style` reports how far a file is from them, and a project can choose a style that writes then follow
 > **Last Sync:** 2026-12-23
 
 ## Current Focus (manual triage)
+
+*PM, 2026-12-23, eighteenth scheduled cycle (styles: writes follow a project's choice).*
+
+**A project can now say which style its files take, and Ω's writes follow it.** List the file patterns and style names in `.omega/config.toml`. New lists, headings and rST underlines then use that style, and `omega style FILE` says which style was chosen. Where the style's spelling would change the meaning, the write copies the document instead and says so. Without that file, writes behave as before. Chosen because it is the first time a style does anything for a writer. **Left:** content written through the other format's view takes only the style's list markers; emphasis, code fences and a few other spellings are not applied yet (task `261015-operation-spelling-style`). The file name, patterns and fallback rules are **decided (cycle)**, README "Choosing a style for a project's files", for you to overturn. Parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle is fork maintenance.
 
 *PM, 2026-12-23, seventeenth scheduled cycle (Markdown text that views dropped).*
 
