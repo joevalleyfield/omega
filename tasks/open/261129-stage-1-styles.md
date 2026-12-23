@@ -349,11 +349,8 @@ Proposed. None is started.
    53. What is left, by cause (*decided (cycle)* to leave for later):
    - **What a document means lacks some of its text** (35 files: 28 fence info
      strings with more than a language, 6 link attributes such as
-     `{width=70%}`, 1 tab given by reference). This reaches beyond the residual:
-     `omega view --as rst` drops the same text without a word (observed,
-     2026-12-22), against "Loss is named, never silent". Next action: its own
-     task, giving a code block's meaning the rest of its info string and a link
-     its attributes, with an rST carrier for each, after the escape ladder.
+     `{width=70%}`, 1 tab given by reference). This reaches beyond the
+     residual: see `261222-md-text-missing-from-meaning`.
    - **rST math directive** (9 files): write `.. math::` from the meaning.
    - **Tabs** (4 rST files, and 2 Markdown files where a tab is partly
      indentation): the meaning holds them as spaces, so an entry would have to
@@ -363,6 +360,10 @@ Proposed. None is started.
      only reads back with another meaning. Among them emphasis runs, a link
      destination in angle brackets holding parentheses and a docutils footnote
      file. A front of slice 5d.
+   - **Form feeds elsewhere in rST** (observed, 2026-12-22, none in the
+     swept files' refusals): a line holding only a form feed is read as a
+     paragraph, and one at the end of a text line leaves the document refused
+     ("can't read the line-ending"). docutils reads both as spacing.
    - **Single cases** (3): trailing no-break spaces in an rST literal block
      (two copies of one file); a Markdown parser locks one block; `five<tab>`
      at a line end is read as a hard break, which CommonMark doesn't do (a

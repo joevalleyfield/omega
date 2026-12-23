@@ -845,6 +845,7 @@ Markdown round trips).
 - **[`261221-pin-parser-forks`]** A single clone of Ω builds, and every commit names its parser commits.
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
+- **[`261222-md-text-missing-from-meaning`]** Every row of the first table is either held in the meaning and carried through rST and back, or reported with a stable loss code.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -877,6 +878,7 @@ Markdown round trips).
   - `261221-pin-parser-forks`: A single clone of Ω builds, and every commit names its parser commits. (related `261013-panache-local-fixes`)
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
+  - `261222-md-text-missing-from-meaning`: Every row of the first table is either held in the meaning and carried through rST and back, or reported with a stable loss code. (depends on `261012-cross-format-projection`; related `261205-rst-view-silent-meaning-changes`, `261129-stage-1-styles`, `261222-residual-refused-shapes`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
