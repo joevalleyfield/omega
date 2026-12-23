@@ -16,10 +16,12 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use omega_core::{
-    Change, Diagnosis, Embed, Enclose, Id, Kind, NodeId, ReplaceError, Retype, Session, WriteError,
+    Canon, Change, Diagnosis, Embed, Enclose, Id, Kind, NodeId, ReplaceError, Retype, Session,
+    WriteError,
 };
 use omega_md::Panache;
 use omega_rst::Rst;
+use omega_style::project;
 
 const PAGE: &str = include_str!("index.html");
 
@@ -85,6 +87,10 @@ fn serve<E: Embed + Clone>(
         run: Arc::new(Mutex::new(Run::default())),
     };
     let mut session = Session::open(embedder.clone(), text);
+    // Said at the start too, where the person who runs the server sees it.
+    if let Err(why) = canon_for(path, format) {
+        eprintln!("{why}");
+    }
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(listener) => listener,
         Err(e) => {
@@ -152,10 +158,11 @@ fn handle<E: Embed + Clone>(
             let before = session.flush().to_owned();
             // Where the selection sits in the document, to restore on undo.
             let positions = positions_of(session, &tokens(&form));
-            let (ok, message, select, commands) = match run(embedder, session, &form) {
-                Ok(outcome) => (true, outcome.note, outcome.select, outcome.commands),
-                Err(message) => (false, message, Vec::new(), Vec::new()),
-            };
+            let (ok, message, select, commands) =
+                match run_styled(embedder, session, &form, path, format) {
+                    Ok(outcome) => (true, outcome.note, outcome.select, outcome.commands),
+                    Err(message) => (false, message, Vec::new(), Vec::new()),
+                };
             // Edits made while the caret stays in one place share a group, and
             // make one undo step: the text from before the first of them.
             let group = get(&form, "group");
@@ -2258,6 +2265,56 @@ fn add_at<E: Embed>(session: &mut Session<E>, form: &Form) -> Result<Outcome, St
         }
     }
     Err(refusal)
+}
+
+/// The actions that may spell something a style fixes: a new list, a heading
+/// or a section's level.
+const SPELLING_OPS: [&str; 8] = [
+    "add", "enclose", "retype", "in", "out", "up", "down", "drop",
+];
+
+/// The style the project chose for the file, as writes consult it (README,
+/// "Writes follow a chosen style").
+fn canon_for(path: &str, format: &str) -> Result<Canon, String> {
+    let format = if format == "rst" {
+        omega_style::Format::Rst
+    } else {
+        omega_style::Format::Markdown
+    };
+    project::chosen(std::path::Path::new(path), format, project::user_styles())
+        .map(|chosen| chosen.map_or_else(Canon::default, |c| project::canon(&c.name, &c.config)))
+        .map_err(|why| format!("The project's style can't be read: {why}"))
+}
+
+/// [`run`] under the project's style, which is read for each action, so that
+/// a change to the project file takes effect. Where it can't be read, an
+/// action that could spell something is refused.
+fn run_styled<E: Embed + Clone>(
+    embedder: &E,
+    session: &mut Session<E>,
+    form: &Form,
+    path: &str,
+    format: &str,
+) -> Result<Outcome, String> {
+    let canon = match canon_for(path, format) {
+        Ok(canon) => canon,
+        Err(why) if SPELLING_OPS.contains(&get(form, "op").as_str()) => {
+            return Err(format!("{why}. Nothing changed."));
+        }
+        Err(_) => Canon::default(),
+    };
+    session.set_canon(canon);
+    let result = run(embedder, session, form);
+    let notes = session.take_style_notes();
+    result.map(|mut outcome| {
+        for note in notes {
+            if !outcome.note.is_empty() {
+                outcome.note.push(' ');
+            }
+            outcome.note.push_str(&format!("Note: {note}."));
+        }
+        outcome
+    })
 }
 
 fn run<E: Embed + Clone>(

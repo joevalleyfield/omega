@@ -387,6 +387,60 @@ impl<E: Embed> Session<E> {
         out
     }
 
+    /// Markers, best first, for a new numbered list under an item of a list
+    /// whose marker is `theirs`, and how many follow the chosen style: the
+    /// style's delimiters, where it fixes them, then the parent's marker. The
+    /// list starts at 1, or is auto-numbered as the parent is.
+    fn new_list_numbers(&self, theirs: &str) -> (Vec<String>, usize) {
+        let open = usize::from(theirs.starts_with('('));
+        let len: usize = theirs[open..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '#')
+            .map(char::len_utf8)
+            .sum();
+        let word = &theirs[open..open + len];
+        let word = if word == "#" { "#" } else { "1" };
+        let rest = &theirs[open + len..];
+        let copied = format!("{}{word}{rest}", &theirs[..open]);
+        // The parent's delimiter and the space after it.
+        let delimiter = rest.trim_end();
+        let spacing = &rest[delimiter.len()..];
+        let shaped = |delimiter: &str| {
+            let (before, after) = match delimiter {
+                "()" => ("(", ")"),
+                after => ("", after),
+            };
+            let mark = format!("{before}{word}{after}");
+            match self.canon.spaces_after_list_marker {
+                Some(_) => self.canon.spaced(&mark),
+                None => format!("{mark}{spacing}"),
+            }
+        };
+        let mut styled: Vec<String> = self.canon.delimiters().into_iter().map(shaped).collect();
+        if styled.is_empty() && self.canon.spaces_after_list_marker.is_some() {
+            styled = vec![self.canon.spaced(copied.trim_end())];
+        }
+        let following = if styled.is_empty() { 1 } else { styled.len() };
+        if !styled.contains(&copied) {
+            styled.push(copied);
+        }
+        (styled, following)
+    }
+
+    /// Say that a new numbered list got `marker` if that is not what the
+    /// style says.
+    fn note_delimiter(&mut self, marker: &str, departs: bool) {
+        if departs {
+            let note = format!(
+                "the new list is numbered `{}`, not as the style `{}` says: its own marker \
+                 doesn't read back there",
+                marker.trim_end(),
+                self.canon.name
+            );
+            self.style_note(note);
+        }
+    }
+
     fn insert_sub_item_in(&mut self, id: Id, source: &str) -> Result<Id, AddError> {
         self.unlocked(id)?;
         let item = self.node(id).ok_or(WriteError::UnknownId(id))?;
@@ -407,25 +461,15 @@ impl<E: Embed> Session<E> {
         let src = self.in_document_endings(ensure_newline(source));
         let parent = self.tree.parent(item).ok_or(AddError::NotAnItem(id))?;
         let siblings = self.tree.node(parent).children.clone();
-        // A list of the parent list's kind.
-        let markers = if self.tree.node(parent).kind == Kind::OrderedList {
+        // A list of the parent list's kind, with the markers to try for it:
+        // the first `following` of them follow the chosen style.
+        let ordered = self.tree.node(parent).kind == Kind::OrderedList;
+        let (markers, following) = if ordered {
             let theirs = self
                 .marker_span(siblings[0])
                 .map(|m| self.source[m].trim_start().to_owned())
                 .ok_or(WriteError::Inexpressible(id))?;
-            let open = usize::from(theirs.starts_with('('));
-            let len: usize = theirs[open..]
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '#')
-                .map(char::len_utf8)
-                .sum();
-            let word = &theirs[open..open + len];
-            let word = if word == "#" { "#" } else { "1" };
-            vec![format!(
-                "{}{word}{}",
-                &theirs[..open],
-                &theirs[open + len..]
-            )]
+            self.new_list_numbers(&theirs)
         } else {
             self.new_list_bullets(item)
         };
@@ -440,9 +484,14 @@ impl<E: Embed> Session<E> {
         let into = insertion_row(&rows, at_item, kids.len());
         let cont = self.item_cont(item);
         let tight = !rst && !self.set_apart(&siblings, siblings.len());
-        for marker in markers {
-            let block = format!("{comment}{}", wrap_item(&src, &marker));
-            let added = self.list_alone(&block, rows[at_item].0.0 + 1)?;
+        for (rank, marker) in markers.iter().enumerate() {
+            let block = format!("{comment}{}", wrap_item(&src, marker));
+            let added = match self.list_alone(&block, rows[at_item].0.0 + 1) {
+                Ok(added) => added,
+                // A marker that makes no list here: try the next one.
+                Err(_) if rank + 1 < markers.len() => continue,
+                Err(error) => return Err(error),
+            };
             let mut puts = self.added_insertions(&kids, kids.len(), &block, &cont, tight);
             if rst {
                 // rST wants a blank line after a nested list too.
@@ -464,6 +513,11 @@ impl<E: Embed> Session<E> {
             expected.splice(into..into, added.into_iter().map(|r| (r, None)));
             let texts = self.relocated(&[0..0], &puts, &[]);
             if let Ok(fresh) = self.realize(id, texts, expected) {
+                if ordered {
+                    self.note_delimiter(marker, rank >= following);
+                } else {
+                    self.note_bullet(marker, rank >= following);
+                }
                 // The new list, then its item.
                 return fresh
                     .get(1)

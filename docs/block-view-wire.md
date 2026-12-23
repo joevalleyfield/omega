@@ -189,6 +189,16 @@ server finds what changed between the old and new text and replaces the
 smallest paragraph, code block, rule or title that holds all of it, or the
 document when no single block does. The `commands` in the reply show which.
 
+## The project's style
+
+Where a project file chooses a style for the served file (README, "Choosing a
+style for a project's files"), the file is read again for each action and what
+the action spells follows it (README, "Writes follow a chosen style"). A reply's
+`message` then ends with a `Note:` for each place the style could not be
+followed. A project file that can't be used is printed to standard error when
+the server starts, and the actions `add`, `enclose`, `retype`, `in`, `out`,
+`up`, `down` and `drop` are refused with the reason; other actions go on.
+
 ## Line endings
 
 `text` and `caret` in an action are taken as they are sent, and the state's

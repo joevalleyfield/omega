@@ -1766,3 +1766,34 @@ fn an_rst_files_verbatim_markdown_is_not_called_locked() {
     assert!(state.contains("\"kind\":\"verbatim markdown\""), "{state}");
     assert!(!state.contains("\"kind\":\"locked\""), "{state}");
 }
+
+#[test]
+fn actions_that_spell_follow_the_projects_style() {
+    let dir = format!("omega-wire-{}-styled", std::process::id());
+    let config = std::env::temp_dir().join(&dir).join(".omega");
+    std::fs::create_dir_all(&config).unwrap();
+    let project = config.join("config.toml");
+    std::fs::write(
+        &project,
+        "[[files]]\nmatch = \"*.md\"\nstyle = \"community-commonmark\"\n",
+    )
+    .unwrap();
+    let doc = "Top\n===\n\nmake me\n";
+    // The server names its file `omega-wire-PID-` and this, so it is inside
+    // the directory made above.
+    let server = Server::start("styled/a.md", doc);
+    let paragraph = id_of(&server.get("/state"), "paragraph", 0);
+    let reply = server.op(&[("op", "retype"), ("ids", &paragraph), ("to", "heading:2")]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), "Top\n===\n\n## make me\n");
+    // A project file that can't be used stops an action that could spell.
+    assert!(ok(&server.undo()));
+    std::fs::write(&project, "styles = 1\n").unwrap();
+    let paragraph = id_of(&server.get("/state"), "paragraph", 0);
+    let reply = server.op(&[("op", "retype"), ("ids", &paragraph), ("to", "heading:2")]);
+    assert!(!ok(&reply), "{reply}");
+    assert!(reply.contains("unknown key `styles`"), "{reply}");
+    assert_eq!(server.text(), doc);
+    drop(server);
+    let _ = std::fs::remove_dir_all(config.parent().unwrap());
+}

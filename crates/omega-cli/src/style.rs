@@ -3,13 +3,14 @@
 //! file.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use crate::emit;
 use omega_core::Kind;
 use omega_md::Flavor;
 use omega_roundtrip::Format;
+use omega_style::project::{Chosen, chosen, user_styles};
 use omega_style::residual::Value;
 use omega_style::{
     Candidate, Config, Format as StyleFormat, Layer, Store, Value as Set, known_choices, unnameable,
@@ -29,15 +30,7 @@ pub fn store_for(file: &str) -> Store {
             .map(|dir| dir.join(".omega").join("styles"))
             .find(|dir| dir.is_dir())
     });
-    let set = |name: &str| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let user = set("XDG_CONFIG_HOME")
-        .or_else(|| set("HOME").map(|home| home.join(".config")))
-        .map(|config| config.join("omega").join("styles"));
-    Store::new(project, user)
+    Store::new(project, user_styles())
 }
 
 /// What one document's residual under one style came to.
@@ -370,6 +363,16 @@ fn reason(ranked: &[Measured]) -> String {
     }
 }
 
+/// The project's choice in words.
+fn chosen_by(chosen: &Chosen) -> String {
+    format!(
+        "{}, chosen by {} for \"{}\"",
+        chosen.name,
+        chosen.file.display(),
+        chosen.pattern
+    )
+}
+
 fn usage() -> ExitCode {
     crate::usage_error(Some("style takes [-v] [--flavor FLAVOR] FILE.md|FILE.rst"))
 }
@@ -398,16 +401,31 @@ pub fn run(args: &[String]) -> ExitCode {
         ExitCode::FAILURE
     };
     let rst = match Format::from_path(Path::new(path)) {
-        Some(Format::Markdown) if flavor == Flavor::default() => false,
-        Some(Format::Markdown) => {
-            return none(
-                "Ω can compare a Markdown file with a style only when it reads it as CommonMark",
-            );
-        }
+        Some(Format::Markdown) => false,
         Some(Format::Rst) => true,
         Some(Format::AsciiDoc) => return none("Ω has no styles for AsciiDoc yet"),
         None => return none("Ω has styles for .md and .rst files only"),
     };
+    let format = if rst {
+        StyleFormat::Rst
+    } else {
+        StyleFormat::Markdown
+    };
+    let project = match chosen(Path::new(path), format, user_styles()) {
+        Ok(project) => project,
+        Err(why) => {
+            note!("omega: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    if !rst && flavor != Flavor::default() {
+        if let Some(project) = &project {
+            outln!("{path}: {}\n", chosen_by(project));
+        }
+        return none(
+            "Ω can compare a Markdown file with a style only when it reads it as CommonMark",
+        );
+    }
     let source = match std::fs::read_to_string(path) {
         Ok(source) => source,
         Err(error) => {
@@ -421,11 +439,6 @@ pub fn run(args: &[String]) -> ExitCode {
             note!("omega: {error}");
             return ExitCode::from(2);
         }
-    };
-    let format = if rst {
-        StyleFormat::Rst
-    } else {
-        StyleFormat::Markdown
     };
     let mut ranked = Vec::new();
     let mut skipped = Vec::new();
@@ -464,16 +477,51 @@ pub fn run(args: &[String]) -> ExitCode {
     ranked.sort_by(|a, b| a.rank().cmp(&b.rank()));
     let kind = if rst { "rST" } else { "CommonMark" };
 
+    // The project's choice is measured whatever inference finds.
+    let measured = project
+        .as_ref()
+        .map(|project| match digest(rst, &source, &project.config) {
+            Ok(digest) if digest.exact => Ok((project, digest)),
+            Ok(_) => {
+                Err("it did not give the file back byte for byte, which is a bug in Ω".to_owned())
+            }
+            Err(why) => Err(format!(
+                "it holds something Ω's comparison doesn't handle, at {why}"
+            )),
+        });
+    if let Some(project) = &project {
+        outln!("{path}: {}\n", chosen_by(project));
+        match &measured {
+            Some(Ok((project, digest))) => {
+                let departures = digest
+                    .entries
+                    .iter()
+                    .filter(|e| class(e, &project.config) == Class::Departs)
+                    .count();
+                match departures {
+                    0 => outln!("The file follows it in every choice it fixes."),
+                    n => outln!("The file differs from it in {}.", count(n, "place")),
+                }
+            }
+            Some(Err(why)) => outln!("How far the file is from it can't be told: {why}."),
+            None => {}
+        }
+        outln!("Writes to this file take its choices where they spell them.\n");
+    }
     let Some(best) = ranked.first() else {
-        outln!("{path}: no style can be chosen.");
+        if project.is_none() {
+            outln!("{path}: no style can be chosen.");
+        }
         print_skipped(&skipped);
         return ExitCode::FAILURE;
     };
-    outln!(
-        "{path}: {} ({})\n",
-        best.candidate.name,
-        layer_name(best.candidate.layer)
-    );
+    if project.is_none() {
+        outln!(
+            "{path}: {} ({})\n",
+            best.candidate.name,
+            layer_name(best.candidate.layer)
+        );
+    }
     outln!(
         "Read as {kind}. For each style Ω counts the items it would have to remember, besides\n\
          the style and the content, to give the file back byte for byte. The fewest wins.\n"
@@ -493,8 +541,22 @@ pub fn run(args: &[String]) -> ExitCode {
             layer_name(measured.candidate.layer),
         );
     }
-    outln!("\nChosen because {}.", reason(&ranked));
+    if project.is_none() {
+        outln!("\nChosen because {}.", reason(&ranked));
+    } else {
+        outln!(
+            "\nLeft to inference, it would be {}, because {}.",
+            best.candidate.name,
+            reason(&ranked)
+        );
+    }
     print_skipped(&skipped);
+    // What is listed is the file against the style that writes follow.
+    let (digest, config) = match &measured {
+        Some(Ok((project, digest))) => (digest, &project.config),
+        Some(Err(_)) => return ExitCode::FAILURE,
+        None => (&best.digest, &best.config),
+    };
 
     for (heading, class) in [
         ("Where the file differs from the style", Class::Departs),
@@ -507,20 +569,24 @@ pub fn run(args: &[String]) -> ExitCode {
             Class::Detail,
         ),
     ] {
-        print_groups(heading, &groups(&best.digest, &best.config, class), all);
+        print_groups(heading, &groups(digest, config, class), all);
     }
-    if best.digest.entries.is_empty() {
+    if digest.entries.is_empty() {
         outln!("\nThe file follows the style everywhere; there is nothing else to remember.");
     }
-    if best.digest.opaque > 0 {
+    if digest.opaque > 0 {
         outln!(
             "\nNot compared: {} of {} bytes are in constructs Ω keeps exactly as written\n\
              (tables, HTML, directives and the like).",
-            best.digest.opaque,
+            digest.opaque,
             source.len()
         );
     }
-    outln!("\nNothing was changed. No write follows this choice yet.");
+    if project.is_none() {
+        outln!("\nNothing was changed. No write follows this choice yet.");
+    } else {
+        outln!("\nNothing was changed.");
+    }
     ExitCode::SUCCESS
 }
 

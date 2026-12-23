@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
+use crate::canon::{Canon, HeadingSpellings};
 use crate::lock::{self, Diagnosis, Reading, starts_common_list_item};
 use crate::spec::Spec;
 use crate::spelling::Inventory;
@@ -82,6 +83,8 @@ pub trait Embed {
     /// `source` are the current document (rST fixes a level by the order
     /// adornment styles first appear, so it reuses the document's own). The
     /// session accepts a spelling only if the result reads back at that level.
+    /// `canon` is the style chosen for the file: the ways that follow it come
+    /// first, and [`HeadingSpellings::following`] counts them.
     /// A format that can't make headings leaves the default, no spellings.
     fn heading_spellings(
         &self,
@@ -89,8 +92,9 @@ pub trait Embed {
         _source: &str,
         _level: usize,
         _title: &str,
-    ) -> Vec<String> {
-        Vec::new()
+        _canon: &Canon,
+    ) -> HeadingSpellings {
+        HeadingSpellings::default()
     }
 
     /// How this format writes the enumerator for item number `ordinal` in a
@@ -149,6 +153,28 @@ pub enum Retype {
     Heading { level: usize },
     /// A heading becomes a paragraph; the blocks it held stay after it.
     Paragraph,
+}
+
+/// A section's text with its headings at their new levels, and what to say
+/// if that is the text taken.
+type Relevelled = (String, Option<String>);
+
+/// What a write says where a heading had to be written as `way`, which the
+/// chosen style `name` doesn't give it.
+fn heading_note(name: &str, way: &str) -> String {
+    let lines: Vec<&str> = way.lines().collect();
+    let first = lines.first().copied().unwrap_or_default();
+    let mark = |line: &str| line.chars().next().unwrap_or(' ');
+    let how = match lines[..] {
+        _ if first.starts_with('#') && lines.len() == 1 => format!("as `{first}`"),
+        [over, _, under] if over == under => format!("with `{}` above and below", mark(under)),
+        [.., under] if lines.len() > 1 => format!("with the underline `{}`", mark(under)),
+        _ => format!("as `{first}`"),
+    };
+    format!(
+        "a heading was written {how}, not as the style `{name}` says: its own form doesn't \
+         read back there"
+    )
 }
 
 /// New digits for existing items' markers, and the number a new item takes.
@@ -220,6 +246,12 @@ pub struct Session<E: Embed> {
     /// Whether [`Session::dedent_range`] writes a tab-indented line of rST as
     /// spaces (set by a write that is trying again after a refusal).
     expand_tabs: bool,
+    /// The style chosen for the file ([`Session::set_canon`]).
+    canon: Canon,
+    /// What accepted writes had to say about the style, not yet taken.
+    style_notes: Vec<String>,
+    /// Which candidate the last [`Session::realize`] that accepted one took.
+    accepted: usize,
 }
 
 impl<E: Embed> Session<E> {
@@ -237,11 +269,38 @@ impl<E: Embed> Session<E> {
             ids: HashMap::new(),
             next: 0,
             expand_tabs: false,
+            canon: Canon::default(),
+            style_notes: Vec::new(),
+            accepted: 0,
         };
         for node in session.tree.preorder() {
             session.fresh(node);
         }
         session
+    }
+
+    /// Have writes from here on spell by `canon`, the style chosen for this
+    /// file, where it fixes what they spell (README, "Writes follow a chosen
+    /// style"). The default chooses none.
+    pub fn set_canon(&mut self, canon: Canon) {
+        self.canon = canon;
+    }
+
+    /// The style writes spell by.
+    pub fn canon(&self) -> &Canon {
+        &self.canon
+    }
+
+    /// Where accepted writes since the last call spelled something otherwise
+    /// than the chosen style says, in words.
+    pub fn take_style_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.style_notes)
+    }
+
+    fn style_note(&mut self, note: String) {
+        if !self.style_notes.contains(&note) {
+            self.style_notes.push(note);
+        }
     }
 
     fn fresh(&mut self, node: NodeId) -> Id {
@@ -1296,9 +1355,11 @@ impl<E: Embed> Session<E> {
             self.ids.clone(),
             self.next,
         );
+        let said = self.style_notes.len();
         let result = steps(self);
         if result.is_err() {
             (self.source, self.tree, self.nodes, self.ids, self.next) = saved;
+            self.style_notes.truncate(said);
         }
         result
     }
@@ -1553,7 +1614,7 @@ impl<E: Embed> Session<E> {
                 .collect()
         };
         let plain = ensure_newline(&whole.plain);
-        let bullets = self.new_list_bullets(nodes[0]);
+        let (bullets, following) = self.new_list_bullets(nodes[0]);
         let bodies: Vec<String> = match with {
             // Indentation is how rST spells a quote; Markdown reads it as code
             // and the check refuses that candidate.
@@ -1581,18 +1642,26 @@ impl<E: Embed> Session<E> {
                 )
             })
             .collect();
+        // How many candidates each bullet has, to tell which was taken.
+        let each = bodies.len() / bullets.len().max(1);
         let new = self.realize(first_id, texts, expected)?;
+        if !matches!(with, Enclose::Quote)
+            && let Some(marker) = bullets.get(self.accepted / each.max(1))
+        {
+            self.note_bullet(marker, self.accepted / each.max(1) >= following);
+        }
         // The first new row is the outermost container.
         new.first()
             .map(|&(_, id)| id)
             .ok_or(WriteError::Inexpressible(first_id))
     }
 
-    /// Markers, best first, for a bullet list wrapped around `first`: the
-    /// document's own bullet at that nesting depth if it has one, then `- `,
-    /// for where the document's doesn't read back (beside a list that has the
-    /// same bullet, say).
-    fn new_list_bullets(&self, first: NodeId) -> Vec<String> {
+    /// Markers, best first, for a bullet list wrapped around `first`, and how
+    /// many of the first of them follow the chosen style. Those are the
+    /// style's bullets, where it fixes one. Then come the document's own
+    /// bullet at that nesting depth if it has one, then `- `, for where the
+    /// others don't read back (beside a list that has the same bullet, say).
+    fn new_list_bullets(&self, first: NodeId) -> (Vec<String>, usize) {
         let depth = 1 + std::iter::successors(self.tree.parent(first), |&n| self.tree.parent(n))
             .filter(|&n| self.tree.node(n).kind == Kind::BulletList)
             .count();
@@ -1602,11 +1671,47 @@ impl<E: Embed> Session<E> {
             .usual("bullet", Some(("depth", depth)))
             .map(|bullet| format!("{bullet} "));
         let default = "- ".to_owned();
-        usual
+        let copied: Vec<String> = usual
+            .clone()
             .filter(|marker| *marker != default)
             .into_iter()
             .chain([default.clone()])
-            .collect()
+            .collect();
+        let mut styled: Vec<String> = self
+            .canon
+            .bullets()
+            .into_iter()
+            .map(|bullet| self.canon.spaced(&bullet.to_string()))
+            .collect();
+        // A style may leave the bullet free and fix the space after it.
+        if styled.is_empty() && self.canon.spaces_after_list_marker.is_some() {
+            styled = copied
+                .iter()
+                .map(|marker| self.canon.spaced(marker.trim_end()))
+                .collect();
+        }
+        if styled.is_empty() {
+            return (copied.clone(), copied.len());
+        }
+        let following = styled.len();
+        for marker in copied {
+            if !styled.contains(&marker) {
+                styled.push(marker);
+            }
+        }
+        (styled, following)
+    }
+
+    /// Say that a new list got `marker` if that is not what the style says.
+    fn note_bullet(&mut self, marker: &str, departs: bool) {
+        if departs {
+            let note = format!(
+                "the new list is marked `{marker}`, not as the style `{}` says: its own \
+                 marker doesn't read back there",
+                self.canon.name
+            );
+            self.style_note(note);
+        }
     }
 
     /// The nodes `ids` name and their shared parent, if they are neighbouring
@@ -1679,11 +1784,12 @@ impl<E: Embed> Session<E> {
             (Kind::Section { level }, None) => level + 1,
             _ => return Err(WriteError::NotAContainer(Id(0))),
         };
-        let texts: Vec<String> = self
-            .embedder
-            .heading_spellings(&self.tree, &self.source, level, title)
-            .into_iter()
-            .flat_map(|spelled| [format!("{spelled}\n"), spelled])
+        let headings = self.headings(level, title);
+        // Two candidates to a spelling.
+        let texts: Vec<String> = headings
+            .ways
+            .iter()
+            .flat_map(|spelled| [format!("{spelled}\n"), spelled.clone()])
             .map(|put| {
                 let at = self.tree.node(nodes[0]).extent().start;
                 format!("{}{put}{}", &self.source[..at], &self.source[at..])
@@ -1709,6 +1815,7 @@ impl<E: Embed> Session<E> {
         );
         let expected = renest(&rows[0], items);
         let new = self.realize(first_id, texts, expected)?;
+        self.note_heading(&headings, self.accepted / 2);
         new.first()
             .map(|&(_, id)| id)
             .ok_or(WriteError::Inexpressible(first_id))
@@ -1774,22 +1881,24 @@ impl<E: Embed> Session<E> {
                 Kind::Section { level } => level + 1,
                 _ => 1,
             });
-        let texts: Vec<String> = self
-            .embedder
-            .heading_spellings(&self.tree, &self.source, level, title)
-            .into_iter()
-            .flat_map(|spelled| {
+        let headings = self.headings(level, title);
+        // Which spelling each candidate is.
+        let (ranks, texts): (Vec<usize>, Vec<String>) = headings
+            .ways
+            .iter()
+            .enumerate()
+            .flat_map(|(rank, spelled)| {
                 let src = if spelled.ends_with('\n') {
-                    spelled
+                    spelled.clone()
                 } else {
                     format!("{spelled}\n")
                 };
                 self.insertions_as(&kids, index, &src, "", false, true, None)
                     .into_iter()
-                    .map(|(at, text)| splice(&self.source, &(at..at), &text))
+                    .map(|(at, text)| (rank, splice(&self.source, &(at..at), &text)))
                     .collect::<Vec<_>>()
             })
-            .collect();
+            .unzip();
         let rows = self.rows();
         let mut items = outline_items(&rows);
         let dest = match kids.get(index) {
@@ -1827,9 +1936,29 @@ impl<E: Embed> Session<E> {
         );
         let expected = renest(&rows[0], items);
         let new = self.realize(parent, texts, expected)?;
+        if let Some(&rank) = ranks.get(self.accepted) {
+            self.note_heading(&headings, rank);
+        }
         new.first()
             .map(|&(_, id)| id)
             .ok_or(WriteError::Inexpressible(parent))
+    }
+
+    /// The ways to write a heading at `level`, under the chosen style.
+    fn headings(&self, level: usize, title: &str) -> HeadingSpellings {
+        self.embedder
+            .heading_spellings(&self.tree, &self.source, level, title, &self.canon)
+    }
+
+    /// Say that a heading was written in its spelling `rank` if that one
+    /// doesn't follow the style.
+    fn note_heading(&mut self, headings: &HeadingSpellings, rank: usize) {
+        if rank >= headings.following
+            && let Some(way) = headings.ways.get(rank)
+        {
+            let note = heading_note(&self.canon.name, way);
+            self.style_note(note);
+        }
     }
 
     /// Take the section `id` names out of the section it is in. It becomes a
@@ -1958,15 +2087,17 @@ impl<E: Embed> Session<E> {
             gone.insert(0, extent.clone());
         }
         let mut texts = Vec::new();
-        for moved in &moved {
+        let mut notes = Vec::new();
+        for (moved, note) in &moved {
             let puts = match (next, kids.last()) {
                 (Some(n), _) => self.insertions(&[n], 0, moved, "", false),
                 (None, Some(&last)) => self.insertions(&[last], 1, moved, "", false),
                 (None, None) => return Err(WriteError::Inexpressible(id)),
             };
             texts.extend(self.relocated(&gone, &puts, &[]));
+            notes.resize(texts.len(), note.clone());
         }
-        self.realize(id, texts, expected).map(|_| ())
+        self.realize_noted(id, texts, notes, expected)
     }
 
     /// The text of the section `target` (whose source is `extent`) with every
@@ -1979,7 +2110,7 @@ impl<E: Embed> Session<E> {
         target: NodeId,
         extent: &Range<usize>,
         delta: isize,
-    ) -> Result<Vec<String>, WriteError> {
+    ) -> Result<Vec<Relevelled>, WriteError> {
         let mut headings = Vec::new();
         let mut stack = vec![target];
         while let Some(n) = stack.pop() {
@@ -2005,26 +2136,29 @@ impl<E: Embed> Session<E> {
             let new = usize::try_from(old as isize + delta)
                 .ok()
                 .ok_or(WriteError::Inexpressible(id))?;
-            let ways = self
-                .embedder
-                .heading_spellings(&self.tree, &self.source, new, &words);
-            if ways.is_empty() {
+            let ways = self.headings(new, &words);
+            if ways.ways.is_empty() {
                 return Err(WriteError::Inexpressible(id));
             }
             spelled.push((at, ways));
         }
-        let ranks = spelled.iter().map(|(_, ways)| ways.len()).max();
-        let mut texts: Vec<String> = Vec::new();
+        let ranks = spelled.iter().map(|(_, ways)| ways.ways.len()).max();
+        let mut texts: Vec<Relevelled> = Vec::new();
         for rank in 0..ranks.unwrap_or(1) {
             let mut text = self.source[extent.clone()].to_owned();
             // The headings are last first, so earlier offsets stay good.
-            for (at, ways) in &spelled {
-                let way = &ways[rank.min(ways.len() - 1)];
+            let mut note = None;
+            for (at, headings) in &spelled {
+                let taken = rank.min(headings.ways.len() - 1);
+                let way = &headings.ways[taken];
+                if taken >= headings.following {
+                    note = Some(heading_note(&self.canon.name, way));
+                }
                 text.replace_range(at.start - extent.start..at.end - extent.start, way);
             }
             let moved = ensure_newline(self.section_body(target, &text));
-            if !texts.contains(&moved) {
-                texts.push(moved);
+            if !texts.iter().any(|(text, _)| *text == moved) {
+                texts.push((moved, note));
             }
         }
         Ok(texts)
@@ -2101,14 +2235,16 @@ impl<E: Embed> Session<E> {
 
         let mut gone = vec![extent.clone()];
         gone.extend(self.removals(&extent, false));
-        let texts = moved
+        let (texts, notes): (Vec<String>, Vec<Option<String>>) = moved
             .iter()
-            .flat_map(|moved| {
+            .flat_map(|(moved, note)| {
                 let puts = self.insertions(&[anchor], index, moved, "", false);
                 self.relocated(&gone, &puts, &[])
+                    .into_iter()
+                    .map(move |text| (text, note.clone()))
             })
-            .collect();
-        self.realize(id, texts, expected).map(|_| ())
+            .unzip();
+        self.realize_noted(id, texts, notes, expected)
     }
 
     /// Move where the section `id` names starts, by `by` blocks: negative
@@ -2241,15 +2377,15 @@ impl<E: Embed> Session<E> {
             .filter(|l| !l.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
-        let texts = self
-            .embedder
-            .heading_spellings(&self.tree, &self.source, level, &title)
-            .into_iter()
+        let headings = self.headings(level, &title);
+        let texts = headings
+            .ways
+            .iter()
             .map(|spelled| {
                 // The heading is the paragraph rewritten, so it ends its
                 // lines as the paragraph's last line did.
                 let ending = last_line_ending(&self.source, extent.end);
-                let spelled = with_line_ending(&spelled, ending);
+                let spelled = with_line_ending(spelled, ending);
                 splice(&self.source, &(dedent.visible..extent.end), &spelled)
             })
             .collect();
@@ -2280,6 +2416,7 @@ impl<E: Embed> Session<E> {
         let expected = renest(&rows[0], items);
         let depth = self.new_block_depth(&expected);
         let fresh = self.realize(id, texts, expected)?;
+        self.note_heading(&headings, self.accepted);
         fresh
             .into_iter()
             .find(|(d, _)| *d == depth.unwrap_or(1))
@@ -2890,7 +3027,7 @@ impl<E: Embed> Session<E> {
         let locks = expected
             .iter()
             .any(|(row, _)| matches!(row.1, Kind::Locked { .. }));
-        for text in texts {
+        for (choice, text) in texts.into_iter().enumerate() {
             let text = self.in_document_endings(text);
             let tree = if locks {
                 lock::trial(&self.embedder, &text)
@@ -2909,6 +3046,7 @@ impl<E: Embed> Session<E> {
             }
             let aligned: Vec<Option<NodeId>> = expected.iter().map(|(_, o)| *o).collect();
             self.commit(text, tree, Write::Aligned(aligned.clone()));
+            self.accepted = choice;
             return Ok(self
                 .tree
                 .preorder()
@@ -2920,6 +3058,22 @@ impl<E: Embed> Session<E> {
                 .collect());
         }
         Err(WriteError::Inexpressible(id))
+    }
+
+    /// [`Session::realize`] for candidates that each come with what to say
+    /// if it is the one taken.
+    fn realize_noted(
+        &mut self,
+        id: Id,
+        texts: Vec<String>,
+        notes: Vec<Option<String>>,
+        expected: Vec<(Row, Option<NodeId>)>,
+    ) -> Result<(), WriteError> {
+        self.realize(id, texts, expected)?;
+        if let Some(Some(note)) = notes.into_iter().nth(self.accepted) {
+            self.style_note(note);
+        }
+        Ok(())
     }
 
     /// Whether `got` (the rows of `tree`, read from `text`) means what

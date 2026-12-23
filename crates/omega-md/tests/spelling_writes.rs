@@ -1,8 +1,9 @@
 //! Writes copy a spelling the document uses consistently, and take the default
 //! otherwise (README, "Writes copy the document").
 
-use omega_core::{Enclose, Id, Retype, Session};
+use omega_core::{Enclose, Id, Kind, Retype, Session};
 use omega_md::{Flavor, Panache};
+use omega_style::{Config, project};
 
 fn open(text: &str) -> Session<Panache> {
     Session::open(Panache::default(), text.to_owned())
@@ -183,4 +184,116 @@ fn every_flavor_copies_the_bullet() {
         s.enclose(&[id], Enclose::List).unwrap();
         assert_eq!(s.flush(), "* a\n\nt\n\n* make me\n", "{flavor:?}");
     }
+}
+
+/// A session on `text` under the style whose `[fixed]` table is `fixed`.
+fn styled(fixed: &str, text: &str) -> Session<Panache> {
+    let config = Config::parse(&format!(
+        "schema = 0\nformat = \"md\"\nflavor = \"commonmark\"\n[fixed]\n{fixed}"
+    ))
+    .unwrap();
+    let mut s = open(text);
+    s.set_canon(project::canon("house", &config));
+    s
+}
+
+const STARS: &str = "bullet = \"*\"\nadjacent-bullet = \"-\"\n";
+
+fn listed_in(fixed: &str, text: &str) -> (String, Vec<String>) {
+    let mut s = styled(fixed, text);
+    let id = block(&s, "make me");
+    s.enclose(&[id], Enclose::List).unwrap();
+    (s.flush().to_owned(), s.take_style_notes())
+}
+
+#[test]
+fn a_chosen_bullet_is_written_whatever_the_document_uses() {
+    let (text, notes) = listed_in(STARS, "- one\n\ntext\n\nmake me\n");
+    assert_eq!(text, "- one\n\ntext\n\n* make me\n");
+    assert_eq!(notes, Vec::<String>::new());
+}
+
+#[test]
+fn a_list_beside_the_chosen_bullet_takes_the_adjacent_one_without_a_note() {
+    let (text, notes) = listed_in(STARS, "* one\n\nmake me\n");
+    assert_eq!(text, "* one\n\n- make me\n");
+    assert_eq!(notes, Vec::<String>::new());
+}
+
+#[test]
+fn a_chosen_bullet_that_cannot_be_written_falls_back_and_is_said() {
+    // No adjacent bullet, and `*` beside `*` would join the two lists.
+    let (text, notes) = listed_in("bullet = \"*\"\n", "* one\n\nmake me\n");
+    assert_eq!(text, "* one\n\n- make me\n");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("marked `- `"), "{notes:?}");
+    assert!(notes[0].contains("`house`"), "{notes:?}");
+}
+
+#[test]
+fn a_chosen_spacing_applies_to_a_new_list() {
+    let (text, _) = listed_in(
+        "spaces-after-list-marker = 2\n",
+        "+ one\n\ntext\n\nmake me\n",
+    );
+    assert_eq!(text, "+ one\n\ntext\n\n+  make me\n");
+}
+
+#[test]
+fn a_choice_the_style_leaves_free_is_still_copied() {
+    let (text, _) = listed_in("heading-form = \"atx\"\n", "+ one\n\ntext\n\nmake me\n");
+    assert_eq!(text, "+ one\n\ntext\n\n+ make me\n");
+}
+
+#[test]
+fn a_new_numbered_list_under_an_item_takes_the_chosen_delimiter() {
+    let mut s = styled("ordered-delimiter = \")\"\n", "1. one\n2. two\n");
+    let item = block(&s, "1. one");
+    s.insert_sub_item(item, "under").unwrap();
+    assert_eq!(s.flush(), "1. one\n   1) under\n2. two\n");
+    assert!(s.take_style_notes().is_empty());
+}
+
+const ATX: &str = "heading-form = \"atx\"\natx-closing-hashes = false\n";
+
+#[test]
+fn a_chosen_heading_form_is_written_whatever_the_document_uses() {
+    let mut s = styled(ATX, SETEXT);
+    let id = block(&s, "make me");
+    s.retype(id, Retype::Heading { level: 2 }).unwrap();
+    assert_eq!(s.flush(), "Top\n===\n\nSub\n---\n\n## make me\n\nbody\n");
+    assert!(s.take_style_notes().is_empty());
+    // The document's own closing hashes give way to the style too.
+    let mut s = styled(ATX, "# Top #\n\nmake me\n");
+    let id = block(&s, "make me");
+    s.retype(id, Retype::Heading { level: 2 }).unwrap();
+    assert_eq!(s.flush(), "# Top #\n\n## make me\n");
+}
+
+#[test]
+fn a_heading_the_chosen_form_cannot_hold_is_written_another_way_and_said() {
+    // `## a #` would read as the heading `a`.
+    let mut s = styled(ATX, "text\n\na #\n");
+    let id = block(&s, "a #");
+    s.retype(id, Retype::Heading { level: 2 }).unwrap();
+    assert_eq!(s.flush(), "text\n\na #\n---\n");
+    let notes = s.take_style_notes();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("underline `-`"), "{notes:?}");
+}
+
+#[test]
+fn headings_that_change_level_take_the_chosen_form() {
+    let mut s = styled(ATX, "Top\n===\n\nOne\n---\n\nTwo\n---\n\nbody\n");
+    let one = s
+        .tree()
+        .preorder()
+        .into_iter()
+        .filter(|&n| matches!(s.tree().node(n).kind, Kind::Section { level: 2 }))
+        .map(|n| s.id(n))
+        .next()
+        .unwrap();
+    s.section_in(one).unwrap();
+    assert_eq!(s.flush(), "Top\n===\n\nTwo\n---\n\nbody\n\n### One\n");
+    assert!(s.take_style_notes().is_empty());
 }

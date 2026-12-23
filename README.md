@@ -68,7 +68,7 @@ when Node and Chrome are installed.
 
 ## Status
 
-*Observed, 2026-12-22.*
+*Observed, 2026-12-23.*
 
 Both front ends produce lossless concrete syntax trees, and both embed into
 Ω's stage 0 semantic tree (`omega-core`), with sessions and checked structured
@@ -80,7 +80,10 @@ two styles can be [named](#which-styles-can-be-named), a
 [residual](#the-residual) is computed in memory for CommonMark and rST, and
 `omega style FILE` says [which style a document is closest
 to](#inferring-a-documents-style) and where it differs. Nothing stores a
-selector or a residual, and no write applies a style yet.
+selector or a residual. Writes apply a style that a project chose for a file
+([choosing a style](#choosing-a-style-for-a-projects-files),
+[writes follow it](#writes-follow-a-chosen-style)); where none is chosen they
+copy the document.
 
 **What you can run today** (`cargo run -q -p omega-cli -- …`; run it with
 `--help` for every command):
@@ -120,7 +123,10 @@ selector or a residual, and no write applies a style yet.
   bullets and heading forms ([spelling inventory](#spelling-inventory));
 - `style FILE` says which style a CommonMark or rST file is closest to, how
   far from it the file is, and on which lines
-  ([inferring a document's style](#inferring-a-documents-style));
+  ([inferring a document's style](#inferring-a-documents-style)). A project
+  file, `.omega/config.toml`, chooses a style for files by pattern, and then
+  `style` measures against that one and the writes spell by it
+  ([choosing a style](#choosing-a-style-for-a-projects-files));
 - `residual STYLE FILE...` (a style's name or a `.toml` file) lists every
   choice of a CommonMark or rST file that the style doesn't predict; it stores
   and changes nothing ([the residual](#the-residual), proposed);
@@ -164,7 +170,7 @@ when the server ends is stopped (proposed;
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
 | Loss codes | `view --as` reports them ([loss codes](#loss-codes)). |
-| Styles | Not applied by any write. A config can be read, hashed and resolved by selector (`omega-style`); `community-commonmark` and `community-rst` are built in and [nameable](#which-styles-can-be-named). `omega style` [infers](#inferring-a-documents-style) the closest one for a CommonMark or rST file, from [residuals](#the-residual) computed in memory. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
+| Styles | [Applied by writes](#writes-follow-a-chosen-style) to a file for which the [project file](#choosing-a-style-for-a-projects-files) chooses one; nothing is applied otherwise. A config can be read, hashed and resolved by selector (`omega-style`); `community-commonmark` and `community-rst` are built in and [nameable](#which-styles-can-be-named). `omega style` [infers](#inferring-a-documents-style) the closest one for a CommonMark or rST file, from [residuals](#the-residual) computed in memory. A [spelling inventory](#spelling-inventory) reports how a document spells some choices, and [some writes copy it](#writes-copy-the-document). |
 
 ## Vocabulary
 
@@ -781,7 +787,8 @@ list item or quote can.
 3. `G`'s front end reads `g`, through the same checks as a document. Markup
    it reports it couldn't parse is refused ([below](#markup-that-couldnt-be-parsed-proposed)).
 4. `F`'s projector spells what it read, carriers included, and that text read
-   on its own must mean the same.
+   on its own must mean the same. List markers then take the
+   [chosen style](#writes-follow-a-chosen-style), where there is one.
 5. The text is put in the block's place. It is kept only if the checked re-read
    of the document means exactly the old tree with this block's subtree
    replaced.
@@ -1562,11 +1569,105 @@ command or view calls today), the projections themselves, and choices the
 inventory doesn't count, such as a setext underline's length or the spacing
 after a marker.
 
+This is the rule where no style is chosen for the file, and for each choice the
+chosen style leaves free.
+
+### Choosing a style for a project's files
+
+That a deliberately chosen canon is written down in a project config mapping
+file patterns to selectors, and that written content takes it (Q5), are
+decided. The file's name and layout, and the rest here, are
+*decided (cycle)*, 2026-12-23
+(`tasks/open/261015-operation-spelling-style.md`; tests in
+`crates/omega-cli/tests/project_style.rs`, and for the patterns in
+`crates/omega-style/src/project.rs`). Choosing a style inside a document, as a
+carrier, is not built.
+
+The project file is `.omega/config.toml`, beside the `.omega/styles/` directory:
+
+```toml
+[[files]]
+match = "*.md"
+style = "community-commonmark"
+
+[[files]]
+match = "docs/**/*.rst"
+style = "community-rst"
+```
+
+- **Which file.** The nearest `.omega/config.toml` from the written file's own
+  directory upwards. Project files are not merged with those further up. A
+  symbolic link is followed first, so a file takes the style of the project it
+  is in, the one a write changes.
+- **Patterns** are matched against the file's path from the directory that
+  holds `.omega`, written with `/`. `?` is one character and `*` any run of
+  them, neither of them a `/`; `**` is any run, and `**/` also no directory. A
+  pattern without a `/` matches a file's name in any directory; one with a `/`
+  starts at that directory. Brackets, braces and backslashes are refused, since
+  they stand for something in other tools and nothing here.
+- **The last entry that matches decides.** `style = "auto"` chooses none, so a
+  later entry can take files out of an earlier pattern.
+- **Selectors** resolve in `.omega/styles/` beside the project file, then the
+  user's styles, then the built-ins. A name or a `sha256:` hash.
+- **Nothing is ignored.** A file that isn't TOML, an unknown key, a pattern
+  that isn't understood, a selector that doesn't resolve, a config that is
+  unusable or [can't be named](#which-styles-can-be-named), in any entry, or a
+  matching style for another format, is reported in words. `omega style` and
+  the commands that may spell something (`insert`, `insert-section`, `move`,
+  `retype`, `shift`, `put`, `put-insert`, `save-view`) then exit 2 and change
+  nothing. `delete`, `replace`, `split`, `merge` and `task` spell nothing a
+  style fixes and don't read the file.
+- A style names a flavor. Its choice applies however the file is read
+  (`--flavor gfm`), since the spellings are the same; only the distance in
+  `omega style` needs CommonMark.
+
+### Writes follow a chosen style
+
+*Decided (cycle)*, 2026-12-23 (same task and tests;
+`crates/omega-md/tests/spelling_writes.rs`,
+`crates/omega-rst/tests/spelling_writes.rs`). Where the project chose a style,
+a write takes its value for each choice below that the style fixes. A choice it
+leaves free keeps [the rule of copying the document](#writes-copy-the-document).
+Without a chosen style nothing differs from that rule.
+
+| What a write spells | Keys of the style | Which writes |
+|---|---|---|
+| the marker of a new bullet list | `bullet`, `adjacent-bullet`, `spaces-after-list-marker` | `enclose` (the block view), `insert ROW sub` |
+| the marker of a new numbered list under an item | `ordered-delimiter`, `adjacent-ordered-delimiter`, `spaces-after-list-marker` | `insert ROW sub` |
+| a heading's form | `heading-form`, `atx-closing-hashes`; in rST `section-adornment` | `retype`, `enclose_section`, `insert-section`, and the writes that change a section's level |
+| list markers in blocks written through a view | `bullet`, `ordered-delimiter` and their `adjacent-` keys | `put`, `put-insert`, `save-view` |
+
+- **An item that joins a list takes the list's marker**, whatever the style
+  says: another marker would start another list.
+- **The adjacent marker is part of the style.** A new list beside one that
+  uses `bullet` takes `adjacent-bullet`, and nothing is said.
+- **Where the style's spelling doesn't read back** as the intended document, the
+  write falls back to the copying rule, and says so: the command on standard
+  error, the block view in its message. It is refused only where that fails
+  too, so a chosen style doesn't make a write impossible. Examples: a title
+  ending in ` #` can't be an ATX heading without closing hashes; in rST, levels
+  are read from the order adornments first appear, so a document that
+  underlines its level-1 titles with `=` keeps `=` under a style that says `#`.
+- A style leaves a deeper rST level than it lists free.
+- **Only what is written changes.** A document that departs from the style
+  keeps its departures (law L4); `omega style` lists them. A block written
+  through a view is written whole, so when a list is replaced, the items the
+  edit didn't touch take the style's marker too.
+- **Not yet applied** (each a candidate for the next slice): emphasis and strong
+  markers, code block form, thematic break or transition and hard break, in
+  blocks written through a view, where the projector's spelling stands, and the
+  command says so where that differs from the style; spacing after a list
+  marker through a view, said likewise; a `()` delimiter through a view; and
+  everywhere, `blank-lines-between-blocks` above 1 (writes leave one blank line
+  or copy the neighbours'), `line-ending` (writes follow the file,
+  [line endings](#line-endings)) and `final-newline`. These last ones are not
+  said by the write; `omega style` shows where a file differs from them.
+
 ### Config schema and community drafts
 
 *Decided* (user, 2026-12-16; proposed by the assistant, 2026-11-29). `omega-style`
-reads it, both drafts are built in under their file names, and no write applies
-a style yet. The user asked for a style drafted from what is normal and
+reads it, both drafts are built in under their file names, and writes apply a
+style that [a project chose](#choosing-a-style-for-a-projects-files). The user asked for a style drafted from what is normal and
 legible in the community. Two drafts are in `docs/styles/drafts/`, one for
 [CommonMark](docs/styles/drafts/community-commonmark.toml) and one for
 [docutils rST](docs/styles/drafts/community-rst.toml), each with a sample
@@ -1686,6 +1787,11 @@ file's bytes.
 - **Ranking.** Fewest residual entries, then fewest bytes of values, then
   project before user before built-in, then name. What a stored form would
   spend on naming each entry's place isn't counted.
+- **A style the project chose** for FILE
+  ([choosing a style](#choosing-a-style-for-a-projects-files)) heads the report,
+  with the project file and pattern that chose it and the number of places the
+  file differs from it; the places listed are then those, and what inference
+  would choose is still shown (*decided (cycle)*, 2026-12-23).
 - **The report** names the style chosen, each candidate's count, why the first
   beat the second, and what was not considered and why. Then, with line
   numbers: where the file differs from what the style fixes; the choices the

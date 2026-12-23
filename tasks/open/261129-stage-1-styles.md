@@ -325,7 +325,9 @@ Nothing at present.
 
 Everything in slices 1 to 6 was missing when the task was filed. Slices 1, 2,
 3, 5 and 6 are built, and nothing fixes a stored format. Slice 4 (proof against
-a formatter) has no style that needs it. No write applies a style.
+a formatter) has no style that needs it. Writes apply a style that a project
+chose (2026-12-23, `261015-operation-spelling-style`); an inferred style still
+steers nothing.
 
 ## Models / Forecasts / Risks
 
@@ -339,11 +341,10 @@ Each slice's criteria above, with `scripts/check.sh`.
 ## Next Actions
 
 Proposed. None is started.
-1. Make writes follow a style: let a document's canon be chosen (a project
-   config mapping file patterns to selectors, per the README), and have Q5's
-   "content written through a view takes the file's chosen style" use it.
-   Whether `auto`'s choice should steer writes without a recorded canon is a
-   question for then; decision D1 (copy the document) holds meanwhile.
+1. **Done 2026-12-23** (`261015-operation-spelling-style`): a project file,
+   `.omega/config.toml`, chooses a style by file pattern, and writes follow it.
+   What they don't apply yet is listed in that task. `auto`'s choice steers no
+   write; decision D1 (copy the document) holds where no canon is chosen.
 2. Widen what the walk reads further. `261222-residual-refused-shapes`
    (closed) took the refusals counted under slice 6 from 186 of 3,308 files to
    53, and `261222-md-text-missing-from-meaning` (closed) to 19 of 3,311,

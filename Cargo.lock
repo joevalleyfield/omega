@@ -361,6 +361,7 @@ dependencies = [
  "omega-core",
  "omega-md",
  "omega-rst",
+ "omega-style",
 ]
 
 [[package]]
@@ -420,6 +421,7 @@ dependencies = [
 name = "omega-style"
 version = "0.0.0"
 dependencies = [
+ "omega-core",
  "sha2",
  "toml",
 ]

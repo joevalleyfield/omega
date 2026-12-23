@@ -16,6 +16,7 @@ test-failures = ["omega-md/test-failures"]
 omega-core.workspace = true
 omega-md.workspace = true
 omega-rst.workspace = true
+omega-style.workspace = true
 
 [dev-dependencies]
 omega-md = { workspace = true, features = ["test-failures"] }

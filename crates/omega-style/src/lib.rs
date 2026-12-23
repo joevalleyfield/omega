@@ -2,11 +2,13 @@
 //! its content hash, and finding one by selector.
 //!
 //! Resolving a selector doesn't say that the style can be named; [`unnameable`]
-//! does. No write or projection reads this crate; the residual walks read a
-//! config, and nothing stores what they find.
+//! does. [`project`] reads which style a project chose for a file and gives
+//! writes what it fixes. The residual walks read a config, and nothing stores
+//! what they find.
 
 mod config;
 mod nameable;
+pub mod project;
 pub mod residual;
 mod store;
 

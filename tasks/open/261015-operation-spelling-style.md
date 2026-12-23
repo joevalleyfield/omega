@@ -23,6 +23,30 @@ Some operations write text that Ω has to choose the form of: a described node, 
 - observed (2026-11-26): in a CRLF document, `omega move` can write bare LF line endings among the CRLF ones, so the result has mixed endings. Seen on a plain file too, so it is not specific to any parser bug: `- one\r\n- two\r\n\r\nmid\r\n\r\nafter\r\n`, moving the first list to child 1 of the document, prints `mid\r\n\r\n- one\r\n- two\r\n\nafter\r\n`. The write is accepted. Line endings are trivia, so a written separator should follow the document's. Cause not investigated.
 - observed: the writes refuse in some cases for want of a spelling, named in `261014-structured-operations` (Progress) and listed below.
 
+- observed (2026-12-23): a project can choose a style for its files, and
+  writes spell by it (below). This supersedes the "not implemented" above.
+
+## Progress: writes follow a chosen style (2026-12-23)
+
+README, "Choosing a style for a project's files" and "Writes follow a chosen
+style", both `decided (cycle)` apart from what Q5 and the config-mapping rule
+already decided.
+- `.omega/config.toml`, `[[files]]` with `match` and `style`, last match wins
+  (`crates/omega-style/src/project.rs`). What it fixes reaches the session as
+  `omega_core::Canon`, plain data; nothing is stored.
+- New bullet and numbered lists, heading forms, closing hashes, rST adornment,
+  spacing of a new list's marker, and list markers in content written through a
+  view. A spelling that doesn't read back falls back to the copying rule with a
+  note. `omega style FILE` reports the chosen style and the distance.
+- Tests: `crates/omega-cli/tests/project_style.rs`, the two
+  `tests/spelling_writes.rs`, one in `crates/omega-block-view/tests/wire.rs`.
+- Operator run on copies of `AGENTS.md` and `corpus/rst/sphinx/basics.rst`
+  under a project file: a paragraph retyped to `###`, a new section, a sub-item
+  and an rST view's blocks written into the Markdown copy took the style's
+  forms; in `basics.rst` a new section kept the document's `-` (and a top one
+  its `=` above and below), each with a note, since the style's adornments
+  can't be read at that level there.
+
 ## Desired Reality
 - A written node follows the document's style when it has one: its selector decides the bullet character, heading form, emphasis marker and so on; when it has none, the default is used and the choice is recorded as residual only if it is acted on (README, "Document choices").
 - The named limits below are each either lifted or recorded as permanent, with the reason.
@@ -52,4 +76,14 @@ Some operations write text that Ω has to choose the form of: a described node, 
 - The corpus insert and retype tests still pass; written nodes in a document with a chosen style round-trip under that style (a new law: written text is canonical under the selector).
 
 ## Next Actions
-- What remains here: following a chosen style's selector once one exists (slice 3 of `261129-stage-1-styles` and later), `insert_node`'s spelling, and the named limits. Limit 1 can be taken at any time; since 2026-11-29 a list that would join a neighbour with the document's bullet already falls back to `-`.
+Proposed. None is started.
+1. Apply the rest of the style to content a projector spells in writes through
+   a view: emphasis and strong markers, code block form, thematic break or
+   transition, hard break, the spacing after a list marker, a `()` delimiter.
+   Needs the projectors to take the canon; today the write says which it did not
+   apply. `insert_node`'s spelling goes with this, and has no caller.
+2. `blank-lines-between-blocks` above 1 in the gaps writes leave.
+3. Choosing a style inside a document, as a carrier (README names it; not
+   designed).
+4. The named limits above. Limit 1 is lifted where a style fixes an adjacent
+   marker, and already for a document's own bullet by falling back to `-`.

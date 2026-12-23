@@ -54,6 +54,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use omega_core::{Block, Embed, Inventory, Kind, NodeId, Reading, Tree};
+use omega_core::{Canon, HeadingSpellings};
 use rowan::NodeOrToken;
 
 use crate::block::list::describe_enumerator;
@@ -162,7 +163,8 @@ impl Embed for Rst {
         source: &str,
         level: usize,
         title: &str,
-    ) -> Vec<String> {
+        canon: &Canon,
+    ) -> HeadingSpellings {
         // The (overlined, character) style of each level, from the sections
         // the document has.
         let mut styles: Vec<Option<(bool, char)>> = Vec::new();
@@ -189,23 +191,33 @@ impl Embed for Rst {
             }
             styles[l - 1].get_or_insert((lines.len() >= 3 && lines[0] == *rule, c));
         }
-        let style = match styles.get(level.wrapping_sub(1)) {
-            Some(Some(style)) => *style,
+        let spelled = |(overline, c): (bool, char)| {
+            let rule = c.to_string().repeat(title.chars().count().max(3));
+            if overline {
+                format!("{rule}\n{title}\n{rule}\n")
+            } else {
+                format!("{title}\n{rule}\n")
+            }
+        };
+        // The chosen style's adornment for the level, if it lists one.
+        let styled: Vec<String> = level
+            .checked_sub(1)
+            .and_then(|at| canon.adornments.get(at))
+            .map(|&adornment| spelled(adornment))
+            .into_iter()
+            .collect();
+        let usual = match styles.get(level.wrapping_sub(1)) {
+            Some(Some(style)) => Some(*style),
             _ if level == styles.len() + 1 && styles.iter().all(Option::is_some) => {
                 let used: Vec<char> = styles.iter().flatten().map(|&(_, c)| c).collect();
-                let Some(c) = "=-`:'\"~^_*+#".chars().find(|c| !used.contains(c)) else {
-                    return Vec::new();
-                };
-                (false, c)
+                "=-`:'\"~^_*+#"
+                    .chars()
+                    .find(|c| !used.contains(c))
+                    .map(|c| (false, c))
             }
-            _ => return Vec::new(),
+            _ => None,
         };
-        let rule = style.1.to_string().repeat(title.chars().count().max(3));
-        vec![if style.0 {
-            format!("{rule}\n{title}\n{rule}\n")
-        } else {
-            format!("{title}\n{rule}\n")
-        }]
+        HeadingSpellings::styled(styled, usual.map(spelled).into_iter().collect())
     }
 }
 

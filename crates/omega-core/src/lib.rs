@@ -13,6 +13,7 @@
 // range in one is the common case, not a typo for a range of numbers.
 #![allow(clippy::single_range_in_vec_init)]
 
+mod canon;
 pub mod laws;
 mod lock;
 mod session;
@@ -20,6 +21,7 @@ mod spec;
 mod spelling;
 mod tree;
 
+pub use canon::{Canon, HeadingSpellings};
 pub use lock::{Block, Cause, Diagnosis, Reading, starts_common_list_item};
 pub use session::{
     AddError, Change, Embed, Enclose, Id, Project, PutError, ReplaceError, Retype, SaveError,

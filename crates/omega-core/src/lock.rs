@@ -748,6 +748,7 @@ fn occurrences<'a>(haystack: &'a str, needle: &'a str) -> impl Iterator<Item = u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canon::{Canon, HeadingSpellings};
     use crate::spec::Spec;
     use crate::{Enclose, Id, Project, Retype, Session, WriteError, laws};
 
@@ -929,8 +930,15 @@ mod tests {
             }
         }
 
-        fn heading_spellings(&self, _: &Tree, _: &str, level: usize, title: &str) -> Vec<String> {
-            vec![format!("{} {title}\n", "#".repeat(level))]
+        fn heading_spellings(
+            &self,
+            _: &Tree,
+            _: &str,
+            level: usize,
+            title: &str,
+            _: &Canon,
+        ) -> HeadingSpellings {
+            HeadingSpellings::plain(vec![format!("{} {title}\n", "#".repeat(level))])
         }
     }
 
@@ -1449,8 +1457,15 @@ mod tests {
             reading
         }
 
-        fn heading_spellings(&self, t: &Tree, s: &str, level: usize, title: &str) -> Vec<String> {
-            Flaky.heading_spellings(t, s, level, title)
+        fn heading_spellings(
+            &self,
+            t: &Tree,
+            s: &str,
+            level: usize,
+            title: &str,
+            canon: &Canon,
+        ) -> HeadingSpellings {
+            Flaky.heading_spellings(t, s, level, title, canon)
         }
     }
 

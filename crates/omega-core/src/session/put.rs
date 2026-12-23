@@ -12,6 +12,7 @@ use super::{
     Embed, Id, Project, Row, Session, WriteError, ensure_newline, indent, indent_after_first,
     is_blank, line_start, row_of, splice, subtree_len,
 };
+use crate::canon::Canon;
 use crate::lock;
 use crate::tree::{Kind, NodeId, Tree};
 
@@ -118,6 +119,74 @@ impl fmt::Display for PutError {
 }
 
 impl std::error::Error for PutError {}
+
+/// The part of a list item's marker that a style can respell.
+struct ListMark {
+    /// Where the bullet stands, or a number's closing delimiter.
+    at: usize,
+    bullet: bool,
+    /// How many bullet lists the item is in, those outside the text
+    /// included.
+    depth: usize,
+    /// The list is one that a neighbour in the document could join: a bullet
+    /// list in no other bullet list, a numbered list in no list.
+    top: bool,
+    /// The list is the second, fourth, ... of neighbouring lists of a kind.
+    second: bool,
+}
+
+/// The markers of the lists of `tree`, read from `body` inside `outer`
+/// bullet lists.
+fn list_marks(tree: &Tree, body: &str, outer: usize) -> Vec<ListMark> {
+    let mut marks = Vec::new();
+    let mut stack = vec![(tree.root(), outer, true, false)];
+    while let Some((node, depth, top, second)) = stack.pop() {
+        let kind = tree.node(node).kind.clone();
+        let list = matches!(kind, Kind::BulletList | Kind::OrderedList);
+        let depth = depth + usize::from(kind == Kind::BulletList);
+        let mut before: Option<(Kind, bool)> = None;
+        for &child in &tree.node(node).children {
+            if list {
+                let from = tree.node(child).extent().start;
+                let rest = body[from..].trim_start_matches([' ', '\t']);
+                let at = body.len() - rest.len();
+                if kind == Kind::BulletList {
+                    if rest.starts_with(['-', '*', '+', '•', '‣', '⁃']) {
+                        marks.push(ListMark {
+                            at,
+                            bullet: true,
+                            depth,
+                            top: depth == outer + 1,
+                            second,
+                        });
+                    }
+                } else {
+                    let open = usize::from(rest.starts_with('('));
+                    let word = rest[open..]
+                        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
+                        .unwrap_or(0);
+                    if word > 0 && rest[open + word..].starts_with(['.', ')']) {
+                        marks.push(ListMark {
+                            at: at + open + word,
+                            bullet: false,
+                            depth,
+                            top,
+                            second,
+                        });
+                    }
+                }
+            }
+            let child_kind = tree.node(child).kind.clone();
+            let turn = matches!(child_kind, Kind::BulletList | Kind::OrderedList)
+                && before
+                    .as_ref()
+                    .is_some_and(|(k, turn)| *k == child_kind && !turn);
+            before = Some((child_kind, turn));
+            stack.push((child, depth, top && !list, turn));
+        }
+    }
+    marks
+}
 
 /// Content read through a view and spelled in the document's format.
 struct Translated {
@@ -228,16 +297,22 @@ impl<E: Embed> Session<E> {
 
         let outer = self.bullet_lists_around(self.tree.parent(target));
         let replaced = &self.source[self.tree.node(target).extent()];
-        let texts = self
+        let (texts, notes): (Vec<String>, Vec<Option<String>>) = self
             .bodies(outer, &new.body, replaced, native)
             .iter()
-            .flat_map(|body| self.replacements(target, body))
-            .map(|(edit, text)| {
-                let written = splice(&self.source, &edit, &text);
-                self.declared(written, &new.declarations, edit.start)
+            .flat_map(|(body, note)| {
+                self.replacements(target, body)
+                    .into_iter()
+                    .map(move |edit| (edit, note))
             })
-            .collect();
+            .map(|((edit, text), note)| {
+                let written = splice(&self.source, &edit, &text);
+                let written = self.declared(written, &new.declarations, edit.start);
+                (written, note.clone())
+            })
+            .unzip();
         let fresh = self.realize(id, texts, expected)?;
+        self.note_view_write(&new.body, notes);
         let mut ids: Vec<Id> = Vec::new();
         if keeps {
             ids.push(id);
@@ -299,18 +374,22 @@ impl<E: Embed> Session<E> {
         );
         let cont = self.continuation(&kids);
         let outer = self.bullet_lists_around(Some(p));
-        let texts = self
+        let (texts, notes): (Vec<String>, Vec<Option<String>>) = self
             .bodies(outer, &new.body, "", native)
             .iter()
-            .flat_map(|body| {
+            .flat_map(|(body, note)| {
                 self.added_insertions(&kids, index, &ensure_newline(body), &cont, false)
+                    .into_iter()
+                    .map(move |edit| (edit, note))
             })
-            .map(|(pos, text)| {
+            .map(|((pos, text), note)| {
                 let written = splice(&self.source, &(pos..pos), &text);
-                self.declared(written, &new.declarations, pos)
+                let written = self.declared(written, &new.declarations, pos);
+                (written, note.clone())
             })
-            .collect();
+            .unzip();
         let fresh = self.realize(parent, texts, expected)?;
+        self.note_view_write(&new.body, notes);
         Ok(fresh
             .into_iter()
             .filter(|(d, _)| *d == depth + 1)
@@ -436,78 +515,102 @@ impl<E: Embed> Session<E> {
     }
 
     /// The spellings of `body` to try, best first, inside `outer` bullet
-    /// lists and where `replaced` was: each of [`Session::rebulleted`], after
+    /// lists and where `replaced` was: each of [`Session::remarked`], after
     /// what the format says fits better in that place
-    /// ([`Project::in_place`]).
+    /// ([`Project::in_place`]). With each, what to say if it is the one
+    /// written.
     fn bodies(
         &self,
         outer: usize,
         body: &str,
         replaced: &str,
         native: &dyn Project,
-    ) -> Vec<String> {
-        self.rebulleted(outer, body)
+    ) -> Vec<(String, Option<String>)> {
+        self.remarked(outer, body)
             .into_iter()
-            .flat_map(|body| {
+            .flat_map(|(body, note)| {
                 let mut fitted: Vec<String> = native
                     .in_place(&body, replaced)
                     .into_iter()
                     .map(|body| self.in_document_endings(body))
                     .collect();
                 fitted.push(body);
-                fitted
+                fitted.into_iter().map(move |body| (body, note.clone()))
             })
             .collect()
     }
 
-    /// `body` with the bullet the document uses (README, "Writes copy the
-    /// document"), then as the projector spelled it, then with another
-    /// bullet, for a list that would join its neighbour.
-    fn rebulleted(&self, outer: usize, body: &str) -> Vec<String> {
+    /// `body` with its list markers as the chosen style has them, then with
+    /// the bullet the document uses (README, "Writes copy the document"),
+    /// then as the projector spelled it, then with another bullet, for a
+    /// list that would join its neighbour.
+    fn remarked(&self, outer: usize, body: &str) -> Vec<(String, Option<String>)> {
         let Some(tree) = lock::strict(&self.embedder, body) else {
-            return vec![body.to_owned()];
+            return vec![(body.to_owned(), None)];
         };
-        // Each bullet marker in `body`: where it is, and its list's depth.
-        let mut marks: Vec<(usize, usize, bool)> = Vec::new();
-        let mut stack = vec![(tree.root(), outer)];
-        while let Some((node, depth)) = stack.pop() {
-            let kind = &tree.node(node).kind;
-            let depth = depth + usize::from(*kind == Kind::BulletList);
-            for &child in &tree.node(node).children {
-                if *kind == Kind::BulletList {
-                    let from = tree.node(child).extent().start;
-                    let at = from
-                        + (body[from..].len() - body[from..].trim_start_matches([' ', '\t']).len());
-                    if matches!(body.as_bytes().get(at), Some(b'-' | b'*' | b'+')) {
-                        marks.push((at, depth, depth == outer + 1));
-                    }
-                }
-                stack.push((child, depth));
-            }
-        }
+        let marks = list_marks(&tree, body, outer);
         if marks.is_empty() {
-            return vec![body.to_owned()];
+            return vec![(body.to_owned(), None)];
         }
         let spellings = self.embedder.spellings(&self.tree, &self.source);
-        let respelled = |choose: &dyn Fn(usize, bool) -> Option<char>| {
-            let mut bytes = body.as_bytes().to_vec();
-            for &(at, depth, top) in &marks {
-                if let Some(c) = choose(depth, top) {
-                    bytes[at] = c as u8;
-                }
-            }
-            String::from_utf8(bytes).expect("an ASCII byte for an ASCII byte")
-        };
-        let mut out = vec![respelled(&|depth, _| {
-            let usual = spellings.usual("bullet", Some(("depth", depth)))?;
-            usual
+        let copied = |depth: usize| {
+            spellings
+                .usual("bullet", Some(("depth", depth)))?
                 .chars()
                 .next()
                 .filter(|c| matches!(c, '-' | '*' | '+'))
-        })];
+        };
+        let bullets = self.canon.bullets();
+        // A delimiter is replaced where it stands, so only one of one byte.
+        let delimiters: Vec<&str> = self
+            .canon
+            .delimiters()
+            .into_iter()
+            .filter(|d| d.len() == 1)
+            .collect();
+        let respelled = |choose: &dyn Fn(&ListMark) -> Option<char>| {
+            let mut text = body.to_owned();
+            // Last first, so earlier offsets stay good.
+            let mut ordered: Vec<&ListMark> = marks.iter().collect();
+            ordered.sort_by_key(|m| std::cmp::Reverse(m.at));
+            for mark in ordered {
+                if let Some(c) = choose(mark) {
+                    let old = text[mark.at..].chars().next().map_or(0, char::len_utf8);
+                    text.replace_range(mark.at..mark.at + old, &c.to_string());
+                }
+            }
+            text
+        };
+        let mut out = Vec::new();
+        if !bullets.is_empty() || !delimiters.is_empty() {
+            // Lists side by side take turns; the second candidate starts the
+            // outermost ones on the other marker, for a neighbour in the
+            // document.
+            for flip in [false, true] {
+                out.push(respelled(&|mark| {
+                    let turn = usize::from(mark.second ^ (flip && mark.top));
+                    if mark.bullet {
+                        match bullets.len() {
+                            0 => copied(mark.depth),
+                            n => Some(bullets[turn % n]),
+                        }
+                    } else {
+                        let n = delimiters.len();
+                        (n > 0).then(|| delimiters[turn % n].chars().next())?
+                    }
+                }));
+            }
+        }
+        // Without a style, only the three bullets Markdown has are changed.
+        let plain = |mark: &ListMark| mark.bullet && body[mark.at..].starts_with(['-', '*', '+']);
+        out.push(respelled(&|mark| {
+            plain(mark).then(|| copied(mark.depth)).flatten()
+        }));
         out.push(body.to_owned());
         for other in ['*', '+'] {
-            out.push(respelled(&|_, top| top.then_some(other)));
+            out.push(respelled(&|mark| {
+                (plain(mark) && mark.top).then_some(other)
+            }));
         }
         let mut seen = Vec::new();
         out.retain(|text| {
@@ -515,7 +618,87 @@ impl<E: Embed> Session<E> {
             seen.push(text.clone());
             new
         });
-        out
+        out.into_iter()
+            .map(|text| {
+                let note = self.departing_marks(&text, outer);
+                (text, note)
+            })
+            .collect()
+    }
+
+    /// What to say of the list markers of `body` that the chosen style
+    /// doesn't give.
+    fn departing_marks(&self, body: &str, outer: usize) -> Option<String> {
+        let bullets = self.canon.bullets();
+        let delimiters = self.canon.delimiters();
+        if bullets.is_empty() && delimiters.is_empty() {
+            return None;
+        }
+        let tree = lock::strict(&self.embedder, body)?;
+        let departing = list_marks(&tree, body, outer)
+            .into_iter()
+            .find_map(|mark| {
+                let c = body[mark.at..].chars().next()?;
+                let departs = if mark.bullet {
+                    !bullets.is_empty() && !bullets.contains(&c)
+                } else {
+                    !delimiters.is_empty()
+                        && !delimiters.iter().any(|d| {
+                            let wanted = if *d == "()" { ")" } else { d };
+                            wanted.starts_with(c)
+                        })
+                };
+                departs.then_some(c)
+            })?;
+        Some(format!(
+            "a list was written with `{departing}`, not as the style `{}` says: its own marker \
+             doesn't read back there",
+            self.canon.name
+        ))
+    }
+
+    /// Say what a write through a view spelled otherwise than the chosen
+    /// style says: in the marker it took (`notes`, one per candidate), and in
+    /// the choices such a write doesn't apply to `body` yet.
+    fn note_view_write(&mut self, body: &str, notes: Vec<Option<String>>) {
+        if let Some(Some(note)) = notes.into_iter().nth(self.accepted) {
+            self.style_note(note);
+        }
+        if self.canon == Canon::default() {
+            return;
+        }
+        let Some(tree) = lock::strict(&self.embedder, body) else {
+            return;
+        };
+        let inventory = self.embedder.spellings(&tree, body);
+        let mut said = Vec::new();
+        for (name, wanted) in &self.canon.unapplied {
+            let written = inventory
+                .choices()
+                .filter(|(choice, _)| choice.name == *name)
+                .flat_map(|(_, spellings)| spellings)
+                .filter_map(|spelling| spelling.value)
+                .find(|value| value != wanted);
+            if let Some(written) = written {
+                said.push(format!(
+                    "wrote {name} `{written}` where the style `{}` says `{wanted}`: writes \
+                     through a view don't apply that yet",
+                    self.canon.name
+                ));
+            }
+        }
+        if self.canon.spaces_after_list_marker.is_some_and(|n| n != 1)
+            && !list_marks(&tree, body, 0).is_empty()
+        {
+            said.push(format!(
+                "wrote one space after a list marker: writes through a view don't apply the \
+                 spacing of the style `{}` yet",
+                self.canon.name
+            ));
+        }
+        for note in said {
+            self.style_note(note);
+        }
     }
 
     /// `(range, text)` edits that put the blocks `body` where `target` is,

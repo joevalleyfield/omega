@@ -11,13 +11,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use omega_adoc::Adoc;
-use omega_core::Via;
+use omega_core::{Canon, Via};
 use omega_md::{Flavor, Panache};
 use omega_roundtrip::Format;
 use omega_roundtrip::adapters::{Exec, Identity, Lossy};
 use omega_roundtrip::{ALL, CORPUS, DOGFOOD, RoundTrip, discover, run};
 use omega_rst::Rst;
-use omega_style::{Config, Value as StyleValue};
+use omega_style::{Config, Format as StyleFormat, Value as StyleValue, project};
 
 /// Writes to standard output, as `print!` does, but stays quiet when the
 /// reader has closed the pipe (README, "Reading a block").
@@ -166,10 +166,18 @@ forms and so on): each spelling used, how often, and the first line that has
 it, with `mixed` where a choice has more than one. In an ordered delimiter,
 `1` stands for any number. It changes nothing, and no write follows it.
 README, \"Spelling inventory\", lists the choices and what it doesn't see.
+A project chooses a style for its files in .omega/config.toml above them, as
+[[files]] entries of `match = \"*.md\"` and `style = \"community-commonmark\"`
+(the last entry that matches decides). insert, insert-section, move, retype,
+shift, put, put-insert and save-view then spell what they write as that style
+says, where it fixes the choice, and say on standard error where they could
+not. A project file that can't be used stops those commands (exit 2). Without
+one, a write copies the document. README, \"Choosing a style for a project's
+files\".
 style says which of the styles Ω can name FILE is closest to, and why: for
 each, how many items it would have to remember besides the style and the
 content to give the file back, then where the file differs from the chosen
-one, with line numbers (-v lists every line). Styles are built in, or are
+one (the project's, if its .omega/config.toml chooses one for FILE), with line numbers (-v lists every line). Styles are built in, or are
 .toml files in .omega/styles/ above the file, or in ~/.config/omega/styles/
 (under $XDG_CONFIG_HOME if set). It changes no file. Exit 1 if no style
 applies. README, \"Inferring a document's style\".
@@ -304,6 +312,32 @@ fn read_source(path: &str) -> Result<String, String> {
         .map_err(|_| format!("omega: {path}: stream did not contain valid UTF-8"))?;
     *READ.lock().unwrap() = Some(bytes);
     Ok(text)
+}
+
+/// The style the project chose for the file at `path`, as writes consult it
+/// (README, "Writes follow a chosen style"). A project file that can't be
+/// used ends the command before it changes anything.
+fn canon_for(path: &str, format: Format) -> Result<Canon, ExitCode> {
+    let format = match format {
+        Format::Markdown => StyleFormat::Markdown,
+        Format::Rst => StyleFormat::Rst,
+        Format::AsciiDoc => return Ok(Canon::default()),
+    };
+    match project::chosen(std::path::Path::new(path), format, project::user_styles()) {
+        Ok(chosen) => {
+            Ok(chosen.map_or_else(Canon::default, |c| project::canon(&c.name, &c.config)))
+        }
+        Err(why) => {
+            note!("omega: {path}: nothing done, the project's style can't be read: {why}");
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
+/// What the session's writes had to say about the chosen style.
+fn style_notes<E: omega_core::Embed>(session: &mut omega_core::Session<E>) -> Vec<String> {
+    let notes = session.take_style_notes();
+    notes.into_iter().map(|n| format!("note: {n}")).collect()
 }
 
 /// Prints the resulting document, or with `--write` replaces the file with
@@ -721,9 +755,18 @@ fn edit(op: &str, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // `split` and `merge` spell nothing a style could fix.
+    let canon = match (op, Format::from_path(std::path::Path::new(path))) {
+        ("insert" | "move" | "retype" | "shift", Some(format)) => canon_for(path, format),
+        _ => Ok(Canon::default()),
+    };
+    let canon = match canon {
+        Ok(canon) => canon,
+        Err(exit) => return exit,
+    };
     let result = match Format::from_path(std::path::Path::new(path)) {
-        Some(Format::Rst) => edit_rows(Rst, source, op, a, b, c),
-        _ => edit_rows(Panache::new(flavor), source, op, a, b, c),
+        Some(Format::Rst) => edit_rows(Rst, source, canon, op, a, b, c),
+        _ => edit_rows(Panache::new(flavor), source, canon, op, a, b, c),
     };
     match result {
         Ok((text, notes)) => finish(path, &text, &notes),
@@ -737,6 +780,7 @@ fn edit(op: &str, args: &[String]) -> ExitCode {
 fn edit_rows<E: omega_core::Embed>(
     embedder: E,
     source: String,
+    canon: Canon,
     op: &str,
     a: &str,
     b: &str,
@@ -747,6 +791,7 @@ fn edit_rows<E: omega_core::Embed>(
             .map_err(|_| format!("{s:?} is not a row number"))
     };
     let mut session = omega_core::Session::open(embedder, source);
+    session.set_canon(canon);
     let order = session.tree().preorder();
     let ids: Vec<omega_core::Id> = order.iter().map(|&n| session.id(n)).collect();
     let row = |s: &str| {
@@ -800,6 +845,7 @@ fn edit_rows<E: omega_core::Embed>(
             .move_block(id, parent, index)
             .map_err(|e| format!("not moved: {}", refusal(&session, &ids, &e.into())))?;
     }
+    notes.extend(style_notes(&mut session));
     Ok((session.flush().to_owned(), notes))
 }
 
@@ -998,13 +1044,18 @@ fn insert_section(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let canon = match canon_for(path, format) {
+        Ok(canon) => canon,
+        Err(exit) => return exit,
+    };
+    let at = (row, index.as_str(), title.as_str(), body);
     let result = match format {
-        Format::Rst => section_at(Rst, source, row, index, title, body),
+        Format::Rst => section_at(Rst, source, canon, at),
         Format::AsciiDoc => return asciidoc_not_yet("insert-section"),
-        Format::Markdown => section_at(Panache::new(flavor), source, row, index, title, body),
+        Format::Markdown => section_at(Panache::new(flavor), source, canon, at),
     };
     match result {
-        Ok(text) => finish(path, &text, &[]),
+        Ok((text, notes)) => finish(path, &text, &notes),
         Err(problem) => {
             note!("omega: {path}: {problem}");
             ExitCode::from(1)
@@ -1015,12 +1066,11 @@ fn insert_section(args: &[String]) -> ExitCode {
 fn section_at<E: omega_core::Embed + Clone>(
     embedder: E,
     source: String,
-    row: usize,
-    index: &str,
-    title: &str,
-    body: Option<&str>,
-) -> Result<String, String> {
+    canon: Canon,
+    (row, index, title, body): (usize, &str, &str, Option<&str>),
+) -> Result<(String, Vec<String>), String> {
     let mut session = omega_core::Session::open(embedder, source);
+    session.set_canon(canon);
     let order = session.tree().preorder();
     let ids: Vec<omega_core::Id> = order.iter().map(|&n| session.id(n)).collect();
     let Some(&node) = order.get(row) else {
@@ -1030,7 +1080,8 @@ fn section_at<E: omega_core::Embed + Clone>(
     session
         .add_section(ids[row], index, title, body)
         .map_err(|e| format!("not inserted: {}", refusal(&session, &ids, &e)))?;
-    Ok(session.flush().to_owned())
+    let notes = style_notes(&mut session);
+    Ok((session.flush().to_owned(), notes))
 }
 
 /// `replace`: a block, or a section's title, written in the file's own format.
@@ -1461,10 +1512,19 @@ fn through_view(op: &str, args: &[String]) -> ExitCode {
         Flavor::Gfm => &omega_md::Gfm,
         Flavor::Pandoc => &omega_md::Pandoc,
     };
+    // `get` writes nothing.
+    let canon = match content {
+        None => Canon::default(),
+        Some(_) => match canon_for(path, format) {
+            Ok(canon) => canon,
+            Err(exit) => return exit,
+        },
+    };
     let at = ViewWrite {
         row,
         index,
         content,
+        canon,
     };
     let result = match format {
         Format::Markdown => {
@@ -1484,7 +1544,7 @@ fn through_view(op: &str, args: &[String]) -> ExitCode {
         Format::AsciiDoc => return asciidoc_not_yet(op),
     };
     match result {
-        Ok((text, note)) => finish(path, &text, note.as_slice()),
+        Ok((text, notes)) => finish(path, &text, &notes),
         Err(problem) => {
             note!("omega: {path}: {problem}");
             ExitCode::from(1)
@@ -1533,25 +1593,29 @@ fn save_view(args: &[String]) -> ExitCode {
         Flavor::Gfm => &omega_md::Gfm,
         Flavor::Pandoc => &omega_md::Pandoc,
     };
+    let canon = match canon_for(path, format) {
+        Ok(canon) => canon,
+        Err(exit) => return exit,
+    };
     let result = match format {
         Format::Markdown => {
             let via = Via {
                 reader: &Rst,
                 writer: &omega_rst::RstProjector,
             };
-            save_across(panache, source, &edited, via, markdown)
+            save_across(panache, source, canon, &edited, via, markdown)
         }
         Format::Rst => {
             let via = Via {
                 reader: &panache,
                 writer: markdown,
             };
-            save_across(Rst, source, &edited, via, &omega_rst::RstProjector)
+            save_across(Rst, source, canon, &edited, via, &omega_rst::RstProjector)
         }
         Format::AsciiDoc => return asciidoc_not_yet("save-view"),
     };
     match result {
-        Ok((text, note)) => finish(path, &text, &[note]),
+        Ok((text, notes)) => finish(path, &text, &notes),
         Err(problem) => {
             note!("omega: {path}: not saved: {problem}");
             ExitCode::from(1)
@@ -1562,17 +1626,21 @@ fn save_view(args: &[String]) -> ExitCode {
 fn save_across<E: omega_core::Embed + Clone>(
     embedder: E,
     source: String,
+    canon: Canon,
     edited: &str,
     via: Via<'_>,
     native: &dyn omega_core::Project,
-) -> Result<(String, String), omega_core::SaveError> {
+) -> Result<(String, Vec<String>), omega_core::SaveError> {
     let mut session = omega_core::Session::open(embedder, source);
+    session.set_canon(canon);
     let saved = session.save_view(edited, via, native)?;
     let note = format!(
         "saved: {} blocks left alone, {} replaced, {} inserted, {} deleted",
         saved.unchanged, saved.replaced, saved.inserted, saved.deleted
     );
-    Ok((session.flush().to_owned(), note))
+    let mut notes = vec![note];
+    notes.extend(style_notes(&mut session));
+    Ok((session.flush().to_owned(), notes))
 }
 
 /// Where a command writes through a view: nothing, for `get`.
@@ -1580,6 +1648,7 @@ struct ViewWrite {
     row: usize,
     index: Option<usize>,
     content: Option<String>,
+    canon: Canon,
 }
 
 /// The text to print, and what to say about it.
@@ -1589,8 +1658,9 @@ fn view_write<E: omega_core::Embed>(
     at: &ViewWrite,
     via: Via<'_>,
     native: &dyn omega_core::Project,
-) -> Result<(String, Option<String>), String> {
+) -> Result<(String, Vec<String>), String> {
     let mut session = omega_core::Session::open(embedder, source);
+    session.set_canon(at.canon.clone());
     let row = at.row;
     let Some(&node) = session.tree().preorder().get(row) else {
         return Err(format!("no row {row}"));
@@ -1600,7 +1670,7 @@ fn view_write<E: omega_core::Embed>(
         let shown = session
             .view_blocks(&[id], via)
             .map_err(|e| format!("row {row} can't be shown: {e}"))?;
-        return Ok((shown, None));
+        return Ok((shown, Vec::new()));
     };
     let before = session.flush().to_owned();
     let written = match at.index {
@@ -1611,7 +1681,7 @@ fn view_write<E: omega_core::Embed>(
     let text = session.flush().to_owned();
     if text == before {
         let note = "nothing changed: the content says what the block already says";
-        return Ok((text, Some(note.to_owned())));
+        return Ok((text, vec![note.to_owned()]));
     }
     let shown = session
         .view_blocks(&written, via)
@@ -1624,7 +1694,9 @@ fn view_write<E: omega_core::Embed>(
             shown.trim_end_matches(['\n', '\r'])
         )
     };
-    Ok((text, Some(note)))
+    let mut notes = vec![note];
+    notes.extend(style_notes(&mut session));
+    Ok((text, notes))
 }
 
 /// `omega residual STYLE FILE.md|FILE.rst...`, STYLE being a config file or a

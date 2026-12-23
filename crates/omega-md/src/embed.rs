@@ -26,6 +26,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use omega_core::{Block, Embed, Inventory, Kind, NodeId, Reading, Tree};
+use omega_core::{Canon, HeadingSpellings};
 use panache_parser::syntax::{SyntaxElement, SyntaxKind as Md};
 
 use crate::decode::{self, Piece};
@@ -70,8 +71,27 @@ impl Embed for Panache {
         source: &str,
         level: usize,
         title: &str,
-    ) -> Vec<String> {
+        canon: &Canon,
+    ) -> HeadingSpellings {
         let document = crate::spellings(tree, source);
+        let mut styled = Vec::new();
+        // What the style says of this heading: its closing hashes if it is
+        // ATX, else setext, which only two levels have.
+        let atx_form = canon.heading_form.as_deref() != Some("setext") || level > 2;
+        if (canon.heading_form.is_some() || canon.atx_closing_hashes.is_some())
+            && (1..=6).contains(&level)
+            && atx_form
+        {
+            let hashes = "#".repeat(level);
+            let closed = canon
+                .atx_closing_hashes
+                .unwrap_or_else(|| document.usual("ATX closing hashes", None) == Some("yes"));
+            styled.push(if closed {
+                format!("{hashes} {title} {hashes}\n")
+            } else {
+                format!("{hashes} {title}\n")
+            });
+        }
         let mut out = Vec::new();
         if (1..=6).contains(&level) {
             let hashes = "#".repeat(level);
@@ -89,13 +109,16 @@ impl Embed for Panache {
         };
         if let Some(rule) = rule {
             let setext = format!("{title}\n{}\n", rule.repeat(width));
+            if canon.heading_form.as_deref() == Some("setext") {
+                styled.push(setext.clone());
+            }
             if document.usual("heading form", Some(("level", level))) == Some("setext") {
                 out.insert(0, setext);
             } else {
                 out.push(setext);
             }
         }
-        out
+        HeadingSpellings::styled(styled, out)
     }
 }
 
