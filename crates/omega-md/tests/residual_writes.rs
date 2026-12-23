@@ -158,6 +158,9 @@ const BEFORE_IT: &[Choice] = &[
     Choice::OrderedDelimiter,
 ];
 
+/// The choices a node's entries record about what comes after it.
+const AFTER_IT: &[Choice] = &[Choice::LineEnding, Choice::QuoteTail, Choice::QuoteLine];
+
 /// What a write may change, as sets of nodes that were there before and are
 /// there after.
 ///
@@ -165,8 +168,9 @@ const BEFORE_IT: &[Choice] = &[
 /// - `containing`: the nodes that contain an edited node, or a node the write
 ///   added, retired or moved: their own text changed;
 /// - `preceding`: the nodes whose successor changed, so the end of the last
-///   line they cover may have been given a line ending, or lost it: only
-///   their `LineEnding` entries may differ;
+///   line they cover may have been given a line ending, or lost it, and a
+///   quote's closing lines of only `>`, which writes take for separation,
+///   may have gone: only those entries (`AFTER_IT`) may differ;
 /// - `reindented`: the nodes whose containers changed, or sit inside a
 ///   container whose own markers or indentation entries changed: where a
 ///   line is predicted to start depends on the containers, so only their
@@ -318,7 +322,7 @@ fn compare(before: &Snap, after: &Snap, asked: &[Id]) -> Verdict {
             loose.extend(BEFORE_IT);
         }
         if fp.preceding.contains(id) {
-            loose.push(Choice::LineEnding);
+            loose.extend(AFTER_IT);
         }
         if fp.renumbered.contains(id) {
             loose.push(Choice::ItemNumber);
@@ -499,6 +503,41 @@ fn a_write_leaves_the_entries_of_other_nodes_as_they_were() {
         );
     }
     assert!(held >= 1000, "only {held} nodes with entries were compared");
+}
+
+/// The same at every node of a text that holds the layout with entries of its
+/// own (`tasks/closed/261222-residual-refused-shapes.md`), which the corpus
+/// doesn't.
+#[test]
+fn layout_with_its_own_entry_stays_with_its_node_through_writes() {
+    let style = style();
+    let text = "# T\n\nOne.\n\n>   two\n>\n\nThree \\\nfour [a](/u  \"t\").\n\n-\tfive\n-\tsix\n\n\
+                        seven\n    eight\n\n```math\nx\n```\n\n> - nine\n>\n> ten\n>\n\n## U\n\nLast.\n";
+    let base = open(text);
+    let before = snap(&base, &style).unwrap();
+    let mut broken = Vec::new();
+    let mut done = 0;
+    for node in base.tree().preorder() {
+        let id = base.id(node);
+        for &(name, write) in WRITES {
+            let mut session = base.clone();
+            let Some(asked) = write(&mut session, id) else {
+                continue;
+            };
+            let Some(after) = snap(&session, &style) else {
+                continue;
+            };
+            done += 1;
+            broken.extend(
+                compare(&before, &after, &asked)
+                    .broken
+                    .into_iter()
+                    .map(|why| format!("{name} at {id:?}: {why}")),
+            );
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
+    assert!(done >= 100, "{done}");
 }
 
 /// The check can fail: an entry changed on a node far from the write is found.

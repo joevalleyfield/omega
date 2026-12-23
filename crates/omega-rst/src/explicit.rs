@@ -50,15 +50,17 @@ pub(crate) fn explicit(rows: &[Row<'_>], i: usize) -> Option<Explicit> {
         });
     }
 
-    // `\.\.( +|$)`.
+    // `\.\.( +|$)`. docutils reads a form feed or a vertical tab as a space
+    // (`convert_whitespace`), and files end with `..` and a form feed.
+    let spaces = |c: char| BLANKS.contains(&c) || matches!(c, '\u{b}' | '\u{c}');
     if !(body == ".."
         || body
             .strip_prefix("..")
-            .is_some_and(|r| r.starts_with(BLANKS)))
+            .is_some_and(|r| r.starts_with(spaces)))
     {
         return None;
     }
-    let after = 2 + body[2..].len() - body[2..].trim_start_matches(BLANKS).len();
+    let after = 2 + body[2..].len() - body[2..].trim_start_matches(spaces).len();
     let rest = &body[after..];
     let marker = (EXPLICIT_MARKER, 0..2);
 

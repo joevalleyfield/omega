@@ -33,6 +33,8 @@ pub type Meaning = [(usize, Kind, BTreeMap<String, String>)];
 /// What a residual entry is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Choice {
+    /// Whether the text starts with a byte order mark.
+    ByteOrderMark,
     /// How many blank lines come before a block, or end the document.
     BlankLines,
     /// The same between a list's items, where a tight list has none.
@@ -55,6 +57,8 @@ pub enum Choice {
     /// How a literal block is introduced: `::` ending the paragraph before
     /// it, ` ::` after the paragraph's text, or a `::` line of its own.
     LiteralMarker,
+    /// The blanks before a `::` that follows the paragraph's text.
+    LiteralSpace,
     /// A comment of nothing but `..`, which the meaning drops: it separates
     /// two blocks that would otherwise join.
     EmptyComment,
@@ -80,6 +84,7 @@ impl Choice {
     /// The name a report gives it: a style config's key where there is one.
     pub fn name(self) -> &'static str {
         match self {
+            Self::ByteOrderMark => "byte-order-mark",
             Self::BlankLines => "blank-lines-between-blocks",
             Self::ListGap => "blank-lines-in-lists",
             Self::BlankLine => "blank-line-content",
@@ -93,6 +98,7 @@ impl Choice {
             Self::QuoteIndent => "quote-indent",
             Self::CodeIndent => "code-indent",
             Self::LiteralMarker => "literal-block-marker",
+            Self::LiteralSpace => "literal-block-marker-space",
             Self::EmptyComment => "empty-comment",
             Self::Overline => "section-overline",
             Self::SectionMark => "section-adornment-character",
@@ -242,9 +248,6 @@ fn check_source(source: &str) -> Result<(), Uncovered> {
         line: 1 + source[..at].matches('\n').count(),
         reason: reason.to_owned(),
     };
-    if source.starts_with('\u{feff}') {
-        return Err(refuse(0, "a byte order mark"));
-    }
     if let Some(at) = source.find('\t') {
         return Err(refuse(at, "a tab, which the meaning holds as spaces"));
     }
@@ -988,9 +991,14 @@ impl<'a> Walk<'a> {
                 index,
                 Some(Value::Flag(joins && index == 0)),
                 |rest| {
-                    let line = line_of(rest);
+                    let mut lines = rest.split_inclusive('\n').map(line_of);
+                    let line = lines.next().unwrap_or_default();
+                    // With an indented line right after it, it has a body.
+                    let body = lines
+                        .next()
+                        .is_some_and(|l| !is_blank_line(l) && run(l, blank).len() > indent);
                     Some(Value::Flag(
-                        line.trim() == ".." && run(line, blank).len() == indent,
+                        line.trim() == ".." && run(line, blank).len() == indent && !body,
                     ))
                 },
             )?;
@@ -1018,6 +1026,12 @@ impl<'a> Walk<'a> {
     }
 
     fn document(&mut self) -> Result<(), Uncovered> {
+        let marked = self.choose(0, Choice::ByteOrderMark, Value::Flag(false), |rest| {
+            Some(Value::Flag(rest.starts_with('\u{feff}')))
+        })?;
+        if marked == Value::Flag(true) {
+            self.emit("\u{feff}")?;
+        }
         self.blocks(0)?;
         self.gap(0, Some(0))
     }
@@ -1113,9 +1127,9 @@ impl<'a> Walk<'a> {
                     let line = line_of(rest).trim_end_matches(blank);
                     match line {
                         ":" => Some(Value::Name("partial")),
-                        " ::" => Some(Value::Name("spaced")),
                         "" => Some(Value::Name("expanded")),
-                        _ => None,
+                        _ => (line.starts_with(blank) && line.trim_start_matches(blank) == "::")
+                            .then_some(Value::Name("spaced")),
                     }
                 },
             )?;
@@ -1124,7 +1138,19 @@ impl<'a> Walk<'a> {
             };
             match how {
                 "partial" => self.emit(":")?,
-                "spaced" => self.emit(" ::")?,
+                "spaced" => {
+                    let value = self.choose(
+                        code,
+                        Choice::LiteralSpace,
+                        Value::Layout(" ".to_owned()),
+                        |rest| Some(Value::Layout(run(rest, blank).to_owned())),
+                    )?;
+                    let Value::Layout(space) = value else {
+                        return Err(self.wrong_type());
+                    };
+                    self.emit(&space)?;
+                    self.emit("::")?;
+                }
                 _ => {}
             }
             self.markers.insert(code, how);
@@ -1778,16 +1804,19 @@ impl<'a> Walk<'a> {
                 if !rest.starts_with('`') {
                     return Some(Value::Name("address"));
                 }
+                // The end-string may be on a later line than the start.
+                let anonymous = rest
+                    .find(">`_")
+                    .is_some_and(|at| rest[at + 3..].starts_with('_'));
                 // `` `<address>`_ ``: the address is the text too.
                 if rest.starts_with("`<") {
-                    return Some(Value::Name("bare"));
+                    return Some(Value::Name(if anonymous {
+                        "bare-anonymous"
+                    } else {
+                        "bare"
+                    }));
                 }
-                let line = line_of(rest);
-                Some(Value::Name(if line.contains(">`__") {
-                    "anonymous"
-                } else {
-                    "phrase"
-                }))
+                Some(Value::Name(if anonymous { "anonymous" } else { "phrase" }))
             },
         )?;
         let Value::Name(form) = form else {
@@ -1800,7 +1829,7 @@ impl<'a> Walk<'a> {
                 };
                 self.link_text(node, text)
             }
-            "bare" => {
+            "bare" | "bare-anonymous" => {
                 let single = match self.children[node].as_slice() {
                     [only] => self.attr(*only, "value") == Some(target),
                     _ => false,
@@ -1810,7 +1839,7 @@ impl<'a> Walk<'a> {
                 }
                 self.emit("`<")?;
                 self.link_target(node, target)?;
-                self.emit(">`_")
+                self.emit(if form == "bare" { ">`_" } else { ">`__" })
             }
             _ => {
                 self.emit("`")?;

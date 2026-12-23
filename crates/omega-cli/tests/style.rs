@@ -149,7 +149,11 @@ fn a_config_that_cannot_be_named_is_listed_and_not_chosen() {
 fn a_document_no_style_can_handle_gets_a_reason() {
     let fixture = Fixture::new("none");
     for (name, text, reason) in [
-        ("m.md", "```math\nx\n```\n", "at line 1: math"),
+        (
+            "m.md",
+            "```sh x\ny\n```\n",
+            "at line 1: more in a fence's info",
+        ),
         ("t.rst", "a\n\n\tb\n", "a tab"),
         ("d.adoc", "= T\n", "no styles for AsciiDoc"),
         ("x.txt", "a\n", ".md and .rst files only"),

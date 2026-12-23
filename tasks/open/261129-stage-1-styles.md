@@ -344,7 +344,29 @@ Proposed. None is started.
    "content written through a view takes the file's chosen style" use it.
    Whether `auto`'s choice should steer writes without a recorded canon is a
    question for then; decision D1 (copy the document) holds meanwhile.
-2. Widen what the walk reads, starting from the refusals counted under slice 6.
+2. Widen what the walk reads further. `261222-residual-refused-shapes`
+   (closed) took the refusals counted under slice 6 from 186 of 3,308 files to
+   53. What is left, by cause (*decided (cycle)* to leave for later):
+   - **What a document means lacks some of its text** (35 files: 28 fence info
+     strings with more than a language, 6 link attributes such as
+     `{width=70%}`, 1 tab given by reference). This reaches beyond the residual:
+     `omega view --as rst` drops the same text without a word (observed,
+     2026-12-22), against "Loss is named, never silent". Next action: its own
+     task, giving a code block's meaning the rest of its info string and a link
+     its attributes, with an rST carrier for each, after the escape ladder.
+   - **rST math directive** (9 files): write `.. math::` from the meaning.
+   - **Tabs** (4 rST files, and 2 Markdown files where a tab is partly
+     indentation): the meaning holds them as spaces, so an entry would have to
+     say which spaces were a tab.
+   - **Release differences** (7 files over the repository, `harvest/` and
+     `third_party/`, the same before and after): writing with the free entries
+     only reads back with another meaning. Among them emphasis runs, a link
+     destination in angle brackets holding parentheses and a docutils footnote
+     file. A front of slice 5d.
+   - **Single cases** (3): trailing no-break spaces in an rST literal block
+     (two copies of one file); a Markdown parser locks one block; `five<tab>`
+     at a line end is read as a hard break, which CommonMark doesn't do (a
+     parser difference, not yet reported).
 3. A stored form, when something needs one, takes its entry naming and the
    footprint rule from README, "The residual", and holds `RULES`
    (`commonmark-2`, `rst-2`) beside the style's selector.

@@ -1739,10 +1739,31 @@ stretch of the document.
 A list's bullet or delimiter is one choice for the list, since another one would
 begin another list.
 
-**What it doesn't cover.** A construct the writer doesn't write (math, a locked
-block, more in a fence's info string than a language, a bare carriage return as
-a line ending, and any shape it can't match) refuses the whole document with a
-line and a reason. No part of a document is carried as text outside its meaning.
+**Layout that has an entry of its own** (*decided (cycle)*,
+`tasks/closed/261222-residual-refused-shapes.md`, test
+`shapes_that_used_to_be_refused_come_back` in each front end's
+`tests/residual.rs`). Each is predicted to be absent, so the writer gives what
+it gave before (`commonmark-2` and `rst-2` stand):
+- **Markdown.** Up to three extra blanks after the last quote mark opened on a
+  line (the quote's entry); lines of nothing but quote marks that open or close
+  a quote, and a quote of nothing else (the quote's); a tab among the blanks
+  after a list marker (the block's that starts the item's line, like the spaces
+  there); the blanks before a link's title; blanks before a hard break's
+  backslash. A first line of indented code keeps its own leading blanks, a
+  fence among them, and five or more spaces after a marker leave the item's
+  column one past it. Math, which CommonMark reads only from a fence labelled
+  `math`, is written as that fence.
+- **rST.** A byte order mark; the blanks before a `::`; an anonymous link that
+  is its address alone, or whose end-string is on a later line. `..` with an
+  indented line under it is a comment with a body, not the empty comment.
+
+**What it doesn't cover.** A construct the writer doesn't write (a locked
+block, more in a fence's info string than a language, a tab of which only part
+is indentation, a bare carriage return as a line ending, and any shape it can't
+match) refuses the whole document with a line and a reason. So does a source
+whose meaning, as the front end reads it, lacks some of its text: attributes
+after a link (`{width=70%}`), a tab given by reference at the start of a
+paragraph. No part of a document is carried as text outside its meaning.
 Opaque constructs are part of the meaning, as their text. CommonMark styles are
 read for Markdown and docutils styles for rST ("The residual in rST", below).
 
@@ -1795,7 +1816,7 @@ because rST is not Markdown:
   else `` `text <address>`_ ``; the anonymous `__` and the address as bare
   phrase text keep a name, and a break between the text and `<` keeps one.
 - **Refused, with the line and the reason:** a tab (the meaning holds it as the
-  spaces docutils reads), a lone carriage return, a byte order mark, a math
+  spaces docutils reads), a lone carriage return, a math
   directive and display math, a hard break, a code block with a language
   (those are written as directives), a task list, an annotation comment of
   Ω's, a title over more than one line, and a block quote that begins a list
@@ -1831,7 +1852,8 @@ are these, and every other node keeps its entries exactly:
   predicted to switch from;
 - the nodes whose successor changed, for the line ending of the last line they
   cover (a document without a final line ending gains one when something is
-  appended after it);
+  appended after it), and for a quote's closing lines of only `>`, which a
+  write takes for separation and may remove with its successor;
 - the children of a node whose children changed, for the item number: a list's
   numbers are predicted from the item's place in it, and a write renumbers a
   numbered list from its first number (item V11 of the block view's findings);
@@ -1884,6 +1906,8 @@ stays with the owner and the footprint names the dependency. The cases are:
 - **Escaped spaces between two inline nodes**: the paragraph, at a place
   counted among the paragraph's gaps (as before).
 - **An empty `..` comment**: the block after it, as a flag.
+- **Blanks after a quote mark, and lines of only marks** (Markdown): the quote,
+  whichever block starts the line.
 Everything else belongs to the node whose text it is about, and a gap before a
 block belongs to the block after it (above).
 

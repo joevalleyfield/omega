@@ -31,16 +31,18 @@ fn a_document_lists_its_entries_and_what_the_style_has() {
 
 #[test]
 fn an_uncovered_document_is_named_and_counted() {
+    let uncovered = concat!(env!("CARGO_TARGET_TMPDIR"), "/uncovered.md");
+    std::fs::write(uncovered, "a\n\n```sh x\ny\n```\n").unwrap();
     let (code, out) = omega(&[
         "residual",
         STYLE,
-        "corpus/md/adversarial/fence-in-quoted-list.md",
+        uncovered,
         "docs/styles/drafts/sample-commonmark.md",
     ]);
     assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("1 of 2 documents"), "{out}");
     assert!(
-        out.contains("fence-in-quoted-list.md: line 18: math"),
+        out.contains("uncovered.md: line 3: more in a fence's info string"),
         "{out}"
     );
 }

@@ -50,6 +50,16 @@ pub enum Choice {
     OrderedDelimiter,
     ItemNumber,
     MarkerSpaces,
+    /// The blanks after a list marker when a tab is among them.
+    MarkerTab,
+    /// Blanks between a quote mark and what follows it, beyond the one space.
+    QuoteIndent,
+    /// Lines of nothing but quote marks before a quote's first block.
+    QuoteLead,
+    /// The same after its last.
+    QuoteTail,
+    /// What one of those lines holds.
+    QuoteLine,
     TaskBox,
     /// Whether a list marker stands alone on its line.
     MarkerAlone,
@@ -74,6 +84,10 @@ pub enum Choice {
     LinkForm,
     AngleDestination,
     TitleQuote,
+    /// The blanks between a link's address and its title.
+    TitleSpace,
+    /// Blanks before a hard break's backslash that the meaning drops.
+    BreakSpace,
 }
 
 impl Choice {
@@ -93,6 +107,11 @@ impl Choice {
             Self::OrderedDelimiter => "ordered-delimiter",
             Self::ItemNumber => "item-number",
             Self::MarkerSpaces => "spaces-after-list-marker",
+            Self::MarkerTab => "tab-after-list-marker",
+            Self::QuoteIndent => "indent-after-quote-mark",
+            Self::QuoteLead => "blank-lines-opening-quote",
+            Self::QuoteTail => "blank-lines-closing-quote",
+            Self::QuoteLine => "quote-mark-line-content",
             Self::TaskBox => "task-box",
             Self::MarkerAlone => "marker-alone",
             Self::HeadingForm => "heading-form",
@@ -114,6 +133,8 @@ impl Choice {
             Self::LinkForm => "link-form",
             Self::AngleDestination => "link-angle-brackets",
             Self::TitleQuote => "link-title-quote",
+            Self::TitleSpace => "link-title-space",
+            Self::BreakSpace => "space-before-hard-break",
         }
     }
 }
@@ -266,6 +287,9 @@ enum Next<'t> {
     Text,
     /// The whole of the rest of the line.
     Line(&'t str),
+    /// A code block's opening: a fence, or else the block's first line of
+    /// code, given here, whose own leading blanks are not prefix.
+    Code(&'t str),
 }
 
 /// What a list hands its items.
@@ -603,8 +627,19 @@ impl<'a> Walk<'a> {
 
     /// Spaces and tabs.
     fn space(&mut self, node: usize, choice: Choice, predicted: &str) -> Result<(), Uncovered> {
+        self.space_read(node, choice, predicted, |rest| run(rest, blank))
+    }
+
+    /// Spaces and tabs, as far as `see` takes them from the source.
+    fn space_read(
+        &mut self,
+        node: usize,
+        choice: Choice,
+        predicted: &str,
+        see: impl FnOnce(&'a str) -> &'a str,
+    ) -> Result<(), Uncovered> {
         let value = self.choose(node, choice, Value::Layout(predicted.to_owned()), |rest| {
-            Some(Value::Layout(run(rest, blank).to_owned()))
+            Some(Value::Layout(see(rest).to_owned()))
         })?;
         let Value::Layout(text) = value else {
             return Err(self.fail("a kept value of the wrong type"));
@@ -711,6 +746,7 @@ impl<'a> Walk<'a> {
                 Frame::Quote { open: false, .. } | Frame::Item { open: false, .. }
             )
         });
+        let content = next;
         let next = if opening { Next::Text } else { next };
         let (mut predicted, quotes) = self.continuation();
         predicted.extend(std::iter::repeat_n(' ', indent));
@@ -721,6 +757,10 @@ impl<'a> Walk<'a> {
             let line = line_of(rest);
             let prefix = match next {
                 Next::Text => prefix_of(line, quotes),
+                Next::Code(content) => match line.strip_suffix(content) {
+                    Some(prefix) if prefix_of(prefix, quotes) == prefix => prefix,
+                    _ => prefix_of(line, quotes),
+                },
                 // The whole line ends in the content.
                 Next::Line(content) => {
                     let prefix = line.strip_suffix(content)?;
@@ -733,6 +773,8 @@ impl<'a> Walk<'a> {
             return Err(self.fail("a kept value of the wrong type"));
         };
         self.emit(&prefix)?;
+        // The quote whose mark is the last thing opened on this line.
+        let mut quoted = None;
         for at in 0..self.frames.len() {
             match self.frames[at].clone() {
                 Frame::Quote { node, open: false } => {
@@ -741,6 +783,7 @@ impl<'a> Walk<'a> {
                         self.emit(" ")?;
                     }
                     self.frames[at] = Frame::Quote { node, open: true };
+                    quoted = Some(node);
                 }
                 Frame::Item {
                     node,
@@ -749,12 +792,10 @@ impl<'a> Walk<'a> {
                     task,
                     ..
                 } => {
+                    quoted = None;
+                    let from = self.out.len() - (self.out.rfind('\n').map_or(0, |at| at + 1));
                     self.emit(&marker)?;
-                    let predicted = self.number_set("spaces-after-list-marker");
-                    let spaces = self.styled_count(node, Choice::MarkerSpaces, predicted, |r| {
-                        run(r, |c| c == ' ').len()
-                    })?;
-                    self.emit(&" ".repeat(spaces))?;
+                    let width = self.after_marker(node, from, marker.len())?;
                     if let Some(state) = task {
                         let predicted = if state == "open" { "[ ]" } else { "[x]" };
                         let spelled = self.styled_as(node, Choice::TaskBox, predicted, |r| {
@@ -766,7 +807,7 @@ impl<'a> Walk<'a> {
                     self.frames[at] = Frame::Item {
                         node,
                         open: true,
-                        width: marker.len() + spaces.max(1),
+                        width,
                         marker,
                         task,
                     };
@@ -774,7 +815,141 @@ impl<'a> Walk<'a> {
                 _ => {}
             }
         }
+        // Up to three more blanks after a quote mark are indentation; four
+        // make an indented code block, whose own entry holds them.
+        if let Some(quote) = quoted {
+            self.space_read(quote, Choice::QuoteIndent, "", |rest| {
+                let lead = run(line_of(rest), blank);
+                let keep = match content {
+                    Next::Line(content) => lead.len().saturating_sub(run(content, blank).len()),
+                    Next::Text | Next::Code(_) if lead.len() <= 3 => lead.len(),
+                    Next::Text | Next::Code(_) => 0,
+                };
+                &lead[..keep]
+            })?;
+        }
         self.content_start = self.out.len();
+        Ok(())
+    }
+
+    /// What follows the list marker of `length` bytes written at column
+    /// `from`: the item's content column, counted from the marker. With
+    /// spaces, five or more before content leave the item's column one past
+    /// the marker and the rest to an indented code block (CommonMark).
+    fn after_marker(
+        &mut self,
+        node: usize,
+        from: usize,
+        length: usize,
+    ) -> Result<usize, Uncovered> {
+        let value = self.choose(
+            node,
+            Choice::MarkerTab,
+            Value::Layout(String::new()),
+            |rest| {
+                let blanks = run(rest, blank);
+                let tabbed = if blanks.contains('\t') { blanks } else { "" };
+                Some(Value::Layout(tabbed.to_owned()))
+            },
+        )?;
+        let Value::Layout(tabbed) = value else {
+            return Err(self.fail("a kept value of the wrong type"));
+        };
+        if !tabbed.is_empty() {
+            self.emit(&tabbed)?;
+            // A tab goes on to the next column that is a multiple of four.
+            let end = tabbed.chars().fold(from + length, |column, c| {
+                if c == '\t' {
+                    column + 4 - column % 4
+                } else {
+                    column + 1
+                }
+            });
+            return Ok(end - from);
+        }
+        let predicted = self.number_set("spaces-after-list-marker");
+        let spaces = self.styled_count(node, Choice::MarkerSpaces, predicted, |rest| {
+            let spaces = run(rest, |c| c == ' ').len();
+            if spaces > 4 && !line_of(&rest[spaces..]).is_empty() {
+                1
+            } else {
+                spaces
+            }
+        })?;
+        self.emit(&" ".repeat(spaces))?;
+        Ok(length + spaces.max(1))
+    }
+
+    /// A block quote, with the lines of nothing but its marks that open or
+    /// close it.
+    fn quote(&mut self, node: usize) -> Result<(), Uncovered> {
+        let empty = self.children[node].is_empty();
+        let opening = self.frames.iter().any(|frame| {
+            matches!(
+                frame,
+                Frame::Quote { open: false, .. } | Frame::Item { open: false, .. }
+            )
+        });
+        if opening && empty {
+            return Err(self.fail("an empty block quote"));
+        }
+        if !opening {
+            let (mut mark, quotes) = self.continuation();
+            mark.push('>');
+            self.quote_lines(
+                node,
+                Choice::QuoteLead,
+                usize::from(empty),
+                quotes + 1,
+                &mark,
+            )?;
+        }
+        if empty {
+            return Ok(());
+        }
+        self.frames.push(Frame::Quote { node, open: false });
+        self.blocks(node, false)?;
+        let (mark, quotes) = self.continuation();
+        self.quote_lines(node, Choice::QuoteTail, 0, quotes, mark.trim_end())?;
+        self.frames.pop();
+        Ok(())
+    }
+
+    /// Lines of nothing but `quotes` quote marks and blanks, each predicted
+    /// to be `usual`.
+    fn quote_lines(
+        &mut self,
+        node: usize,
+        choice: Choice,
+        predicted: usize,
+        quotes: usize,
+        usual: &str,
+    ) -> Result<(), Uncovered> {
+        // A line short of the containers' indentation isn't inside them.
+        let indent = run(usual, blank).len();
+        let lines = self.count(node, choice, predicted, |rest| {
+            rest.split_inclusive('\n')
+                .take_while(|line| {
+                    let line = line_of(line);
+                    line.matches('>').count() == quotes
+                        && prefix_of(line, quotes) == line
+                        && run(line, blank).len() >= indent
+                })
+                .count()
+        })?;
+        for _ in 0..lines {
+            let value = self.choose(
+                node,
+                Choice::QuoteLine,
+                Value::Layout(usual.to_owned()),
+                |rest| Some(Value::Layout(prefix_of(line_of(rest), quotes).to_owned())),
+            )?;
+            let Value::Layout(text) = value else {
+                return Err(self.fail("a kept value of the wrong type"));
+            };
+            self.emit(&text)?;
+            self.line_ending(node)?;
+        }
         Ok(())
     }
 
@@ -882,16 +1057,20 @@ impl<'a> Walk<'a> {
                 self.inlines(node, node)?;
                 self.end_line(node)
             }
-            Kind::BlockQuote => {
-                if self.children[node].is_empty() {
-                    return Err(self.fail("an empty block quote"));
-                }
-                self.frames.push(Frame::Quote { node, open: false });
-                self.blocks(node, false)?;
-                self.frames.pop();
-                Ok(())
+            Kind::BlockQuote => self.quote(node),
+            Kind::CodeBlock => {
+                let value = self.attr(node, "value").unwrap_or_default();
+                self.code_block(node, value, self.attr(node, "language"))
             }
-            Kind::CodeBlock => self.code_block(node),
+            // CommonMark reads math from a fence labelled `math` and nothing
+            // else; its source is the lines between the fences.
+            Kind::Math => {
+                let mut value = self.attr(node, "source").unwrap_or_default().to_owned();
+                if !value.is_empty() {
+                    value.push('\n');
+                }
+                self.code_block(node, &value, Some("math"))
+            }
             Kind::ThematicBreak => {
                 self.start_line(node, 0, Next::Text)?;
                 let predicted = match self.style.fixed("thematic-break") {
@@ -912,7 +1091,6 @@ impl<'a> Walk<'a> {
                 self.end_line(node)
             }
             Kind::Opaque { .. } => self.opaque_block(node),
-            Kind::Math => Err(self.fail("math")),
             Kind::Locked { .. } => Err(self.fail("a locked block")),
             other => Err(self.fail(format!("{other:?} as a block"))),
         }
@@ -1157,13 +1335,26 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    fn code_block(&mut self, node: usize) -> Result<(), Uncovered> {
-        let value = self.attr(node, "value").unwrap_or_default();
-        let language = self.attr(node, "language");
-        self.start_line(node, 0, Next::Text)?;
+    fn code_block(
+        &mut self,
+        node: usize,
+        value: &str,
+        language: Option<&str>,
+    ) -> Result<(), Uncovered> {
+        let opening = match value.split_terminator('\n').next() {
+            Some(first) if first.starts_with(blank) => Next::Code(first),
+            _ => Next::Text,
+        };
+        self.start_line(node, 0, opening)?;
         let names = ["backtick-fence", "tilde-fence", "indented"];
-        let seen = |rest: &str| {
-            Some(if rest.starts_with("```") {
+        // Four columns past its containers, a line is indented code, whatever
+        // it holds; a fence stands at most three past them.
+        let line = &self.out[self.out.rfind('\n').map_or(0, |at| at + 1)..];
+        let deep = line.len() >= self.continuation().0.len() + 4 && line.ends_with("    ");
+        let seen = move |rest: &str| {
+            Some(if deep {
+                "indented"
+            } else if rest.starts_with("```") {
                 "backtick-fence"
             } else if rest.starts_with("~~~") {
                 "tilde-fence"
@@ -1196,7 +1387,13 @@ impl<'a> Walk<'a> {
                 } else {
                     // The first line's prefix is read; its four columns are
                     // the block's.
-                    self.space(node, Choice::CodeIndent, "    ")?;
+                    self.space_read(node, Choice::CodeIndent, "    ", |rest| {
+                        let text = line_of(rest);
+                        match text.strip_suffix(line) {
+                            Some(indent) if indent.chars().all(blank) => indent,
+                            _ => run(text, blank),
+                        }
+                    })?;
                 }
                 self.emit(line)?;
                 self.line_ending(node)?;
@@ -1275,6 +1472,11 @@ impl<'a> Walk<'a> {
                 self.emit(mark)
             }
             Kind::HardBreak => {
+                self.space_read(node, Choice::BreakSpace, "", |rest| {
+                    let blanks = run(rest, blank);
+                    let slash = rest[blanks.len()..].starts_with('\\');
+                    if slash { blanks } else { "" }
+                })?;
                 let predicted = self
                     .set(&["backslash", "spaces"], "hard-break")
                     .map(Value::Name);
@@ -1660,7 +1862,7 @@ impl<'a> Walk<'a> {
             self.emit(">")?;
         }
         if let Some(title) = title {
-            self.emit(" ")?;
+            self.space(node, Choice::TitleSpace, " ")?;
             let open = self.styled_as(node, Choice::TitleQuote, "\"", |rest| {
                 ["\"", "'", "("].into_iter().find(|q| rest.starts_with(q))
             })?;

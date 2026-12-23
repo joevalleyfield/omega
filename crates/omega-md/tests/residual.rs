@@ -58,7 +58,7 @@ fn layout(value: &str) -> Value {
     Value::Layout(value.to_owned())
 }
 
-/// R1: every corpus document but the one with math is given back. A dogfood
+/// R1: every corpus document is given back. A dogfood
 /// document may hold something not yet covered, and is then refused; one that
 /// is read must be given back.
 #[test]
@@ -81,13 +81,7 @@ fn corpus_and_dogfood_documents_come_back_or_are_refused() {
         .iter()
         .filter(|(path, _)| path.starts_with("corpus/"))
         .collect();
-    assert_eq!(
-        in_corpus,
-        [&(
-            "corpus/md/adversarial/fence-in-quoted-list.md".to_owned(),
-            "math".to_owned()
-        )]
-    );
+    assert!(in_corpus.is_empty(), "{in_corpus:?}");
     // A floor, so that coverage can't quietly fall away.
     assert!(
         covered * 10 >= documents.len() * 9,
@@ -267,12 +261,47 @@ fn awkward_shapes_come_back() {
 /// one is carried as text outside its meaning.
 #[test]
 fn an_uncovered_construct_refuses_the_document() {
-    for source in ["```math\nx\n```\n", "```sh ignore\nx\n```\n", "a\rb\n"] {
+    for source in ["```sh ignore\nx\n```\n", "a\rb\n"] {
         let Err(why) = residual(source, &style()) else {
             let reading = read(source);
             panic!("{source:?} was read: {:?}", reading.entries);
         };
         assert_eq!(why.line, 1, "{source:?}: {why}");
+    }
+}
+
+/// Shapes that were refused until `tasks/closed/261222-residual-refused-shapes.md`.
+#[test]
+fn shapes_that_used_to_be_refused_come_back() {
+    for source in [
+        // Indented code whose first line is indented further, or is a fence.
+        "a\n\n        x\n    y\n",
+        "    ```\n    x\n\n        y\n",
+        "- a\n\n          x\n",
+        "> a\n>\n>         x\n",
+        "1.      x\n",
+        // Blanks and tabs after a marker.
+        ">   a\n",
+        ">>  a\n",
+        "- >  a\n",
+        ">   <!-- c -->\n",
+        "-\titem\n-\ttwo\n",
+        // Lines of quote marks at either end of a quote.
+        "> a\n>\n",
+        "> a\n>\n\nb\n",
+        ">\n> a\n",
+        "> - a\n>\n> b\n>\n",
+        "> > a\n> >\n>\n> b\n",
+        ">\n",
+        "  >\n- x\n",
+        // Around a hard break and a title.
+        "a \\\nb\n",
+        "[a](/u  \"t\")\n",
+        // Math is a fence labelled `math`.
+        "```math\nx = 1\n```\n",
+        "> ```math\n> a\n> b\n> ```\n",
+    ] {
+        read(source);
     }
 }
 

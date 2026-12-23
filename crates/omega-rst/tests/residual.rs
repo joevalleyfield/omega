@@ -312,7 +312,6 @@ fn what_the_walk_cannot_write_refuses_the_document_with_a_line_and_a_reason() {
     for (source, line, reason) in [
         ("a\n\n\tb\n", 3, "a tab"),
         ("a\rb\n", 1, "a bare carriage return"),
-        ("\u{feff}a\n", 1, "a byte order mark"),
         (
             "a\n\n.. math::\n\n   x^2\n",
             3,
@@ -322,6 +321,27 @@ fn what_the_walk_cannot_write_refuses_the_document_with_a_line_and_a_reason() {
         let why = residual(source, &style).unwrap_err();
         assert_eq!(why.line, line, "{source:?}: {why}");
         assert!(why.reason.starts_with(reason), "{source:?}: {why}");
+    }
+}
+
+/// Shapes that were refused until
+/// `tasks/closed/261222-residual-refused-shapes.md`.
+#[test]
+fn shapes_that_used_to_be_refused_come_back() {
+    for source in [
+        "\u{feff}a\n",
+        // A comment whose text starts on the next line.
+        "a\n\n..\n   b\n",
+        "..\n   .. class:: x\n\n   b\n",
+        // docutils reads a form feed as a space.
+        "a\n\n..\u{c} Emacs settings\n\n   x\n",
+        // Links: the address on the next line, or alone and anonymous.
+        "The `notes\n<a.html>`__.\n",
+        "* `W for\n  <h.html>`__\n",
+        "`<a.html>`__\n",
+        "Text  ::\n\n    x\n",
+    ] {
+        read(source);
     }
 }
 
