@@ -1756,14 +1756,16 @@ it gave before (`commonmark-2` and `rst-2` stand):
 - **rST.** A byte order mark; the blanks before a `::`; an anonymous link that
   is its address alone, or whose end-string is on a later line. `..` with an
   indented line under it is a comment with a body, not the empty comment.
+  Form feeds and vertical tabs after an empty comment's `..`, or on a line of
+  their own under it, have an entry, since docutils reads them as spaces.
 
 **What it doesn't cover.** A construct the writer doesn't write (a locked
 block, more in a fence's info string than a language, a tab of which only part
 is indentation, a bare carriage return as a line ending, and any shape it can't
 match) refuses the whole document with a line and a reason. So does a source
 whose meaning, as the front end reads it, lacks some of its text: attributes
-after a link (`{width=70%}`), a tab given by reference at the start of a
-paragraph. No part of a document is carried as text outside its meaning.
+after a link (`{width=70%}`), a tab or space given by reference at the start
+of a paragraph (`tasks/open/261222-md-text-missing-from-meaning.md`). No part of a document is carried as text outside its meaning.
 Opaque constructs are part of the meaning, as their text. CommonMark styles are
 read for Markdown and docutils styles for rST ("The residual in rST", below).
 

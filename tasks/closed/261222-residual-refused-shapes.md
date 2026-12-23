@@ -87,6 +87,12 @@ Output read: `omega style` on docutils' `README.rst`, `docs/index.rst` and
 `tools/editors/README.rst` and on panache's `pandoc-spec/lists.md`, all refused
 before; line numbers checked against the sources were right.
 
+Added after review (observed, 2026-12-22): the form feed fix left an empty
+comment with nothing after it, `..` and a form feed, still refused, as was one
+with a form feed on the line under it. Both are answered now
+(`empty-comment-space`), with tests for them, a vertical tab, CRLF and a
+missing final newline. The sweep's counts did not move.
+
 What remains is in `261129-stage-1-styles`, "Next Actions" 2.
 
 ### Decided (cycle)

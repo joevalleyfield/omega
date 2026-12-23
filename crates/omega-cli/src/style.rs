@@ -206,6 +206,7 @@ fn found(entry: &Entry) -> String {
         "tab-after-list-marker" => "a tab after a list marker".to_owned(),
         "link-title-space" => "other spacing before a link title".to_owned(),
         "space-before-hard-break" => "a space before a forced line break".to_owned(),
+        "empty-comment-space" => "a form feed or the like after an empty comment".to_owned(),
         "link-space" => "a link address on the line after its text".to_owned(),
         "byte-order-mark" => "a byte order mark".to_owned(),
         "literal-block-marker-space" => "other spacing before a ::".to_owned(),

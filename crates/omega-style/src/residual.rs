@@ -13,7 +13,8 @@ pub enum Value {
     Count(usize),
     /// One of a choice's fixed set of spellings.
     Name(&'static str),
-    /// Spaces and tabs, and in a Markdown line prefix also `>`.
+    /// Spaces and tabs, in a Markdown line prefix also `>`, and after an
+    /// empty rST comment form feeds and vertical tabs.
     Layout(String),
     /// A thematic break or a transition: a run of punctuation.
     Rule(String),

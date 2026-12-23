@@ -335,6 +335,13 @@ fn shapes_that_used_to_be_refused_come_back() {
         "..\n   .. class:: x\n\n   b\n",
         // docutils reads a form feed as a space.
         "a\n\n..\u{c} Emacs settings\n\n   x\n",
+        // The same with nothing after it but, at most, more such space.
+        "text\n\n..\u{c}\n",
+        "- a\n\n..\u{c}\n",
+        "text\n\n..\u{c}",
+        "text\n\n..\u{b}\n\nb\n",
+        "text\n\n..\n   \u{c}\n",
+        "text\r\n\r\n..\u{c}\r\n",
         // Links: the address on the next line, or alone and anonymous.
         "The `notes\n<a.html>`__.\n",
         "* `W for\n  <h.html>`__\n",

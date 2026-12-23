@@ -184,6 +184,7 @@ const BEFORE_IT: &[Choice] = &[
     Choice::ListGap,
     Choice::BlankLine,
     Choice::EmptyComment,
+    Choice::CommentSpace,
     Choice::LineEnding,
     Choice::Bullet,
     Choice::OrderedDelimiter,

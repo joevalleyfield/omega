@@ -62,6 +62,8 @@ pub enum Choice {
     /// A comment of nothing but `..`, which the meaning drops: it separates
     /// two blocks that would otherwise join.
     EmptyComment,
+    /// Form feeds, vertical tabs and blanks after such a comment's `..`.
+    CommentSpace,
     /// Whether a section title has a line over it.
     Overline,
     /// The punctuation character of a title's adornment.
@@ -100,6 +102,7 @@ impl Choice {
             Self::LiteralMarker => "literal-block-marker",
             Self::LiteralSpace => "literal-block-marker-space",
             Self::EmptyComment => "empty-comment",
+            Self::CommentSpace => "empty-comment-space",
             Self::Overline => "section-overline",
             Self::SectionMark => "section-adornment-character",
             Self::OverlineLength => "section-overline-length",
@@ -599,6 +602,16 @@ fn is_blank_line(line: &str) -> bool {
     line.chars().all(blank)
 }
 
+/// What docutils reads as spacing: it takes a form feed and a vertical tab
+/// for a space.
+fn spacing(c: char) -> bool {
+    blank(c) || matches!(c, '\u{b}' | '\u{c}')
+}
+
+fn is_spacing_line(line: &str) -> bool {
+    line.chars().all(spacing)
+}
+
 /// Whether `text` is a run of one punctuation character.
 fn punctuation_run(text: &str) -> Option<char> {
     let mark = text.chars().next().filter(char::is_ascii_punctuation)?;
@@ -946,9 +959,20 @@ impl<'a> Walk<'a> {
         choice: Choice,
         predicted: Option<usize>,
     ) -> Result<(), Uncovered> {
+        self.lines_of(node, choice, predicted, is_blank_line)
+    }
+
+    /// [`Walk::blank_lines`], with `blank_line` saying what counts as one.
+    fn lines_of(
+        &mut self,
+        node: usize,
+        choice: Choice,
+        predicted: Option<usize>,
+        blank_line: fn(&str) -> bool,
+    ) -> Result<(), Uncovered> {
         let lines = self.count(node, choice, predicted, |rest| {
             rest.split_inclusive('\n')
-                .take_while(|line| is_blank_line(line_of(line)))
+                .take_while(|line| blank_line(line_of(line)))
                 .count()
         })?;
         for _ in 0..lines {
@@ -996,7 +1020,7 @@ impl<'a> Walk<'a> {
                     // With an indented line right after it, it has a body.
                     let body = lines
                         .next()
-                        .is_some_and(|l| !is_blank_line(l) && run(l, blank).len() > indent);
+                        .is_some_and(|l| !is_spacing_line(l) && run(l, blank).len() > indent);
                     Some(Value::Flag(
                         line.trim() == ".." && run(line, blank).len() == indent && !body,
                     ))
@@ -1007,8 +1031,23 @@ impl<'a> Walk<'a> {
             }
             self.start_line(node, 0, Next::Text)?;
             self.emit("..")?;
+            let space = self.choose(
+                node,
+                Choice::CommentSpace,
+                Value::Layout(String::new()),
+                |rest| {
+                    let space = run(line_of(rest), spacing);
+                    let odd = !space.chars().all(blank);
+                    Some(Value::Layout(if odd { space } else { "" }.to_owned()))
+                },
+            )?;
+            let Value::Layout(space) = space else {
+                return Err(self.wrong_type());
+            };
+            self.emit(&space)?;
             self.end_line(node)?;
-            self.blank_lines(node, Choice::BlankLines, after)?;
+            // A line of such spacing under the comment is blank to docutils.
+            self.lines_of(node, Choice::BlankLines, after, is_spacing_line)?;
             index += 1;
         }
     }
