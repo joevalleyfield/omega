@@ -79,8 +79,9 @@ pub(crate) fn decode_entities(text: &str) -> String {
 /// One piece of an inline container's content.
 pub(crate) enum Piece {
     /// A run of text: its value so far (escapes and entities resolved, line
-    /// handling not yet applied) and its span.
-    Text(String, Range<usize>),
+    /// handling not yet applied), its span, and where in the value a space or
+    /// tab came from a character reference, which line handling keeps.
+    Text(String, Range<usize>, Vec<usize>),
     /// A child node to map on its own.
     Node(SyntaxNode),
     /// A hard line break token.
@@ -92,66 +93,145 @@ pub(crate) enum Piece {
 /// through (their tokens join the runs).
 pub(crate) fn pieces(container: &SyntaxNode, transparent: &dyn Fn(Md) -> bool) -> Vec<Piece> {
     let mut out = Vec::new();
-    collect(container, transparent, &mut out);
+    collect(container, transparent, false, &mut out);
     out
 }
 
-fn collect(node: &SyntaxNode, transparent: &dyn Fn(Md) -> bool, out: &mut Vec<Piece>) {
+/// [`pieces`] as CommonMark and GFM read it: `{…}` after a link is text to
+/// them, though the parser takes it for the link's attributes in any flavor.
+pub(crate) fn pieces_with_literal_attributes(
+    container: &SyntaxNode,
+    transparent: &dyn Fn(Md) -> bool,
+) -> Vec<Piece> {
+    let mut out = Vec::new();
+    collect(container, transparent, true, &mut out);
+    out
+}
+
+/// The `{…}` the parser took for a link's attributes.
+pub(crate) fn link_attributes(node: &SyntaxNode) -> Option<SyntaxNode> {
+    (node.kind() == Md::LINK)
+        .then(|| node.children().find(|c| c.kind() == Md::ATTRIBUTE))
+        .flatten()
+}
+
+/// Add `text`, read from `span`, to the run at the end of `out`.
+fn push_run(out: &mut Vec<Piece>, text: &str, span: Range<usize>, kept: &[usize]) {
+    match out.last_mut() {
+        Some(Piece::Text(value, run, protected)) => {
+            protected.extend(kept.iter().map(|at| at + value.len()));
+            value.push_str(text);
+            run.end = span.end;
+        }
+        _ => out.push(Piece::Text(text.to_owned(), span, kept.to_vec())),
+    }
+}
+
+/// [`decode_entities`], and where in the result a reference gave a space or a
+/// tab.
+fn decode_keeping(text: &str) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(text.len());
+    let mut kept = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let end = rest[1..].find(';').map(|e| e + 2).filter(|&e| e <= 34);
+        let decoded = end.map(|end| decode_entities(&rest[..end]));
+        match (end, decoded) {
+            (Some(end), Some(decoded)) if decoded != rest[..end] => {
+                if matches!(decoded.as_str(), " " | "\t") {
+                    kept.push(out.len());
+                }
+                out.push_str(&decoded);
+                rest = &rest[end..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    (out, kept)
+}
+
+fn collect(
+    node: &SyntaxNode,
+    transparent: &dyn Fn(Md) -> bool,
+    literal_attributes: bool,
+    out: &mut Vec<Piece>,
+) {
     for element in node.children_with_tokens() {
         if let Some(child) = element.as_node() {
             if transparent(child.kind()) {
-                collect(child, transparent, out);
+                collect(child, transparent, literal_attributes, out);
             } else {
                 out.push(Piece::Node(child.clone()));
+                if let Some(attributes) = link_attributes(child).filter(|_| literal_attributes) {
+                    let range = attributes.text_range();
+                    push_run(
+                        out,
+                        &unescape(&attributes.text().to_string()),
+                        usize::from(range.start())..usize::from(range.end()),
+                        &[],
+                    );
+                }
             }
             continue;
         }
         let Some(token) = element.as_token() else {
             continue;
         };
-        let text = match token.kind() {
+        let (text, kept) = match token.kind() {
             // Delimiters are syntax, not text.
             Md::EMPHASIS_MARKER | Md::STRONG_MARKER => continue,
             Md::HARD_LINE_BREAK => {
                 out.push(Piece::HardBreak(token_span(token)));
                 continue;
             }
-            kind if is_prefix(kind) => String::new(),
-            Md::NEWLINE => "\n".to_owned(),
-            Md::ESCAPED_CHAR => token.text().chars().skip(1).collect(),
-            _ => decode_entities(token.text()),
+            kind if is_prefix(kind) => (String::new(), Vec::new()),
+            Md::NEWLINE => ("\n".to_owned(), Vec::new()),
+            Md::ESCAPED_CHAR => (token.text().chars().skip(1).collect(), Vec::new()),
+            _ => decode_keeping(token.text()),
         };
-        let span = token_span(token);
-        match out.last_mut() {
-            Some(Piece::Text(value, run)) => {
-                value.push_str(&text);
-                run.end = span.end;
-            }
-            _ => out.push(Piece::Text(text, span)),
-        }
+        push_run(out, &text, token_span(token), &kept);
     }
 }
 
 /// Apply the line conventions to one text run: each line after a break loses
 /// its leading whitespace, each line before a break its trailing whitespace;
 /// the run's first line is trimmed at the start only if `first`, its last
-/// line at the end only if `last`.
-pub(crate) fn normalize(value: &str, first: bool, last: bool) -> String {
+/// line at the end only if `last`. The whitespace at the positions in `kept`
+/// was written as a character reference: it is text, and trimming stops
+/// there.
+pub(crate) fn normalize(value: &str, first: bool, last: bool, kept: &[usize]) -> String {
     let lines: Vec<&str> = value.split('\n').collect();
     let n = lines.len();
     let mut out = String::with_capacity(value.len());
+    let mut at = 0;
     for (i, line) in lines.iter().enumerate() {
-        let mut line = *line;
+        let blank = |(k, c): (usize, char)| matches!(c, ' ' | '\t') && !kept.contains(&(at + k));
+        let mut start = 0;
         if i > 0 || first {
-            line = line.trim_start_matches([' ', '\t']);
+            start = line
+                .char_indices()
+                .find(|&c| !blank(c))
+                .map_or(line.len(), |(k, _)| k);
         }
+        let mut end = line.len();
         if i + 1 < n || last {
-            line = line.trim_end_matches([' ', '\t']);
+            end = line
+                .char_indices()
+                .rev()
+                .find(|&c| !blank(c))
+                .map_or(0, |(k, c)| k + c.len_utf8());
         }
         if i > 0 {
             out.push('\n');
         }
-        out.push_str(line);
+        out.push_str(&line[start..end.max(start)]);
+        at += line.len() + 1;
     }
     out
 }
@@ -478,6 +558,44 @@ fn indented_value(block: &SyntaxNode, content: &SyntaxNode) -> String {
         start += line.len();
     }
     value
+}
+
+/// A fenced block's info string, where it says more than the language: the
+/// whole string, as written, without the blanks around it. In Pandoc
+/// `{.python}` says only what `python` does.
+pub(crate) fn extra_info(block: &SyntaxNode) -> Option<String> {
+    let info = block.descendants().find(|c| c.kind() == Md::CODE_INFO)?;
+    let info = info.text().to_string();
+    let info = info.trim_matches([' ', '\t', '\r', '\n']);
+    let language = code_block_value(block).1;
+    let plain = language.as_deref().is_some_and(|language| {
+        info == language
+            || info
+                .strip_prefix('{')
+                .and_then(|i| i.strip_suffix('}'))
+                .is_some_and(|i| i.trim().strip_prefix('.') == Some(language))
+    });
+    (!info.is_empty() && !plain).then(|| info.to_owned())
+}
+
+/// What an attribute comment holds before and after the attributes.
+const ATTRIBUTES_OPEN: &str = "<!-- omega:attributes ";
+const ATTRIBUTES_CLOSE: &str = " -->";
+
+/// The comment that holds a link's attributes where the flavor has no syntax
+/// for them. `>` can't close the comment early.
+pub(crate) fn encode_attribute_comment(attributes: &str) -> String {
+    let escaped = attributes.replace('&', "&amp;").replace('>', "&gt;");
+    format!("{ATTRIBUTES_OPEN}{escaped}{ATTRIBUTES_CLOSE}")
+}
+
+/// The attributes an [`encode_attribute_comment`] holds.
+pub(crate) fn decode_attribute_comment(text: &str) -> Option<String> {
+    let inner = text
+        .strip_prefix(ATTRIBUTES_OPEN)?
+        .strip_suffix(ATTRIBUTES_CLOSE)?;
+    let attributes = inner.replace("&gt;", ">").replace("&amp;", "&");
+    (attributes.starts_with('{') && attributes.ends_with('}')).then_some(attributes)
 }
 
 /// The LaTeX source of a fenced code block whose info string is exactly
@@ -871,9 +989,9 @@ mod tests {
 
     #[test]
     fn lines() {
-        assert_eq!(normalize("  a  \n   b  ", true, true), "a\nb");
-        assert_eq!(normalize("a ", true, false), "a ");
-        assert_eq!(normalize(" b", false, true), " b");
+        assert_eq!(normalize("  a  \n   b  ", true, true, &[]), "a\nb");
+        assert_eq!(normalize("a ", true, false, &[]), "a ");
+        assert_eq!(normalize(" b", false, true, &[]), " b");
     }
 
     #[test]

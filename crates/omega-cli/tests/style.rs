@@ -151,8 +151,8 @@ fn a_document_no_style_can_handle_gets_a_reason() {
     for (name, text, reason) in [
         (
             "m.md",
-            "```sh x\ny\n```\n",
-            "at line 1: more in a fence's info",
+            "a\n\nb\rc\n",
+            "at line 3: can't read the line-ending",
         ),
         ("t.rst", "a\n\n\tb\n", "a tab"),
         ("d.adoc", "= T\n", "no styles for AsciiDoc"),

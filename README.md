@@ -1760,12 +1760,10 @@ it gave before (`commonmark-2` and `rst-2` stand):
   their own under it, have an entry, since docutils reads them as spaces.
 
 **What it doesn't cover.** A construct the writer doesn't write (a locked
-block, more in a fence's info string than a language, a tab of which only part
-is indentation, a bare carriage return as a line ending, and any shape it can't
-match) refuses the whole document with a line and a reason. So does a source
-whose meaning, as the front end reads it, lacks some of its text: attributes
-after a link (`{width=70%}`), a tab or space given by reference at the start
-of a paragraph (`tasks/open/261222-md-text-missing-from-meaning.md`). No part of a document is carried as text outside its meaning.
+block, a tab of which only part is indentation, a bare carriage return as a
+line ending, and any shape it can't match) refuses the whole document with a
+line and a reason. No part of a document is carried as text outside its
+meaning.
 Opaque constructs are part of the meaning, as their text. CommonMark styles are
 read for Markdown and docutils styles for rST ("The residual in rST", below).
 
@@ -2036,6 +2034,63 @@ pins moved with them.
   already did.
 - Writing with the free entries only is a release for what the search of "The
   writer as a release" found, and not for the cases it names there.
+
+**Text that has to be in the meaning** (*decided (cycle)*, 2026-12-23,
+`tasks/closed/261222-md-text-missing-from-meaning.md`, tests
+`crates/omega-cli/tests/md_text.rs`). Text that is in no node or attribute of
+the tree can't be written by a view in another format, and the check that reads
+the view back can't miss it, so nothing is reported. Three kinds of Markdown
+text were left out in that way.
+- **The rest of a fence's info string.** A code block has, besides `language`,
+  the attribute `info`: the whole info string as written, where it says more
+  than the language (`python {.numberLines}`, `python extra`,
+  `{.python #i}`). In Pandoc `{.python}` says only what `python` does and has
+  none. CommonMark leaves the info string free-form, so Ω keeps it and does not
+  interpret it.
+  - **In rST** it is a comment before the block, which holds the Markdown
+    fence's line. Directive options were not used: docutils rejects ones it
+    does not know.
+
+    ```rst
+    .. omega:code-info python {.numberLines}
+
+    .. code:: python
+
+       x = 1
+    ```
+
+  - The same comment holds a language the `code` directive can't name
+    (`{r}`, `,rust`), over a literal block, so `rst/code-language-dropped` is
+    retired. A block with no language but an info string (Pandoc's `{=html}`)
+    takes `.. omega:code-attributes`. Backslashes are doubled, and tabs and
+    characters that end a line in docutils are written `\u{HEX}`.
+  - **Editing:** the comment is read with the block only while it describes it:
+    the directive's argument, or with none the first word, is the language the
+    info string names. After the argument is changed by hand, the comment is an
+    ordinary comment and the block has its new language alone.
+  - **To Markdown** the info string is written back on the fence, which takes
+    tildes if it holds a backtick.
+- **Attributes after a link.** CommonMark and GFM have no attribute syntax:
+  cmark-gfm 0.29 shows `{width=1}` after a link as text (*observed*,
+  2026-12-23), so Ω reads it as text there, although the parser marks it as
+  attributes in every flavor. Markdown inside a quoted value
+  (`{k="*a*"}`) is not read as markup, which cmark would do (*observed
+  limit*). In Pandoc they are the link's `attributes`, the braces as written.
+  - **In rST** the link takes the `omega-nest` carrier, as a titled link does:
+    `<a href="u" attributes="{.c}">a</a>`.
+  - **To Markdown** Pandoc has them as written. CommonMark and GFM get an HTML
+    comment after the link, `[a](u)<!-- omega:attributes {.c} -->`, which they
+    do not show and Ω reads back as the link's attributes.
+- **A space or tab given by character reference** at an edge of a line
+  (`&#32;foo`, `foo&#9;`) is text, not indentation: cmark shows it. It stays in
+  the text's value, and only literal blanks are trimmed. A referenced line end
+  (`&#10;`) at a paragraph's edge is still layout, as it is shown.
+  - **In rST** a tab is `<tab/>` as anywhere ("Tab in text, in rST"). A space
+    at an edge of a line is `` :omega-nest:`INLINE <sp/>` ``. rST's own
+    `\ ` before a space was not used: docutils takes it away together with a
+    line end that follows, so it can't hold a space before a line break.
+  - **To Markdown** the blank at each end of a line is written `&#32;` or
+    `&#9;`.
 
 ## Document choices: flavor, readers, style
 
@@ -2381,7 +2436,8 @@ language as its argument, which is what an rST author would write:
   begins with an ASCII letter or digit, holds no backquote and no character
   docutils ends a line at, and is not `math` (a Markdown `math` fence reads as
   math). Other languages, such as a braced `{r}` that reaches Ω with its
-  braces, are not written, and are lost across formats as before.
+  braces, are not arguments; a comment before the block holds them ("Text that
+  has to be in the meaning").
 - **What is read as a code block:** as for the spelling below, a directive
   whose text is, character for character, what the view writes. A hand-written
   directive of this form is therefore code to Ω, with its language. One with
@@ -2952,7 +3008,7 @@ mismatches.
 | Section heading | ATX or setext; explicit levels 1–6 | adornment style; level by order of first use | → rST: native, choosing adornment styles per level is trivia. → MD: depth > 6 has no heading; a raw HTML block (`<p role="heading" aria-level="7">`). Open: is that idiomatic enough? Observed (2026-11-08, harvested conversations): Markdown from chat starts at `###` or `##`, and rST has no absolute level, so Markdown → rST → Markdown returned such a section at level 1. Built (2026-11-08): an rST comment `.. omega:level N` before a title whose level is not its depth plus one; the reader applies it to the title after it and consumes it, and a comment that precedes no title stays an opaque comment. |
 | Thematic break / transition | native, anywhere | native, but docutils' transitions transform reports one at the start or end of a document or section, or two without body between | → rST: an rST comment marker in disallowed positions |
 | Block quote | `>` | indentation | native. rST **attribution** → MD: a final paragraph, preceded by an HTML-comment marker |
-| Code block | fenced (info string) or indented | literal block (`::`, quoted or indented); `code` directive with a language | native for literal ↔ indented/fenced. Language: MD info string ↔ docutils `.. code:: lang` ([built](#carriers-implemented-v0)). Indentation shared by all lines, tabs, whitespace at the end of a line and blank lines at the ends: proposed above; code of whitespace alone goes to the md block carrier, [Code in rST](#carriers-implemented-v0) |
+| Code block | fenced (info string) or indented | literal block (`::`, quoted or indented); `code` directive with a language | native for literal ↔ indented/fenced. Language: MD info string ↔ docutils `.. code:: lang` ([built](#carriers-implemented-v0)); the rest of the info string: a comment before the block ([built](#carriers-implemented-v0), "Text that has to be in the meaning"). Indentation shared by all lines, tabs, whitespace at the end of a line and blank lines at the ends: proposed above; code of whitespace alone goes to the md block carrier, [Code in rST](#carriers-implemented-v0) |
 | Bullet list | `-` `+` `*` | `-` `+` `*` `•` `‣` `⁃` | native; the bullet character is trivia (and outside a style's fixed choices) |
 | Enumerated list | arabic; `.` or `)`; start number | arabic, alpha, roman; `.` `)` `()`; `#` auto | → MD: alpha/roman and `(1)` have no syntax; arabic list plus an HTML-comment marker naming the enumerator kind |
 | Definition list | none (Pandoc/MyST extension) | native, with classifiers | → MD: open. A raw HTML `<dl>` hides inner Markdown; a structured comment marker plus paragraphs is the leading candidate |

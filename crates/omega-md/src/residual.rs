@@ -1341,6 +1341,11 @@ impl<'a> Walk<'a> {
         value: &str,
         language: Option<&str>,
     ) -> Result<(), Uncovered> {
+        // The info string, where it says more than the language.
+        let language = self
+            .attr(node, "info")
+            .filter(|info| omega_core::info_names(info, language))
+            .or(language);
         let opening = match value.split_terminator('\n').next() {
             Some(first) if first.starts_with(blank) => Next::Code(first),
             _ => Next::Text,
@@ -1876,7 +1881,12 @@ impl<'a> Walk<'a> {
             }
             self.emit(close)?;
         }
-        self.emit(")")
+        self.emit(")")?;
+        // Attributes CommonMark reads only from the comment that holds them.
+        if let Some(attributes) = self.attr(node, "attributes") {
+            self.emit(&crate::decode::encode_attribute_comment(attributes))?;
+        }
+        Ok(())
     }
 
     fn spelled_out(&mut self, node: usize, value: &str) -> Result<(), Uncovered> {

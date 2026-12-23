@@ -60,11 +60,6 @@ fn each_known_cause_has_its_code_and_line() {
     for (name, source, expected) in [
         ("break", "- a\n- ***\n", "2 rst/transition-in-container"),
         ("nbsp", "[a](/u&#160;v)\n", "1 rst/link-destination-changed"),
-        (
-            "language",
-            "```{r}\nx\n```\n",
-            "1 rst/code-language-dropped",
-        ),
     ] {
         assert_eq!(codes(name, source), [expected], "{name}");
     }

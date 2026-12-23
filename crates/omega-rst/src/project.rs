@@ -348,6 +348,30 @@ impl Projector<'_> {
                 i += 1;
                 let value = self.attr(id, "value").unwrap_or("").to_owned();
                 let language = self.attr(id, "language").map(str::to_owned);
+                // The info string, or a language the directive can't name,
+                // goes in a comment before the block.
+                let info = self
+                    .attr(id, "info")
+                    .filter(|info| omega_core::info_names(info, language.as_deref()));
+                let blank = value.trim().is_empty();
+                let unnamed = language.as_deref().is_some_and(|l| {
+                    if blank {
+                        !carrier::fence_holds(l)
+                    } else {
+                        !carrier::is_argument(l)
+                    }
+                });
+                let comment = info
+                    .or(language.as_deref().filter(|_| unnamed))
+                    .map(|info| carrier::code_info_comment(info, language.is_some()));
+                if let Some(comment) = &comment {
+                    if !out.is_empty() {
+                        out.push(String::new());
+                    }
+                    out.push(comment.clone());
+                    // The block follows the comment, not the paragraph.
+                    prev = Some(Prev::Other);
+                }
                 if value.trim().is_empty() {
                     // A literal block can't be empty, and docutils shows no
                     // code in a directive that has none: the block carrier
@@ -783,23 +807,49 @@ impl Projector<'_> {
 
     fn pieces(&mut self, ids: &[NodeId]) -> Vec<Piece> {
         let mut out: Vec<Piece> = Vec::new();
-        for &id in ids {
+        for (at, &id) in ids.iter().enumerate() {
             match self.tree.node(id).kind.clone() {
                 Kind::Text => {
                     let value = self.attr(id, "value").unwrap_or("").to_owned();
                     // docutils expands a tab wherever it is, so each tab
-                    // rides the carrier (README, "Tab in text, in rST").
-                    for (n, part) in value.split('\t').enumerate() {
-                        if n > 0 {
-                            self.uses_nest_role = true;
-                            let raw = carrier::encode_nest(&[carrier::Frag::Tab]);
-                            out.push(Piece::Markup(
-                                carrier::encode_inline("nest", "INLINE", &raw),
-                                None,
-                            ));
-                        }
-                        push_text(&mut out, part);
+                    // rides the carrier (README, "Tab in text, in rST"), and
+                    // so does a space at an edge of a line.
+                    let starts = out.is_empty()
+                        || matches!(out.last(), Some(Piece::Text(t)) if t.ends_with('\n'));
+                    let ends = ids
+                        .get(at + 1)
+                        .is_none_or(|&next| self.tree.node(next).kind == Kind::HardBreak);
+                    let carried = |this: &mut Self, out: &mut Vec<Piece>, frag| {
+                        this.uses_nest_role = true;
+                        let raw = carrier::encode_nest(&[frag]);
+                        out.push(Piece::Markup(
+                            carrier::encode_inline("nest", "INLINE", &raw),
+                            None,
+                        ));
+                    };
+                    let last = value.len().saturating_sub(1);
+                    let mut from = 0;
+                    for (i, c) in value.char_indices() {
+                        let edge = c == ' '
+                            && ((if i == 0 {
+                                starts
+                            } else {
+                                value[..i].ends_with('\n')
+                            }) || (if i == last {
+                                ends
+                            } else {
+                                value[i + 1..].starts_with('\n')
+                            }));
+                        let frag = match c {
+                            '\t' => carrier::Frag::Tab,
+                            ' ' if edge => carrier::Frag::Space,
+                            _ => continue,
+                        };
+                        push_text(&mut out, &value[from..i]);
+                        carried(self, &mut out, frag);
+                        from = i + 1;
                     }
+                    push_text(&mut out, &value[from..]);
                 }
                 Kind::HardBreak => push_text(&mut out, "\n"),
                 Kind::Emphasis => self.wrapped(&mut out, id, "*"),
@@ -882,16 +932,17 @@ impl Projector<'_> {
             return false;
         };
         let inner = match &frag {
-            carrier::Frag::Em(k) | carrier::Frag::Strong(k) | carrier::Frag::Link(_, _, k) => k,
+            carrier::Frag::Em(k) | carrier::Frag::Strong(k) | carrier::Frag::Link(_, _, _, k) => k,
             _ => return false,
         };
         // A link with no destination (`[a]()`) has no rST spelling at all
         // (docutils reports an embedded `<>` as an error), so it travels in
         // the carrier even when it holds only text.
-        let no_destination =
-            matches!(&frag, carrier::Frag::Link(target, _, _) if target.is_empty());
+        let no_destination = matches!(&frag, carrier::Frag::Link(target, ..) if target.is_empty());
         // rST's own hyperlink has no title, so a titled link travels too.
-        let titled = matches!(&frag, carrier::Frag::Link(_, Some(_), _));
+        let titled = matches!(&frag, carrier::Frag::Link(_, Some(_), _, _));
+        // Nor attributes.
+        let attributed = matches!(&frag, carrier::Frag::Link(_, _, Some(_), _));
         // rST markup can't begin or end with whitespace, so emphasis with a
         // space at an edge of its text goes the same way (README, "Space at
         // the inner edge of emphasis in rST").
@@ -904,6 +955,7 @@ impl Projector<'_> {
         let tab = self.plain(id).contains('\t');
         if !no_destination
             && !titled
+            && !attributed
             && !edge_space
             && !tab
             && inner
@@ -937,7 +989,8 @@ impl Projector<'_> {
             Kind::Link => {
                 let target = self.attr(id, "target")?.trim();
                 let title = self.attr(id, "title").map(str::to_owned);
-                Frag::Link(target.to_owned(), title, kids(self)?)
+                let attributes = self.attr(id, "attributes").map(str::to_owned);
+                Frag::Link(target.to_owned(), title, attributes, kids(self)?)
             }
             Kind::Math => Frag::Math {
                 source: self.attr(id, "source")?.to_owned(),

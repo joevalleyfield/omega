@@ -944,7 +944,7 @@ MISREAD = [
 # doesn't move them.
 CROSS = [
     ("commonmark", "a\n", set()),
-    ("commonmark", "```{x}\nx\n```\n", {"code block info string (known)"}),
+    ("commonmark", "```{x}\nx\n```\n", set()),
     ("commonmark", '[a](/u "t")\n', {"link title (known, 10)"}),
     ("commonmark", "a\\\nb\n", {"hard line break (known)"}),
     ("commonmark", "a\nb\n===\n", {"heading over several lines (7)"}),

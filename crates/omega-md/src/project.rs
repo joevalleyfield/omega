@@ -665,12 +665,17 @@ impl Writer<'_> {
 
     fn code_block(&self, id: NodeId) -> Vec<String> {
         let value = self.attr(id, "value").unwrap_or("");
-        let longest = longest_run(value, '`');
-        let fence = "`".repeat(longest.max(2) + 1);
-        let mut out = vec![format!(
-            "{fence}{}",
-            self.attr(id, "language").unwrap_or("")
-        )];
+        let language = self.attr(id, "language");
+        let info = self
+            .attr(id, "info")
+            .filter(|info| omega_core::info_names(info, language))
+            .or(language)
+            .unwrap_or("");
+        // A backtick fence's info string can't hold a backtick.
+        let mark = if info.contains('`') { '~' } else { '`' };
+        let longest = longest_run(value, mark);
+        let fence = mark.to_string().repeat(longest.max(2) + 1);
+        let mut out = vec![format!("{fence}{info}")];
         out.extend(
             value
                 .strip_suffix('\n')
@@ -736,6 +741,14 @@ impl Writer<'_> {
                 let mut text = self.text(value, at_line_start);
                 if text.is_empty() {
                     continue;
+                }
+                // A space or tab at an edge of a line or of emphasis would be
+                // read as layout: a character reference is text.
+                if !self.linked.get() {
+                    let ends = children
+                        .get(i + 1)
+                        .is_none_or(|&next| self.tree.node(next).kind == Kind::HardBreak);
+                    text = reference_edges(&text, at_line_start, ends);
                 }
                 if lists {
                     let start = LineStart {
@@ -922,7 +935,9 @@ impl Writer<'_> {
         };
         // CommonMark autolinks are only for absolute URIs (with a scheme)
         // and email addresses.
+        let attributes = self.attr(id, "attributes");
         let autolink = title.is_none()
+            && attributes.is_none()
             && !target
                 .contains(|c: char| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
             && text.is_some_and(|t| {
@@ -943,6 +958,14 @@ impl Writer<'_> {
             ));
         }
         out.push(')');
+        // Pandoc alone has a syntax for them.
+        if let Some(attributes) = attributes {
+            if self.dollars && !self.gfm {
+                out.push_str(attributes);
+            } else {
+                out.push_str(&crate::decode::encode_attribute_comment(attributes));
+            }
+        }
         out
     }
 }
@@ -957,6 +980,34 @@ fn has_scheme(uri: &str) -> bool {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
     })
+}
+
+/// `text` with the space or tab at each end of a line written as a character
+/// reference. `starts` and `ends` say whether its first and last lines begin
+/// and end one.
+fn reference_edges(text: &str, starts: bool, ends: bool) -> String {
+    let reference = |c: char| if c == ' ' { "&#32;" } else { "&#9;" };
+    let last = text.matches('\n').count();
+    let lines: Vec<String> = text
+        .split('\n')
+        .enumerate()
+        .map(|(n, line)| {
+            let mut line = line.to_owned();
+            if (n < last || ends)
+                && let Some(c) = line.chars().last().filter(|&c| c == ' ' || c == '\t')
+            {
+                line.pop();
+                line.push_str(reference(c));
+            }
+            if (n > 0 || starts)
+                && let Some(c) = line.chars().next().filter(|&c| c == ' ' || c == '\t')
+            {
+                line.replace_range(..1, reference(c));
+            }
+            line
+        })
+        .collect();
+    lines.join("\n")
 }
 
 /// The longest run of `c` in `text`.

@@ -561,11 +561,11 @@ fn the_rst_spelling_of_code_made_of_whitespace_alone() {
         view_rst("```py\n```\n\n~~~\n~~~\n"),
         ".. omega:md:CODE_BLOCK\n   ```py\n   ```\n\n.. omega:md:CODE_BLOCK\n   ```\n   ```\n"
     );
-    // A language that couldn't follow the backticks isn't written, as with
-    // any code in rST.
+    // A language that couldn't follow the backticks goes in the comment
+    // before the carrier.
     assert_eq!(
         view_rst("~~~a`b\n\n~~~\n"),
-        ".. omega:md:CODE_BLOCK\n   ```\n\n   ```\n"
+        ".. omega:code-info a`b\n\n.. omega:md:CODE_BLOCK\n   ```\n\n   ```\n"
     );
     for (rst, code, language) in [
         (".. omega:md:CODE_BLOCK\n   ```\n   ```\n", "", None),
@@ -711,12 +711,22 @@ fn a_hand_written_directive_of_that_form_is_code() {
     assert_eq!(through_markdown(source), source);
 }
 
-/// A language the directive can't take is left out; the code stays code.
+/// A language the directive can't take is held by a comment before the block.
 #[test]
-fn a_language_that_cannot_be_an_argument_is_left_out() {
+fn a_language_that_cannot_be_an_argument_takes_a_comment() {
     for info in ["{=html}", ".net", ":x:"] {
         let md = format!("```{info}\na\n```\n");
         let view = view_rst(&md);
-        assert_eq!(view, "::\n\n    a\n", "{info:?}");
+        assert_eq!(
+            view,
+            format!(".. omega:code-info {info}\n\n::\n\n    a\n"),
+            "{info:?}"
+        );
+        assert_eq!(through_markdown(&view), view, "{info:?}");
+        assert_eq!(
+            languages(&view, &Rst),
+            languages(&md, &Panache::default()),
+            "{info:?}"
+        );
     }
 }

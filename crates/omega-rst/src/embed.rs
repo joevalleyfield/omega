@@ -420,15 +420,8 @@ impl Embedder<'_> {
             }
             return;
         }
-        if carried.format == "md"
-            && carried.kind == "CODE_BLOCK"
-            && let Some((code, language)) = carrier::decode_blank_code(&carried.raw)
-        {
-            let id = self.tree.push(parent, Kind::CodeBlock, vec![at]);
-            self.tree.set_attr(id, "value", code);
-            if let Some(language) = language {
-                self.tree.set_attr(id, "language", language);
-            }
+        if let Some((code, language)) = blank_code_of(&carried) {
+            self.code_node(parent, at, code, language, None);
             return;
         }
         if carried.format == "md"
@@ -457,6 +450,92 @@ impl Embedder<'_> {
         self.tree.set_attr(id, "raw", carried.raw);
     }
 
+    fn code_node(
+        &mut self,
+        parent: NodeId,
+        at: Range<usize>,
+        value: String,
+        language: Option<String>,
+        info: Option<String>,
+    ) {
+        let id = self.tree.push(parent, Kind::CodeBlock, vec![at]);
+        self.tree.set_attr(id, "value", value);
+        if let Some(language) = language {
+            self.tree.set_attr(id, "language", language);
+        }
+        if let Some(info) = info {
+            self.tree.set_attr(id, "info", info);
+        }
+    }
+
+    /// The code block `block`, at `at`, with what a comment before it adds
+    /// (see [`carrier::code_info_comment`]).
+    fn code(
+        &mut self,
+        parent: NodeId,
+        block: &SyntaxNode,
+        mut at: Range<usize>,
+        value: String,
+        mut language: Option<String>,
+    ) {
+        let mut info = None;
+        if let Some(comment) = Self::comment_before_code(block)
+            && let Some((named, extra)) =
+                carrier::decode_code_info(&self.raw_block(&comment), language.as_deref())
+        {
+            at.start = range(&comment).start;
+            (language, info) = (named, extra);
+        }
+        self.code_node(parent, at, value, language, info);
+    }
+
+    /// The comment before `block`, with only blank lines and a literal
+    /// block's `::` between.
+    fn comment_before_code(block: &SyntaxNode) -> Option<SyntaxNode> {
+        let mut before = block.prev_sibling_or_token();
+        while let Some(element) = before {
+            match element {
+                NodeOrToken::Node(node) if node.kind() == SyntaxKind::BLANK_LINE => {
+                    before = node.prev_sibling_or_token();
+                }
+                NodeOrToken::Node(node) => {
+                    return (node.kind() == SyntaxKind::COMMENT).then_some(node);
+                }
+                NodeOrToken::Token(token) => before = token.prev_sibling_or_token(),
+            }
+        }
+        None
+    }
+
+    /// Whether `comment` gives the code block after it an info string.
+    fn describes_code_after(&self, comment: &SyntaxNode) -> bool {
+        let block = std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
+            .find(|n| n.kind() != SyntaxKind::BLANK_LINE);
+        let language = match block {
+            Some(block) => match block.kind() {
+                SyntaxKind::LITERAL_BLOCK => None,
+                SyntaxKind::DIRECTIVE => {
+                    match carrier::decode_code_directive(&self.raw_block(&block)) {
+                        Some((_, language)) => language,
+                        None => return false,
+                    }
+                }
+                SyntaxKind::COMMENT => {
+                    match carrier::decode_block(&self.raw_block(&block))
+                        .as_ref()
+                        .and_then(blank_code_of)
+                    {
+                        Some((_, language)) => language,
+                        None => return false,
+                    }
+                }
+                _ => return false,
+            },
+            None => return false,
+        };
+        carrier::decode_code_info(&self.raw_block(comment), language.as_deref()).is_some()
+    }
+
     /// The node for a piece of a `nest` carrier; all of them take the
     /// carrier's span.
     fn fragment(&mut self, parent: NodeId, frag: &carrier::Frag, at: &Range<usize>) {
@@ -466,11 +545,12 @@ impl Embedder<'_> {
                 self.tree.push(parent, Kind::HardBreak, vec![at.clone()]);
                 return;
             }
-            Frag::Tab => {
+            Frag::Tab | Frag::Space => {
                 if let Some((_, seen)) = self.title_hard.as_mut() {
                     *seen += 1;
                 }
-                self.add_text(parent, "\t", at.clone(), true);
+                let text = if matches!(frag, Frag::Tab) { "\t" } else { " " };
+                self.add_text(parent, text, at.clone(), true);
                 return;
             }
             Frag::Math { source, display } => {
@@ -503,16 +583,19 @@ impl Embedder<'_> {
             }
             Frag::Em(k) => (Kind::Emphasis, None, k),
             Frag::Strong(k) => (Kind::Strong, None, k),
-            Frag::Link(_, _, k) => (Kind::Link, None, k),
+            Frag::Link(.., k) => (Kind::Link, None, k),
         };
         let id = self.tree.push(parent, kind, vec![at.clone()]);
         if let Some(value) = value {
             self.tree.set_attr(id, "value", value);
         }
-        if let Frag::Link(target, title, _) = frag {
+        if let Frag::Link(target, title, attributes, _) = frag {
             self.tree.set_attr(id, "target", target.as_str());
             if let Some(title) = title {
                 self.tree.set_attr(id, "title", title.as_str());
+            }
+            if let Some(attributes) = attributes {
+                self.tree.set_attr(id, "attributes", attributes.as_str());
             }
         }
         for kid in kids {
@@ -815,9 +898,8 @@ impl Embedder<'_> {
             }
             LITERAL_BLOCK if self.shown_by_a_marker(node) => {}
             LITERAL_BLOCK => {
-                let id = self.tree.push(parent, Kind::CodeBlock, vec![r.clone()]);
-                let value = literal_value(self.range_text(r));
-                self.tree.set_attr(id, "value", value);
+                let value = literal_value(self.range_text(r.clone()));
+                self.code(parent, node, r, value, None);
             }
             TRANSITION => {
                 self.tree.push(parent, Kind::ThematicBreak, vec![r]);
@@ -835,12 +917,19 @@ impl Embedder<'_> {
                     // An annotation on the paragraph after it.
                     return;
                 }
+                if self.describes_code_after(node) {
+                    // An annotation on the code block after it.
+                    return;
+                }
                 if let Some((carried, end)) = self.verbatim(node) {
                     self.carried(parent, carried, r.start..end);
                 } else if !self.tab_past_column(&r)
                     && let Some(carried) = carrier::decode_block(&text)
                 {
-                    self.carried(parent, carried, r);
+                    match blank_code_of(&carried) {
+                        Some((value, language)) => self.code(parent, node, r, value, language),
+                        None => self.carried(parent, carried, r),
+                    }
                 } else {
                     self.opaque(parent, node, false);
                 }
@@ -855,11 +944,7 @@ impl Embedder<'_> {
                     // spaces docutils reads; with one it is Ω's spelling.
                     && (raw.split('\n').nth(1) == Some("") || !self.tab_past_column(&r))
                 {
-                    let id = self.tree.push(parent, Kind::CodeBlock, vec![r]);
-                    self.tree.set_attr(id, "value", value);
-                    if let Some(language) = language {
-                        self.tree.set_attr(id, "language", language);
-                    }
+                    self.code(parent, node, r, value, language);
                     return;
                 }
                 match math_directive_source(&raw) {
@@ -1473,4 +1558,12 @@ fn literal_value(text: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// The code and language of a carried Markdown fence that is nothing but
+/// whitespace.
+fn blank_code_of(carried: &carrier::Carried) -> Option<(String, Option<String>)> {
+    (carried.format == "md" && carried.kind == "CODE_BLOCK")
+        .then(|| carrier::decode_blank_code(&carried.raw))
+        .flatten()
 }

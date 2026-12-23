@@ -7,8 +7,6 @@
 
 use omega_core::{Kind, NodeId, Tree};
 
-use crate::carrier;
-
 /// One construct the rST view can't hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Loss {
@@ -47,15 +45,6 @@ pub fn losses(tree: &Tree) -> Vec<Loss> {
                 "rst/title-line-break-joined",
                 "a heading over several lines becomes one line",
             ),
-            Kind::CodeBlock
-                if attr("language").is_some_and(|l| !carrier::is_argument(l))
-                    && attr("value").is_some_and(|v| !v.trim().is_empty()) =>
-            {
-                lose(
-                    "rst/code-language-dropped",
-                    "the code block's language is one rST's code directive can't name",
-                );
-            }
             Kind::Link => {
                 let odd =
                     |c: char| matches!(c, '\n' | '\r') || (c.is_whitespace() && !c.is_ascii());

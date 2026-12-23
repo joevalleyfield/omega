@@ -261,13 +261,12 @@ fn awkward_shapes_come_back() {
 /// one is carried as text outside its meaning.
 #[test]
 fn an_uncovered_construct_refuses_the_document() {
-    for source in ["```sh ignore\nx\n```\n", "a\rb\n"] {
-        let Err(why) = residual(source, &style()) else {
-            let reading = read(source);
-            panic!("{source:?} was read: {:?}", reading.entries);
-        };
-        assert_eq!(why.line, 1, "{source:?}: {why}");
-    }
+    let source = "a\rb\n";
+    let Err(why) = residual(source, &style()) else {
+        let reading = read(source);
+        panic!("{source:?} was read: {:?}", reading.entries);
+    };
+    assert_eq!(why.line, 1, "{source:?}: {why}");
 }
 
 /// Shapes that were refused until `tasks/closed/261222-residual-refused-shapes.md`.
@@ -300,6 +299,32 @@ fn shapes_that_used_to_be_refused_come_back() {
         // Math is a fence labelled `math`.
         "```math\nx = 1\n```\n",
         "> ```math\n> a\n> b\n> ```\n",
+    ] {
+        read(source);
+    }
+}
+
+/// Text that used to be in no node of the meaning, so that the walk refused
+/// the document (`tasks/closed/261222-md-text-missing-from-meaning.md`).
+#[test]
+fn text_that_is_now_in_the_meaning_comes_back() {
+    for source in [
+        "``` python {.numberLines}\nx\n```\n",
+        "```python extra  \nx\n```\n",
+        "~~~a`b\nx\n~~~\n",
+        "```python a b\n```\n",
+        "[a](u){width=1}\n",
+        "[a](u){k=\"v w\" .c}\nx\n",
+        "[a](u)<!-- omega:attributes {.c} -->\n",
+        "&#9;foo\n",
+        "&#32;foo\n",
+        "foo&#32;\n",
+        "&#32;\n",
+        "a\n&#32;b\n",
+        "a&#32;\\\nb\n",
+        "# &#32;a\n",
+        "- &#32;a\n",
+        "*&#32;a*\n",
     ] {
         read(source);
     }

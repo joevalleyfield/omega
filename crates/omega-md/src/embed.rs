@@ -39,7 +39,8 @@ impl Embed for Panache {
     fn read(&self, source: &str) -> Reading {
         let cst = parse(source, self.flavor);
         let mut tree = Tree::new(source.len());
-        sections(&cst, &mut tree, source.len());
+        let literal = self.flavor != crate::Flavor::Pandoc;
+        sections(&cst, &mut tree, source.len(), literal);
         #[allow(unused_mut)]
         let mut blocks: Vec<Block> = cst.children_with_tokens().map(|e| block(&e)).collect();
         #[cfg(feature = "test-failures")]
@@ -209,7 +210,7 @@ fn first_marker(list: &SyntaxNode) -> Option<String> {
 
 /// Map `node`'s block children under `parent`. An enumerator annotation
 /// applies to the ordered list right after it.
-fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
+fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, literal: bool) {
     let mut enumtype = None;
     for child in node.children() {
         if let Some(decode::Annotation::Enumtype(kind)) = annotation(&child) {
@@ -217,7 +218,7 @@ fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
             continue;
         }
         let before = tree.node(parent).children.len();
-        place(&child, parent, tree);
+        place(&child, parent, tree, literal);
         // The annotation waits for the next block that produced a node.
         if let Some(&id) = tree.node(parent).children.get(before)
             && let Some(kind) = enumtype.take()
@@ -239,7 +240,7 @@ fn annotation(node: &SyntaxNode) -> Option<decode::Annotation> {
 }
 
 /// Map one CST node under `parent`, by its [`Role`].
-fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
+fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, literal: bool) {
     if let Some(carried) = link_carrier(node) {
         push_carried(tree, parent, carried, span(node));
         return;
@@ -260,10 +261,14 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
     }
     match role(node) {
         Role::Map(kind) => {
-            let id = tree.push(parent, kind.clone(), vec![span(node)]);
-            fill(node, id, &kind, tree);
+            let mut at = span(node);
+            if let Some(attributes) = decode::link_attributes(node).filter(|_| literal) {
+                at.end = usize::from(attributes.text_range().start());
+            }
+            let id = tree.push(parent, kind.clone(), vec![at]);
+            fill(node, id, &kind, tree, literal);
         }
-        Role::Wrapper => walk(node, parent, tree),
+        Role::Wrapper => walk(node, parent, tree, literal),
         Role::Syntax => {}
         Role::Opaque => opaque(node, parent, tree),
     }
@@ -279,10 +284,10 @@ fn task_state(item: &SyntaxNode) -> Option<&'static str> {
 }
 
 /// A mapped node's attributes and content.
-fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree) {
+fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, literal: bool) {
     match kind {
-        Kind::Paragraph => inline(node, id, tree, true),
-        Kind::Emphasis | Kind::Strong => inline(node, id, tree, false),
+        Kind::Paragraph => inline(node, id, tree, true, literal),
+        Kind::Emphasis | Kind::Strong => inline(node, id, tree, false, literal),
         Kind::InlineCode => tree.set_attr(id, "value", decode::inline_code_value(node)),
         Kind::Math => set_math(tree, id, node),
         Kind::CodeBlock => {
@@ -290,6 +295,9 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree) {
             tree.set_attr(id, "value", value);
             if let Some(language) = language {
                 tree.set_attr(id, "language", language);
+            }
+            if let Some(info) = decode::extra_info(node) {
+                tree.set_attr(id, "info", info);
             }
         }
         Kind::OrderedList => {
@@ -306,7 +314,7 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree) {
             if let Some(kind) = enumtype {
                 tree.set_attr(id, "enumtype", kind);
             }
-            walk(node, id, tree);
+            walk(node, id, tree, literal);
         }
         Kind::Link if node.kind() == Md::AUTO_LINK => {
             let text: String = node
@@ -332,45 +340,50 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree) {
                     tree.set_attr(id, "title", title);
                 }
             }
+            if let Some(attributes) = decode::link_attributes(node).filter(|_| !literal) {
+                tree.set_attr(id, "attributes", attributes.text().to_string());
+            }
             if let Some(text) = node.children().find(|c| c.kind() == Md::LINK_TEXT) {
-                inline(&text, id, tree, false);
+                inline(&text, id, tree, false, literal);
             }
         }
         Kind::ListItem => {
             if let Some(state) = task_state(node) {
                 tree.set_attr(id, "task", state);
             }
-            walk(node, id, tree);
+            walk(node, id, tree, literal);
         }
         Kind::ThematicBreak => {}
-        _ => walk(node, id, tree),
+        _ => walk(node, id, tree, literal),
     }
 }
 
 /// An inline container's content as `Text` runs, hard breaks and inline
 /// nodes. `edges`: trim the content's start and end (a paragraph or title).
-fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool) {
+fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool, literal: bool) {
     let transparent = |kind: Md| matches!(kind, Md::HEADING_CONTENT | Md::LINK_TEXT);
-    let pieces = decode::pieces(container, &transparent);
+    let pieces = if literal {
+        decode::pieces_with_literal_attributes(container, &transparent)
+    } else {
+        decode::pieces(container, &transparent)
+    };
     let n = pieces.len();
     let mut after_break = false;
     for (i, piece) in pieces.into_iter().enumerate() {
         let broke = std::mem::take(&mut after_break);
         match piece {
-            Piece::Text(value, span) => {
+            Piece::Text(value, span, kept) => {
                 let (first, last) = (edges && i == 0, edges && i + 1 == n);
-                let mut value = decode::normalize(&value, first, last);
-                if broke {
-                    // The spaces that begin the line after a hard break are
-                    // not part of the text (CommonMark spec 636 and 637; a
-                    // soft break's are dropped by `normalize`).
-                    value = value.trim_start_matches([' ', '\t']).to_owned();
-                }
+                // The spaces that begin the line after a hard break are not
+                // part of the text either (CommonMark spec 636 and 637).
+                let value = decode::normalize(&value, first || broke, last, &kept);
+                // A line end at the paragraph's edge is layout.
+                let mut value = value.as_str();
                 if first {
-                    value = value.trim_start_matches([' ', '\t', '\n']).to_owned();
+                    value = value.trim_start_matches('\n');
                 }
                 if last {
-                    value = value.trim_end_matches([' ', '\t', '\n']).to_owned();
+                    value = value.trim_end_matches('\n');
                 }
                 if !value.is_empty() {
                     let t = tree.push(parent, Kind::Text, vec![span]);
@@ -381,9 +394,38 @@ fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool) 
                 after_break = true;
                 tree.push(parent, Kind::HardBreak, vec![span]);
             }
-            Piece::Node(node) => place(&node, parent, tree),
+            Piece::Node(node) => {
+                if !attribute_comment(&node, parent, tree) {
+                    place(&node, parent, tree, literal);
+                }
+            }
         }
     }
+}
+
+/// Whether `node` is the comment that holds the attributes of the link just
+/// before it, which it is then given to (README, "Text that has to be in the
+/// meaning"). CommonMark and GFM have no attribute syntax.
+fn attribute_comment(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) -> bool {
+    if node.kind() != Md::INLINE_HTML {
+        return false;
+    }
+    let Some(attributes) = decode::decode_attribute_comment(&node.text().to_string()) else {
+        return false;
+    };
+    let Some(&last) = tree.node(parent).children.last() else {
+        return false;
+    };
+    let link = tree.node(last);
+    let adjoins = link.kind == Kind::Link
+        && !link.attrs.contains_key("attributes")
+        && link.extent().end == span(node).start;
+    if !adjoins {
+        return false;
+    }
+    tree.set_attr(last, "attributes", attributes);
+    tree.set_end(last, span(node).end);
+    true
 }
 
 /// An inline carrier: a link to `omega:FORMAT:KIND` (or `omega64:`) whose
@@ -403,7 +445,7 @@ fn link_carrier(node: &SyntaxNode) -> Option<decode::Carried> {
         None => String::new(),
         Some(pieces) => match pieces.as_slice() {
             [] => String::new(),
-            [Piece::Text(value, _)] => value.clone(),
+            [Piece::Text(value, ..)] => value.clone(),
             _ => return None,
         },
     };
@@ -548,7 +590,7 @@ fn heading_level(heading: &SyntaxNode) -> usize {
 }
 
 /// The document's top level, with sections built from its headings.
-fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize) {
+fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize, literal: bool) {
     let blocks: Vec<SyntaxNode> = document.children().collect();
     // Each heading's level, honoring a depth annotation just before it.
     let mut levels = vec![None; blocks.len()];
@@ -606,13 +648,13 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize) {
             let section = tree.push(parent, Kind::Section { level }, vec![at..end_of(at, level)]);
             let title = tree.push(section, Kind::Title, vec![span(block)]);
             if let Some(content) = block.children().find(|c| c.kind() == Md::HEADING_CONTENT) {
-                inline(&content, title, tree, true);
+                inline(&content, title, tree, true, literal);
             }
             open.push((section, end_of(at, level)));
             continue;
         }
         let before = tree.node(parent).children.len();
-        place(block, parent, tree);
+        place(block, parent, tree, literal);
         if let Some(&id) = tree.node(parent).children.get(before)
             && let Some(kind) = pending_enumtype.take()
             && tree.node(id).kind == Kind::OrderedList

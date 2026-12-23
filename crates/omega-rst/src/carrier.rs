@@ -497,13 +497,7 @@ const BLANK_CODE_KIND: &str = "CODE_BLOCK";
 /// it. A language that couldn't be an info string on a backtick fence isn't
 /// written.
 fn blank_code_fence(code: &str, language: Option<&str>) -> String {
-    let language = language
-        .filter(|l| !l.is_empty())
-        .filter(|l| {
-            l.chars()
-                .all(|c| !is_blank_char(c) && c != '`' && !is_line_special(c))
-        })
-        .unwrap_or("");
+    let language = language.filter(|l| fence_holds(l)).unwrap_or("");
     let mut out = format!("```{language}\n");
     if !code.is_empty() {
         out.push_str(code.strip_suffix('\n').unwrap_or(code));
@@ -511,6 +505,14 @@ fn blank_code_fence(code: &str, language: Option<&str>) -> String {
     }
     out.push_str("```\n");
     out
+}
+
+/// Whether `language` can be written on the fence [`blank_code`] holds.
+pub(crate) fn fence_holds(language: &str) -> bool {
+    !language.is_empty()
+        && language
+            .chars()
+            .all(|c| !is_blank_char(c) && c != '`' && !is_line_special(c))
 }
 
 /// The lines (unindented) of the block carrier that holds `code`, which is
@@ -553,6 +555,64 @@ pub(crate) fn empty_quote() -> Vec<String> {
 /// writes. Any other text stays an opaque carried node.
 pub(crate) fn is_empty_quote(raw: &str) -> bool {
     raw == EMPTY_QUOTE_RAW
+}
+
+/// The comment before a code block that gives it the info string its
+/// Markdown fence had, where rST's code directive can't hold that (README,
+/// "Text that has to be in the meaning").
+const CODE_INFO: &str = ".. omega:code-info ";
+
+/// The same for a block that has no language.
+const CODE_ATTRIBUTES: &str = ".. omega:code-attributes ";
+
+/// The comment for a code block with `info` (or, where the directive can't
+/// name it, `language` alone); `named` says whether the info string names a
+/// language.
+pub(crate) fn code_info_comment(info: &str, named: bool) -> String {
+    let head = if named { CODE_INFO } else { CODE_ATTRIBUTES };
+    let mut out = String::from(head);
+    for c in info.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            // docutils would expand a tab or end the line.
+            c if c == '\t' || is_line_special(c) => out.push_str(&hex_escape(c)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// What a [`code_info_comment`] gives the code block after it, whose own
+/// language is `language`: the block's language and its `info`. `None` if the
+/// comment is no such comment or no longer describes the block, when it stays
+/// an ordinary comment.
+pub(crate) fn decode_code_info(
+    text: &str,
+    language: Option<&str>,
+) -> Option<(Option<String>, Option<String>)> {
+    let text = text.trim_end();
+    if let Some(info) = text.strip_prefix(CODE_ATTRIBUTES) {
+        let info = unescape(info, true)?;
+        return (language.is_none() && info.starts_with('{')).then_some((None, Some(info)));
+    }
+    let info = unescape(text.strip_prefix(CODE_INFO)?, true)?;
+    let language = match language {
+        Some(language) => language.to_owned(),
+        None => {
+            // With no argument the block's language is the first word, one
+            // an argument can't name.
+            let first = info.split([' ', '\t']).next().unwrap_or("");
+            if first.is_empty() || is_argument(first) {
+                return None;
+            }
+            first.to_owned()
+        }
+    };
+    if !omega_core::info_names(&info, Some(&language)) {
+        return None;
+    }
+    let extra = (info != language).then_some(info);
+    Some((Some(language), extra))
 }
 
 /// The comment that gives the title after it section level `level`, where
@@ -781,11 +841,15 @@ pub(crate) enum Frag {
     /// A tab character, written `<tab/>` (docutils expands a tab in rST text,
     /// so a tab among text has no other spelling).
     Tab,
+    /// A space at an edge of a line, written `<sp/>` (rST reads one there
+    /// as layout).
+    Space,
     Code(String),
     Em(Vec<Frag>),
     Strong(Vec<Frag>),
-    /// A link: its destination, its title if it has one, what it shows.
-    Link(String, Option<String>, Vec<Frag>),
+    /// A link: its destination, its title and attributes if it has them,
+    /// what it shows.
+    Link(String, Option<String>, Option<String>, Vec<Frag>),
     Math {
         source: String,
         display: bool,
@@ -844,17 +908,19 @@ pub(crate) fn encode_nest(frags: &[Frag]) -> String {
             Frag::Text(t) => out.push_str(&escape_markup(t)),
             Frag::Break => out.push_str("<br/>"),
             Frag::Tab => out.push_str("<tab/>"),
+            Frag::Space => out.push_str("<sp/>"),
             Frag::Code(t) => out.push_str(&format!("<code>{}</code>", escape_markup(t))),
             Frag::Em(k) => out.push_str(&format!("<em>{}</em>", encode_nest(k))),
             Frag::Strong(k) => out.push_str(&format!("<strong>{}</strong>", encode_nest(k))),
-            Frag::Link(target, title, k) => out.push_str(&format!(
-                "<a href=\"{}\"{}>{}</a>",
-                escape_markup(target),
-                title
-                    .as_ref()
-                    .map_or_else(String::new, |t| format!(" title=\"{}\"", escape_markup(t))),
-                encode_nest(k)
-            )),
+            Frag::Link(target, title, attributes, k) => {
+                out.push_str(&format!("<a href=\"{}\"", escape_markup(target)));
+                for (name, value) in [("title", title), ("attributes", attributes)] {
+                    if let Some(value) = value {
+                        out.push_str(&format!(" {name}=\"{}\"", escape_markup(value)));
+                    }
+                }
+                out.push_str(&format!(">{}</a>", encode_nest(k)));
+            }
             Frag::Math { source, display } => out.push_str(&format!(
                 "<math{}>{}</math>",
                 if *display { " display" } else { "" },
@@ -902,7 +968,7 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
     enum Open {
         Em,
         Strong,
-        Link(String, Option<String>),
+        Link(String, Option<String>, Option<String>),
     }
     let mut stack: Vec<(Option<Open>, Vec<Frag>)> = vec![(None, Vec::new())];
     let mut rest = raw;
@@ -929,6 +995,9 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
         } else if let Some(after) = rest.strip_prefix("<tab/>") {
             stack.last_mut()?.1.push(Frag::Tab);
             rest = after;
+        } else if let Some(after) = rest.strip_prefix("<sp/>") {
+            stack.last_mut()?.1.push(Frag::Space);
+            rest = after;
         } else if let Some((frag, after)) = decode_math(rest).or_else(|| decode_opaque(rest)) {
             stack.last_mut()?.1.push(frag);
             rest = after;
@@ -941,14 +1010,19 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
         } else if let Some(after) = rest.strip_prefix("<a href=\"") {
             let end = after.find('"')?;
             let target = unescape_markup(&after[..end])?;
-            let after = &after[end + 1..];
-            let (title, after) = if let Some(after) = after.strip_prefix(" title=\"") {
-                let end = after.find("\">")?;
-                (Some(unescape_markup(&after[..end])?), &after[end + 2..])
-            } else {
-                (None, after.strip_prefix('>')?)
+            let mut after = &after[end + 1..];
+            let mut attribute = |name: &str| -> Option<Option<String>> {
+                let Some(value) = after.strip_prefix(&format!(" {name}=\"")) else {
+                    return Some(None);
+                };
+                let end = value.find('"')?;
+                after = &value[end + 1..];
+                unescape_markup(&value[..end]).map(Some)
             };
-            stack.push((Some(Open::Link(target, title)), Vec::new()));
+            let title = attribute("title")?;
+            let attributes = attribute("attributes")?;
+            let after = after.strip_prefix('>')?;
+            stack.push((Some(Open::Link(target, title, attributes)), Vec::new()));
             rest = after;
         } else {
             let (closer, is): (&str, fn(&Open) -> bool) = [
@@ -963,7 +1037,9 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
             let frag = match open {
                 Open::Em => Frag::Em(kids),
                 Open::Strong => Frag::Strong(kids),
-                Open::Link(target, title) => Frag::Link(target, title, kids),
+                Open::Link(target, title, attributes) => {
+                    Frag::Link(target, title, attributes, kids)
+                }
             };
             stack.last_mut()?.1.push(frag);
             rest = &rest[closer.len()..];
@@ -1008,12 +1084,14 @@ mod tests {
                 Frag::Em(vec![Frag::Link(
                     "http://a/?b=1&c=\"2\"".into(),
                     Some("a \"title\" <&>".into()),
+                    Some("{.a k=\"<v>\"}".into()),
                     vec![Frag::Code("l".into())],
                 )]),
             ]),
             Frag::Text(" tail".into()),
             Frag::Break,
             Frag::Tab,
+            Frag::Space,
             Frag::Text("a\tb".into()),
             Frag::Math {
                 source: "a<b </math>".into(),

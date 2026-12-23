@@ -14,8 +14,8 @@ use std::ops::Range;
 /// |---|---|
 /// | `Text` | `value`: the decoded text (escapes resolved, soft line breaks as `\n`) |
 /// | `InlineCode` | `value` |
-/// | `CodeBlock` | `value` (the content), `language` if given |
-/// | `Link` | `target` (only links whose target is written inline; reference-style links are opaque in v0) |
+/// | `CodeBlock` | `value` (the content), `language` if given; `info` (the fence's whole info string, as written) where it says more than the language |
+/// | `Link` | `target` (only links whose target is written inline; reference-style links are opaque in v0); `title`; `attributes` (the `{…}` after it, as written, in Pandoc) |
 /// | `OrderedList` | `start` (decimal) |
 /// | `ListItem` | `task` (`"open"` or `"done"`) if it begins with a checkbox, `[ ]` or `[x]`, which its content doesn't hold (README, "Task items") |
 /// | `Math` | `source`: the LaTeX as the author wrote it, without delimiters, after the format's own unescaping; `display` (`"true"`) for a displayed equation, absent for inline math |
@@ -29,7 +29,8 @@ use std::ops::Range;
 /// 2. In `Text.value`, soft line breaks are `\n` (CRLF and CR normalized); each
 ///    line loses its leading indentation and trailing whitespace; the value is
 ///    trimmed at the start and end of its paragraph or title; interior spaces
-///    stay as written.
+///    stay as written. A space or tab given by character reference is text:
+///    none of this trims it.
 /// 3. A `Link`'s children are its visible text. A standalone URI or email has
 ///    one `Text` child, the address as written; `target` gets `mailto:` for an
 ///    email. Links may carry an optional `title` (Markdown only).
@@ -154,7 +155,6 @@ impl Tree {
         id
     }
 
-    /// Set an attribute on `id` (see the table on [`Kind`]).
     /// Move every position `by` bytes later, for a text that has `by` more
     /// bytes in front of it. The document still begins at 0.
     pub(crate) fn shift(&mut self, by: usize) {
@@ -173,6 +173,15 @@ impl Tree {
         }
     }
 
+    /// Let `id`'s last span end at `end`, for a construct that a reader
+    /// completes after it has read what follows it.
+    pub fn set_end(&mut self, id: NodeId, end: usize) {
+        if let Some(span) = self.nodes[id.0 as usize].spans.last_mut() {
+            span.end = end;
+        }
+    }
+
+    /// Set an attribute on `id` (see the table on [`Kind`]).
     pub fn set_attr(&mut self, id: NodeId, key: &str, value: impl Into<String>) {
         self.nodes[id.0 as usize]
             .attrs

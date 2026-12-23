@@ -32,7 +32,7 @@ fn a_document_lists_its_entries_and_what_the_style_has() {
 #[test]
 fn an_uncovered_document_is_named_and_counted() {
     let uncovered = concat!(env!("CARGO_TARGET_TMPDIR"), "/uncovered.md");
-    std::fs::write(uncovered, "a\n\n```sh x\ny\n```\n").unwrap();
+    std::fs::write(uncovered, "a\n\nb\rc\n").unwrap();
     let (code, out) = omega(&[
         "residual",
         STYLE,
@@ -42,7 +42,8 @@ fn an_uncovered_document_is_named_and_counted() {
     assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("1 of 2 documents"), "{out}");
     assert!(
-        out.contains("uncovered.md: line 3: more in a fence's info string"),
+        out.contains("uncovered.md: no residual, line 3: can't read the line-ending")
+            || out.contains("uncovered.md: line 3: can't read the line-ending"),
         "{out}"
     );
 }

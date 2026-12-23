@@ -346,11 +346,9 @@ Proposed. None is started.
    question for then; decision D1 (copy the document) holds meanwhile.
 2. Widen what the walk reads further. `261222-residual-refused-shapes`
    (closed) took the refusals counted under slice 6 from 186 of 3,308 files to
-   53. What is left, by cause (*decided (cycle)* to leave for later):
-   - **What a document means lacks some of its text** (35 files: 28 fence info
-     strings with more than a language, 6 link attributes such as
-     `{width=70%}`, 1 tab given by reference). This reaches beyond the
-     residual: see `261222-md-text-missing-from-meaning`.
+   53, and `261222-md-text-missing-from-meaning` (closed) to 19 of 3,311,
+   by putting fence info strings, link attributes and referenced blanks in the
+   meaning. What is left, by cause (*decided (cycle)* to leave for later):
    - **rST math directive** (9 files): write `.. math::` from the meaning.
    - **Tabs** (4 rST files, and 2 Markdown files where a tab is partly
      indentation): the meaning holds them as spaces, so an entry would have to

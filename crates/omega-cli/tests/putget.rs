@@ -478,9 +478,8 @@ fn content_that_means_the_same_changes_nothing() {
 
 #[test]
 fn a_view_that_hides_part_of_a_block_cannot_change_it() {
-    // The rST view drops a fenced block's language where it can't be a
-    // directive argument.
-    let source = "```.net\nx = 1\n```\n";
+    // The rST view doesn't keep an unusual space in a link's destination.
+    let source = "[a](/u&#160;v)\n";
     let mut doc = md(source);
     let kind = doc
         .tree()
@@ -514,6 +513,23 @@ fn a_view_that_shows_a_code_language_can_change_the_block() {
         })
     );
     assert_eq!(doc.flush(), "```sh\nls\n```\n");
+}
+
+#[test]
+fn a_write_to_a_code_block_keeps_its_info_string() {
+    let mut doc = md("```python {.a}\nx = 1\n```\n");
+    let id = nth(&doc, &Kind::CodeBlock, 0);
+    let shown = as_rst(|via| doc.view_blocks(&[id], via)).unwrap();
+    assert_eq!(
+        shown,
+        ".. omega:code-info python {.a}\n\n.. code:: python\n\n   x = 1\n"
+    );
+    let edited = shown.replace("x = 1", "x = 2");
+    assert!(matches!(
+        put_rst(&mut doc, &Kind::CodeBlock, 0, &edited),
+        Ok(PutOutcome::Written { .. })
+    ));
+    assert_eq!(doc.flush(), "```python {.a}\nx = 2\n```\n");
 }
 
 #[test]

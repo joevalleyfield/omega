@@ -28,3 +28,22 @@ pub use session::{
 pub use spec::Spec;
 pub use spelling::{Choice, Inventory, Site, Spelling, inventory, item_marker, ordered_delimiter};
 pub use tree::{Kind, Node, NodeId, Tree};
+
+/// Whether a code block's `info` attribute (its fence's info string) names the
+/// block's `language`: its first word, or in braces a class of that name. A
+/// block with no language has one in braces. Projectors write `info` only
+/// where it does, so that a changed `language` isn't undone by it (README,
+/// "Text that has to be in the meaning").
+pub fn info_names(info: &str, language: Option<&str>) -> bool {
+    let braced = info.starts_with('{');
+    let Some(language) = language else {
+        return braced;
+    };
+    info.split([' ', '\t']).next() == Some(language)
+        || (braced
+            && info
+                .trim_start_matches('{')
+                .trim_end_matches('}')
+                .split([' ', '\t'])
+                .any(|word| word.strip_prefix('.') == Some(language)))
+}
