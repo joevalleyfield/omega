@@ -60,7 +60,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use omega_core::{Embed, Kind, NodeId, Project, Tree};
+use omega_core::{Embed, Kind, NodeId, Project, Tree, markdown_loose, rst_loose};
 
 use crate::{Flavor, Panache, base64};
 use crate::{decode, math_layout};
@@ -101,10 +101,19 @@ fn native_markers(
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Pandoc;
 
-fn write(tree: &Tree, source: &str, dollars: bool, gfm: bool) -> String {
+/// The format of the text a tree was read from, which says how to read the
+/// spacing of its lists.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    Markdown,
+    Rst,
+}
+
+fn write(tree: &Tree, source: &str, from: Source, dollars: bool, gfm: bool) -> String {
     let writer = Writer {
         tree,
         source,
+        from,
         dollars,
         gfm,
         spelling: RefCell::default(),
@@ -153,12 +162,12 @@ impl Project for CommonMark {
         "md"
     }
 
-    fn in_place(&self, blocks: &str, replaced: &str) -> Vec<String> {
-        fitted_list(blocks, replaced)
+    fn project(&self, tree: &Tree, source: &str) -> String {
+        write(tree, source, Source::Rst, false, false)
     }
 
-    fn project(&self, tree: &Tree, source: &str) -> String {
-        write(tree, source, false, false)
+    fn project_own(&self, tree: &Tree, source: &str) -> String {
+        write(tree, source, Source::Markdown, false, false)
     }
 }
 
@@ -167,12 +176,12 @@ impl Project for Pandoc {
         "md"
     }
 
-    fn in_place(&self, blocks: &str, replaced: &str) -> Vec<String> {
-        fitted_list(blocks, replaced)
+    fn project(&self, tree: &Tree, source: &str) -> String {
+        write(tree, source, Source::Rst, true, false)
     }
 
-    fn project(&self, tree: &Tree, source: &str) -> String {
-        write(tree, source, true, false)
+    fn project_own(&self, tree: &Tree, source: &str) -> String {
+        write(tree, source, Source::Markdown, true, false)
     }
 }
 
@@ -186,62 +195,12 @@ impl Project for Gfm {
         "md"
     }
 
-    fn in_place(&self, blocks: &str, replaced: &str) -> Vec<String> {
-        fitted_list(blocks, replaced)
-    }
-
     fn project(&self, tree: &Tree, source: &str) -> String {
-        write(tree, source, true, true)
+        write(tree, source, Source::Rst, true, true)
     }
-}
 
-/// `blocks` with the old list's tightness, which Ω's meaning doesn't record
-/// and CommonMark renders: without blank lines where the replaced text has
-/// none, so that the blank lines a default spelling puts around a nested list
-/// don't make it loose, and with a blank line between its items where a loose
-/// list is replaced by a tight one. Where a blank line carries meaning (two
-/// paragraphs, a line of code), the checked re-read refuses the first. Items
-/// of a list inside a quote are not looked at.
-fn fitted_list(blocks: &str, replaced: &str) -> Vec<String> {
-    let blank = |line: &str| line.trim().is_empty();
-    let inner = |text: &str| text.trim_end().lines().any(blank);
-    let item = |line: &str| {
-        let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
-        let after = if digits.len() < line.len() {
-            digits.strip_prefix(['.', ')'])
-        } else {
-            line.strip_prefix(['-', '*', '+'])
-        };
-        after.is_some_and(|rest| rest.starts_with([' ', '\t']))
-    };
-    // Whether a blank line stands between two items of the outer list.
-    let loose = |text: &str| {
-        let mut after_blank = false;
-        for line in text.trim_end().lines() {
-            if after_blank && item(line) {
-                return true;
-            }
-            after_blank = blank(line);
-        }
-        false
-    };
-    // Only a list that replaces a list has a tightness to take over.
-    if !item(replaced.trim_start()) || !item(blocks) {
-        Vec::new()
-    } else if !inner(replaced) && inner(blocks) {
-        let tight = blocks.split_inclusive('\n').filter(|line| !blank(line));
-        vec![tight.collect()]
-    } else if loose(replaced) && !loose(blocks) {
-        let mut out = String::new();
-        for line in blocks.split_inclusive('\n') {
-            if !out.is_empty() && item(line) && !out.ends_with("\n\n") {
-                out.push('\n');
-            }
-            out.push_str(line);
-        }
-        vec![out]
-    } else {
-        Vec::new()
+    fn project_own(&self, tree: &Tree, source: &str) -> String {
+        write(tree, source, Source::Markdown, true, true)
     }
 }
 
@@ -251,6 +210,7 @@ type Row = (usize, Kind, std::collections::BTreeMap<String, String>);
 struct Writer<'t> {
     tree: &'t Tree,
     source: &'t str,
+    from: Source,
     /// Write math with `$` delimiters, and escape a literal `$`.
     dollars: bool,
     /// Hold a displayed equation to GFM's rules, not Pandoc's.
@@ -308,11 +268,57 @@ impl Writer<'_> {
         self.tree.node(id).attrs.get(key).map(String::as_str)
     }
 
+    /// Whether `next` can follow `previous` in an item with no blank line
+    /// between them and still be read as a block of its own.
+    fn joins(&self, before: NodeId, next: NodeId) -> bool {
+        let previous = &self.tree.node(before).kind;
+        let id = next;
+        let next = self.tree.node(id);
+        // Ω's carriers of blocks and Markdown's own comments are HTML
+        // comments, which may stand against what is before and after them.
+        let comment = |id: NodeId| {
+            matches!(&self.tree.node(id).kind, Kind::Opaque { format, .. }
+                if *format != "md" || self.tree.raw(id, self.source).starts_with("<!--"))
+        };
+        if comment(id) || (next.kind == Kind::Paragraph && comment(before)) {
+            return true;
+        }
+        // Other Markdown text, such as an HTML block, may run on to the next
+        // blank line.
+        if matches!(previous, Kind::Opaque { .. }) {
+            return false;
+        }
+        let listed = matches!(previous, Kind::BulletList | Kind::OrderedList);
+        match next.kind {
+            Kind::CodeBlock => true,
+            Kind::Paragraph => *previous == Kind::CodeBlock,
+            Kind::BlockQuote => *previous != Kind::BlockQuote,
+            // An empty first item, or a number other than 1, doesn't begin a
+            // list in the middle of a paragraph.
+            Kind::BulletList | Kind::OrderedList => {
+                !listed
+                    && next
+                        .children
+                        .first()
+                        .is_some_and(|&c| !self.tree.node(c).children.is_empty())
+                    && next.attrs.get("start").is_none_or(|s| s == "1")
+            }
+            _ => false,
+        }
+    }
+
     /// Block children as lines, one blank line between blocks.
     fn blocks(&self, children: &[NodeId]) -> Vec<String> {
+        self.blocks_spaced(children, false)
+    }
+
+    /// [`Writer::blocks`], for a tight list's item without the blank lines it
+    /// can do without.
+    fn blocks_spaced(&self, children: &[NodeId], tight: bool) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let mut previous: Option<&Kind> = None;
         let mut alternate = false;
+        let mut before = None;
         for &child in children {
             let kind = &self.tree.node(child).kind;
             if *kind == Kind::Title {
@@ -322,11 +328,12 @@ impl Writer<'_> {
             let same_list =
                 matches!(kind, Kind::BulletList | Kind::OrderedList) && previous == Some(kind);
             alternate = same_list && !alternate;
-            if !out.is_empty() {
+            if !out.is_empty() && !(tight && before.is_some_and(|b| self.joins(b, child))) {
                 out.push(String::new());
             }
             out.extend(self.block(child, alternate));
             previous = Some(kind);
+            before = Some(child);
         }
         out
     }
@@ -617,13 +624,11 @@ impl Writer<'_> {
 
     fn list(&self, id: NodeId, marker: impl Fn(usize) -> String) -> Vec<String> {
         let items = &self.tree.node(id).children;
-        let tight = items.iter().all(|&item| {
-            let children = &self.tree.node(item).children;
-            children.len() <= 1
-                && children
-                    .iter()
-                    .all(|&c| self.tree.node(c).kind == Kind::Paragraph)
-        });
+        // What the source says (README, "A list's spacing across views").
+        let tight = !match self.from {
+            Source::Rst => rst_loose(self.tree, self.source, id),
+            Source::Markdown => markdown_loose(self.tree, self.source, id),
+        };
         let mut out = Vec::new();
         for (i, &item) in items.iter().enumerate() {
             if i > 0 && !tight {
@@ -635,7 +640,7 @@ impl Writer<'_> {
             // An item's first block starts on the marker's line, a block
             // carrier included (CommonMark starts an HTML block there).
             self.items.set(self.items.get() + 1);
-            let mut lines = self.blocks(children);
+            let mut lines = self.blocks_spaced(children, tight);
             self.items.set(self.items.get() - 1);
             if let Some(state) = self.attr(item, "task") {
                 let checkbox = if state == "done" { "[x]" } else { "[ ]" };

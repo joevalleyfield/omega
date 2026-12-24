@@ -689,6 +689,11 @@ pub(crate) fn hard_breaks_comment(ends: &[usize]) -> String {
 /// docutils reads them.
 pub(crate) const TASKS_COMMENT: &str = ".. omega:tasks";
 
+/// The comments that say how the list after them is spaced, where its blank
+/// lines can't (README, "A list's spacing across views").
+pub(crate) const TIGHT_COMMENT: &str = ".. omega:tight";
+pub(crate) const LOOSE_COMMENT: &str = ".. omega:loose";
+
 /// The checkbox `line` begins with, if it begins with one and has more on the
 /// line: whether it is ticked, and how many bytes the box and the space after
 /// it take.

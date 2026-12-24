@@ -52,7 +52,10 @@
 //! breaks become soft ones; a code block language that can't be a directive
 //! argument is dropped.
 
-use omega_core::{Kind, NodeId, Project, Tree};
+use omega_core::{
+    Kind, NodeId, Project, Tree, forced_gap, loose_by_default, markdown_loose, rst_loose,
+    spacing_shows,
+};
 use unicode_width::UnicodeWidthStr;
 
 use crate::block::list::{describe_enumerator, enumerator_text};
@@ -69,46 +72,11 @@ impl Project for RstProjector {
     }
 
     fn project(&self, tree: &Tree, source: &str) -> String {
-        let mut projector = Projector {
-            tree,
-            source,
-            uses_role: false,
-            uses_math_role: false,
-            uses_nest_role: false,
-            carried: Vec::new(),
-        };
-        let children = tree.node(tree.root()).children.clone();
-        let mut lines = projector.blocks(
-            &children,
-            Ctx {
-                titles: true,
-                depth: 0,
-            },
-        );
-        let mut head = Vec::new();
-        if projector.uses_role {
-            head.push(carrier::role_declaration("md"));
-        }
-        if projector.uses_math_role {
-            head.push(carrier::role_declaration("math"));
-        }
-        if projector.uses_nest_role {
-            head.push(carrier::role_declaration("nest"));
-        }
-        if !head.is_empty() {
-            head.push(String::new());
-            // Indented lines right after a directive are its content, so a
-            // quote there needs an empty comment before it.
-            if lines.first().is_some_and(|l| l.starts_with(' ')) {
-                head.extend(["..".to_owned(), String::new()]);
-            }
-            head.append(&mut lines);
-            lines = head;
-        }
-        if lines.is_empty() {
-            return String::new();
-        }
-        lines.join("\n") + "\n"
+        write(tree, source, Source::Markdown)
+    }
+
+    fn project_own(&self, tree: &Tree, source: &str) -> String {
+        write(tree, source, Source::Rst)
     }
 
     fn declarations<'t>(&self, projected: &'t str) -> (Vec<&'t str>, &'t str) {
@@ -147,8 +115,124 @@ impl Project for RstProjector {
             }
             out.push(format!("{text} ::\n"));
         }
+        // A link that named a target goes on doing so.
+        let named = named_links(replaced);
+        if !named.is_empty() {
+            let kept: Vec<String> = out
+                .iter()
+                .map(String::as_str)
+                .chain([blocks])
+                .filter_map(|text| naming(text, &named))
+                .collect();
+            out.splice(0..0, kept);
+        }
         out
     }
+}
+
+/// The format of the text a tree was read from, which says how to read the
+/// spacing of its lists.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    Markdown,
+    Rst,
+}
+
+fn write(tree: &Tree, source: &str, from: Source) -> String {
+    let mut projector = Projector {
+        tree,
+        source,
+        from,
+        uses_role: false,
+        uses_math_role: false,
+        uses_nest_role: false,
+        carried: Vec::new(),
+    };
+    let children = tree.node(tree.root()).children.clone();
+    let mut lines = projector.blocks(
+        &children,
+        Ctx {
+            titles: true,
+            depth: 0,
+        },
+    );
+    let mut head = Vec::new();
+    if projector.uses_role {
+        head.push(carrier::role_declaration("md"));
+    }
+    if projector.uses_math_role {
+        head.push(carrier::role_declaration("math"));
+    }
+    if projector.uses_nest_role {
+        head.push(carrier::role_declaration("nest"));
+    }
+    if !head.is_empty() {
+        head.push(String::new());
+        // Indented lines right after a directive are its content, so a
+        // quote there needs an empty comment before it.
+        if lines.first().is_some_and(|l| l.starts_with(' ')) {
+            head.extend(["..".to_owned(), String::new()]);
+        }
+        head.append(&mut lines);
+        lines = head;
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    lines.join("\n") + "\n"
+}
+
+/// The links of `text` written `` `t <u>`_ ``, which name a target.
+fn links(text: &str, suffix: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    crate::parse(text)
+        .descendants()
+        .filter(|n| n.kind() == crate::SyntaxKind::EMBEDDED_TARGET)
+        .filter_map(|target| {
+            let link = target.parent()?;
+            let range = link.text_range();
+            let range = usize::from(range.start())..usize::from(range.end());
+            let raw = &text[range.clone()];
+            let ends = raw.strip_suffix(suffix)?.ends_with('`');
+            let name = &raw[1..raw.rfind('<')?];
+            ends.then(|| (range, reference_name(name)))
+        })
+        .collect()
+}
+
+fn named_links(text: &str) -> Vec<String> {
+    links(text, "_").into_iter().map(|(_, name)| name).collect()
+}
+
+/// `text` with `_` for `__` on each link whose text is one of `named`, if
+/// there is one.
+fn naming(text: &str, named: &[String]) -> Option<String> {
+    let mut out = text.to_owned();
+    let mut found = false;
+    for (range, name) in links(text, "__").into_iter().rev() {
+        if named.contains(&name) {
+            out.remove(range.end - 1);
+            found = true;
+        }
+    }
+    found.then_some(out)
+}
+
+/// A name as docutils compares them: case and runs of white space aside.
+fn reference_name(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
+/// Whether `raw` holds `name` between `before` and `after`, as written there
+/// or wrapped.
+fn holds(raw: &str, name: &str, before: &str, after: &str) -> bool {
+    let raw = reference_name(raw);
+    let wanted = format!("{before}{name}{after}");
+    raw.match_indices(&wanted).any(|(at, _)| {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let joined_before = before.is_empty() && raw[..at].ends_with(word);
+        !joined_before && !raw[at + wanted.len()..].starts_with(word)
+    })
 }
 
 /// Another format's locked text: shown verbatim, or, when it is blank lines
@@ -212,6 +296,7 @@ enum Piece {
 struct Projector<'a> {
     tree: &'a Tree,
     source: &'a str,
+    from: Source,
     uses_role: bool,
     /// Some math was carried inline, so the document declares `omega-math`.
     uses_math_role: bool,
@@ -639,18 +724,33 @@ impl Projector<'_> {
         // docutils takes an enumerated item for a paragraph when the next
         // line is a bare marker (an empty item), so such a list has blank
         // lines between its items.
-        let ordered = self.tree.node(id).kind == Kind::OrderedList;
-        let bare_marker = ordered && rendered.iter().skip(1).any(|(_, l)| l.is_empty());
-        let loose = bare_marker
-            || rendered
-                .iter()
-                .any(|(_, lines)| lines.iter().any(String::is_empty));
+        // Blank lines between items say that the list is loose, except where
+        // rST needs one anyway (README, "A list's spacing across views").
+        let default = loose_by_default(self.tree, id);
+        let loose = match self.from {
+            _ if self.source.is_empty() => default,
+            Source::Markdown => markdown_loose(self.tree, self.source, id),
+            Source::Rst => rst_loose(self.tree, self.source, id),
+        };
+        let forced: Vec<bool> = (1..rendered.len())
+            .map(|n| forced_gap(self.tree, id, n))
+            .collect();
         let mut out = Vec::new();
+        // With no other gap to say it, a comment does, where the list isn't
+        // what a reader of the view would take it for.
+        if forced.iter().all(|&f| f) && loose != default && spacing_shows(self.tree, id) {
+            let comment = if loose {
+                carrier::LOOSE_COMMENT
+            } else {
+                carrier::TIGHT_COMMENT
+            };
+            out.extend([comment.to_owned(), String::new()]);
+        }
         if tasks {
             out.extend([carrier::TASKS_COMMENT.to_owned(), String::new()]);
         }
         for (n, (marker, lines)) in rendered.into_iter().enumerate() {
-            if n > 0 && loose {
+            if n > 0 && (loose || forced[n - 1]) {
                 out.push(String::new());
             }
             let width = marker.chars().count() + 1;
@@ -1031,6 +1131,43 @@ impl Projector<'_> {
         push_text(out, trail);
     }
 
+    /// Whether something in the document names the link that says `text`, so
+    /// that it has to name a target: a reference to it, and nothing else that
+    /// is a target of the same name (README, "A link's name").
+    fn is_named(&self, text: &str) -> bool {
+        let name = reference_name(text);
+        if name.is_empty() {
+            return false;
+        }
+        let simple = simplename_len(&name) == Some(name.len());
+        let mut referenced = false;
+        let mut links = Vec::new();
+        for id in self.tree.preorder() {
+            let node = self.tree.node(id);
+            match &node.kind {
+                Kind::Opaque { format, .. } if *format == "rst" => {
+                    let raw = self.tree.raw(id, self.source);
+                    // An explicit or inline target of the name.
+                    if holds(&raw, &name, ".. _", ":")
+                        || holds(&raw, &name, ".. _`", "`:")
+                        || holds(&raw, &name, "_`", "`")
+                    {
+                        return false;
+                    }
+                    referenced |=
+                        holds(&raw, &name, "`", "`_") || (simple && holds(&raw, &name, "", "_"));
+                }
+                Kind::Title if reference_name(&self.plain(id)) == name => return false,
+                Kind::Link if reference_name(&normalize_lines(&self.plain(id))) == name => {
+                    links.push(node.attrs.get("target"));
+                }
+                _ => {}
+            }
+        }
+        // Two links of one name and two addresses would be an error.
+        referenced && links.windows(2).all(|w| w[0] == w[1])
+    }
+
     fn link(&mut self, out: &mut Vec<Piece>, id: NodeId) {
         if self.nested(out, id) {
             return;
@@ -1072,7 +1209,7 @@ impl Projector<'_> {
             link.pop();
             link.push_str("\\_");
         }
-        link.push_str(">`__");
+        link.push_str(if self.is_named(&text) { ">`_" } else { ">`__" });
         match bare {
             Some(address) if safe_uri(address) || safe_email(address) => {
                 out.push(Piece::Markup(address.to_owned(), Some(link)));

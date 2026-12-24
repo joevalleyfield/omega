@@ -283,7 +283,9 @@ fn put_insert_checked<E: Embed>(
         return Err(format!("inserted blocks read otherwise: {together:?}"));
     }
     let exact = together.trim_end_matches('\n') == content.trim_end_matches('\n');
-    let own = via.writer.project(&via.reader.read(content).tree, content);
+    let own = via
+        .writer
+        .project_own(&via.reader.read(content).tree, content);
     if exact != (own.trim_end_matches('\n') == content.trim_end_matches('\n')) {
         return Err(format!(
             "byte-exact PutGet is {exact} against the content's own view: {together:?}"
@@ -697,16 +699,23 @@ fn a_role_an_rst_carrier_needs_is_declared_once() {
 #[test]
 fn written_lists_take_the_documents_bullet_and_stay_tight_or_loose() {
     let mut doc = md("* a\n* b\n  * c\n\nEnd.\n");
-    // The rST view puts blank lines around a nested list.
+    // rST needs blank lines around a nested list, and none between these items.
     assert_eq!(
-        put_rst(&mut doc, &Kind::BulletList, 0, "- a\n\n- B\n\n  - c\n"),
+        put_rst(&mut doc, &Kind::BulletList, 0, "- a\n- B\n\n  - c\n"),
         EXACT
     );
     assert_eq!(doc.flush(), "* a\n* B\n  * c\n\nEnd.\n");
 
     let mut doc = md("- a\n\n- b\n\nEnd.\n");
-    assert_eq!(put_rst(&mut doc, &Kind::BulletList, 0, "- a\n- c\n"), EXACT);
+    assert_eq!(
+        put_rst(&mut doc, &Kind::BulletList, 0, "- a\n\n- c\n"),
+        EXACT
+    );
     assert_eq!(doc.flush(), "- a\n\n- c\n\nEnd.\n");
+    // Content that says otherwise is followed: the view shows the spacing.
+    let mut doc = md("- a\n\n- b\n\nEnd.\n");
+    assert_eq!(put_rst(&mut doc, &Kind::BulletList, 0, "- a\n- c\n"), EXACT);
+    assert_eq!(doc.flush(), "- a\n- c\n\nEnd.\n");
 }
 
 #[test]

@@ -853,9 +853,8 @@ a write edits the whole block it names. To keep more, name a smaller block, such
 as one paragraph in a list item.) Three things are taken from the old text or
 the document, each only if the re-read still passes:
 - the document's bullet ([Writes copy the document](#writes-copy-the-document));
-- a Markdown list's tightness: no blank lines where the old text had none, and
-  blank lines between items where a loose list is replaced. Ω's meaning doesn't
-  record tightness, and CommonMark renders it;
+- the `_` of an rST link that names a target ([below](#carriers-implemented-v0),
+  "A link's name");
 - rST's `::`, which stands partly in a paragraph and partly in the literal block
   after it: a paragraph that introduced one goes on doing so, and a rewritten
   literal block leaves the `::` where it is.
@@ -3160,6 +3159,45 @@ on a later line inside a list item, and for `:` on any line. A capital and a
 period before a single space (`A. Lovelace`) is an initial to Pandoc and stays.
 A `:` followed by a space is escaped on a first line even with no term before
 it, which gains a backslash the reader did not need.
+
+**A list's spacing across views** (*decided (cycle)*, 2026-12-24,
+`tasks/closed/261224-views-drop-list-spacing-and-link-names.md`; tests
+`crates/omega-cli/tests/list_spacing.rs`). CommonMark renders a **loose** list
+(blank lines between its items) with each item's text in a paragraph, and a
+**tight** one without. docutils shows the same list either way. Ω's meaning
+doesn't record which a list is, so a view keeps it by how it lays the list out:
+
+- **Markdown to rST:** a loose list has a blank line between its items, and a
+  tight one has none, except where rST needs one (after an item that ends in a
+  nested list or a literal block).
+- **rST to Markdown:** a blank line where rST didn't need one makes the list
+  loose. Where rST needs one after every item, or there is one item, the list is
+  tight if each item is a paragraph, a nested list of the same shape, or both
+  (which docutils shows compactly) or no item holds a paragraph, and loose
+  otherwise. This applies to any rST
+  document, so an rST author's spaced list is a loose list in the Markdown view,
+  which Markdown shows with wider spacing than docutils does.
+- **Where neither says it,** the rST view puts a comment before the list:
+  `.. omega:tight` or `.. omega:loose`. docutils shows nothing for it. It is
+  needed for a tight list with code blocks in its items, and for a loose list
+  whose every item ends in a nested list.
+
+A write through a view takes the spacing of the content given, which for an
+edited view is the old list's unless the edit changed it. (Until 2026-12-24 the
+replaced list's spacing was kept, because the views didn't show it.) An edit
+that changes only spacing is no change to the meaning, so it writes nothing.
+
+**A link's name** (*decided (cycle)*, 2026-12-24, same task and tests). In rST,
+`` `text <url>`_ `` is a link and also a target named `text`; with `__` it is
+the link alone. Markdown has one form. The name matters where something uses it
+(`text_` elsewhere), so:
+
+- the rST view writes `_` for a link whose text a reference in the document
+  names, unless something else is a target of that name; and `__` for the rest;
+- a write into an rST file keeps `_` on a link that the replaced block had with
+  `_`.
+
+A name that nothing uses is not kept: docutils shows nothing for it.
 
 **Observed results:**
 - Every rST projection of every Markdown document is accepted by docutils with

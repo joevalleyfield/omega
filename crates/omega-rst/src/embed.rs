@@ -727,10 +727,31 @@ impl Embedder<'_> {
         None
     }
 
-    /// Whether a list is the next thing after `comment`, blank lines aside.
-    fn list_after(comment: &SyntaxNode) -> bool {
+    /// Where `list` starts with the comments that annotate it (README, "Task
+    /// items" and "A list's spacing across views"), which are part of it.
+    fn annotated_start(&self, list: &SyntaxNode) -> usize {
+        std::iter::successors(list.prev_sibling(), SyntaxNode::prev_sibling)
+            .filter(|n| n.kind() != SyntaxKind::BLANK_LINE)
+            .take_while(|n| self.annotates_a_list(n))
+            .last()
+            .map_or_else(|| range(list).start, |n| range(&n).start)
+    }
+
+    fn annotates_a_list(&self, node: &SyntaxNode) -> bool {
+        node.kind() == SyntaxKind::COMMENT
+            && [
+                carrier::TASKS_COMMENT,
+                carrier::TIGHT_COMMENT,
+                carrier::LOOSE_COMMENT,
+            ]
+            .contains(&self.raw_block(node).trim())
+    }
+
+    /// Whether a list is the next thing after `comment`, blank lines and other
+    /// comments on the list aside.
+    fn list_after(&self, comment: &SyntaxNode) -> bool {
         std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
-            .find(|n| n.kind() != SyntaxKind::BLANK_LINE)
+            .find(|n| n.kind() != SyntaxKind::BLANK_LINE && !self.annotates_a_list(n))
             .is_some_and(|n| {
                 matches!(
                     n.kind(),
@@ -870,7 +891,7 @@ impl Embedder<'_> {
                 };
                 // A list's comment about its checkboxes is part of it.
                 let start = match node.kind() {
-                    BULLET_LIST => self.tasks_comment(node).unwrap_or(r.start),
+                    BULLET_LIST => self.annotated_start(node),
                     _ => r.start,
                 };
                 let id = self.tree.push(parent, kind, vec![start..r.end]);
@@ -885,7 +906,7 @@ impl Embedder<'_> {
                 }
             }
             ENUMERATED_LIST => {
-                let start = self.tasks_comment(node).unwrap_or(r.start);
+                let start = self.annotated_start(node);
                 let id = self
                     .tree
                     .push(parent, Kind::OrderedList, vec![start..r.end]);
@@ -921,7 +942,7 @@ impl Embedder<'_> {
                 if text.trim() == ".." {
                     return;
                 }
-                if text.trim() == carrier::TASKS_COMMENT && Self::list_after(node) {
+                if self.annotates_a_list(node) && self.list_after(node) {
                     // An annotation on the list after it.
                     return;
                 }

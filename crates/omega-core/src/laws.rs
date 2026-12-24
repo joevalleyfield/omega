@@ -349,7 +349,9 @@ pub fn put_through<E: Embed>(
     let exact = together.trim_end_matches('\n') == content.trim_end_matches('\n');
     // Byte-exact PutGet holds exactly when the content is the view's own
     // spelling of what it says.
-    let own = via.writer.project(&via.reader.read(content).tree, content);
+    let own = via
+        .writer
+        .project_own(&via.reader.read(content).tree, content);
     if exact != (own.trim_end_matches('\n') == content.trim_end_matches('\n')) {
         return Err(format!(
             "{what}: byte-exact PutGet is {exact}, which the content's own view doesn't predict: \

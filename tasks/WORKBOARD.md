@@ -866,7 +866,6 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
-- **[`261224-views-drop-list-spacing-and-link-names`]** A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -900,7 +899,6 @@ Markdown round trips).
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
-  - `261224-views-drop-list-spacing-and-link-names`: A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write. (depends on `261012-cross-format-projection`; related `261205-rst-view-silent-meaning-changes`, `261223-attributes-and-escapes-still-unread`, `261224-print-in-style`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -912,6 +910,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261224-views-drop-list-spacing-and-link-names`]** A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write.
 - **[`261224-print-in-style`]** Built 2026-12-24. README, "Printing a document in a style".
 - **[`261222-residual-refused-shapes`]** `cargo run --release -p omega-cli --example residual_sweep -- DIR...`; `scripts/check.sh`.
 - **[`261222-md-text-missing-from-meaning`]** Every row of the first table is either held in the meaning and carried through rST and back, or reported with a stable loss code.
@@ -921,5 +920,4 @@ Markdown round trips).
 - **[`261220-asciidoc-parser-fork`]** - observed (2026-12-20): fork, `cargo test --release -p asciidoc-parser --lib`: 6087 passed, 0 failed, 57 ignored (6076 
 - **[`261219-residual-writer-release`]** - `crates/omega-md/tests/residual_release.rs` and `crates/omega-rst/tests/residual_release.rs`: every document of the co
 - **[`261218-residual-rst`]** Mirrors 5a's criteria against `omega-rst`:
-- **[`261218-residual-entry-owners`]** - E3 for rST: after each write, the entries of nodes outside the footprint are the ones they were (`crates/omega-rst/tes
 <!-- WORKBOARD:CLOSED:END -->

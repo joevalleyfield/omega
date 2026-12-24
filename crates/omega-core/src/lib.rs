@@ -17,6 +17,7 @@ mod canon;
 pub mod laws;
 mod lock;
 mod session;
+mod spacing;
 mod spec;
 mod spelling;
 mod tree;
@@ -27,6 +28,7 @@ pub use session::{
     AddError, Change, Embed, Enclose, Id, Project, PutError, ReplaceError, Retype, SaveError,
     Saved, Session, TaskError, Via, WriteError,
 };
+pub use spacing::{forced_gap, loose_by_default, markdown_loose, rst_loose, spacing_shows};
 pub use spec::Spec;
 pub use spelling::{Choice, Inventory, Site, Spelling, inventory, item_marker, ordered_delimiter};
 pub use tree::{Kind, Node, NodeId, Tree};

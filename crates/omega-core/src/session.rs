@@ -123,6 +123,14 @@ pub trait Project {
 
     fn project(&self, tree: &Tree, source: &str) -> String;
 
+    /// [`Project::project`] where `source` is already in this format: the
+    /// view's own spelling of what a text of the view says. A view keeps some
+    /// layout that the meaning doesn't hold (whether a list is loose), and
+    /// has to read it in the right format. The default has none to read.
+    fn project_own(&self, tree: &Tree, source: &str) -> String {
+        self.project(tree, source)
+    }
+
     /// Split `projected`, this projector's output, into the declaration
     /// lines it opens with and the blocks that rely on them. A declaration
     /// says nothing in the semantic tree and has to precede its uses (rST
@@ -137,7 +145,7 @@ pub trait Project {
     /// that fit better where they replace the text `replaced`, best first:
     /// for what the old text says in its own format and a view doesn't show.
     /// rST's `::` introducing a literal block stands in the paragraph before
-    /// it, and a CommonMark list is tight or loose by its blank lines. A write
+    /// it, and a link written `_` names a target. A write
     /// through a foreign view tries these before `blocks` itself, and checks
     /// each the same way. The default has none.
     fn in_place(&self, _blocks: &str, _replaced: &str) -> Vec<String> {

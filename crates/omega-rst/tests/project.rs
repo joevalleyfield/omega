@@ -689,7 +689,6 @@ fn lists_spell_markers_and_indent_their_content() {
         project(&blocks),
         "\
 - a
-
 - b
 
   - c
