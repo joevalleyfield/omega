@@ -195,7 +195,7 @@ fn save_view_writes_and_a_refused_save_does_not() {
         "# T\n\nAnother paragraph.\n"
     );
     let before = std::fs::read(&path).unwrap();
-    std::fs::write(&edited_file, "Not\n===\n\n.. unknown-thing::\n").unwrap();
+    std::fs::write(&edited_file, "T\n===\n\nAn *unclosed paragraph.\n").unwrap();
     let out = run(&["save-view", "-w", p, edited_file.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1), "{:?}", out);
     assert_eq!(std::fs::read(&path).unwrap(), before);

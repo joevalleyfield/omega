@@ -42,6 +42,6 @@ All three observations lack the same thing, a base to compare both texts with.
 
 ## Open Fronts
 - The block view merges changes to different blocks by itself (`crates/omega-block-view/tests/wire.rs`, `follow_merges_a_change_to_another_block_and_undo_keeps_it`). A conflict there still offers only the file's version; showing the places that conflict, side by side, is not built.
-- Headings changed in a THEIRS of the other format refuse the merge, as `save-view` does.
+- Headings changed in a THEIRS of the other format merge since `261224-headings-through-views`.
 - A moved block that the other side changed conflicts.
 - `jj` runs its own merge tools; whether `merge3 --output` serves as one is not tried.

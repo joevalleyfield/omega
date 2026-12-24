@@ -998,8 +998,26 @@ differences written, or a refusal that changes nothing.
    the hunk, and the other old blocks are deleted. Only the first old block
    keeps its ID then, if the edited text is one block of its kind; the rest
    of the run's blocks are new.
-4. A heading that differs, is added or removed refuses the save (sections
-   can't be written through a view). Any write the hunks make being refused
+4. Headings are written after the blocks (asked for by the user, 2026-12-24;
+   the rules are `decided (cycle)`, `tasks/open/261224-headings-through-views.md`).
+   In a hunk that holds headings, old and edited headings are paired in order
+   if there are as many of each, else by similarity as blocks are; the blocks
+   between two pairs are then a hunk of their own.
+   - A paired heading keeps its section and its ID. If only its words changed,
+     the markers stay, as `replace` keeps them; if its level changed, it is
+     spelled for the new level as [`retype`](#writes-follow-a-chosen-style)
+     spells one.
+   - An edited heading with no pair is added, and an old one is removed: its
+     line goes and what its section held stays, under the heading before it.
+   - The words cross as a block's do, and are refused where a block's would be.
+   - The headings are written one at a time, first to last, and if that can't
+     be done, last to first, then all in one write. The order matters in rST,
+     where a level exists only once a heading above it does. Each write is
+     checked against the outline it should give.
+   - A heading that the document's format can't hold in its place refuses the
+     save and is named. In rST that is a level that skips one (`#` then `###`).
+
+   Any write being refused
    (the `PutError`s above: a block whose view hides part of it, locked text,
    markup that couldn't be parsed, and so on) refuses the save.
 5. The writes are made on a copy of the session and kept only if all are
@@ -1030,6 +1048,11 @@ first block is what keeps the neighbors' bytes.
 `omega save-view`):
 - The unedited view saved back changes nothing, byte for byte, in every corpus
   document, in both directions.
+- One heading at a time retitled, removed, added or put a level deeper in the
+  view (`crates/omega-cli/tests/view_headings.rs`, 2026-12-24): of 301 saves
+  into Markdown 298 went through, and of 168 into rST 133. Every document saved
+  means, viewed again, what the edited view means. The refusals in rST are
+  levels it can't hold; the 3 in Markdown are the lists named below.
 - Adding a word to one top-level paragraph in the view: the save equals the
   `put` of that block in every case tried (150 paragraphs in 22 Markdown
   documents, edited as rST; 191 in 17 rST documents, edited as Markdown), and the rest of the file is the
@@ -1040,8 +1063,8 @@ is respelled; a run of several changed blocks that changes in count keeps block
 identity only where the pairing above finds a unique alignment (an edit of
 one block and the deletion or addition of its neighbor does; two edits that
 leave the blocks dissimilar, or a tie, replace the run as a region), and a
-region's later blocks get new IDs;
-and the headings can only be edited in the document's own format.
+region's later blocks get new IDs. A heading between two lists that would become one list without it can't
+be removed unless the edited view reads them as one list too.
 
 ### Merging two edits of one document (proposed)
 
@@ -1108,7 +1131,7 @@ silently in two.
 **Across formats.** The merge itself is always in OURS's format. A BASE in the
 other format is viewed in OURS's. A THEIRS in the other format is first [saved
 as a whole edited view](#saving-a-whole-edited-view-proposed) of the base, and
-what refuses that save refuses the merge: a changed heading above all.
+what refuses that save refuses the merge.
 
 **Commands.**
 - `omega merge3 [--markers] [--output FILE] BASE OURS THEIRS`. Exit 0 if it

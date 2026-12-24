@@ -16,6 +16,7 @@ use crate::spelling::Inventory;
 use crate::tree::{Kind, NodeId, Tree};
 
 mod add;
+mod headings;
 mod merge;
 mod put;
 mod replace;

@@ -7,7 +7,7 @@
 
 *2026-12-24, asked for by the user (three-way merge).*
 
-**Two people, or you and an agent, can now change one document at the same time and keep both changes.** `omega merge3 BASE OURS THEIRS` merges block by block, across Markdown and rST; `omega save-view --base` saves a view over a file that changed since, which used to undo the other change without a word; `omega merge-driver` does it inside `git merge`; and the block view merges an outside change to another block by itself. On 835 pairs of real edits from this repository, git and Ω agreed byte for byte wherever both merged (354), and Ω merged 66 that git could not. **Two choices you might overturn (decided (cycle)):** two different additions at one place conflict, and a paragraph changed by both sides on different lines merges but is reported. **Left:** heading changes made in the other format, and moved blocks the other side edited, still conflict (task `261224-three-way-merge`).
+**Two people, or you and an agent, can now change one document at the same time and keep both changes.** `omega merge3 BASE OURS THEIRS` merges block by block, across Markdown and rST; `omega save-view --base` saves a view over a file that changed since, which used to undo the other change without a word; `omega merge-driver` does it inside `git merge`; and the block view merges an outside change to another block by itself. On 835 pairs of real edits from this repository, git and Ω agreed byte for byte wherever both merged (354), and Ω merged 66 that git could not. **Two choices you might overturn (decided (cycle)):** two different additions at one place conflict, and a paragraph changed by both sides on different lines merges but is reported. **Headings too:** a heading retitled, added, removed or moved a level in the other format's view is now saved and merged, where before it refused the whole save. rST still refuses a level that skips one, since it can't hold it (task `261224-headings-through-views`). **Left:** a moved block the other side edited still conflicts (task `261224-three-way-merge`).
 
 *PM, 2026-12-24, twenty-first scheduled cycle (views: list spacing and link names).*
 
@@ -874,6 +874,7 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
+- **[`261224-headings-through-views`]** README, "Saving a whole edited view", rule 4.
 - **[`261224-rst-unicode-blank-lines`]** A line that docutils reads as blank is read as blank, or the difference is reported.
 - **[`261224-three-way-merge`]** README, "Merging two edits of one document": `merge3`, `save-view --base` and a git merge driver, with the laws there. The block view merging in place...
 <!-- WORKBOARD:NOW:END -->
@@ -909,6 +910,7 @@ Markdown round trips).
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
+  - `261224-headings-through-views`: README, "Saving a whole edited view", rule 4. (related `261224-three-way-merge`, `261214-save-whole-edited-view`)
   - `261224-rst-unicode-blank-lines`: A line that docutils reads as blank is read as blank, or the difference is reported. (related `261205-rst-view-silent-meaning-changes`, `261224-views-drop-list-spacing-and-link-names`)
   - `261224-three-way-merge`: README, "Merging two edits of one document": `merge3`, `save-view --base` and a git merge driver, with the laws there. The block view merging in place... (related `261214-save-whole-edited-view`, `261018-block-view-skeleton`, `261222-edit-journal`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->

@@ -19,9 +19,14 @@ pub enum SaveError {
     /// The view is in the document's own format, or the projectors given
     /// are not for the view's format and the document's.
     Formats,
-    /// A heading was added, removed or changed. Sections can't be written
-    /// through a view.
-    Heading,
+    /// This heading, new, changed or removed, can't be written: the
+    /// document's format can't hold it in its place, or its words can't
+    /// cross.
+    Heading {
+        title: String,
+        /// The document's format.
+        format: &'static str,
+    },
     /// One block's write was refused, the block's number counted in the
     /// document's blocks (headings not counted) from 1, or 0 for an
     /// insertion before any.
@@ -34,10 +39,16 @@ impl fmt::Display for SaveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Formats => f.write_str("a view must be in the other format"),
-            Self::Heading => f.write_str(
-                "a heading was added, removed or changed, and sections can't be written through \
-                 a view; edit the headings in the document's own format",
-            ),
+            Self::Heading { title, format } => {
+                write!(f, "the heading {title:?} can't be written in the document")?;
+                if *format == "rst" {
+                    f.write_str(
+                        "; in rST a heading can't skip a level, and none can be above the \
+                         level of the first",
+                    )?;
+                }
+                Ok(())
+            }
             Self::Block { number, error } => {
                 write!(f, "block {number} of the document was not written: {error}")
             }
@@ -60,16 +71,18 @@ pub struct Saved {
     pub replaced: usize,
     pub inserted: usize,
     pub deleted: usize,
+    /// Headings changed, added or removed; the other counts leave them out.
+    pub headings: usize,
 }
 
 /// One place in the flattened document: a heading or a block.
-struct Item {
+pub(super) struct Item {
     /// For a heading, its title node.
-    node: NodeId,
-    level: Option<usize>,
+    pub(super) node: NodeId,
+    pub(super) level: Option<usize>,
     /// What the item says in the view, without declarations or the final
     /// line ending.
-    text: String,
+    pub(super) text: String,
     rows: Vec<Row>,
     digest: u64,
     /// Where it stands in the text it was read from.
@@ -303,6 +316,214 @@ enum Step {
     },
 }
 
+/// What a save is to do, worked out hunk by hunk before any write.
+struct Plan<'a> {
+    old: &'a [Item],
+    new: &'a [Item],
+    ids: &'a [Id],
+    edited: &'a str,
+    steps: Vec<Step>,
+    /// For each edited item that is an old heading: that heading, and whether
+    /// it changed.
+    headings: Vec<Option<(Id, bool)>>,
+    saved: Saved,
+}
+
+impl<'a> Plan<'a> {
+    fn new(old: &'a [Item], new: &'a [Item], ids: &'a [Id], edited: &'a str) -> Self {
+        Self {
+            old,
+            new,
+            ids,
+            edited,
+            steps: Vec::new(),
+            headings: vec![None; new.len()],
+            saved: Saved {
+                unchanged: old.iter().filter(|i| i.level.is_none()).count(),
+                ..Saved::default()
+            },
+        }
+    }
+
+    /// The old items `olds` are the edited ones from `from` on.
+    fn same(&mut self, olds: std::ops::Range<usize>, from: usize) {
+        for (i, j) in olds.zip(from..) {
+            if self.old[i].level.is_some() {
+                self.headings[j] = Some((self.ids[i], false));
+            }
+        }
+    }
+
+    fn hunk(&mut self, hunk: &Hunk) {
+        let part = |items: &[Item], range: (usize, usize)| -> (Vec<usize>, Vec<usize>) {
+            (range.0..range.1).partition(|&i| items[i].level.is_some())
+        };
+        let (old_heads, old_blocks) = part(self.old, hunk.old);
+        let (new_heads, new_blocks) = part(self.new, hunk.new);
+        let pairs: Vec<(usize, usize)> = if old_heads.len() == new_heads.len() {
+            old_heads
+                .iter()
+                .copied()
+                .zip(new_heads.iter().copied())
+                .collect()
+        } else {
+            let sim: Vec<Vec<u32>> = old_heads
+                .iter()
+                .map(|&i| {
+                    let alike = |&j: &usize| similarity(&self.old[i], &self.new[j]);
+                    new_heads.iter().map(alike).collect()
+                })
+                .collect();
+            pairing(&sim, new_heads.len())
+                .into_iter()
+                .flatten()
+                .filter_map(|op| match op {
+                    Op::Pair(i, j) => Some((old_heads[i], new_heads[j])),
+                    _ => None,
+                })
+                .collect()
+        };
+        self.saved.headings += old_heads.len() + new_heads.len() - pairs.len();
+        // The blocks between two paired headings are a hunk of their own.
+        let mut anchor = hunk.old.0.checked_sub(1);
+        let (mut i, mut j) = (hunk.old.0, hunk.new.0);
+        for &(x, y) in pairs.iter().chain([&(hunk.old.1, hunk.new.1)]) {
+            let within = |blocks: &[usize], from: usize, to: usize| -> Vec<usize> {
+                let inside = |b: &&usize| (from..to).contains(*b);
+                blocks.iter().filter(inside).copied().collect()
+            };
+            self.blocks(
+                &within(&old_blocks, i, x),
+                &within(&new_blocks, j, y),
+                anchor,
+            );
+            if x < hunk.old.1 {
+                self.headings[y] = Some((self.ids[x], true));
+                anchor = Some(x);
+            }
+            (i, j) = (x + 1, y + 1);
+        }
+    }
+
+    /// The number of the old item `at` among the blocks, from 1; of a
+    /// heading, the number of the block before it.
+    fn number(&self, at: usize) -> usize {
+        let blocks = self.old[..=at].iter().filter(|i| i.level.is_none());
+        blocks.count()
+    }
+
+    /// The edited text of a run of blocks that no heading interrupts.
+    fn content(&self, news: &[usize]) -> String {
+        let (first, last) = (&self.new[news[0]], &self.new[news[news.len() - 1]]);
+        let text = &self.edited[first.span.start..last.span.end];
+        format!("{}\n", text.trim_end_matches(['\n', '\r']))
+    }
+
+    fn put(&mut self, at: usize, news: &[usize]) {
+        self.steps.push(Step::Put {
+            id: self.ids[at],
+            number: self.number(at),
+            content: self.content(news),
+        });
+        self.saved.replaced += 1;
+        self.saved.unchanged -= 1;
+    }
+
+    fn delete(&mut self, at: usize) {
+        self.steps.push(Step::Delete {
+            id: self.ids[at],
+            number: self.number(at),
+        });
+        self.saved.deleted += 1;
+        self.saved.unchanged -= 1;
+    }
+
+    /// Insert `news` after the old item `anchor`, a step for each run that no
+    /// heading interrupts.
+    fn insert(&mut self, news: &[usize], anchor: Option<usize>) {
+        for run in news.chunk_by(|a, b| a + 1 == *b) {
+            self.steps.push(Step::Insert {
+                after: anchor.map(|i| (self.ids[i], self.old[i].level.is_some())),
+                number: anchor.map_or(0, |i| self.number(i)),
+                content: self.content(run),
+            });
+        }
+        self.saved.inserted += news.len();
+    }
+
+    /// The old blocks `olds` became the edited blocks `news`; `anchor` is the
+    /// old item before them.
+    fn blocks(&mut self, olds: &[usize], news: &[usize], mut anchor: Option<usize>) {
+        let (m, n) = (olds.len(), news.len());
+        let whole = news.windows(2).all(|w| w[0] + 1 == w[1]);
+        if m == 0 {
+            if n > 0 {
+                self.insert(news, anchor);
+            }
+        } else if n == 0 {
+            for &i in olds {
+                self.delete(i);
+            }
+        } else if m == n {
+            for (k, &i) in olds.iter().enumerate() {
+                self.put(i, &news[k..=k]);
+            }
+        } else if m == 1 && whole {
+            self.put(olds[0], news);
+        } else {
+            let sim: Vec<Vec<u32>> = olds
+                .iter()
+                .map(|&i| {
+                    let alike = |&j: &usize| similarity(&self.old[i], &self.new[j]);
+                    news.iter().map(alike).collect()
+                })
+                .collect();
+            match pairing(&sim, n) {
+                Some(ops) => {
+                    // `anchor` is the old item the next insertion follows.
+                    for op in ops {
+                        match op {
+                            Op::Pair(i, j) => {
+                                self.put(olds[i], &news[j..=j]);
+                                anchor = Some(olds[i]);
+                            }
+                            Op::Delete(i) => {
+                                self.delete(olds[i]);
+                                anchor = Some(olds[i]);
+                            }
+                            Op::Insert(from, to) => self.insert(&news[from..to], anchor),
+                        }
+                    }
+                }
+                // No unique pairing: nothing is guessed. The run is replaced
+                // as a region, the first old block put with all the edited
+                // text and the others deleted.
+                None if whole => {
+                    self.put(olds[0], news);
+                    for &i in &olds[1..] {
+                        self.delete(i);
+                    }
+                    self.saved.inserted += n - 1;
+                }
+                // A heading stands among the edited blocks, so no one put
+                // holds them all: in order, as far as both go.
+                None => {
+                    for (k, &i) in olds.iter().enumerate() {
+                        if k < n {
+                            self.put(i, &news[k..=k]);
+                        } else {
+                            self.delete(i);
+                        }
+                    }
+                    if n > m {
+                        self.insert(&news[m..], Some(olds[m - 1]));
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl<E: Embed + Clone> Session<E> {
     /// Save `edited`, the whole text of this document's view `via` after an
     /// edit, into the document: the blocks that differ from what the view
@@ -318,9 +539,9 @@ impl<E: Embed + Clone> Session<E> {
     /// changed in count is paired by similarity (put the pairs, delete the
     /// old blocks left, insert the edited ones left) if that is unique, and
     /// otherwise replaced as a region (the first old block put with all the
-    /// edited text, the others deleted). A save is never refused for its
-    /// size. A changed heading, or one write refused, refuses the whole save
-    /// and changes nothing.
+    /// edited text, the others deleted). Headings are written after the
+    /// blocks: changed, added or removed. A save is never refused for its
+    /// size. One write refused refuses the whole save and changes nothing.
     ///
     /// # Errors
     ///
@@ -348,133 +569,20 @@ impl<E: Embed + Clone> Session<E> {
         });
 
         let hunks = hunks(&old, &new);
-        let blocks_before = |at: usize| old[..at].iter().filter(|i| i.level.is_none()).count();
-        let mut saved = Saved {
-            unchanged: old.iter().filter(|i| i.level.is_none()).count(),
-            ..Saved::default()
-        };
-        let mut steps = Vec::new();
+        let mut plan = Plan::new(&old, &new, &ids, &edited);
+        let (mut i, mut j) = (0, 0);
         for hunk in &hunks {
-            let (olds, news) = (&old[hunk.old.0..hunk.old.1], &new[hunk.new.0..hunk.new.1]);
-            if olds.iter().chain(news).any(|item| item.level.is_some()) {
-                return Err(SaveError::Heading);
-            }
-            let content = |news: &[Item]| {
-                let (first, last) = (&news[0], &news[news.len() - 1]);
-                let text = &edited[first.span.start..last.span.end];
-                format!("{}\n", text.trim_end_matches(['\n', '\r']))
-            };
-            let number = blocks_before(hunk.old.0) + 1;
-            match (olds.len(), news.len()) {
-                (0, 0) => {}
-                (0, _) => {
-                    let after = hunk
-                        .old
-                        .0
-                        .checked_sub(1)
-                        .map(|i| (ids[i], old[i].level.is_some()));
-                    steps.push(Step::Insert {
-                        after,
-                        number: number - 1,
-                        content: content(news),
-                    });
-                    saved.inserted += news.len();
-                }
-                (_, 0) => {
-                    for (k, _) in olds.iter().enumerate() {
-                        steps.push(Step::Delete {
-                            id: ids[hunk.old.0 + k],
-                            number: number + k,
-                        });
-                    }
-                    saved.deleted += olds.len();
-                    saved.unchanged -= olds.len();
-                }
-                (m, n) if m == n => {
-                    for k in 0..m {
-                        steps.push(Step::Put {
-                            id: ids[hunk.old.0 + k],
-                            number: number + k,
-                            content: content(&news[k..=k]),
-                        });
-                    }
-                    saved.replaced += m;
-                    saved.unchanged -= m;
-                }
-                (1, _) => {
-                    steps.push(Step::Put {
-                        id: ids[hunk.old.0],
-                        number,
-                        content: content(news),
-                    });
-                    saved.replaced += 1;
-                    saved.unchanged -= 1;
-                }
-                (m, _) => {
-                    let sim: Vec<Vec<u32>> = olds
-                        .iter()
-                        .map(|o| news.iter().map(|w| similarity(o, w)).collect())
-                        .collect();
-                    let Some(ops) = pairing(&sim, news.len()) else {
-                        // No unique pairing: nothing is guessed. The run is
-                        // replaced as a region, the first old block put with
-                        // all the edited text and the others deleted.
-                        steps.push(Step::Put {
-                            id: ids[hunk.old.0],
-                            number,
-                            content: content(news),
-                        });
-                        for k in 1..m {
-                            steps.push(Step::Delete {
-                                id: ids[hunk.old.0 + k],
-                                number: number + k,
-                            });
-                        }
-                        saved.replaced += 1;
-                        saved.deleted += m - 1;
-                        saved.inserted += news.len() - 1;
-                        saved.unchanged -= m;
-                        continue;
-                    };
-                    // `anchor` is the old item the next insertion follows.
-                    let mut anchor = hunk.old.0.checked_sub(1);
-                    let at = |i: usize| (ids[i], old[i].level.is_some());
-                    for op in ops {
-                        match op {
-                            Op::Pair(i, j) => {
-                                let k = hunk.old.0 + i;
-                                steps.push(Step::Put {
-                                    id: ids[k],
-                                    number: number + i,
-                                    content: content(&news[j..=j]),
-                                });
-                                saved.replaced += 1;
-                                saved.unchanged -= 1;
-                                anchor = Some(k);
-                            }
-                            Op::Delete(i) => {
-                                let k = hunk.old.0 + i;
-                                steps.push(Step::Delete {
-                                    id: ids[k],
-                                    number: number + i,
-                                });
-                                saved.deleted += 1;
-                                saved.unchanged -= 1;
-                                anchor = Some(k);
-                            }
-                            Op::Insert(from, to) => {
-                                steps.push(Step::Insert {
-                                    after: anchor.map(at),
-                                    number: anchor.map_or(0, |k| blocks_before(k + 1)),
-                                    content: content(&news[from..to]),
-                                });
-                                saved.inserted += to - from;
-                            }
-                        }
-                    }
-                }
-            }
+            plan.same(i..hunk.old.0, j);
+            plan.hunk(hunk);
+            (i, j) = (hunk.old.1, hunk.new.1);
         }
+        plan.same(i..old.len(), j);
+        let Plan {
+            steps,
+            headings,
+            saved,
+            ..
+        } = plan;
         // Later places first, so the earlier ones keep their positions; the
         // work is done on a copy and kept only if every step is accepted.
         let mut trial = self.clone();
@@ -505,6 +613,10 @@ impl<E: Embed + Clone> Session<E> {
                         .map_err(|error| SaveError::Delete { number, error })?;
                 }
             }
+        }
+        if saved.headings > 0 {
+            let targets = trial.targets(&new, &headings, &edited, via, native)?;
+            trial.write_outline(&targets)?;
         }
         *self = trial;
         Ok(saved)

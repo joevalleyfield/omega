@@ -189,15 +189,15 @@ fn list_marks(tree: &Tree, body: &str, outer: usize) -> Vec<ListMark> {
 }
 
 /// Content read through a view and spelled in the document's format.
-struct Translated {
+pub(super) struct Translated {
     /// The view front end's reading of the content, without the document row.
-    meaning: Vec<Row>,
+    pub(super) meaning: Vec<Row>,
     /// Blocks in the document's format, ending in a newline, without
     /// declarations.
-    body: String,
+    pub(super) body: String,
     /// Declaration lines `body` relies on, which belong at the document's
     /// start.
-    declarations: Vec<String>,
+    pub(super) declarations: Vec<String>,
 }
 
 impl<E: Embed> Session<E> {
@@ -439,7 +439,7 @@ impl<E: Embed> Session<E> {
 
     /// Spell the view's reading `alone` of `content` in the document's
     /// format, and check that the spelling, read on its own, means the same.
-    fn translate(
+    pub(super) fn translate(
         &self,
         alone: &Tree,
         content: &str,
@@ -489,7 +489,7 @@ impl<E: Embed> Session<E> {
     /// Refuse `content` if it holds something unparsed that `allowed` doesn't
     /// account for, each entry of which accounts for one occurrence of the
     /// same text.
-    fn no_new_unparsed(
+    pub(super) fn no_new_unparsed(
         &self,
         tree: &Tree,
         content: &str,
@@ -790,7 +790,7 @@ impl<E: Embed> Session<E> {
 
     /// `text` with each of `declarations` that the document doesn't already
     /// make before byte `before` added at its start.
-    fn declared(&self, text: String, declarations: &[String], before: usize) -> String {
+    pub(super) fn declared(&self, text: String, declarations: &[String], before: usize) -> String {
         let made = &self.source[..line_start(self.source.as_bytes(), before)];
         let missing: String = declarations
             .iter()

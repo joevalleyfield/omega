@@ -213,8 +213,8 @@ outside those blocks changes. It prints the resulting document in its own
 format, and says on standard error how many blocks it left, replaced,
 inserted and deleted. A run of blocks that changed in count is paired by
 similarity where that is unique, and otherwise replaced as a region; no save
-is refused for its size. A change to a heading, or any one block's write
-being refused, refuses the whole save with the reason, exit 1, nothing
+is refused for its size. Headings may be changed, added and removed too. One
+write being refused refuses the whole save with the reason, exit 1, nothing
 printed. No file is changed without --write. README, \"Saving a
 whole edited view\".
 Without --base, save-view takes FILE to be what the view was printed from, so
@@ -1679,6 +1679,12 @@ fn save_across<E: omega_core::Embed + Clone>(
         saved.unchanged, saved.replaced, saved.inserted, saved.deleted
     );
     let mut notes = vec![note];
+    if saved.headings > 0 {
+        notes.push(format!(
+            "headings changed, added or removed: {}",
+            saved.headings
+        ));
+    }
     notes.extend(style_notes(&mut session));
     Ok((session.flush().to_owned(), notes))
 }

@@ -216,35 +216,6 @@ fn a_block_added_at_the_start_of_a_section_and_of_the_document() {
 }
 
 #[test]
-fn a_changed_heading_refuses_the_whole_save() {
-    let err = save(DOC, |v| {
-        v.replace("Sub\n---", "Other\n-----").replace("Two.", "2.")
-    })
-    .unwrap_err();
-    assert_eq!(err, SaveError::Heading);
-}
-
-#[test]
-fn one_refused_block_refuses_everything_and_changes_nothing() {
-    let mut session = md_session(DOC);
-    let via = Via {
-        reader: &Rst,
-        writer: &RstProjector,
-    };
-    let view = session.view(&RstProjector);
-    // A valid edit, and a heading inside content that is put over a block.
-    let edited = view
-        .replace("One.", "One, edited.")
-        .replace("Two.", "Two.\n\nHead\n====");
-    let err = session.save_view(&edited, via, &CommonMark).unwrap_err();
-    assert!(
-        matches!(err, SaveError::Heading | SaveError::Block { .. }),
-        "{err:?}"
-    );
-    assert_eq!(session.flush(), DOC);
-}
-
-#[test]
 fn runs_that_cannot_be_paired_are_replaced_as_a_region() {
     let doc = "Ant.\n\nBee.\n\nCat.\n\nDog.\n\nEel.\n\nFox.\n";
     let got = save(doc, |v| {
