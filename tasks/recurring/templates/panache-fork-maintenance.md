@@ -80,6 +80,14 @@ upstream's."
   branch appeared. The fork had no Actions secrets that day. After a later push, check the runs and
   report anything they created or any failure.
 
+**Decided (user, 2026-12-23): leave the fork's Actions settings as they are,
+and monitor.** Observed that day: Actions was enabled and every workflow listed
+as active, yet no run, pushed or scheduled, had started since 2026-12-10. Why is
+unknown; no session transcript searched showed one disabling it. The user noted
+that upstream's CI checks things that won't be true in the fork. So a missing run
+is expected and needs no fix or proposal. Each maintenance cycle still reads the
+run list, and reports it if runs start again, create anything or fail.
+
 ## Pushing `omega`
 
 **Decided (user, 2026-11-28):** "We should be pushing our omega branch to our
