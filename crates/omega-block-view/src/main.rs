@@ -534,11 +534,13 @@ fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File, ids: &str) -> S
 /// Bring the session up to the file when another writer changed it (an agent
 /// appending a result). With no unsaved edits the session takes the file's
 /// text. With unsaved edits it takes what was appended, if the change is only
-/// an append, and otherwise leaves both alone and reports a conflict. Either
+/// an append, or merges the two if they changed different blocks, and
+/// otherwise leaves both alone and reports a conflict. Either
 /// way the text is written as the smallest replacement, so the blocks that
 /// did not change keep their ids and the selection stays. Taking the file's
 /// text starts undo over, because an older text would write over what arrived.
-/// Merging an append keeps it, with what arrived added to each older text.
+/// Merging keeps it, with what arrived put into each older text, unless one of
+/// them can't take it.
 fn follow<E: Embed + Clone>(
     session: &mut Session<E>,
     history: &mut Vec<(String, Vec<usize>, String)>,
@@ -576,15 +578,31 @@ fn follow<E: Embed + Clone>(
     }
     let mine = session.flush().to_owned();
     let mut appended = None;
+    let mut merged = false;
+    // Both changes, if they are to different blocks. A block that holds
+    // changes of both is left for a person to look at.
+    let merge = |base: &str, page: &str| {
+        omega_core::merge3(session.embedder(), base, page, &now)
+            .ok()
+            .filter(|m| m.woven.is_empty() && m.dropped.is_empty())
+            .map(|m| m.text)
+    };
     let target = if mine == file.disk {
         now.clone()
     } else if let Some(added) = now.strip_prefix(file.disk.as_str()) {
         appended = Some(added.to_owned());
         format!("{mine}{added}")
+    } else if let Some(both) = merge(&file.disk, &mine) {
+        merged = true;
+        both
     } else {
-        let message = "The file changed on disk and so did the page; take the file's version or undo your edits.";
+        let message = "The file changed on disk and so did the page, in the same place; take the file's version or undo your edits.";
         return say(false, true, message, "null", "");
     };
+    // The older texts with what arrived, so that undoing an edit keeps it.
+    let older: Option<Vec<String>> = merged
+        .then(|| history.iter().map(|h| merge(&file.disk, &h.0)).collect())
+        .flatten();
     match write_text(session, &target) {
         Ok(call) => {
             // An older text gets what arrived too, unless it ends differently
@@ -596,7 +614,14 @@ fn follow<E: Embed + Clone>(
                         step.0.push_str(&added);
                     }
                 }
-                _ => history.clear(),
+                _ => match older {
+                    Some(older) => {
+                        for (step, text) in history.iter_mut().zip(older) {
+                            step.0 = text;
+                        }
+                    }
+                    None => history.clear(),
+                },
             }
             file.disk = now;
             let state = state(session, path, format, history.len());

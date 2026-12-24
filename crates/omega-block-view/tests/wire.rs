@@ -524,6 +524,40 @@ fn follow_keeps_unsaved_edits_when_the_change_is_an_append() {
 }
 
 #[test]
+fn follow_merges_a_change_to_another_block_and_undo_keeps_it() {
+    let server = Server::start("follow-merge.md", DOC);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
+    let theirs = DOC.replace("Second paragraph.", "Theirs.");
+    std::fs::write(&server.file, &theirs).unwrap();
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":false"), "{reply}");
+    assert!(reply.contains("\"changed\":true"), "{reply}");
+    let both = "# Title\n\nMine.\n\nTheirs.\n";
+    assert_eq!(server.text(), both);
+    // Nothing is written until the user saves.
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), theirs);
+    assert_eq!(undo_steps(&server.get("/state")), 1);
+    assert!(ok(&server.undo()));
+    assert_eq!(
+        server.text(),
+        theirs,
+        "undo takes back the page's edit alone"
+    );
+    assert!(ok(&server.op(&[
+        ("op", "replace"),
+        ("ids", &first),
+        ("text", "Mine.")
+    ])));
+    assert!(ok(&server.request("POST", "/save", "")));
+    assert_eq!(std::fs::read_to_string(&server.file).unwrap(), both);
+}
+
+#[test]
 fn follow_reports_a_conflict_and_save_refuses_to_overwrite() {
     let server = Server::start("follow-conflict.md", DOC);
     let first = id_of(&server.get("/state"), "paragraph", 0);

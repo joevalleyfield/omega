@@ -29,6 +29,7 @@ All three observations lack the same thing, a base to compare both texts with.
 ## Decisions
 - **decided (user, 2026-12-24):** build it, in the order README contract, `merge3`, `save-view --base`, git driver, block view if time allows.
 - **decided (cycle):** the merge runs in one format over whole-line pieces and the result is read again. A side in the other format is first saved as a view of the base, so cross-format merging needs no second algorithm.
+- **decided (cycle):** the block view takes a merge without asking only where no block holds changes of both sides.
 - **decided (cycle):** two different additions at one place conflict, because their order would be a guess.
 - **decided (cycle):** two changes of meaning to one piece merge if they are on different, non-touching lines of it, and the block is reported; otherwise they conflict. First written as "always conflict"; changed when real history showed git merging 20 of 835 edit pairs that Ω then refused.
 
@@ -40,4 +41,7 @@ All three observations lack the same thing, a base to compare both texts with.
 - The `scripts/check.sh` steps pass, run separately. Two block-view tests that signal processes hang in the agent's sandbox and pass outside it.
 
 ## Open Fronts
-- The block view.
+- The block view merges changes to different blocks by itself (`crates/omega-block-view/tests/wire.rs`, `follow_merges_a_change_to_another_block_and_undo_keeps_it`). A conflict there still offers only the file's version; showing the places that conflict, side by side, is not built.
+- Headings changed in a THEIRS of the other format refuse the merge, as `save-view` does.
+- A moved block that the other side changed conflicts.
+- `jj` runs its own merge tools; whether `merge3 --output` serves as one is not tried.

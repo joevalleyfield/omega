@@ -3893,7 +3893,10 @@ wrong block.
 
 *Built in the skeleton, proposed (assistant, 2026-11-26):* when another writer
 only appended and the page has unsaved edits, the edits stay, with their undo
-steps. When the file and the page have both changed in other ways, neither is
+steps. When they changed different blocks, both changes stay, in the page, by
+the rules of [merging two edits](#merging-two-edits-of-one-document-proposed),
+and undo takes back the page's edits alone (`decided (cycle)`, 2026-12-24).
+When that conflicts, or one block would hold changes of both, neither is
 touched, and the page offers to **take the file's version**. That is one undo
 step: Undo brings the page's text back, and saving it then replaces the file's.
 Nothing is written to the file until the user saves or sends.

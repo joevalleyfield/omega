@@ -226,7 +226,11 @@ text as last read or written (the server's idea of what is saved):
 - **Changed by an append, with unsaved edits:** the session keeps its edits and
   takes the appended text after them. Undo history stays, and each older text
   gets the appended text too, so undoing an edit doesn't drop what arrived.
-- **Changed otherwise, with unsaved edits:** a conflict; neither side is touched
+- **Changed in other blocks than the unsaved edits:** both are kept
+  ([merging two edits](../README.md#merging-two-edits-of-one-document-proposed)),
+  in the page only: the file is not written. Each older text gets what arrived
+  too, by the same merge; if one can't, undo history is cleared.
+- **Changed otherwise, with unsaved edits** (the same block, say): a conflict; neither side is touched
   and `conflict` is true until the page takes the file's version (`/take`,
   below) or undoes all its edits. Saving is refused while it lasts.
 
