@@ -1,4 +1,4 @@
-From 884d3cc113b1ab408b9210670bfdfc9e984589d8 Mon Sep 17 00:00:00 2001
+From 3b748194e764f5e2b291a7c9688b678b58fff37e Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 20:37:49 -0500
 Subject: [PATCH] fix(parser): read a GFM bare URL up to whitespace or a
