@@ -16,6 +16,7 @@ use crate::spelling::Inventory;
 use crate::tree::{Kind, NodeId, Tree};
 
 mod add;
+mod merge;
 mod put;
 mod replace;
 mod save;
@@ -23,6 +24,7 @@ mod show;
 mod task;
 
 pub use add::AddError;
+pub use merge::{Clash, Conflict, Markers, Merged, Unmerged, merge3};
 pub use put::{PutError, Via};
 pub use replace::{Change, ReplaceError};
 pub use save::{SaveError, Saved};

@@ -117,6 +117,10 @@ style](#printing-a-document-in-a-style).
   file's view in the other format. They print the result, and change no file unless
   `--write` is given; the rules are proposed and have limits ([writes through a foreign
   view](#writes-through-a-foreign-view-proposed));
+- `merge3 BASE OURS THEIRS` puts together two edits of one document, in either
+  format, block by block, and names what conflicts; `save-view --base BASE`
+  saves a view printed before the file changed; `merge-driver` does it for git
+  ([merging two edits](#merging-two-edits-of-one-document-proposed));
 - `insert` also takes a list row, adding one item to it, and `insert-section`
   adds a section ([adding items and sections](#adding-items-and-sections));
 - `task FILE ROW open|done` ticks or unticks a checkbox ([task items](#task-items));
@@ -1039,12 +1043,119 @@ leave the blocks dissimilar, or a tie, replace the run as a region), and a
 region's later blocks get new IDs;
 and the headings can only be edited in the document's own format.
 
+### Merging two edits of one document (proposed)
+
+*Proposed*, asked for by the user (2026-12-24); the rules are
+`decided (cycle)` (`tasks/open/261224-three-way-merge.md`). This is the
+three-way merge that [Sessions](#sessions) proposes for detached views: two
+writers start from one text, the *base*, and each changes a copy. Without the
+base, a program that sees two different texts can't tell what one writer
+changed from what the other didn't yet have, and saving the later one undoes
+the earlier.
+
+`omega merge3 BASE OURS THEIRS` prints the document with both edits, in
+OURS's format. Each text may be Markdown or rST.
+
+**Pieces.** Each text is read and cut into *pieces* at line starts: one for
+each heading and each block that holds no other block. A paragraph of a list
+item is a piece, with the item's marker, so two items of one list are separate
+places. The blank lines after a piece are its *gap*, merged separately.
+Pieces are aligned with the base's as [a saved view's blocks
+are](#saving-a-whole-edited-view-proposed), so each side leaves a base piece,
+changes it, or deletes it, and adds pieces between them.
+
+**What merges.**
+1. A piece that one side alone changed, deleted or added is taken from that
+   side, byte for byte. A piece neither changed keeps its bytes.
+2. The same change on both sides is made once. *The same* means the same
+   meaning; OURS's spelling is kept.
+3. If one side only respelled a piece (its meaning is as before) and the other
+   changed what it says, both are kept where they touch different words.
+   Otherwise the change of meaning is taken, and the lost respelling is
+   reported (`merge/respelling-dropped`).
+4. If both changed what one piece says, on different lines of it with an
+   unchanged line between, both changes are kept, as git would, and the block is
+   reported (`merge/same-block`): nobody has read that text yet. A long
+   paragraph, a code block or a table is one piece, and without this rule Ω
+   would refuse merges that git makes.
+
+**What conflicts.** Each conflict is named, with its line in OURS:
+
+| Code | Both sides |
+|---|---|
+| `merge/both-changed` | changed what one piece says, differently, on the same or touching lines |
+| `merge/changed-and-deleted` | one changed a piece that the other deleted |
+| `merge/both-added` | added different pieces at one place, whose order can't be told |
+| `merge/added-after-deleted` | one added after a piece that the other deleted, so the place is gone |
+| `merge/reads-differently` | the pieces merge, but the text made of them wouldn't read as those pieces |
+
+**The result is checked.** The merged text is read again. Every piece must
+mean what it meant in the side it came from (one that holds changes of both,
+rule 4, must still be the same kind of block) and stand in the same kind of
+container, and pieces that were neighbours in a side must still be joined or
+separated as they were there. Otherwise the merge is refused as
+`merge/reads-differently`. That is how a list whose bullets one side changed,
+while the other added an item with the old bullet, is caught and not split
+silently in two.
+
+**Laws.**
+- `merge3(b, b, t) = t` and `merge3(b, o, b) = o`, byte for byte, where all
+  three are in one format.
+- `merge3(b, x, x) = x`.
+- Edits to different pieces merge to the same text whichever is OURS.
+- A refused merge prints nothing and changes no file.
+
+**Across formats.** The merge itself is always in OURS's format. A BASE in the
+other format is viewed in OURS's. A THEIRS in the other format is first [saved
+as a whole edited view](#saving-a-whole-edited-view-proposed) of the base, and
+what refuses that save refuses the merge: a changed heading above all.
+
+**Commands.**
+- `omega merge3 [--markers] [--output FILE] BASE OURS THEIRS`. Exit 0 if it
+  merged, 1 on a conflict, 2 on a usage or file error. `--write` replaces OURS
+  ([writing the file](#writing-the-file)). `--markers` prints the text on a
+  conflict too, with git's conflict markers around the pieces that conflict and
+  the rest merged; the exit status is still 1. `--output` writes the text to
+  FILE instead of printing it.
+- `omega save-view --base BASE FILE EDITED` saves a view that was printed from
+  BASE into a FILE that may have changed since. It is `merge3` with FILE as
+  OURS and EDITED as THEIRS. **Without `--base`, `save-view` takes FILE to be
+  what the view was printed from, and so undoes any change made to FILE
+  since.**
+- `omega merge-driver BASE OURS THEIRS PATH [MARKER_SIZE]` is a git merge
+  driver: PATH names the format, the result replaces OURS, and a conflict
+  leaves markers and exits 1. A file Ω can't merge (another format, text that
+  isn't UTF-8) goes to `git merge-file`. So does `merge/reads-differently`,
+  which has no one place to mark, and then the exit status is 1 even if git
+  finds no conflict, so that someone looks. To use it:
+
+  ```bash
+  git config merge.omega.name "Ω block merge"
+  git config merge.omega.driver "omega merge-driver %O %A %B %P %L"
+  printf '*.md merge=omega\n*.rst merge=omega\n' >> .gitattributes
+  ```
+
+**Observed** (2026-12-24, `crates/omega-cli/tests/merge.rs`). The first law
+holds for every pair of corpus documents in one format. Of 560 merges of
+separate edits spliced into corpus documents, all gave the text with both
+edits, in either order. On 835 pairs of successive edits of this repository's
+own Markdown files (one undone, the next made), git and Ω both merged 354, to
+the same bytes each time; Ω alone merged 66, git alone 3 (additions at one
+place, or beside a deletion), and 412 conflicted in both.
+
+**Known limits.** A moved block is a deletion and an addition, so a change to
+it on the other side conflicts. Two edits to different words of one line
+conflict. A merge that is clean can still be wrong: two edits that contradict
+each other in different paragraphs both land. Numbered items that both sides
+add keep the numbers they were given, which Markdown reads as one list and rST
+may not (then the merge is refused).
+
 ### Writing the file
 
 *Proposed*, with the rules below `decided (cycle)` (engineer, 2026-12-15,
 `tasks/open/261215-cli-write-in-place.md`). The commands that edit a document
 (`delete`, `insert`, `insert-section`, `move`, `split`, `merge`, `retype`,
-`shift`, `replace`, `task`, `put`, `put-insert`, `save-view`) print the result and change no file. With
+`shift`, `replace`, `task`, `put`, `put-insert`, `save-view`, and `merge3` for OURS) print the result and change no file. With
 `--write` (`-w`), given before the file name, they replace the file instead.
 This is the one way a program that keeps a document of record applies a checked
 edit to it, without capturing standard output and replacing the file itself.
@@ -1380,7 +1491,8 @@ Built (2026-11-29), to stop repeated reading
 Proposed (the assistant's; not yet decided):
 - **Detached views carry a back-reference, not a payload.** A view saved as
   its own file records its source and the version it came from. Bringing it
-  back is a three-way merge against that base, which version control can
+  back is a [three-way merge](#merging-two-edits-of-one-document-proposed)
+  (built) against that base, which version control can
   re-project from history. The file stays idiomatic.
 - **What a CRDT view holds.** The Ω tree, not the format texts:
   - a tree CRDT for blocks;

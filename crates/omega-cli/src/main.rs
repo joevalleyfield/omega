@@ -43,6 +43,7 @@ macro_rules! note {
 
 // After the macros, which they use.
 mod format;
+mod merge;
 mod style;
 
 /// Writes to a standard stream. When its reader has gone away
@@ -81,6 +82,9 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega residual STYLE|STYLE.toml FILE.md|FILE.rst...
        omega style [-v] [--flavor FLAVOR] FILE.md|FILE.rst
        omega format [--style NAME] FILE.md|FILE.rst
+       omega save-view [--flavor FLAVOR] [--base BASE] FILE EDITED
+       omega merge3 [--flavor FLAVOR] [--markers] [--output FILE] BASE OURS THEIRS
+       omega merge-driver BASE OURS THEIRS PATH [MARKER_SIZE]
        omega get [--flavor FLAVOR] FILE ROW
        omega put [--flavor FLAVOR] FILE ROW CONTENT_FILE|-
        omega put-insert [--flavor FLAVOR] FILE PARENT_ROW INDEX CONTENT_FILE|-
@@ -90,7 +94,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega --version
 
 --write (-w), before FILE, on delete, insert, insert-section, move, split, merge, retype,
-shift, replace, task, put, put-insert and save-view replaces FILE with the result instead of
+shift, replace, task, put, put-insert, save-view and merge3 (OURS) replaces FILE with the result instead of
 printing it, only if the write was accepted: atomically (a temporary file in
 the same directory, renamed over it), keeping its permissions, and refusing
 (exit 2) if FILE changed since it was read. It prints no document, and says
@@ -213,6 +217,21 @@ is refused for its size. A change to a heading, or any one block's write
 being refused, refuses the whole save with the reason, exit 1, nothing
 printed. No file is changed without --write. README, \"Saving a
 whole edited view\".
+Without --base, save-view takes FILE to be what the view was printed from, so
+a change made to FILE since is undone. --base BASE names the text the view was
+printed from, and then both the edit and FILE's own changes are kept, as
+merge3 does with FILE as OURS and EDITED as THEIRS.
+merge3 merges OURS and THEIRS, two edits of BASE, block by block (each list
+item is a place of its own), and prints the document in OURS's format; each
+may be a .md or an .rst file. A block that one side changed is taken from that
+side byte for byte. Where both changed one block differently, or one deleted
+what the other changed, it names the place and the reason on standard error,
+prints nothing and exits 1; --markers prints the text then too, with conflict
+markers around those places. The result is read again, and refused if it would
+not say what the edits said. --output writes the text to FILE.
+merge-driver is merge3 for git: PATH names the format, the result or the
+text with markers replaces OURS, and what Ω can't merge goes to git
+merge-file. README, \"Merging two edits of one document\".
 outline prints an .rst file's block outline as `depth kind line` lines, for
 tools/rst_oracle.py to compare with docutils.
 tables prints the cell structure of each table in an .rst file, one JSON
@@ -236,6 +255,7 @@ fn main() -> ExitCode {
         && command != "tree"
         && command != "sem"
         && command != "style"
+        && command != "merge-driver"
         && args[1..]
             .iter()
             .any(|arg| Format::from_path(std::path::Path::new(arg)) == Some(Format::AsciiDoc))
@@ -255,6 +275,8 @@ fn main() -> ExitCode {
         Some("put") => through_view("put", &args[1..]),
         Some("put-insert") => through_view("put-insert", &args[1..]),
         Some("save-view") => save_view(&args[1..]),
+        Some("merge3") => merge::merge3(&args[1..]),
+        Some("merge-driver") => merge::driver(&args[1..]),
         Some("delete") => delete(&args[1..]),
         Some("replace") => replace(&args[1..]),
         Some("show") => show(&args[1..]),
@@ -278,7 +300,7 @@ fn main() -> ExitCode {
 }
 
 /// The commands that edit a document, and so accept `--write`.
-const EDITING: [&str; 13] = [
+const EDITING: [&str; 14] = [
     "delete",
     "insert",
     "insert-section",
@@ -292,6 +314,7 @@ const EDITING: [&str; 13] = [
     "put",
     "put-insert",
     "save-view",
+    "merge3",
 ];
 
 /// Whether `--write` was given, and the bytes of the file as they were read.
@@ -308,7 +331,8 @@ fn take_write_flag(args: &mut Vec<String>) {
                 args.remove(at);
                 WRITE.store(true, Ordering::SeqCst);
             }
-            "--flavor" => at += 2,
+            "--flavor" | "--base" | "--output" => at += 2,
+            "--markers" => at += 1,
             _ => break,
         }
     }
@@ -1564,20 +1588,27 @@ fn through_view(op: &str, args: &[String]) -> ExitCode {
 /// `save-view`: a whole edited view of a document, saved into it.
 fn save_view(args: &[String]) -> ExitCode {
     let mut flavor = Flavor::default();
+    let mut base = None;
     let mut rest = args;
-    while let [flag, name, tail @ ..] = rest {
-        if flag != "--flavor" {
-            break;
-        }
-        match Flavor::from_name(name) {
-            Some(f) => flavor = f,
-            None => return usage_error(Some(&format!("unknown flavor: {name}"))),
+    while let [flag, value, tail @ ..] = rest {
+        match flag.as_str() {
+            "--flavor" => match Flavor::from_name(value) {
+                Some(f) => flavor = f,
+                None => return usage_error(Some(&format!("unknown flavor: {value}"))),
+            },
+            "--base" => base = Some(value),
+            _ => break,
         }
         rest = tail;
     }
     let [path, edited] = rest else {
-        return usage_error(Some("save-view takes [--flavor FLAVOR] FILE EDITED"));
+        return usage_error(Some(
+            "save-view takes [--flavor FLAVOR] [--base BASE] FILE EDITED",
+        ));
     };
+    if let Some(base) = base {
+        return merge::save_view_from(flavor, base, path, edited);
+    }
     let Some(format) = Format::from_path(std::path::Path::new(path)) else {
         return usage_error(Some("save-view needs a .md or .rst file"));
     };

@@ -4,6 +4,7 @@
 //! are written, each through [`Session::put`], [`Session::put_insert`] or
 //! [`Session::delete`]. Every byte outside those blocks stays as it was.
 
+use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -200,7 +201,7 @@ fn hunks(old: &[Item], new: &[Item]) -> Vec<Hunk> {
 }
 
 /// One place in a paired hunk, indexes relative to the hunk's runs.
-enum Op {
+pub(super) enum Op {
     Pair(usize, usize),
     Delete(usize),
     /// Edited items `from..to` are added.
@@ -213,28 +214,29 @@ fn similarity(a: &Item, b: &Item) -> u32 {
     if a.rows.first().map(|r| &r.1) != b.rows.first().map(|r| &r.1) {
         return 0;
     }
-    let words = |item: &Item| -> std::collections::BTreeSet<String> {
+    let words = |item: &Item| -> BTreeSet<String> {
         item.text.split_whitespace().map(str::to_owned).collect()
     };
-    let (x, y) = (words(a), words(b));
-    let shared = x.intersection(&y).count();
-    let all = x.union(&y).count();
+    overlap(&words(a), &words(b))
+}
+
+/// The share of their words that two blocks have in common, in thousandths,
+/// 0 if it is under half.
+pub(super) fn overlap(x: &BTreeSet<String>, y: &BTreeSet<String>) -> u32 {
+    let shared = x.intersection(y).count();
+    let all = x.union(y).count();
     if all == 0 || shared * 2 < all {
         return 0;
     }
     u32::try_from(shared * 1000 / all).unwrap_or(0)
 }
 
-/// The in-order pairing of `olds` with `news` that maximizes total
-/// similarity, or `None` when no block is paired or two pairings tie, and
+/// The in-order pairing of old blocks with `n` new ones that maximizes total
+/// similarity (`sim[old][new]`), or `None` when no block is paired or two pairings tie, and
 /// the run is then replaced as a region (README, "Saving a whole edited
 /// view").
-fn pairing(olds: &[Item], news: &[Item]) -> Option<Vec<Op>> {
-    let (m, n) = (olds.len(), news.len());
-    let sim: Vec<Vec<u32>> = olds
-        .iter()
-        .map(|o| news.iter().map(|w| similarity(o, w)).collect())
-        .collect();
+pub(super) fn pairing(sim: &[Vec<u32>], n: usize) -> Option<Vec<Op>> {
+    let m = sim.len();
     // best[i][j]: (total, number of pair sets reaching it) for olds[i..] and
     // news[j..]; an old block is unpaired or paired with one later edited.
     let mut best = vec![vec![(0u32, 1u32); n + 1]; m + 1];
@@ -409,7 +411,11 @@ impl<E: Embed + Clone> Session<E> {
                     saved.unchanged -= 1;
                 }
                 (m, _) => {
-                    let Some(ops) = pairing(olds, news) else {
+                    let sim: Vec<Vec<u32>> = olds
+                        .iter()
+                        .map(|o| news.iter().map(|w| similarity(o, w)).collect())
+                        .collect();
+                    let Some(ops) = pairing(&sim, news.len()) else {
                         // No unique pairing: nothing is guessed. The run is
                         // replaced as a region, the first old block put with
                         // all the edited text and the others deleted.
