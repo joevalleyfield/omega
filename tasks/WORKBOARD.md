@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-23, nineteenth scheduled cycle (parser fork maintenance).*
+
+**The Markdown parser Ω uses is up to date with upstream again, and nothing changes for an operator.** Upstream only bumped dependencies, so Ω reads documents as before. Our six fixes are still needed and carried unchanged. All checks pass against the new pin, and the fork's branches are pushed (task `261013-panache-local-fixes`; run record `tasks/recurring/runs/261223-panache-fork-maintenance.md`). The fork's GitHub checks have still not run since 2026-12-10; cause unknown. **Next in line (an idea of mine):** have writes through the other format's view apply the rest of a chosen style, such as emphasis and code fences (`261015-operation-spelling-style`), since styles now affect writes and this is where they visibly stop. Maintenance count: 0.
+
 *PM, 2026-12-23, eighteenth scheduled cycle (styles: writes follow a project's choice).*
 
 **A project can now say which style its files take, and Ω's writes follow it.** List the file patterns and style names in `.omega/config.toml`. New lists, headings and rST underlines then use that style, and `omega style FILE` says which style was chosen. Where the style's spelling would change the meaning, the write copies the document instead and says so. Without that file, writes behave as before. Chosen because it is the first time a style does anything for a writer. **Left:** content written through the other format's view takes only the style's list markers; emphasis, code fences and a few other spellings are not applied yet (task `261015-operation-spelling-style`). The file name, patterns and fallback rules are **decided (cycle)**, README "Choosing a style for a project's files", for you to overturn. Parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle is fork maintenance.
