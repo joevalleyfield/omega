@@ -22,6 +22,7 @@ mod base64;
 mod decode;
 mod embed;
 mod math_layout;
+pub mod print;
 mod project;
 pub mod residual;
 mod spelling;

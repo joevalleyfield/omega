@@ -158,6 +158,10 @@ pub struct Residual {
 pub const RULES: &str = "commonmark-2";
 
 impl Residual {
+    pub(crate) fn of(nodes: Vec<Entries>) -> Self {
+        Self { nodes }
+    }
+
     /// A residual of `nodes` nodes with no entry: the writer's predictions
     /// and the style's alone.
     pub fn empty(nodes: usize) -> Self {

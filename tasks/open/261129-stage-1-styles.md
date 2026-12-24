@@ -371,3 +371,5 @@ Proposed. None is started.
    footprint rule from README, "The residual", and holds `RULES`
    (`commonmark-2`, `rst-2`) beside the style's selector.
 4. The open fronts under 5d are for whoever hits one.
+5. **Done 2026-12-24** (`261224-print-in-style`): `omega format` prints a
+   document in a chosen or named style. Writing it in place waits on Q4.

@@ -83,7 +83,8 @@ to](#inferring-a-documents-style) and where it differs. Nothing stores a
 selector or a residual. Writes apply a style that a project chose for a file
 ([choosing a style](#choosing-a-style-for-a-projects-files),
 [writes follow it](#writes-follow-a-chosen-style)); where none is chosen they
-copy the document.
+copy the document. `omega format FILE` [prints a document in a
+style](#printing-a-document-in-a-style).
 
 **What you can run today** (`cargo run -q -p omega-cli -- …`; run it with
 `--help` for every command):
@@ -1663,6 +1664,75 @@ Without a chosen style nothing differs from that rule.
   [line endings](#line-endings)) and `final-newline`. These last ones are not
   said by the write; `omega style` shows where a file differs from them.
 
+### Printing a document in a style
+
+*Decided (cycle)*, 2026-12-24 (`tasks/closed/261224-print-in-style.md`; tests
+`crates/omega-md/tests/print.rs`, `crates/omega-rst/tests/print.rs` and
+`crates/omega-cli/tests/format.rs`). This is the first form of the canonical
+view: the document with its departures from a style taken out.
+
+```sh
+omega format [--style NAME] FILE.md|FILE.rst
+```
+
+It prints to standard output and changes no file. The style is the one named by
+`--style` (a name or a hash, found as for [`omega
+style`](#inferring-a-documents-style)), or else the one [the project
+chose](#choosing-a-style-for-a-projects-files). With neither it prints
+nothing; an inferred style is not used, since no canon was chosen. Exit 0
+where it printed, 1 where it refused, 2 for a usage, file or project error.
+
+The text is written from the meaning, the style and part of [the
+residual](#the-residual). What is kept from the document:
+
+- every choice the style leaves free and Ω has no rule for;
+- the line wrapping;
+- its escapes and character references, such as `\$` or `&nbsp;`: a backslash
+  that one reader doesn't need, another may;
+- the numbers of its list items;
+- in Markdown, the backticks and spacing around inline code; in rST, how far
+  literal blocks and quotes are indented;
+- in rST, whether a link is written `_` or `__`, which names a target or
+  doesn't, and its empty `..` comments;
+- the blank lines inside a list, at most one in a place, so a list stays tight
+  or loose;
+- in Markdown, whether reference and footnote definitions that follow one
+  another have a blank line between them;
+- in Markdown, a line break inside a code span, and a YAML front matter block
+  at the head of the file, byte for byte.
+
+Everything else follows the style, or Ω's writing rules where the style names
+no choice: indentation, blank lines between blocks, trailing spaces, line
+endings, a byte order mark, fence and underline lengths.
+
+Two things this changes that an author may not expect. A line that CommonMark
+reads as a continuation of a list item is indented under the item, which shows
+where the text already belonged. And a list that follows a paragraph with no
+blank line gains one.
+
+**It refuses rather than change the meaning.** The printed text is read again
+and compared with the document: for Markdown under both the CommonMark and the
+GFM reading (the style's flavor is CommonMark, and most `.md` files are shown by
+GFM), for rST under Ω's docutils reading. Formatting the printed text must also
+give it back unchanged. A GFM table is compared cell by cell, so a cell may be
+spelled in the style. Where either fails, where the document holds something
+the residual walk doesn't write, or where a block is locked, nothing is printed
+and standard error says why. Where keeping the document's indentation or
+escapes would fail, the writer's own are tried.
+
+An rST document is also refused where text is indented straight after other
+text with no blank line between. docutils reports that as an error, and adding
+the line would settle what was meant.
+
+The Pandoc reading is not part of the check, and Pandoc-only syntax may not
+survive.
+
+Standard error also says how many places were rewritten, by the name of the
+choice.
+
+Writing the file in place is not offered. That would release the trivia of the
+user's file, which waits for an explicit release (Q4).
+
 ### Config schema and community drafts
 
 *Decided* (user, 2026-12-16; proposed by the assistant, 2026-11-29). `omega-style`
@@ -2014,6 +2084,7 @@ stays with the owner and the footprint names the dependency. The cases are:
 - **An empty `..` comment**: the block after it, as a flag.
 - **Blanks after a quote mark, and lines of only marks** (Markdown): the quote,
   whichever block starts the line.
+
 Everything else belongs to the node whose text it is about, and a gap before a
 block belongs to the block after it (above).
 

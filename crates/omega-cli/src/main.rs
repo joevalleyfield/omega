@@ -41,7 +41,8 @@ macro_rules! note {
     };
 }
 
-// After the macros, which it uses.
+// After the macros, which they use.
+mod format;
 mod style;
 
 /// Writes to a standard stream. When its reader has gone away
@@ -79,6 +80,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega spellings [--flavor FLAVOR] FILE.md|FILE.rst
        omega residual STYLE|STYLE.toml FILE.md|FILE.rst...
        omega style [-v] [--flavor FLAVOR] FILE.md|FILE.rst
+       omega format [--style NAME] FILE.md|FILE.rst
        omega get [--flavor FLAVOR] FILE ROW
        omega put [--flavor FLAVOR] FILE ROW CONTENT_FILE|-
        omega put-insert [--flavor FLAVOR] FILE PARENT_ROW INDEX CONTENT_FILE|-
@@ -181,6 +183,12 @@ one (the project's, if its .omega/config.toml chooses one for FILE), with line n
 .toml files in .omega/styles/ above the file, or in ~/.config/omega/styles/
 (under $XDG_CONFIG_HOME if set). It changes no file. Exit 1 if no style
 applies. README, \"Inferring a document's style\".
+format prints FILE in the style --style names, or else the one the project
+chose for it, keeping what the style has no say in (escapes, item numbers,
+whether lists are loose). It changes no file. It prints nothing, and exits 1,
+if it can't print the document with the same meaning (for Markdown, read as
+CommonMark and as GFM). Standard error says how many places it rewrote.
+README, \"Printing a document in a style\".
 get, put and put-insert read and write one document through a view in the
 other format: rST for a .md file, Markdown for an .rst file (FLAVOR picks the
 Markdown front end and projector, for either). get prints the block at ROW as
@@ -242,6 +250,7 @@ fn main() -> ExitCode {
         Some("spellings") => spellings(&args[1..]),
         Some("residual") => residual(&args[1..]),
         Some("style") => style::run(&args[1..]),
+        Some("format") => format::run(&args[1..]),
         Some("get") => through_view("get", &args[1..]),
         Some("put") => through_view("put", &args[1..]),
         Some("put-insert") => through_view("put-insert", &args[1..]),

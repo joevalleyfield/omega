@@ -8,6 +8,7 @@
 
 mod config;
 mod nameable;
+pub mod print;
 pub mod project;
 pub mod residual;
 mod store;
