@@ -1,9 +1,13 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; two community styles are built in, `omega style` reports how far a file is from them, and a project can choose a style that writes then follow
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
 > **Last Sync:** 2026-12-24
 
 ## Current Focus (manual triage)
+
+*PM, 2026-12-24, twentieth scheduled cycle (styles: print a document in a style).*
+
+**You can now print a Markdown or rST file in a house style: `omega format [--style NAME] FILE`.** It uses the style your project chose, or the one you name. It changes no file. It says how many places it rewrote, and prints nothing if the result would read differently. Chosen because this is the "canonical view" the one-pager promises, and the first time a style produces something usable from a whole document. Nearly all of the repository and corpus prints (one rST file with a tab is refused). **Left:** writing the file in place waits on explicit release (README Q4, deferred); Pandoc-only syntax is not checked; rST with tabs or a math directive is refused (task `261224-print-in-style`, closed). The choices are **decided (cycle)**, README "Printing a document in a style". Two you might overturn: the draft rST style turns `a)` and `(i)` list numbers into `a.` and `i.`, and a file with no chosen style is refused instead of guessed. **Found along the way, not checked:** converting between formats may tighten a loose list or rename an rST `__` link, as `format` would have without a fix. **Next in line (an idea of mine):** check that, since it would be a silent change in views. Parser fork did not move; nothing pushed. Maintenance count: 1.
 
 *PM, 2026-12-23, nineteenth scheduled cycle (parser fork maintenance).*
 

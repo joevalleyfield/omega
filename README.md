@@ -128,6 +128,10 @@ style](#printing-a-document-in-a-style).
   file, `.omega/config.toml`, chooses a style for files by pattern, and then
   `style` measures against that one and the writes spell by it
   ([choosing a style](#choosing-a-style-for-a-projects-files));
+- `format [--style NAME] FILE` prints a CommonMark or rST file in the project's
+  chosen style or the named one, changes no file, and refuses where the printed
+  text would read differently ([printing a document in a
+  style](#printing-a-document-in-a-style));
 - `residual STYLE FILE...` (a style's name or a `.toml` file) lists every
   choice of a CommonMark or rST file that the style doesn't predict; it stores
   and changes nothing ([the residual](#the-residual), proposed);
