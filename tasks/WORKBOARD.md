@@ -870,11 +870,9 @@ Markdown round trips).
 - **[`261214-save-whole-edited-view`]** A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`...
 - **[`261218-asciidoc-third-format`]** The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest...
 - **[`261221-egress-audit-gate`]** No push happens without that examination. The user's words: "I don't want pushing to be more automatic than checking if what we're pushing is appropri...
-- **[`261221-pin-parser-forks`]** A single clone of Ω builds, and every commit names its parser commits.
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
-- **[`261224-headings-through-views`]** README, "Saving a whole edited view", rule 4.
 - **[`261224-rst-unicode-blank-lines`]** A line that docutils reads as blank is read as blank, or the difference is reported.
 - **[`261224-three-way-merge`]** README, "Merging two edits of one document": `merge3`, `save-view --base` and a git merge driver, with the laws there. The block view merging in place...
 <!-- WORKBOARD:NOW:END -->
@@ -906,11 +904,9 @@ Markdown round trips).
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
   - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261220-omega-adoc-sem`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
   - `261221-egress-audit-gate`: No push happens without that examination. The user's words: "I don't want pushing to be more automatic than checking if what we're pushing is appropri... (depends on `261221-pin-parser-forks`)
-  - `261221-pin-parser-forks`: A single clone of Ω builds, and every commit names its parser commits. (related `261013-panache-local-fixes`)
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
-  - `261224-headings-through-views`: README, "Saving a whole edited view", rule 4. (related `261224-three-way-merge`, `261214-save-whole-edited-view`)
   - `261224-rst-unicode-blank-lines`: A line that docutils reads as blank is read as blank, or the difference is reported. (related `261205-rst-view-silent-meaning-changes`, `261224-views-drop-list-spacing-and-link-names`)
   - `261224-three-way-merge`: README, "Merging two edits of one document": `merge3`, `save-view --base` and a git merge driver, with the laws there. The block view merging in place... (related `261214-save-whole-edited-view`, `261018-block-view-skeleton`, `261222-edit-journal`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
@@ -926,12 +922,12 @@ Markdown round trips).
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261224-views-drop-list-spacing-and-link-names`]** A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write.
 - **[`261224-print-in-style`]** Built 2026-12-24. README, "Printing a document in a style".
+- **[`261224-headings-through-views`]** *Observed*, 2026-12-24:
 - **[`261222-residual-refused-shapes`]** `cargo run --release -p omega-cli --example residual_sweep -- DIR...`; `scripts/check.sh`.
 - **[`261222-md-text-missing-from-meaning`]** Every row of the first table is either held in the meaning and carried through rST and back, or reported with a stable loss code.
+- **[`261221-pin-parser-forks`]** - observed (2026-12-21): `scripts/check.sh` passed with both pins.
 - **[`261221-cli-read-one-block`]** Observed on 2026-12-21.
 - **[`261220-omega-adoc-stage-0`]** - `omega roundtrip adoc`: 6/6 exact (corpus and dogfood; 189 skipped).
 - **[`261220-omega-adoc-sem`]** - `cargo test -p omega-adoc`: 23 unit tests (11 new for the embedder: section levels with and without a document title, 
 - **[`261220-asciidoc-parser-fork`]** - observed (2026-12-20): fork, `cargo test --release -p asciidoc-parser --lib`: 6087 passed, 0 failed, 57 ignored (6076 
-- **[`261219-residual-writer-release`]** - `crates/omega-md/tests/residual_release.rs` and `crates/omega-rst/tests/residual_release.rs`: every document of the co
-- **[`261218-residual-rst`]** Mirrors 5a's criteria against `omega-rst`:
 <!-- WORKBOARD:CLOSED:END -->

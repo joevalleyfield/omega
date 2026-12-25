@@ -5,7 +5,7 @@ FKA:
 AKA: pinned git dependencies; publish Ω; fresh clone builds
 Legacy index:
 
-keywords: tooling, implementation, active, compatibility, panache
+keywords: tooling, implementation, historical, compatibility, panache
 
 Parent: `261011-omega-requirements`
 Depends on:
@@ -47,3 +47,6 @@ A single clone of Ω builds, and every commit names its parser commits.
   `third_party/` (no `docutils`); with it, `cargo test --no-fail-fast` passed
   1290 tests. The README's "Building" section now says to fetch it first
   (user, 2026-12-21).
+
+## Closure
+Closed 2026-12-24 (`decided (cycle)`): every acceptance item is met. The pins are kept up by `tasks/recurring/templates/panache-fork-maintenance.md`.

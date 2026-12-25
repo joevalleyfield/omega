@@ -3,7 +3,7 @@ FKA:
 AKA: save-view headings; SaveError::Heading
 Legacy index:
 
-keywords: views, headings, save-view, merge, sections
+keywords: views, headings, save-view, merge, sections, historical
 
 Parent: `261011-omega-requirements`
 Depends on:
@@ -30,6 +30,9 @@ README, "Saving a whole edited view", rule 4.
 - `cargo test -p omega-cli --test view_headings`: 11 pass. Corpus, one heading edited at a time: 298 of 301 saves into Markdown and 133 of 168 into rST; retitles and additions were never refused.
 - Each saved document, viewed again, means what the edited view means. Where one heading alone changed, at most 4 lines of the document differ.
 - Refused: in rST, levels it can't hold (25 "deeper", 10 removals of a title whose sections would start too deep); in Markdown, 3 removals of a heading between two lists with the same bullet.
+
+## Closure
+Closed 2026-12-24 (`decided (cycle)`): the acceptance is met, by the evidence above. The one remainder, below, moved to `261214-save-whole-edited-view`.
 
 ## Open Fronts
 - Taking the title out of an rST view promotes every heading under it, since rST numbers levels by first use. The save writes what the edited view says; whether to warn is open.

@@ -8,7 +8,7 @@ Legacy index:
 keywords: tooling, implementation, active, contract
 
 Parent: `261011-omega-requirements`
-Depends on: `261221-pin-parser-forks`
+Depends on: `261221-pin-parser-forks` (closed)
 Blocks:
 Blocked by:
 Related:

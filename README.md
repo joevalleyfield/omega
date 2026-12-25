@@ -999,7 +999,7 @@ differences written, or a refusal that changes nothing.
    keeps its ID then, if the edited text is one block of its kind; the rest
    of the run's blocks are new.
 4. Headings are written after the blocks (asked for by the user, 2026-12-24;
-   the rules are `decided (cycle)`, `tasks/open/261224-headings-through-views.md`).
+   the rules are `decided (cycle)`, `tasks/closed/261224-headings-through-views.md`).
    In a hunk that holds headings, old and edited headings are paired in order
    if there are as many of each, else by similarity as blocks are; the blocks
    between two pairs are then a hunk of their own.

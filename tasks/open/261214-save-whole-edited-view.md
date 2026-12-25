@@ -63,7 +63,7 @@ An operator or agent prints a view of a document in the other format, edits the 
 ## Open Fronts
 - Pairing is built (see Evidence). A block edited so much that it shares under half its words with its old self, with a neighbor also changed, is now replaced as a region: saved, but its ID is not kept (only the first old block's is).
 - `corpus/rst/docutils/COPYING.rst` viewed as Markdown: deleting a block is refused (`Inexpressible`) and putting a paragraph followed by another reports "no way of putting the content there reads back as the intended document"; not alignment, a `put`/`delete` question to look at under `261129-foreign-view-writes`.
-- Headings can't be edited through a view (sections aren't writable); a whole save that renames one is refused.
+- Headings changed in a view are saved since 2026-12-24 (`261224-headings-through-views`, closed). Moved from there: taking the title out of an rST view promotes every heading under it, since rST numbers levels by first use; the save writes what the edited view says, and whether to warn is open.
 - In-place write: `--write` ([261215-cli-write-in-place](../closed/261215-cli-write-in-place.md)); no stdin document; the block view could call `Session::save_view`.
 
 ## Next Actions
