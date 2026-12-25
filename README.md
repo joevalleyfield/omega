@@ -150,7 +150,8 @@ another site's page. Other programs on the same computer can still use it
 
 In the page you can edit text in the blocks or in the file text, add, move,
 delete and retype blocks, undo, and save. It follows the file while another
-program writes to it ([when the file changes
+program writes to it, and where both changed the same block it shows the two
+texts and asks which to keep ([when the file changes
 underneath](#when-the-file-changes-underneath)). Text the front end can't read
 faithfully appears as a locked block, which says why it is locked and how far it
 reaches. Its raw text can be edited as a whole, which repairs it, and the block
