@@ -1685,8 +1685,33 @@ fn save_across<E: omega_core::Embed + Clone>(
             saved.headings
         ));
     }
+    notes.extend(shifted_note(&saved));
     notes.extend(style_notes(&mut session));
     Ok((session.flush().to_owned(), notes))
+}
+
+/// One line naming the headings that moved to another level in an edited view
+/// though nobody edited them.
+fn shifted_note(saved: &omega_core::Saved) -> Option<String> {
+    const NAMED: usize = 5;
+    let all = &saved.shifted;
+    if all.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = all
+        .iter()
+        .take(NAMED)
+        .map(|h| format!("{:?} ({} to {})", h.title, h.was, h.now))
+        .collect();
+    let more = match all.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Some(format!(
+        "an edit elsewhere in the view moved headings to another level: {}{more}; rST numbers \
+         levels in the order their underlines first appear",
+        named.join(", ")
+    ))
 }
 
 /// Where a command writes through a view: nothing, for `get`.

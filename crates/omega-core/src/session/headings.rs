@@ -437,7 +437,7 @@ impl<E: Embed + Clone> Session<E> {
 }
 
 /// The words of a heading among its lines, for a message.
-trait FindTitle {
+pub(super) trait FindTitle {
     fn find_title(self) -> String;
 }
 

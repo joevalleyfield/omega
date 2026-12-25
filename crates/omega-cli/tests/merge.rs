@@ -520,3 +520,31 @@ fn git_merges_through_the_driver() {
     assert_eq!(stdout(&unmerged), "clash.md\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_save_and_a_merge_name_the_headings_that_moved() {
+    let dir = scratch("shifted");
+    let text = "# T\n\nIntro.\n\n## A\n\n### B\n\nEnd.\n";
+    let at = |name: &str| dir.join(name);
+    std::fs::write(at("base.md"), text).unwrap();
+    std::fs::write(at("ours.md"), text.replace("End.", "The end.")).unwrap();
+    let view = omega(&dir, &["view", "--as", "rst", "base.md"]).stdout;
+    let view = String::from_utf8(view).unwrap();
+    std::fs::write(at("v.rst"), &view[view.find("Intro.").unwrap()..]).unwrap();
+    let note = "moved headings to another level: \"A\" (2 to 1), \"B\" (3 to 2);";
+    for (args, end) in [
+        (&["save-view", "base.md", "v.rst"][..], "End."),
+        (
+            &["save-view", "--base", "base.md", "ours.md", "v.rst"],
+            "The end.",
+        ),
+        (&["merge3", "base.md", "ours.md", "v.rst"], "The end."),
+    ] {
+        let out = omega(&dir, args);
+        let said = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{args:?}: {said}");
+        assert_eq!(said.matches(note).count(), 1, "{args:?}: {said}");
+        let got = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(got, format!("Intro.\n\n# A\n\n## B\n\n{end}\n"));
+    }
+}

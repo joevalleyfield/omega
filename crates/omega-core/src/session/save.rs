@@ -9,6 +9,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+use super::headings::FindTitle;
 use super::{Embed, Id, PutError, Row, Session, Via};
 use super::{Project, WriteError};
 use crate::tree::{Kind, NodeId, Tree};
@@ -64,8 +65,17 @@ impl fmt::Display for SaveError {
 
 impl std::error::Error for SaveError {}
 
+/// A heading whose lines in the view weren't edited, but which is at another
+/// level there because of an edit elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shifted {
+    pub title: String,
+    pub was: usize,
+    pub now: usize,
+}
+
 /// What a save did, in blocks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Saved {
     pub unchanged: usize,
     pub replaced: usize,
@@ -73,6 +83,10 @@ pub struct Saved {
     pub deleted: usize,
     /// Headings changed, added or removed; the other counts leave them out.
     pub headings: usize,
+    /// Headings that an edit elsewhere in the view moved to another level, in
+    /// order. An rST view does this: its levels are numbered in the order
+    /// their underlines first appear.
+    pub shifted: Vec<Shifted>,
 }
 
 /// One place in the flattened document: a heading or a block.
@@ -151,6 +165,40 @@ fn flatten(tree: &Tree, source: &str, mut text_of: impl FnMut(NodeId) -> String)
         .collect()
 }
 
+/// The headings of the view `old` that stand in `new` with the same lines but
+/// at another level.
+fn shifted(old: &Tree, old_text: &str, new: &Tree, new_text: &str) -> Vec<Shifted> {
+    fn headings<'t>(tree: &Tree, text: &'t str) -> Vec<(&'t str, usize)> {
+        let nodes = tree.preorder().into_iter();
+        nodes
+            .filter_map(|node| match tree.node(node).kind {
+                Kind::Section { level } => {
+                    let title = tree.node(tree.node(node).children[0]).extent();
+                    Some((text[title].trim_end(), level))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+    let (old, new) = (headings(old, old_text), headings(new, new_text));
+    let mut out = Vec::new();
+    let mut note = |olds: std::ops::Range<usize>, from: usize| {
+        for (&(lines, was), &(_, now)) in old[olds].iter().zip(&new[from..]) {
+            if was != now {
+                let title = lines.lines().find_title();
+                out.push(Shifted { title, was, now });
+            }
+        }
+    };
+    let (mut i, mut j) = (0, 0);
+    for hunk in hunks(&old, &new, |a, b| a.0 == b.0) {
+        note(i..hunk.old.0, j);
+        (i, j) = (hunk.old.1, hunk.new.1);
+    }
+    note(i..old.len(), j);
+    out
+}
+
 /// A matched pair of positions, or a gap between two matches.
 struct Hunk {
     /// Old items `old.0..old.1` became edited items `new.0..new.1`.
@@ -159,16 +207,16 @@ struct Hunk {
 }
 
 /// The hunks between the longest common run of items, each side's items
-/// compared with `Item::same`.
-fn hunks(old: &[Item], new: &[Item]) -> Vec<Hunk> {
+/// compared with `same`.
+fn hunks<T>(old: &[T], new: &[T], same: impl Fn(&T, &T) -> bool) -> Vec<Hunk> {
     let mut head = 0;
-    while head < old.len() && head < new.len() && old[head].same(&new[head]) {
+    while head < old.len() && head < new.len() && same(&old[head], &new[head]) {
         head += 1;
     }
     let mut tail = 0;
     while tail < old.len() - head
         && tail < new.len() - head
-        && old[old.len() - 1 - tail].same(&new[new.len() - 1 - tail])
+        && same(&old[old.len() - 1 - tail], &new[new.len() - 1 - tail])
     {
         tail += 1;
     }
@@ -177,7 +225,7 @@ fn hunks(old: &[Item], new: &[Item]) -> Vec<Hunk> {
     let mut table = vec![vec![0u32; n.len() + 1]; o.len() + 1];
     for i in (0..o.len()).rev() {
         for j in (0..n.len()).rev() {
-            table[i][j] = if o[i].same(&n[j]) {
+            table[i][j] = if same(&o[i], &n[j]) {
                 table[i + 1][j + 1] + 1
             } else {
                 table[i + 1][j].max(table[i][j + 1])
@@ -188,7 +236,7 @@ fn hunks(old: &[Item], new: &[Item]) -> Vec<Hunk> {
     let (mut i, mut j) = (0, 0);
     let (mut gap_i, mut gap_j) = (0, 0);
     while i < o.len() && j < n.len() {
-        if o[i].same(&n[j]) {
+        if same(&o[i], &n[j]) {
             if (gap_i, gap_j) != (i, j) {
                 out.push(Hunk {
                     old: (head + gap_i, head + i),
@@ -568,7 +616,7 @@ impl<E: Embed + Clone> Session<E> {
             edited[extent].trim_end_matches(['\n', '\r']).to_owned()
         });
 
-        let hunks = hunks(&old, &new);
+        let hunks = hunks(&old, &new, Item::same);
         let mut plan = Plan::new(&old, &new, &ids, &edited);
         let (mut i, mut j) = (0, 0);
         for hunk in &hunks {
@@ -580,7 +628,7 @@ impl<E: Embed + Clone> Session<E> {
         let Plan {
             steps,
             headings,
-            saved,
+            mut saved,
             ..
         } = plan;
         // Later places first, so the earlier ones keep their positions; the
@@ -617,6 +665,8 @@ impl<E: Embed + Clone> Session<E> {
         if saved.headings > 0 {
             let targets = trial.targets(&new, &headings, &edited, via, native)?;
             trial.write_outline(&targets)?;
+            let shown = body(&self.view(via.writer));
+            saved.shifted = shifted(&via.reader.embed(&shown), &shown, &tree, &edited);
         }
         *self = trial;
         Ok(saved)

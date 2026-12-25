@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*2026-12-25, asked for by the user (headings that move).*
+
+**When an edit in an rST view moves other headings to another level, Ω now says which.** Taking the title out of such a view moves up every heading under it, because rST numbers levels by the order underlines first appear. The save still writes what the edited view says; one line now names the headings that moved without being edited, in `save-view`, `save-view --base` and `merge3`. A level changed on purpose isn't named (task `261214-save-whole-edited-view`, README rule 4). Nothing pushed. The next step named by the twenty-fourth cycle, below, still stands. Maintenance count: unchanged.
+
 *PM, 2026-12-25, twenty-fourth scheduled cycle (parser fork maintenance).*
 
 **The Markdown parser Ω builds on is current with upstream again, and nothing changes for an operator.** Upstream had two new commits, both updates to its editor extension's and web workers' packages, with none to the parser. Our six fixes are all still needed: without them, table rows without a pipe, indented `#` lines and some bare links are misread. They moved over unchanged. Chosen because maintenance was due and comes before other work. The updated fork is on the public GitHub copy, and Ω builds from it. **Next in line (an idea of mine):** rST lines that hold only an unusual space character (`261224-rst-unicode-blank-lines`), because Ω misreads the text after them with no warning, and one of docutils' own documents has such a line. Nothing waits on a decision. Maintenance count: 0. Record: `tasks/recurring/runs/261225-panache-fork-maintenance.md`.

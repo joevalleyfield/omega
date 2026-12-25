@@ -27,7 +27,7 @@ pub use lock::{Block, Cause, Diagnosis, Reading, starts_common_list_item};
 pub use session::{
     AddError, Added, Change, Clash, Compared, Conflict, Embed, Enclose, Id, Markers, Meeting,
     Merged, Pick, Place, Project, PutError, ReplaceError, Retype, SaveError, Saved, Session,
-    SettleError, TaskError, Unmerged, Via, WriteError, append3, compare3, merge3, settle3,
+    SettleError, Shifted, TaskError, Unmerged, Via, WriteError, append3, compare3, merge3, settle3,
 };
 pub use spacing::{forced_gap, loose_by_default, markdown_loose, rst_loose, spacing_shows};
 pub use spec::Spec;

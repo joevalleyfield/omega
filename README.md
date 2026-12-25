@@ -1017,6 +1017,13 @@ differences written, or a refusal that changes nothing.
      checked against the outline it should give.
    - A heading that the document's format can't hold in its place refuses the
      save and is named. In rST that is a level that skips one (`#` then `###`).
+   - An edit to one heading of an rST view can move others to another level,
+     since rST numbers levels in the order their underlines first appear:
+     taking the title out moves up every heading under it. The save writes what
+     the edited view says, and one line on standard error names the headings
+     that moved though their own lines weren't edited (at most five, then how
+     many more), also for a merge that brings such a view across.
+     `Saved::shifted` lists them all.
 
    Any write being refused
    (the `PutError`s above: a block whose view hides part of it, locked text,

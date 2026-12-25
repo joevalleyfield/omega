@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use omega_core::{Embed, Kind, Project, SaveError, Session, Tree, Via, merge3};
+use omega_core::{Embed, Kind, Project, SaveError, Session, Shifted, Tree, Via, merge3};
 use omega_md::{CommonMark, Flavor, Panache};
 use omega_roundtrip::{CORPUS, Format, discover};
 use omega_rst::{Rst, RstProjector};
@@ -180,6 +180,43 @@ fn outline<'t>(tree: &Tree, text: &'t str) -> Vec<(usize, &'t str)> {
             Some((level, text[title].lines().find(words)?))
         })
         .collect()
+}
+
+#[test]
+fn headings_moved_by_an_edit_elsewhere_are_listed() {
+    const DOC: &str = "# T\n\n## A\n\n### B\n\n## C\n";
+    let shifted = |edit: &dyn Fn(&str) -> String| {
+        let mut session = Session::open(md(), DOC.to_owned());
+        let (reader, writer) = (&RST_VIEW.0, &RST_VIEW.1);
+        let edited = edit(&session.view(writer));
+        let saved = session.save_view(&edited, Via { reader, writer }, &CommonMark);
+        let named = |h: Shifted| (h.title, h.was, h.now);
+        let all = saved.unwrap().shifted.into_iter().map(named);
+        (all.collect::<Vec<_>>(), session.flush().to_owned())
+    };
+    let moved = |title: &str, was, now| (title.to_owned(), was, now);
+    // The title goes: all others move up.
+    let (all, text) = shifted(&|v| v[v.find("A\n").unwrap()..].to_owned());
+    assert_eq!(all, [moved("A", 2, 1), moved("B", 3, 2), moved("C", 2, 1)]);
+    assert_eq!(text, "# A\n\n## B\n\n# C\n");
+    // A new kind of underline comes first: all move down.
+    let (all, _) = shifted(&|v| format!("New\n^^^\n\n{v}"));
+    assert_eq!(all.len(), 4);
+    // What was edited on purpose isn't named, nor is a plain retitle.
+    let under = |v: &str, title: &str| {
+        let at = v.find(&format!("\n{title}\n")).unwrap() + title.len() + 2;
+        v[at..].lines().next().unwrap().to_owned()
+    };
+    let (all, text) = shifted(&|v| {
+        let (b, c) = (under(v, "B"), under(v, "C"));
+        v.replace(&format!("C\n{c}"), &format!("C\n{b}"))
+    });
+    assert_eq!(
+        (all, text.as_str()),
+        (vec![], "# T\n\n## A\n\n### B\n\n### C\n")
+    );
+    let (all, _) = shifted(&|v| v.replace("\nA\n", "\nAa\n"));
+    assert_eq!(all, []);
 }
 
 #[test]

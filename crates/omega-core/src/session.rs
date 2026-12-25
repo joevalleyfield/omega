@@ -31,7 +31,7 @@ pub use merge::{
 };
 pub use put::{PutError, Via};
 pub use replace::{Change, ReplaceError};
-pub use save::{SaveError, Saved};
+pub use save::{SaveError, Saved, Shifted};
 pub use task::TaskError;
 
 /// A front end: turns source text into a semantic [`Tree`] whose spans

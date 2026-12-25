@@ -9,7 +9,9 @@ use omega_md::{Flavor, Panache};
 use omega_roundtrip::Format;
 use omega_rst::{Rst, RstProjector};
 
-use crate::{asciidoc_not_yet, canon_for, emit, finish, read_source, style_notes, usage_error};
+use crate::{
+    asciidoc_not_yet, canon_for, emit, finish, read_source, shifted_note, style_notes, usage_error,
+};
 
 /// A text and the format it is in.
 struct Text {
@@ -53,10 +55,11 @@ fn merge_in<E: omega_core::Embed + Clone>(
     } else {
         let mut session = Session::open(front.clone(), base.clone());
         session.set_canon(canon);
-        session
+        let saved = session
             .save_view(&theirs.text, via, native)
             .map_err(|error| Failed::Across(error.to_string()))?;
-        notes = style_notes(&mut session);
+        notes.extend(shifted_note(&saved));
+        notes.extend(style_notes(&mut session));
         session.flush().to_owned()
     };
     omega_core::merge3(front, &base, &ours.text, &theirs)
