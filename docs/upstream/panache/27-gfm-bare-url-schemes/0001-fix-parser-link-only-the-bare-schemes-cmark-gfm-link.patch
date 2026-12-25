@@ -1,4 +1,4 @@
-From e38d722973593c3d2be798cdc8ef1dcaa7dc717b Mon Sep 17 00:00:00 2001
+From 24783574a0b7b838b3215ce10c7037c58dda9c0e Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 21:51:30 -0500
 Subject: [PATCH] fix(parser): link only the bare schemes cmark-gfm links in

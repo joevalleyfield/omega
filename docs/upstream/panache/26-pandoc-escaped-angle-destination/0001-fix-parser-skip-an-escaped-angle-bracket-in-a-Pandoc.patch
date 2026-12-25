@@ -1,4 +1,4 @@
-From c9e68b0ad0ca1113e340d17b36df57c8c4a0450a Mon Sep 17 00:00:00 2001
+From c400b9a4e962fbf71c94b9df1607f33268aeef31 Mon Sep 17 00:00:00 2001
 From: Tim Myers <tim@jvsw.com>
 Date: Tue, 8 Dec 2026 20:49:21 -0500
 Subject: [PATCH] fix(parser): skip an escaped angle bracket in a Pandoc link
