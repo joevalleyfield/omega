@@ -371,7 +371,7 @@ fn no_kept_value_can_hold_a_stretch_of_the_document() {
         for (line, choice, value) in reading.entries {
             let fine = match &value {
                 Value::Flag(_) | Value::Count(_) | Value::Name(_) | Value::Mark(_) => true,
-                Value::Layout(s) => s.chars().all(|c| c == ' '),
+                Value::Layout(s) => s.chars().all(char::is_whitespace),
                 Value::Rule(s) => {
                     s.chars().count() >= 4 && s.chars().all(|c| c.is_ascii_punctuation())
                 }

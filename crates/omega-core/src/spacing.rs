@@ -4,9 +4,9 @@
 
 use crate::{Kind, NodeId, Tree};
 
-/// Whether the line before the one holding byte `at` is blank, quote markers
-/// aside. `false` at the first line, and past the end of `source`.
-fn blank_line_before(source: &str, at: usize) -> bool {
+/// Whether the line before the one holding byte `at` holds nothing but what
+/// `blank` accepts. `false` at the first line, and past the end of `source`.
+fn blank_line_before(source: &str, at: usize, blank: fn(char) -> bool) -> bool {
     let Some(head) = source.get(..at) else {
         return false;
     };
@@ -15,7 +15,17 @@ fn blank_line_before(source: &str, at: usize) -> bool {
     };
     let before = head[..end].strip_suffix('\r').unwrap_or(&head[..end]);
     let start = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
-    before[start..].trim_matches([' ', '\t', '>']).is_empty()
+    before[start..].chars().all(blank)
+}
+
+/// What a blank line may hold in Markdown, quote markers included.
+fn markdown_blank(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '>')
+}
+
+/// What a blank line may hold in rST: all that Python calls white space.
+fn rst_blank(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
 }
 
 /// Whether the Markdown list `list`, read from `source`, is loose: a blank
@@ -29,9 +39,9 @@ pub fn markdown_loose(tree: &Tree, source: &str, list: NodeId) -> bool {
         let line = head.rsplit(['\n', '\r']).next().unwrap_or("");
         let annotated = line.trim_start_matches([' ', '\t', '>']);
         if annotated.starts_with("<!-- omega:") && annotated.ends_with("-->") {
-            blank_line_before(source, head.len())
+            blank_line_before(source, head.len(), markdown_blank)
         } else {
-            blank_line_before(source, at)
+            blank_line_before(source, at, markdown_blank)
         }
     };
     let items = &tree.node(list).children;
@@ -51,7 +61,7 @@ pub fn rst_loose(tree: &Tree, source: &str, list: NodeId) -> bool {
         .filter(|&n| !forced_gap(tree, list, n))
         .peekable();
     if free.peek().is_some() {
-        return free.any(|n| blank_line_before(source, start(items[n])));
+        return free.any(|n| blank_line_before(source, start(items[n]), rst_blank));
     }
     // The comment stands before the list's first item.
     let head = items
@@ -127,11 +137,17 @@ mod tests {
     #[test]
     fn a_blank_line_is_found_before_a_line() {
         let source = "- a\n\n- b\n- c\r\n>\r\n> - d\n";
-        let before = |text: &str| blank_line_before(source, source.find(text).unwrap());
+        let before =
+            |text: &str| blank_line_before(source, source.find(text).unwrap(), markdown_blank);
         assert!(!before("- a"));
         assert!(before("- b"));
         assert!(!before("- c"));
         assert!(before("> - d"));
-        assert!(!blank_line_before("", 7));
+        assert!(!blank_line_before("", 7, markdown_blank));
+        // docutils reads a line of any white space as blank; CommonMark doesn't.
+        let source = "- a\n\u{2009}\n- b\n";
+        let at = source.find("- b").unwrap();
+        assert!(blank_line_before(source, at, rst_blank));
+        assert!(!blank_line_before(source, at, markdown_blank));
     }
 }

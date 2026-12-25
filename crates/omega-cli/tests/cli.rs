@@ -86,7 +86,7 @@ fn panache_adapter_is_exact_on_markdown_and_skips_the_rest() {
         let out = omega(&["roundtrip", "--only", "corpus", adapter]);
         assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
         assert!(
-            stdout(&out).contains("0 mismatched, 0 failed, 23 skipped"),
+            stdout(&out).contains("0 mismatched, 0 failed, 24 skipped"),
             "{}",
             stdout(&out)
         );
@@ -98,7 +98,7 @@ fn adoc_adapter_is_exact_on_asciidoc_and_skips_the_rest() {
     let out = omega(&["roundtrip", "--only", "corpus", "adoc"]);
     assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
     assert!(
-        stdout(&out).starts_with("adoc: 6/6 exact (0 mismatched, 0 failed, 39 skipped)"),
+        stdout(&out).starts_with("adoc: 6/6 exact (0 mismatched, 0 failed, 40 skipped)"),
         "{}",
         stdout(&out)
     );
@@ -200,7 +200,7 @@ fn rst_adapter_is_exact_on_rst_and_skips_markdown() {
     let out = omega(&["roundtrip", "--only", "corpus", "rst"]);
     assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
     assert!(
-        stdout(&out).starts_with("rst: 17/17 exact"),
+        stdout(&out).starts_with("rst: 18/18 exact"),
         "{}",
         stdout(&out)
     );

@@ -5,6 +5,10 @@
 
 ## Current Focus (manual triage)
 
+*2026-12-25, asked for by the user (unusual spaces in rST).*
+
+**An rST line that holds only an invisible character, such as a no-break or thin space, is now read as blank, as docutils reads it.** Before, Ω read it as text and misread what followed without a word: a directive after it became plain text and a code block. The same was true of such a character after `::`, `..`, an underline or a bullet, and that is fixed too. Such characters often arrive by copying from a web page. One of docutils' own documents, `mathematics.rst`, now reads right in full. Files keep their bytes. **Left:** docutils also ends a line at a few rare characters such as U+2028, and Ω doesn't (README, "Unusual spaces in rST"; task `261224-rst-unicode-blank-lines`, closed). Nothing pushed. Maintenance count: unchanged.
+
 *2026-12-25, asked for by the user (headings that move).*
 
 **When an edit in an rST view moves other headings to another level, Ω now says which.** Taking the title out of such a view moves up every heading under it, because rST numbers levels by the order underlines first appear. The save still writes what the edited view says; one line now names the headings that moved without being edited, in `save-view`, `save-view --base` and `merge3`. A level changed on purpose isn't named (task `261214-save-whole-edited-view`, README rule 4). Nothing pushed. The next step named by the twenty-fourth cycle, below, still stands. Maintenance count: unchanged.
@@ -889,7 +893,6 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
-- **[`261224-rst-unicode-blank-lines`]** A line that docutils reads as blank is read as blank, or the difference is reported.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -922,7 +925,6 @@ Markdown round trips).
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
-  - `261224-rst-unicode-blank-lines`: A line that docutils reads as blank is read as blank, or the difference is reported. (related `261205-rst-view-silent-meaning-changes`, `261224-views-drop-list-spacing-and-link-names`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -937,11 +939,11 @@ Markdown round trips).
 - **[`261224-views-drop-list-spacing-and-link-names`]** A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write.
 - **[`261224-three-way-merge`]** *Observed*, 2026-12-24, `merge3`, `save-view --base` and `merge-driver`:
 - **[`261224-settle-conflicts-in-block-view`]** *Observed*, 2026-12-24:
+- **[`261224-rst-unicode-blank-lines`]** *Observed*, 2026-12-25:
 - **[`261224-print-in-style`]** Built 2026-12-24. README, "Printing a document in a style".
 - **[`261224-headings-through-views`]** *Observed*, 2026-12-24:
 - **[`261224-append-skips-merge-check`]** *Observed*, 2026-12-25:
 - **[`261222-residual-refused-shapes`]** `cargo run --release -p omega-cli --example residual_sweep -- DIR...`; `scripts/check.sh`.
 - **[`261222-md-text-missing-from-meaning`]** Every row of the first table is either held in the meaning and carried through rST and back, or reported with a stable loss code.
 - **[`261221-pin-parser-forks`]** - observed (2026-12-21): `scripts/check.sh` passed with both pins.
-- **[`261221-cli-read-one-block`]** Observed on 2026-12-21.
 <!-- WORKBOARD:CLOSED:END -->

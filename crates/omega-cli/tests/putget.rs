@@ -332,9 +332,11 @@ fn writing_markdown_through_a_view_of_rst_documents() {
     // Content block i goes to host (7 i) mod n, so adding a block to a
     // corpus Markdown file re-pairs the blocks after it: these counts moved
     // from 20 and 46 when `corpus/SOURCES.md`, the first file, gained the
-    // AsciiDoc section (2026-12-20), with no change in the front ends.
-    assert_eq!(refusals(&tally, "3"), pinned(&[("Inexpressible", 18)]));
-    assert_eq!(refusals(&tally, "4"), pinned(&[("Inexpressible", 45)]));
+    // AsciiDoc section (2026-12-20), with no change in the front ends, and
+    // from 18 and 45 when `unusual-spaces.rst` joined the hosts (2026-12-25;
+    // without that file they were still 18 and 45).
+    assert_eq!(refusals(&tally, "3"), pinned(&[("Inexpressible", 19)]));
+    assert_eq!(refusals(&tally, "4"), pinned(&[("Inexpressible", 41)]));
 }
 
 #[test]

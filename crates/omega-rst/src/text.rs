@@ -19,6 +19,12 @@ pub(crate) fn is_blank_char(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
 }
 
+/// White space that docutils strips from the end of a line. The characters it
+/// breaks lines at are left out: they end the line there and start another.
+pub(crate) fn is_trailing_blank(c: char) -> bool {
+    is_blank_char(c) && (matches!(c, '\u{0b}' | '\u{0c}' | '\u{1f}') || !is_line_special(c))
+}
+
 /// Absolute column of byte `offset` in `source`, tabs expanded from the
 /// line's start.
 pub(crate) fn column_at(source: &str, offset: usize) -> usize {

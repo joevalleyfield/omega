@@ -8,7 +8,8 @@ use std::ops::Range;
 
 use rowan::{GreenNode, GreenNodeBuilder};
 
-use crate::{SrcLine, SyntaxKind, raw};
+use crate::text::is_trailing_blank;
+use crate::{BLANKS, SrcLine, SyntaxKind, raw};
 
 /// A node: its kind, the bytes it covers, and its children in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +99,7 @@ impl Builder<'_, '_> {
             }
             let content_end = line.content_end();
             if from < content_end {
-                self.segment(from, to.min(content_end));
+                self.segment(from, to.min(content_end), to >= content_end);
             }
             let line_end = to.min(line.end());
             self.token(SyntaxKind::NEWLINE, from.max(content_end)..line_end);
@@ -107,12 +108,15 @@ impl Builder<'_, '_> {
     }
 
     /// Part of one line's content: leading whitespace, text, trailing
-    /// whitespace.
-    fn segment(&mut self, from: usize, to: usize) {
+    /// whitespace, which at the line's end is white space of any kind.
+    fn segment(&mut self, from: usize, to: usize, ends_line: bool) {
         let text = &self.source[from..to];
-        let ws = [' ', '\t'];
-        let lead = text.len() - text.trim_start_matches(ws).len();
-        let mid = text[lead..].trim_end_matches(ws).len();
+        let lead = text.len() - text.trim_start_matches(BLANKS).len();
+        let mid = if ends_line {
+            text[lead..].trim_end_matches(is_trailing_blank).len()
+        } else {
+            text[lead..].trim_end_matches(BLANKS).len()
+        };
         self.token(SyntaxKind::WHITESPACE, from..from + lead);
         self.token(SyntaxKind::TEXT, from + lead..from + lead + mid);
         self.token(SyntaxKind::WHITESPACE, from + lead + mid..to);

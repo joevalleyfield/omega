@@ -106,6 +106,7 @@ things:
 | `md/adversarial/mixed-style-crlf.md` | CRLF line endings, no final newline, setext + ATX headings (closing hashes), `*`/`-`/`+` bullets, `)` and `.` ordered lists starting at 7, two-space / backslash hard breaks, trailing tab, both emphasis delimiters, tab-indented code, tilde fence, inline / full / collapsed / auto links with both title quote styles |
 | `md/adversarial/fence-in-quoted-list.md` | fenced code in a block quote in a list item (backtick, tilde and math fences, one and two quote levels, a list in the quote, a fence on a quoted marker line), half in CRLF, ending in an unclosed fence (added 2026-11-26 after Panache printed these back with extra bytes) |
 | `rst/adversarial/mixed-style.rst` | over+underline title, `~` subtitle, mixed bullets, `#.` and `(a)` enumerations, substitution, role, trailing spaces and tab, both literal-block forms, unknown directive with options and content (must be kept exactly as an opaque node), multi-line comment, no final newline |
+| `rst/adversarial/unusual-spaces.rst` | lines that hold only a thin, figure, ideographic or no-break space, and such a space after an underline, `::`, `..`, a directive's marker, a term and an item, and inside a line (added 2026-12-25, after Ω read such lines as text) |
 
 ## `adoc/handwritten/`: hand-written AsciiDoc
 

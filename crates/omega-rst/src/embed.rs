@@ -939,7 +939,7 @@ impl Embedder<'_> {
             }
             COMMENT => {
                 let text = self.raw_block(node);
-                if text.trim() == ".." {
+                if text.trim_matches(is_blank_char) == ".." {
                     return;
                 }
                 if self.annotates_a_list(node) && self.list_after(node) {

@@ -2120,7 +2120,9 @@ it gave before (`commonmark-2` and `rst-2` stand):
   is its address alone, or whose end-string is on a later line. `..` with an
   indented line under it is a comment with a body, not the empty comment.
   Form feeds and vertical tabs after an empty comment's `..`, or on a line of
-  their own under it, have an entry, since docutils reads them as spaces.
+  their own under it, have an entry, since docutils reads them as spaces. So
+  have the other [unusual spaces](#carriers-implemented-v0) at the end of a line
+  or alone on one.
 
 **What it doesn't cover.** A construct the writer doesn't write (a locked
 block, a tab of which only part is indentation, a bare carriage return as a
@@ -2780,6 +2782,25 @@ meaning something else with nothing reported.)
   `tasks/closed/261201-move-tab-indented-block-refused.md`). The columns of
   a container's prefix are counted the same way, so a tab on a list marker's
   own line is read at its column too.
+
+**Unusual spaces in rST** (asked for by the user, 2026-12-25; the rules are
+`decided (cycle)`, `tasks/closed/261224-rst-unicode-blank-lines.md`). docutils
+strips white space of any kind from the end of every line before it parses, the
+no-break, thin and ideographic spaces included. Ω reads rST the same way:
+
+- A line that holds nothing else is blank. It ends a paragraph, and between two
+  list items it makes the list a loose one.
+- At the end of a line such a space isn't part of the text, and `::`, `..`, an
+  underline or a directive's marker before it is read as if it weren't there.
+  A block kept as rST text keeps the character in its raw text.
+- At the start of a line, or inside it, it is text, and it doesn't indent.
+- The file keeps its bytes. A style's residual stores the characters as spacing.
+
+*Observed* (docutils 0.23): 26 shapes of document, with each of 17 such
+characters or a sample of them, have docutils' outline
+(`crates/omega-rst/tests/unusual_spaces.rs` pins most of them). Not covered: a
+character that Python ends a line at, such as U+0085 or U+2028, at the end of a
+line or inside it. docutils breaks the line there and Ω doesn't.
 
 **A code block's language in rST** (**decided**, user, 2026-12-08: encode it,
 as the native directive argument;

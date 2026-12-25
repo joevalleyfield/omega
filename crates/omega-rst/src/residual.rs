@@ -26,6 +26,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::Rst;
 use crate::block::list::enumerator_text;
 use crate::project::QUOTE_INDENT;
+use crate::text::{is_blank_char, is_trailing_blank};
 
 /// One node of a document's meaning, as [`Tree::semantic`] gives it.
 pub type Meaning = [(usize, Kind, BTreeMap<String, String>)];
@@ -602,8 +603,9 @@ fn blank(c: char) -> bool {
     c == ' ' || c == '\t'
 }
 
+/// Whether docutils reads `line` as blank: it strips white space of any kind.
 fn is_blank_line(line: &str) -> bool {
-    line.chars().all(blank)
+    line.chars().all(is_blank_char)
 }
 
 /// What docutils reads as spacing: it takes a form feed and a vertical tab
@@ -857,7 +859,11 @@ impl<'a> Walk<'a> {
             node,
             Choice::TrailingSpace,
             Value::Layout(String::new()),
-            |rest| Some(Value::Layout(run(line_of(rest), blank).to_owned())),
+            |rest| {
+                Some(Value::Layout(
+                    run(line_of(rest), is_trailing_blank).to_owned(),
+                ))
+            },
         )?;
         let Value::Layout(text) = value else {
             return Err(self.wrong_type());
@@ -922,6 +928,8 @@ impl<'a> Walk<'a> {
             let leading = run(line, blank).len();
             let prefix = match next {
                 Next::Text => leading,
+                // An empty line, which may hold white space of any kind.
+                Next::Starts("") => run(line, is_blank_char).len(),
                 // The text's own leading spaces are not the prefix.
                 Next::Starts(content) => leading.checked_sub(run(content, blank).len())?,
             };
@@ -1026,7 +1034,9 @@ impl<'a> Walk<'a> {
                         .next()
                         .is_some_and(|l| !is_spacing_line(l) && run(l, blank).len() > indent);
                     Some(Value::Flag(
-                        line.trim() == ".." && run(line, blank).len() == indent && !body,
+                        line.trim_matches(is_blank_char) == ".."
+                            && run(line, blank).len() == indent
+                            && !body,
                     ))
                 },
             )?;
@@ -1167,7 +1177,7 @@ impl<'a> Walk<'a> {
                 at,
                 Some(Value::Name(predicted)),
                 |rest| {
-                    let line = line_of(rest).trim_end_matches(blank);
+                    let line = line_of(rest).trim_end_matches(is_trailing_blank);
                     match line {
                         ":" => Some(Value::Name("partial")),
                         "" => Some(Value::Name("expanded")),
@@ -1235,7 +1245,7 @@ impl<'a> Walk<'a> {
         };
         let at = self.place(node, Choice::Transition);
         let value = self.choose_at(node, Choice::Transition, at, predicted, |rest| {
-            let line = line_of(rest).trim_end_matches(blank);
+            let line = line_of(rest).trim_end_matches(is_trailing_blank);
             (line.chars().count() >= 4 && punctuation_run(line).is_some())
                 .then(|| Value::Rule(line.to_owned()))
         })?;
@@ -1280,7 +1290,7 @@ impl<'a> Walk<'a> {
                     at,
                     Some(Value::Name("expanded")),
                     |rest| {
-                        (line_of(rest).trim_end_matches(blank) == "::")
+                        (line_of(rest).trim_end_matches(is_trailing_blank) == "::")
                             .then_some(Value::Name("expanded"))
                     },
                 )?;
@@ -1351,7 +1361,9 @@ impl<'a> Walk<'a> {
             at,
             spec.map(|(_, over)| Value::Flag(over)),
             |rest| {
-                let line = line_of(rest).trim_matches(blank);
+                let line = line_of(rest)
+                    .trim_start_matches(blank)
+                    .trim_end_matches(is_trailing_blank);
                 Some(Value::Flag(punctuation_run(line).is_some()))
             },
         )?;
@@ -1408,7 +1420,7 @@ impl<'a> Walk<'a> {
             at,
             spec.map(|(mark, _)| Value::Mark(mark)),
             |rest| {
-                let line = line_of(rest).trim_end_matches(blank);
+                let line = line_of(rest).trim_end_matches(is_trailing_blank);
                 punctuation_run(line).map(Value::Mark)
             },
         )?;

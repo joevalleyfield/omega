@@ -344,11 +344,12 @@ pub(crate) fn raw(kind: SyntaxKind) -> rowan::SyntaxKind {
 pub(crate) struct SrcLine<'a> {
     /// Byte offset of the line in the source.
     pub(crate) start: usize,
-    /// Leading spaces and tabs (the whole line, if it's whitespace-only).
+    /// Leading spaces and tabs, or the whole line, if it holds only white
+    /// space of any kind.
     pub(crate) indent: &'a str,
     /// Everything between leading and trailing whitespace.
     pub(crate) body: &'a str,
-    /// Trailing spaces and tabs.
+    /// White space of any kind at the end.
     pub(crate) trailing: &'a str,
     /// `\n`, `\r\n`, `\r`, or empty on a final line without one.
     pub(crate) ending: &'a str,
@@ -356,10 +357,16 @@ pub(crate) struct SrcLine<'a> {
 
 impl<'a> SrcLine<'a> {
     fn new(start: usize, line: Line<'a>) -> Self {
-        let ws = [' ', '\t'];
-        let rest = line.content.trim_start_matches(ws);
+        // docutils strips every line of all that Python calls white space at
+        // its end before it parses, so a line of nothing else is blank. Only
+        // spaces and tabs indent.
+        let rest = if line.content.chars().all(text::is_blank_char) {
+            ""
+        } else {
+            line.content.trim_start_matches(BLANKS)
+        };
         let indent = &line.content[..line.content.len() - rest.len()];
-        let body = rest.trim_end_matches(ws);
+        let body = rest.trim_end_matches(text::is_trailing_blank);
         Self {
             start,
             indent,
