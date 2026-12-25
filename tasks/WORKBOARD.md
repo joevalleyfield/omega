@@ -874,6 +874,7 @@ Markdown round trips).
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
 - **[`261224-rst-unicode-blank-lines`]** A line that docutils reads as blank is read as blank, or the difference is reported.
+- **[`261224-settle-conflicts-in-block-view`]** In a conflict the page names each place in plain words and shows the page's text and the file's, with the text both started from. For each place the p...
 - **[`261224-three-way-merge`]** README, "Merging two edits of one document": `merge3`, `save-view --base` and a git merge driver, with the laws there. The block view merging in place...
 <!-- WORKBOARD:NOW:END -->
 
@@ -908,6 +909,7 @@ Markdown round trips).
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
   - `261224-rst-unicode-blank-lines`: A line that docutils reads as blank is read as blank, or the difference is reported. (related `261205-rst-view-silent-meaning-changes`, `261224-views-drop-list-spacing-and-link-names`)
+  - `261224-settle-conflicts-in-block-view`: In a conflict the page names each place in plain words and shows the page's text and the file's, with the text both started from. For each place the p... (related `261224-three-way-merge`, `261018-block-view-skeleton`)
   - `261224-three-way-merge`: README, "Merging two edits of one document": `merge3`, `save-view --base` and a git merge driver, with the laws there. The block view merging in place... (related `261214-save-whole-edited-view`, `261018-block-view-skeleton`, `261222-edit-journal`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
