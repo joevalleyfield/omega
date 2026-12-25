@@ -3,7 +3,7 @@ FKA:
 AKA: merge3; save-view --base; merge driver; stale view
 Legacy index:
 
-keywords: merge, views, sessions, agents, git, conflict
+keywords: merge, views, sessions, agents, git, conflict, historical
 
 Parent: `261011-omega-requirements`
 Depends on:
@@ -39,6 +39,9 @@ All three observations lack the same thing, a base to compare both texts with.
 - `cargo test -p omega-cli --test merge`: 17 pass (corpus laws, 560 merges of separate edits, cross-format pairs, each conflict code, a real `git merge` through the driver).
 - Against `git merge-file` on 835 real edit pairs from this repository's history: 354 merged by both, byte for byte the same; 66 by Ω alone; 3 by git alone; 412 by neither. Merged texts of several were read by eye. The script was a throwaway.
 - The `scripts/check.sh` steps pass, run separately. Two block-view tests that signal processes hang in the agent's sandbox and pass outside it.
+
+## Closure
+Closed 2026-12-24 (`decided (cycle)`): the four pieces asked for are built, with the block view's conflicts settled place by place. The two limits seen while settling moved to `261224-append-skips-merge-check`. The moved block is in README's "Known limits".
 
 ## Open Fronts
 - The block view merges changes to different blocks by itself (`crates/omega-block-view/tests/wire.rs`, `follow_merges_a_change_to_another_block_and_undo_keeps_it`). A conflict there is settled place by place since `261224-settle-conflicts-in-block-view`.

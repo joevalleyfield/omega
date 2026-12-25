@@ -875,7 +875,6 @@ Markdown round trips).
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
 - **[`261224-append-skips-merge-check`]** Text that arrives by an append is kept without a question where it reads as it did in the file, and is shown as a conflict where it doesn't.
 - **[`261224-rst-unicode-blank-lines`]** A line that docutils reads as blank is read as blank, or the difference is reported.
-- **[`261224-three-way-merge`]** README, "Merging two edits of one document": `merge3`, `save-view --base` and a git merge driver, with the laws there. The block view merging in place...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -910,7 +909,6 @@ Markdown round trips).
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
   - `261224-append-skips-merge-check`: Text that arrives by an append is kept without a question where it reads as it did in the file, and is shown as a conflict where it doesn't. (related `261224-three-way-merge`, `261224-settle-conflicts-in-block-view`, `261018-block-view-skeleton`)
   - `261224-rst-unicode-blank-lines`: A line that docutils reads as blank is read as blank, or the difference is reported. (related `261205-rst-view-silent-meaning-changes`, `261224-views-drop-list-spacing-and-link-names`)
-  - `261224-three-way-merge`: README, "Merging two edits of one document": `merge3`, `save-view --base` and a git merge driver, with the laws there. The block view merging in place... (related `261214-save-whole-edited-view`, `261018-block-view-skeleton`, `261222-edit-journal`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -923,6 +921,7 @@ Markdown round trips).
 
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261224-views-drop-list-spacing-and-link-names`]** A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write.
+- **[`261224-three-way-merge`]** *Observed*, 2026-12-24, `merge3`, `save-view --base` and `merge-driver`:
 - **[`261224-settle-conflicts-in-block-view`]** *Observed*, 2026-12-24:
 - **[`261224-print-in-style`]** Built 2026-12-24. README, "Printing a document in a style".
 - **[`261224-headings-through-views`]** *Observed*, 2026-12-24:
@@ -931,5 +930,4 @@ Markdown round trips).
 - **[`261221-pin-parser-forks`]** - observed (2026-12-21): `scripts/check.sh` passed with both pins.
 - **[`261221-cli-read-one-block`]** Observed on 2026-12-21.
 - **[`261220-omega-adoc-stage-0`]** - `omega roundtrip adoc`: 6/6 exact (corpus and dogfood; 189 skipped).
-- **[`261220-omega-adoc-sem`]** - `cargo test -p omega-adoc`: 23 unit tests (11 new for the embedder: section levels with and without a document title, 
 <!-- WORKBOARD:CLOSED:END -->

@@ -1069,7 +1069,7 @@ be removed unless the edited view reads them as one list too.
 ### Merging two edits of one document (proposed)
 
 *Proposed*, asked for by the user (2026-12-24); the rules are
-`decided (cycle)` (`tasks/open/261224-three-way-merge.md`). This is the
+`decided (cycle)` (`tasks/closed/261224-three-way-merge.md`). This is the
 three-way merge that [Sessions](#sessions) proposes for detached views: two
 writers start from one text, the *base*, and each changes a copy. Without the
 base, a program that sees two different texts can't tell what one writer
