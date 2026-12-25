@@ -26,8 +26,8 @@ mod task;
 
 pub use add::AddError;
 pub use merge::{
-    Clash, Compared, Conflict, Markers, Meeting, Merged, Pick, Place, SettleError, Unmerged,
-    compare3, merge3, settle3,
+    Added, Clash, Compared, Conflict, Markers, Meeting, Merged, Pick, Place, SettleError, Unmerged,
+    append3, compare3, merge3, settle3,
 };
 pub use put::{PutError, Via};
 pub use replace::{Change, ReplaceError};

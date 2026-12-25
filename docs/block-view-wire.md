@@ -225,12 +225,12 @@ text as last read or written (the server's idea of what is saved):
 - **Unchanged:** nothing happens (`changed` false).
 - **Changed, no unsaved edits:** the session takes the file's text.
 - **Changed by an append, with unsaved edits:** the session keeps its edits and
-  takes the appended text after them. Undo history stays, and each older text
-  gets the appended text too, so undoing an edit doesn't drop what arrived.
+  takes the appended text after them, if the result reads as both have it
+  (README, "Text that only arrives"). Otherwise the append is a change like any
+  other, below.
 - **Changed in other blocks than the unsaved edits:** both are kept
   ([merging two edits](../README.md#merging-two-edits-of-one-document-proposed)),
-  in the page only: the file is not written. Each older text gets what arrived
-  too, by the same merge; if one can't, undo history is cleared.
+  in the page only: the file is not written.
 - **Changed otherwise, with unsaved edits** (the same block, say): a conflict; neither side is touched
   and `conflict` is true until the places are settled (`/settle`, below), the
   page takes the file's version (`/take`, below) or it undoes all its edits.
@@ -238,10 +238,11 @@ text as last read or written (the server's idea of what is saved):
 
 The text is written as the smallest replacement, so blocks that did not change
 keep their ids. When the session takes the file's text on its own, undo history
-is cleared (an older text would write over what arrived). It is also cleared
-after an append if the older texts and the saved one don't end the same way, in
-a newline or not, since the appended text could join a line. The page asks about
-once a second.
+is cleared (an older text would write over what arrived). When it keeps unsaved
+edits, each older text gets what arrived by the same two rules, so undoing an
+edit doesn't drop it. One that can't is left out of the history, and so are
+those before it if it is the text a settled conflict goes back to. The page asks
+about once a second.
 
 ### Settling a conflict
 
@@ -307,8 +308,8 @@ With `ids` naming a block (the first, if several), the run goes only *through*
 that block: the command gets `OMEGA_SEND_AT`, a byte offset in the saved text,
 meaning "do the work for the text before this point and put the result here".
 Without `ids` the variable is not set. A result inserted mid-file is not an
-append, so `/follow` takes it in only when the page has no unsaved edits, and
-otherwise reports a conflict.
+append, so when the page has unsaved edits `/follow` merges it as a change to
+other blocks, or reports a conflict.
 
 The offset is the start of the first line after the block that has text. A line
 holding nothing but spaces, tabs, form feeds or vertical tabs is blank, and LF,

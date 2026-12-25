@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use omega_core::{
-    Canon, Change, Clash, Diagnosis, Embed, Enclose, Id, Kind, Meeting, NodeId, Pick, Place,
+    Added, Canon, Change, Clash, Diagnosis, Embed, Enclose, Id, Kind, Meeting, NodeId, Pick, Place,
     ReplaceError, Retype, Session, SettleError, WriteError, compare3, settle3,
 };
 use omega_md::Panache;
@@ -602,13 +602,13 @@ fn send<E: Embed + Clone>(
 /// Bring the session up to the file when another writer changed it (an agent
 /// appending a result). With no unsaved edits the session takes the file's
 /// text. With unsaved edits it takes what was appended, if the change is only
-/// an append, or merges the two if they changed different blocks, and
-/// otherwise leaves both alone and reports a conflict. Either
-/// way the text is written as the smallest replacement, so the blocks that
+/// an append and reads as both have it, or merges the two if they changed
+/// different blocks, and otherwise leaves both alone and reports a conflict.
+/// Either way the text is written as the smallest replacement, so the blocks that
 /// did not change keep their ids and the selection stays. Taking the file's
 /// text starts undo over, because an older text would write over what arrived.
-/// Merging keeps it, with what arrived put into each older text, unless one of
-/// them can't take it.
+/// Otherwise undo is kept, with what arrived put into each older text, without
+/// those that can't take it.
 fn follow<E: Embed + Clone>(
     session: &mut Session<E>,
     history: &mut Vec<UndoStep>,
@@ -647,29 +647,28 @@ fn follow<E: Embed + Clone>(
         return say(false, None, "", "null", "");
     }
     let mine = session.flush().to_owned();
-    let mut appended = None;
-    let mut merged = false;
-    // Both changes, if they are to different blocks. A block that holds
-    // changes of both is left for a person to look at.
-    let compare = |base: &str, page: &str| compare3(session.embedder(), base, page, &now);
-    let merge = |base: &str, page: &str| {
-        let compared = compare(base, page);
+    let reader = session.embedder();
+    let keeps_edits = mine != file.disk;
+    let mut added = now
+        .strip_prefix(file.disk.as_str())
+        .filter(|_| keeps_edits)
+        .map(|added| Added::new(reader, &file.disk, added));
+    // Both changes, if what arrived is an append that reads as both have it,
+    // or if they are to different blocks. A block that holds changes of both
+    // is left for a person to look at, unless it only went on at its end.
+    let mut bring = |page: &str| {
+        if let Some(text) = added.as_mut().and_then(|added| added.onto(page)) {
+            return Ok(text);
+        }
+        let compared = compare3(reader, &file.disk, page, &now);
         match compared.merge {
             Ok(merged) if compared.places.is_empty() => Ok(merged.text),
             other => Err((compared.places, other.err())),
         }
     };
-    let target = if mine == file.disk {
-        now.clone()
-    } else if let Some(added) = now.strip_prefix(file.disk.as_str()) {
-        appended = Some(added.to_owned());
-        format!("{mine}{added}")
-    } else {
-        match merge(&file.disk, &mine) {
-            Ok(both) => {
-                merged = true;
-                both
-            }
+    let target = if keeps_edits {
+        match bring(&mine) {
+            Ok(both) => both,
             Err((places, refused)) => {
                 let message = if places.is_empty() {
                     let near = refused
@@ -678,7 +677,7 @@ fn follow<E: Embed + Clone>(
                         .filter(|e| !e.is_empty())
                         .map_or_else(String::new, |e| format!(", near “{e}”"));
                     format!(
-                        "The file and the page both changed. No block was changed by both, but put together the text would read differently than either has it{near}, so there is no place to choose at. Take the file's version or undo your edits."
+                        "The file and the page both changed. No block was changed by both, but put together the text would read differently than either has it{near}, so there is no place to choose at. Go on editing until the two fit, take the file's version or undo your edits."
                     )
                 } else {
                     "The file and the page both changed the same place. Choose what to keep, take the file's version or undo your edits.".to_owned()
@@ -691,34 +690,32 @@ fn follow<E: Embed + Clone>(
                 return say(false, Some(&details), &message, "null", "");
             }
         }
+    } else {
+        now.clone()
     };
-    // The older texts with what arrived, so that undoing an edit keeps it.
-    let older: Option<Vec<String>> = merged
-        .then(|| {
-            let texts = history.iter().map(|h| merge(&file.disk, &h.text).ok());
-            texts.collect()
-        })
-        .flatten();
+    // What each older text becomes, from the latest back, so that undoing an
+    // edit keeps what arrived. One that can't take it is left out, and with
+    // the text a settled conflict goes back to, so is all before it: that
+    // lacks the file's changes, and nothing would say so.
+    let mut older = Vec::new();
+    for step in history.iter().rev().filter(|_| keeps_edits) {
+        match bring(&step.text) {
+            Ok(text) => older.push(Some(text)),
+            Err(_) if step.settled.is_some() => break,
+            Err(_) => older.push(None),
+        }
+    }
     match write_text(session, &target) {
         Ok(call) => {
-            // An older text gets what arrived too, unless it ends differently
-            // from the saved one, where the new text could join its last line.
-            let newline = file.disk.ends_with('\n');
-            match appended {
-                Some(added) if history.iter().all(|h| h.text.ends_with('\n') == newline) => {
-                    for step in history.iter_mut() {
-                        step.text.push_str(&added);
-                    }
+            history.drain(..history.len() - older.len());
+            let mut older = older.into_iter().rev();
+            history.retain_mut(|step| match older.next().flatten() {
+                Some(text) => {
+                    step.text = text;
+                    true
                 }
-                _ => match older {
-                    Some(older) => {
-                        for (step, text) in history.iter_mut().zip(older) {
-                            step.text = text;
-                        }
-                    }
-                    None => history.clear(),
-                },
-            }
+                None => false,
+            });
             file.disk = now;
             let state = state(session, path, format, history.len());
             say(true, None, "", &state, &quote(&call))

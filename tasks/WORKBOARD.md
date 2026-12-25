@@ -1,7 +1,7 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
-> **Last Sync:** 2026-12-24
+> **Last Sync:** 2026-12-25
 
 ## Current Focus (manual triage)
 
@@ -877,7 +877,6 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
-- **[`261224-append-skips-merge-check`]** Text that arrives by an append is kept without a question where it reads as it did in the file, and is shown as a conflict where it doesn't.
 - **[`261224-rst-unicode-blank-lines`]** A line that docutils reads as blank is read as blank, or the difference is reported.
 <!-- WORKBOARD:NOW:END -->
 
@@ -911,7 +910,6 @@ Markdown round trips).
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
-  - `261224-append-skips-merge-check`: Text that arrives by an append is kept without a question where it reads as it did in the file, and is shown as a conflict where it doesn't. (related `261224-three-way-merge`, `261224-settle-conflicts-in-block-view`, `261018-block-view-skeleton`)
   - `261224-rst-unicode-blank-lines`: A line that docutils reads as blank is read as blank, or the difference is reported. (related `261205-rst-view-silent-meaning-changes`, `261224-views-drop-list-spacing-and-link-names`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
@@ -929,9 +927,9 @@ Markdown round trips).
 - **[`261224-settle-conflicts-in-block-view`]** *Observed*, 2026-12-24:
 - **[`261224-print-in-style`]** Built 2026-12-24. README, "Printing a document in a style".
 - **[`261224-headings-through-views`]** *Observed*, 2026-12-24:
+- **[`261224-append-skips-merge-check`]** *Observed*, 2026-12-25:
 - **[`261222-residual-refused-shapes`]** `cargo run --release -p omega-cli --example residual_sweep -- DIR...`; `scripts/check.sh`.
 - **[`261222-md-text-missing-from-meaning`]** Every row of the first table is either held in the meaning and carried through rST and back, or reported with a stable loss code.
 - **[`261221-pin-parser-forks`]** - observed (2026-12-21): `scripts/check.sh` passed with both pins.
 - **[`261221-cli-read-one-block`]** Observed on 2026-12-21.
-- **[`261220-omega-adoc-stage-0`]** - `omega roundtrip adoc`: 6/6 exact (corpus and dogfood; 189 skipped).
 <!-- WORKBOARD:CLOSED:END -->

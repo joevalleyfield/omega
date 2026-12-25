@@ -1117,7 +1117,10 @@ changes it, or deletes it, and adds pieces between them.
 mean what it meant in the side it came from (one that holds changes of both,
 rule 4, must still be the same kind of block) and stand in the same kind of
 container, and pieces that were neighbours in a side must still be joined or
-separated as they were there. Otherwise the merge is refused as
+separated as they were there. A piece replaced by one of another kind (a list
+item by a paragraph) has no such neighbours on the other side, and is set apart
+from what that side added beside it by a blank line. Where both sides changed one
+gap, the one with more line endings is kept. Otherwise the merge is refused as
 `merge/reads-differently`. That is how a list whose bullets one side changed,
 while the other added an item with the old bullet, is caught and not split
 silently in two.
@@ -1142,7 +1145,25 @@ each piece picked must read as it did in the side it came from. If it doesn't,
 nothing is settled and the reason is `merge/reads-differently`. A respelling
 that has to give way to a pick is reported, as in a merge.
 
+**Text that only arrives.** `decided (cycle)`, 2026-12-25
+(`tasks/closed/261224-append-skips-merge-check.md`,
+`crates/omega-block-view/tests/append.rs`). Where THEIRS is the base with text
+added at its end, `append3` puts that text at the end of OURS, byte for byte,
+if the result reads as both have it:
+- each piece of OURS reads as it did there, or as THEIRS has it where the added
+  text changed it (a paragraph that goes on) and OURS didn't;
+- a piece that both changed holds both changes, on different words, with
+  neither changing how the other's part reads; and
+- the added pieces follow, and each reads, and opens a list or goes on with
+  one, as it does in THEIRS.
+
+It gives nothing otherwise, and then the merge decides. It is for text that is
+still being written, and takes two things that the merge asks about. Blocks that
+OURS added at the end stay before what arrives, so no order is in doubt. And a
+block that OURS changed near its start can go on growing at its end.
+
 **Laws.**
+- `append3(b, b, a) = b + a`, and any text `append3(b, o, a)` gives is `o + a`.
 - `merge3(b, b, t) = t` and `merge3(b, o, b) = o`, byte for byte, where all
   three are in one format.
 - `merge3(b, x, x) = x`.
@@ -3937,12 +3958,22 @@ wrong block.
 
 *Built in the skeleton, proposed (assistant, 2026-11-26):* when another writer
 only appended and the page has unsaved edits, the edits stay, with their undo
-steps. When they changed different blocks, both changes stay, in the page, by
+steps, if the text reads as both have it ([text that only
+arrives](#merging-two-edits-of-one-document-proposed)). Otherwise the two are merged. When they changed different blocks, both changes stay, in the page, by
 the rules of [merging two edits](#merging-two-edits-of-one-document-proposed),
 and undo takes back the page's edits alone (`decided (cycle)`, 2026-12-24).
 When that conflicts, or one block would hold changes of both, neither is
 touched, and the page shows the conflict. Nothing is written to the file until
 the user saves or sends.
+
+What arrived goes into each older text of the undo history by the same rules,
+so undoing an edit doesn't drop it. An older text that can't take it, such as
+one with a code fence typed but not yet closed, is left out of the history, and
+undo goes to the one before it. If that text is the one a settled conflict goes
+back to, the texts before it are left out too: they lack the file's changes, and
+nothing would say so (`decided (cycle)`, 2026-12-25,
+`tasks/closed/261224-append-skips-merge-check.md`; tests `an_older_text_*` in
+`crates/omega-block-view/tests/wire.rs`).
 
 **Settling a conflict** (`decided (cycle)`, 2026-12-24,
 `tasks/closed/261224-settle-conflicts-in-block-view.md`; tests

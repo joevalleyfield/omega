@@ -2,7 +2,8 @@
 //! document"): three texts in one format, the base and two edits of it, are
 //! cut into pieces at line starts, aligned piece by piece, and put together
 //! again. The result is read back, and refused unless it says what the pieces
-//! said where they came from. [`compare3`] also lists the places that need a
+//! said where they came from. [`append3`] gives text added at the end of the
+//! base the same check without merging. [`compare3`] also lists the places that need a
 //! decision, and [`settle3`] merges with one made for each.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -665,6 +666,20 @@ fn weave(b: &[&str], o: &[&str], t: &[&str]) -> Option<String> {
     Some(out)
 }
 
+/// Whether `read` holds the changes that `ours` and `theirs` each made to
+/// `base`, on different words, and is made of the parts (text, emphasis, a
+/// link) that they made it of.
+fn grew_apart(base: &Piece, ours: &Piece, theirs: &Piece, read: &Piece) -> bool {
+    let parts = |piece: &Piece| -> Vec<String> {
+        let rows = piece.says.iter();
+        rows.map(|row| format!("{} {:?}\n", row.0, row.1)).collect()
+    };
+    let [b, o, t] = [base, ours, theirs].map(parts);
+    let [b, o, t] = [&b, &o, &t].map(|p| p.iter().map(String::as_str).collect::<Vec<_>>());
+    merge_words(&base.body, &ours.body, &theirs.body).as_ref() == Some(&read.body)
+        && weave(&b, &o, &t) == Some(parts(read).concat())
+}
+
 /// What one of the two sides did to a value they share.
 fn either<'v, T: PartialEq + ?Sized>(base: &'v T, ours: &'v T, theirs: &'v T) -> &'v T {
     if ours == base { theirs } else { ours }
@@ -939,14 +954,20 @@ impl Merger<'_> {
     }
 
     /// The gap after base piece `at`, where OURS and THEIRS have these
-    /// pieces for it.
+    /// pieces for it. If both changed it, the one with more line endings, so
+    /// that neither side's blocks run together.
     fn gap(&self, at: usize, ours: usize, theirs: usize) -> String {
-        either(
-            self.base[at].gap.as_str(),
-            &self.sides[0][ours].gap,
-            &self.sides[1][theirs].gap,
-        )
-        .to_owned()
+        let base = self.base[at].gap.as_str();
+        let (ours, theirs) = (&self.sides[0][ours].gap, &self.sides[1][theirs].gap);
+        let lines = |gap: &str| gap.matches('\n').count();
+        let kept = if ours != base && theirs != base && lines(ours) > lines(theirs) {
+            ours
+        } else if ours != base && theirs != base && lines(ours) < lines(theirs) {
+            theirs
+        } else {
+            either(base, ours, theirs)
+        };
+        kept.to_owned()
     }
 
     /// Pieces `new` of `side` in place of base piece `at`, which the other
@@ -961,7 +982,10 @@ impl Merger<'_> {
         for &i in new {
             self.take(side, i, (i == last).then(|| gap.clone()));
         }
-        if new.len() == 1
+        // One of another kind doesn't stand where the old one stood: what the
+        // other side put beside that may need a blank line before this.
+        if let &[one] = new
+            && self.sides[side][one].is_like(&self.sides[1 - side][kept])
             && let Some(Out::Piece(placed)) = self.out.last_mut()
         {
             placed.of[1 - side] = Some(kept);
@@ -1200,10 +1224,9 @@ impl Merger<'_> {
         (parts, conflicts)
     }
 
-    /// Whether `text`, read again, says what its pieces said; else where it
-    /// first doesn't.
-    fn check<E: Embed + ?Sized>(&self, reader: &E, text: &str) -> Result<(), Conflict> {
-        let (_, read) = cut(reader, text);
+    /// Whether the pieces of the text, read again, say what the pieces placed
+    /// said; else where they first don't.
+    fn check(&self, read: &[Piece]) -> Result<(), Conflict> {
         let placed: Vec<&Placed> = self
             .out
             .iter()
@@ -1275,14 +1298,9 @@ impl<'a, E: Embed + ?Sized> Cuts<'a, E> {
         }
     }
 
-    fn run(
-        &self,
-        by_words: bool,
-        picks: &BTreeMap<Site, Pick>,
-    ) -> (Vec<(Site, Place)>, Result<Merged, Unmerged>) {
+    fn merger<'m>(&'m self, by_words: bool, picks: &'m BTreeMap<Site, Pick>) -> Merger<'m> {
         let [base, ours, theirs] = &self.pieces;
-        let [base_head, our_head, their_head] = &self.heads;
-        let mut merger = Merger {
+        Merger {
             base,
             sides: [ours, theirs],
             edits: [edits(base, ours), edits(base, theirs)],
@@ -1292,7 +1310,75 @@ impl<'a, E: Embed + ?Sized> Cuts<'a, E> {
             out: Vec::new(),
             line: 1,
             merged: Merged::default(),
-        };
+        }
+    }
+
+    /// Whether `text`, which is OURS and then what THEIRS has after the base,
+    /// reads as both have it ([`append3`]).
+    fn appends(&self, text: &str) -> bool {
+        let [base, ours, theirs] = &self.pieces;
+        let bare = text.strip_prefix(lock::BYTE_ORDER_MARK).unwrap_or(text);
+        let (head, read) = cut(self.reader, bare);
+        // Text before the first piece isn't read, so its bytes have to be
+        // those of one side.
+        let [base_head, our_head, their_head] = self.heads.each_ref().map(|h| h.trim());
+        let one_head = our_head == base_head || their_head == base_head;
+        if !one_head
+            || head.trim() != *either(&base_head, &our_head, &their_head)
+            || theirs.len() < base.len()
+            || read.len() != ours.len() + theirs.len() - base.len()
+        {
+            return false;
+        }
+        let picks = BTreeMap::new();
+        let mut merger = self.merger(false, &picks);
+        for at in 0..ours.len() {
+            merger.take(0, at, None);
+        }
+        for (at, old) in base.iter().enumerate() {
+            let new = &theirs[at];
+            let arrived = !(old.means(new) && old.opens == new.opens);
+            let (one, kept) = match &merger.edits[0].did[at] {
+                Did::Nothing(j) | Did::Respelled(j) => (*j, true),
+                Did::Changed(new) if new.len() == 1 => (new[0], false),
+                // What went on is gone from OURS, or in several pieces.
+                _ if arrived => return false,
+                _ => continue,
+            };
+            if !arrived {
+                continue;
+            }
+            if !kept && !grew_apart(old, &ours[one], new, &read[one]) {
+                return false;
+            }
+            let Out::Piece(placed) = &mut merger.out[one] else {
+                unreachable!("only pieces were placed");
+            };
+            if kept {
+                placed.like = vec![(1, at)];
+            } else {
+                placed.like.push((1, at));
+                placed.woven = true;
+            }
+        }
+        for at in base.len()..theirs.len() {
+            // A list of THEIRS that goes on with one of OURS is another list.
+            if !theirs[at].opens_like(&read[ours.len() + at - base.len()]) {
+                return false;
+            }
+            merger.take(1, at, None);
+        }
+        merger.check(&read).is_ok()
+    }
+
+    fn run(
+        &self,
+        by_words: bool,
+        picks: &BTreeMap<Site, Pick>,
+    ) -> (Vec<(Site, Place)>, Result<Merged, Unmerged>) {
+        let base = &self.pieces[0];
+        let [base_head, our_head, their_head] = &self.heads;
+        let mut merger = self.merger(by_words, picks);
         // Text that no piece holds and two sides changed would be lost.
         let mut head = either(base_head, our_head, their_head).as_str();
         if our_head != their_head
@@ -1349,7 +1435,7 @@ impl<'a, E: Embed + ?Sized> Cuts<'a, E> {
             })
             .collect();
         let bare = text.strip_prefix(lock::BYTE_ORDER_MARK).unwrap_or(&text);
-        let result = match merger.check(self.reader, bare) {
+        let result = match merger.check(&cut(self.reader, bare).1) {
             Ok(()) => Ok(Merged {
                 text,
                 ..merger.merged
@@ -1393,6 +1479,49 @@ pub fn merge3<E: Embed + ?Sized>(
     Cuts::new(reader, [base, ours, theirs])
         .merge(&BTreeMap::new())
         .1
+}
+
+/// Text that another writer added at the end of a base, to put at the end of
+/// other edits of that base ([`append3`]), with the base read once for all.
+pub struct Added<'a, E: ?Sized> {
+    base: &'a str,
+    added: &'a str,
+    /// With nothing in the place of OURS until there is one.
+    cuts: Cuts<'a, E>,
+}
+
+impl<'a, E: Embed + ?Sized> Added<'a, E> {
+    pub fn new(reader: &'a E, base: &'a str, added: &'a str) -> Self {
+        let cuts = Cuts::new(reader, [base, "", &format!("{base}{added}")]);
+        Self { base, added, cuts }
+    }
+
+    /// [`append3`] for this text and `ours`.
+    pub fn onto(&mut self, ours: &str) -> Option<String> {
+        let text = format!("{ours}{}", self.added);
+        if ours != self.base {
+            let bare = ours.strip_prefix(lock::BYTE_ORDER_MARK).unwrap_or(ours);
+            (self.cuts.heads[1], self.cuts.pieces[1]) = cut(self.cuts.reader, bare);
+            if !self.cuts.appends(&text) {
+                return None;
+            }
+        }
+        Some(text)
+    }
+}
+
+/// `ours` with `added` at its end, where another writer added that to the end
+/// of `base`, if it reads as both have it: each piece of `ours` as there, or
+/// as the addition changed it in `base`, and each added piece as it does
+/// after `base`. `None` if it doesn't; [`merge3`] may still merge the two.
+#[must_use]
+pub fn append3<E: Embed + ?Sized>(
+    reader: &E,
+    base: &str,
+    ours: &str,
+    added: &str,
+) -> Option<String> {
+    Added::new(reader, base, added).onto(ours)
 }
 
 /// [`merge3`], with the places that need a decision or a look.

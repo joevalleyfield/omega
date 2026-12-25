@@ -543,6 +543,17 @@ test('a conflict with no place says why, and still offers the file\'s version', 
   assert(await evaluate(`state.text`) === theirs, 'the file\'s text');
 }, '- one\n- two\n');
 
+test('an append that would split a changed list says why, and arrives once the edit is undone', async ({ port, file }) => {
+  await loadPage(port);
+  await evaluate(`(async () => { await post('/op', { ids: state.tree.id, op: 'text', text: 'Intro.\\n\\n* one\\n* two\\n' }); state = inPage(await (await fetch('/state')).json()); render(); })()`);
+  appendFileSync(file, '- three\n');
+  await waitFor('the panel', () => evaluate(`/near “- three”.*Go on editing/.test(document.getElementById('conflict').textContent)`), 4000);
+  assert(await evaluate(`state.text`) === 'Intro.\n\n* one\n* two\n', 'the page is as it was');
+  await evaluate(`document.getElementById('undo').click()`);
+  await panelGone();
+  await waitFor('the appended item', () => evaluate(`state.text === 'Intro.\\n\\n- one\\n- two\\n- three\\n'`), 4000);
+}, 'Intro.\n\n- one\n- two\n');
+
 test('a change to the file keeps the caret in the block being edited', async ({ port, file }) => {
   await loadPage(port);
   await focusLeaf(0, 5);

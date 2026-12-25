@@ -292,6 +292,29 @@ fn a_list_that_would_split_is_refused() {
 }
 
 #[test]
+fn an_addition_beside_a_block_replaced_by_another_kind_merges() {
+    for reader in [&md() as &dyn Embed, &Rst] {
+        for (base, ours, theirs, want) in [
+            (
+                "P.\n\n- a\n- b\n",
+                "P.\n\nPara.\n",
+                "P.\n\n- zero\n- a\n- b\n",
+                "P.\n\n- zero\n\nPara.\n",
+            ),
+            (
+                "P.\n\nalpha beta\n",
+                "P.\n\n- mine\n",
+                "P.\n\nX.\n\nalpha beta\n",
+                "P.\n\nX.\n\n- mine\n",
+            ),
+        ] {
+            assert_eq!(merged(merge3(reader, base, ours, theirs)), want);
+            assert_eq!(merged(merge3(reader, base, theirs, ours)), want);
+        }
+    }
+}
+
+#[test]
 fn an_edit_that_changes_how_the_next_block_reads_is_refused() {
     let base = "Like this::\n\n   code\n\nEnd.\n";
     let ours = base.replace("this::\n", "this::\n\nAnd more.\n");

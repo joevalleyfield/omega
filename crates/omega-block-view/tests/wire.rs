@@ -858,6 +858,117 @@ fn a_rewrite_after_a_merged_append_can_be_left_by_undoing() {
     assert_eq!(server.text(), theirs);
 }
 
+/// Put `text` in the page as one edit of the whole document.
+fn retype(server: &Server, text: &str) {
+    let whole = id_of(&server.get("/state"), "document", 0);
+    let reply = server.op(&[("op", "text"), ("ids", &whole), ("text", text)]);
+    assert!(ok(&reply), "{reply}");
+}
+
+#[test]
+fn an_append_that_would_split_a_list_is_a_conflict_that_changes_nothing() {
+    let base = "Intro.\n\n- one\n- two\n";
+    for name in ["append-list.md", "append-list.rst"] {
+        let server = Server::start(name, base);
+        let mine = "Intro.\n\n* one\n* two\n";
+        retype(&server, mine);
+        append(&server, "- three\n");
+        let reply = server.request("POST", "/follow", "");
+        assert!(reply.contains("\"conflict\":true"), "{reply}");
+        assert!(reply.contains("\"changed\":false"), "{reply}");
+        assert!(reply.contains("read differently"), "{reply}");
+        assert!(reply.contains("- three"), "{reply}");
+        assert_eq!(server.text(), mine);
+        assert_eq!(undo_steps(&server.get("/state")), 1);
+        assert_eq!(on_disk(&server), format!("{base}- three\n"));
+        assert!(!ok(&server.request("POST", "/save", "")));
+        // The way out: without the edit, the file's text comes in.
+        assert!(ok(&server.undo()));
+        server.request("POST", "/follow", "");
+        assert_eq!(server.text(), format!("{base}- three\n"));
+    }
+}
+
+#[test]
+fn a_streamed_continuation_arrives_beside_an_edit_with_undo_kept() {
+    let server = Server::start("append-stream.md", "One.\n\nThe ans");
+    retype(&server, "Mine.\n\nThe ans");
+    let mut arrived = "The ans".to_owned();
+    for piece in ["wer", " is **4", "2**.\n", "\n- a\n", "- b\n"] {
+        append(&server, piece);
+        arrived.push_str(piece);
+        let reply = server.request("POST", "/follow", "");
+        assert!(reply.contains("\"conflict\":false"), "{piece:?}: {reply}");
+        assert_eq!(server.text(), format!("Mine.\n\n{arrived}"));
+        assert_eq!(undo_steps(&server.get("/state")), 1);
+    }
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), format!("One.\n\n{arrived}"));
+}
+
+#[test]
+fn an_append_lands_after_a_block_the_page_added_at_the_end() {
+    let server = Server::start("append-after-mine.md", "One.\n");
+    retype(&server, "One.\n\nMine.\n");
+    append(&server, "\nThe ans");
+    server.request("POST", "/follow", "");
+    append(&server, "wer.\n");
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":false"), "{reply}");
+    assert_eq!(server.text(), "One.\n\nMine.\n\nThe answer.\n");
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), "One.\n\nThe answer.\n");
+}
+
+#[test]
+fn an_append_that_an_open_fence_would_swallow_can_be_let_in_by_closing_it() {
+    let server = Server::start("append-fence.md", "One.\n\nTwo.\n");
+    retype(&server, "One.\n\n```\nTwo.\n");
+    append(&server, "\nNew.\n");
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":true"), "{reply}");
+    assert_eq!(server.text(), "One.\n\n```\nTwo.\n");
+    retype(&server, "One.\n\n```\nTwo.\n```\n");
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":false"), "{reply}");
+    assert_eq!(server.text(), "One.\n\n```\nTwo.\n```\n\nNew.\n");
+}
+
+#[test]
+fn an_older_text_that_cannot_take_an_append_is_left_out_of_the_undo_history() {
+    let server = Server::start("append-older.md", "One.\n\nTwo.\n");
+    // The page passes through an open fence.
+    retype(&server, "Mine.\n\nTwo.\n");
+    retype(&server, "Mine.\n\n```\nTwo.\n");
+    retype(&server, "Mine.\n\n```\nTwo.\n```\n");
+    append(&server, "\nNew.\n");
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":false"), "{reply}");
+    assert_eq!(undo_steps(&server.get("/state")), 2);
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), "Mine.\n\nTwo.\n\nNew.\n");
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), "One.\n\nTwo.\n\nNew.\n");
+}
+
+#[test]
+fn an_older_text_behind_a_settled_conflict_is_left_out_with_it() {
+    let server = Server::start("append-settled.md", "One.\n\nTwo.\n");
+    retype(&server, "One.\n\n```\nmine\n");
+    let reply = follow_conflict(&server, "One.\n\nTheirs.\n");
+    let settled = settle(&server, &reply, "file");
+    assert!(ok(&settled), "{settled}");
+    retype(&server, "Later.\n\nTheirs.\n");
+    append(&server, "\nNew.\n");
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":false"), "{reply}");
+    // The open fence can't take the append. What came before it lacks the
+    // file's change, and undoing to it would lose that without a word.
+    assert_eq!(undo_steps(&server.get("/state")), 1);
+    assert!(ok(&server.undo()));
+    assert_eq!(server.text(), "One.\n\nTheirs.\n\nNew.\n");
+}
+
 /// Wait until `/follow` reports the send command is no longer running.
 fn wait_for_run(server: &Server) -> String {
     for _ in 0..100 {
