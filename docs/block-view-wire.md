@@ -120,7 +120,8 @@ the state, and nowhere else.
 | `POST /op` | `op`, `ids`, more per action, optional `group` | the action's result (below) |
 | `POST /undo` | | the same shape as an action's result |
 | `POST /take` | | as `/undo`; takes the file's version in a conflict (below) |
-| `POST /follow` | | `{"ok", "changed", "conflict", "message", "commands", "send", "running", "last", "state"}`; takes in a change another writer made to the file (below); `state` is null unless `changed`; `send` is whether the server has a send command, `running` whether it is running, `cancelling` whether Cancel was asked for, `last` how the last run ended (`cancelled` after a cancel) (`done`, `done: LINE`, `failed: LINE`), `preview` what the running command has shown so far (below) |
+| `POST /settle` | `token`, `picks` | as `/undo`; merges the file's change with a choice for each place that conflicts (below) |
+| `POST /follow` | | `{"ok", "changed", "conflict", "message", "commands", "send", "running", "last", "state"}`; takes in a change another writer made to the file (below); `state` is null unless `changed`; `send` is whether the server has a send command, `running` whether it is running, `cancelling` whether Cancel was asked for, `last` how the last run ended (`cancelled` after a cancel) (`done`, `done: LINE`, `failed: LINE`), `preview` what the running command has shown so far (below). In a conflict there are also `token` and `places` (below) |
 | `POST /cancel` | | `{"ok", "message"}`; asks the running send command to stop (below); refused when nothing is running or it was already asked |
 | `POST /send` | optional `ids` | `{"ok", "message"}`; saves the session text to the file, then runs the send command on it in the background; refused with no command, while a run is going, or if the file changed on disk since it was last read |
 | `POST /save` | | `{"ok", "message"}`; writes the session text to the file, or refuses if the file changed since the server last read or wrote it |
@@ -231,8 +232,9 @@ text as last read or written (the server's idea of what is saved):
   in the page only: the file is not written. Each older text gets what arrived
   too, by the same merge; if one can't, undo history is cleared.
 - **Changed otherwise, with unsaved edits** (the same block, say): a conflict; neither side is touched
-  and `conflict` is true until the page takes the file's version (`/take`,
-  below) or undoes all its edits. Saving is refused while it lasts.
+  and `conflict` is true until the places are settled (`/settle`, below), the
+  page takes the file's version (`/take`, below) or it undoes all its edits.
+  Saving is refused while it lasts.
 
 The text is written as the smallest replacement, so blocks that did not change
 keep their ids. When the session takes the file's text on its own, undo history
@@ -240,6 +242,43 @@ is cleared (an older text would write over what arrived). It is also cleared
 after an append if the older texts and the saved one don't end the same way, in
 a newline or not, since the appended text could join a line. The page asks about
 once a second.
+
+### Settling a conflict
+
+A `/follow` reply with `conflict` true has `places`, in document order, and a
+`token` for the situation: the text last read or written, the page's text and
+the file's. Each place needs a decision (README, "When the file changes
+underneath"):
+
+| Field | Meaning |
+|---|---|
+| `code` | the conflict's code (README, "Merging two edits of one document"), or `merge/same-block` or `merge/respelling-dropped` |
+| `what` | what happened there, in plain words, where "you" is the page |
+| `line` | the line in the page's text, from 1 |
+| `base`, `mine`, `file` | the text there that both started from, the page's and the file's; empty where there is none. Line endings are the file's own |
+| `together` | the one text with both changes, for `merge/same-block`; otherwise `null` |
+| `picks` | which picks the place takes: `mine`, `file`, `both` |
+| `suggested` | the pick the merge itself would make, or `null`. It is never a pick between two texts that conflict |
+
+`places` is empty when the two changes merge everywhere but the text wouldn't
+read as they do (`merge/reads-differently`); `message` says so.
+
+`POST /settle` takes that `token` and `picks`, one for each place in order,
+separated by commas. The server reads the file, works the places out again and
+merges with the picks. It is refused, with nothing changed, if
+
+- the token isn't the present situation's, since the file or the page has
+  changed (the next `/follow` has the new places);
+- there isn't exactly one pick the place takes for each place; or
+- the result wouldn't read as the pieces picked.
+
+If it is accepted, the page's text is the result and the file is not written.
+That is one undo step. Undoing it before a save brings the conflict back too:
+the next `/follow` reports it again, and saving is refused as before. After a
+save, `/undo` brings back the page's older text alone, and `message` says that
+it lacks the file's changes.
+
+### Taking the file's version
 
 `POST /take` reads the file and gives the session its text, replacing any
 unsaved edits. It changes no file. The page's text from before becomes one more

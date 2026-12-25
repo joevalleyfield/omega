@@ -25,8 +25,9 @@ mod tree;
 pub use canon::{Canon, HeadingSpellings};
 pub use lock::{Block, Cause, Diagnosis, Reading, starts_common_list_item};
 pub use session::{
-    AddError, Change, Clash, Conflict, Embed, Enclose, Id, Markers, Merged, Project, PutError,
-    ReplaceError, Retype, SaveError, Saved, Session, TaskError, Unmerged, Via, WriteError, merge3,
+    AddError, Change, Clash, Compared, Conflict, Embed, Enclose, Id, Markers, Meeting, Merged,
+    Pick, Place, Project, PutError, ReplaceError, Retype, SaveError, Saved, Session, SettleError,
+    TaskError, Unmerged, Via, WriteError, compare3, merge3, settle3,
 };
 pub use spacing::{forced_gap, loose_by_default, markdown_loose, rst_loose, spacing_shows};
 pub use spec::Spec;

@@ -25,6 +25,23 @@
   #toolbar .group { margin:0; display:inline-flex; gap:3px; align-items:center; flex-wrap:wrap; }
   #toolbar .gtitle { min-width:0; margin-right:3px; font-size:11px; }
   #toolbar p { margin:0; font-size:13px; }
+  /* The places of a conflict, above the panes until they are settled. */
+  #conflict { flex:none; max-height:55vh; display:flex; flex-direction:column; border-bottom:2px solid var(--lock); background:var(--card); }
+  #conflict[hidden] { display:none; }
+  #conflict .head { padding:8px 12px 4px; } #conflict .head p { margin:2px 0 0; font-size:13px; }
+  #conflict .places { overflow:auto; padding:0 12px; }
+  #conflict .place { margin:8px 0; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); }
+  #conflict .place > p { margin:0 0 6px; } #conflict .line { color:var(--muted); font-size:12px; }
+  #conflict .sides { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:8px; }
+  #conflict .side { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:5px; background:var(--card); min-width:0; cursor:pointer; }
+  #conflict .side.chosen { border-color:var(--selline); box-shadow:0 0 0 1px var(--selline); }
+  #conflict .side .pick { padding:5px 8px; font-size:13px; border-bottom:1px solid var(--line); }
+  #conflict .side.chosen .pick { background:var(--sel); font-weight:600; }
+  #conflict .side pre { padding:6px 8px; max-height:20vh; } #conflict .side .none { padding:6px 8px; font-size:13px; }
+  #conflict mark { color:inherit; background:color-mix(in srgb, var(--lock) 28%, transparent); border-radius:2px; }
+  #conflict details { margin-top:6px; font-size:13px; } #conflict summary { cursor:pointer; color:var(--accent); }
+  #conflict .foot { padding:8px 12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:13px; }
+  #conflict .foot button { margin:0; } #conflict .why { color:var(--bad); }
   main { flex:1; min-height:0; display:grid; gap:0; grid-template-columns:repeat(var(--cols,2), minmax(0,1fr)); }
   .pane { overflow:auto; padding:12px; min-width:0; border-right:1px solid var(--line); position:relative; }
   .pane:last-child { border-right:0; }
@@ -155,13 +172,14 @@
     <button id="send" hidden title="Save, then run one step on the whole file (Ctrl/Cmd+Enter)">Send</button>
     <button id="sendhere" hidden title="Run only through the selected block; the result lands right after it (Ctrl/Cmd+Shift+Enter)">Send through block</button>
     <button id="cancel" hidden title="Stop the running step (Esc while running)">Cancel</button>
-    <button id="take" hidden title="The file and the page both changed: use the file's text. Undo brings yours back">Take the file's version</button>
+    <button id="take" hidden title="Drop all your unsaved edits and use the file's text. Undo brings yours back">Take the file's version</button>
     <button id="save" title="Write the text to the file (Ctrl/Cmd+S)">Save</button>
   </span>
   <span class="grp views"><label><input type="checkbox" id="v-blocks" checked>Blocks</label><label><input type="checkbox" id="v-text" checked>Text</label><label><input type="checkbox" id="v-preview">Preview</label></span>
   <span id="status"></span>
 </header>
 <div id="toolbar"><p class="none">Click a block.</p></div>
+<section id="conflict" aria-label="Conflict with the file" hidden></section>
 <main id="panes">
   <section class="pane" id="p-blocks">
     <div id="tree" class="tree"></div>
@@ -1448,11 +1466,127 @@ $('take').onclick = async () => {
   const was = state.text;
   const j = await post('/take', {});
   state = j.state;
-  if (j.ok) { sel = []; $('take').hidden = true; }
+  if (j.ok) { sel = []; $('take').hidden = true; showConflict(null); }
   logRun(j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
   say(j.message, j.ok);
   render(); probe();
 };
+
+// A conflict, place by place. The server says what met where and merges with
+// the picks; the page shows it and keeps which picks are made until they are
+// sent. `sent` is the reply they belong to.
+let sent = null, picked = [], whyNot = '';
+const samePlace = p => JSON.stringify([p.code, p.base, p.mine, p.file]);
+function showConflict(j) {
+  const panel = $('conflict');
+  if (!j) { sent = null; picked = []; whyNot = ''; panel.hidden = true; panel.replaceChildren(); return; }
+  if (sent && sent.token === j.token) return;
+  // A pick stays at a place whose texts are all as they were; which of two
+  // places that are alike it was made for can't be told, so there it goes.
+  const old = sent, was = picked, alone = (places, key) => places.filter(p => samePlace(p) === key).length === 1;
+  let kept = 0, had = 0;
+  if (old) had = old.places.filter((p, i) => was[i] !== p.suggested).length;
+  picked = j.places.map(p => {
+    const key = samePlace(p);
+    if (old && alone(old.places, key) && alone(j.places, key)) {
+      const i = old.places.findIndex(q => samePlace(q) === key);
+      if (was[i] !== old.places[i].suggested) { kept++; return was[i]; }
+    }
+    return p.suggested;
+  });
+  whyNot = !old ? '' : 'The file or your text changed again; these are the places now.'
+    + (kept < had ? ' Choices at places that changed are cleared.' : '');
+  sent = j;
+  drawConflict();
+}
+// `text` with what differs from `base` marked, to whole words: a stretch in
+// each line where the two have as many lines, else one stretch.
+function markedAgainst(base, text) {
+  const pre = document.createElement('pre'), word = c => /[\p{L}\p{N}]/u.test(c ?? '');
+  const olds = base.split('\n'), news = text.split('\n');
+  if (!base) { pre.textContent = text; return pre; }
+  if (olds.length > 1 && olds.length === news.length) {
+    news.forEach((line, i) => pre.append(i ? '\n' : '', ...(olds[i] ? markedAgainst(olds[i], line).childNodes : [line])));
+    return pre;
+  }
+  let a = 0, z = 0;
+  while (a < base.length && a < text.length && base[a] === text[a]) a++;
+  while (a > 0 && word(text[a - 1]) && (word(text[a]) || word(base[a]))) a--;
+  while (z < base.length - a && z < text.length - a && base[base.length - 1 - z] === text[text.length - 1 - z]) z++;
+  while (z > 0 && word(text[text.length - z]) && (word(text[text.length - z - 1]) || word(base[base.length - z - 1]))) z--;
+  if (a >= text.length - z) { pre.textContent = text; return pre; }
+  pre.append(text.slice(0, a), element('mark', '', text.slice(a, text.length - z)), text.slice(text.length - z));
+  return pre;
+}
+function drawConflict() {
+  const panel = $('conflict'), { places, message } = sent, scroll = panel.querySelector('.places')?.scrollTop || 0;
+  const head = element('div', 'head');
+  const n = places.length;
+  head.append(element('b', '', n ? 'The file changed while you were editing: ' + (n === 1 ? '1 place needs' : n + ' places need') + ' a decision' : 'The file changed while you were editing'));
+  head.append(element('p', '', n
+    ? 'Other changes, yours and the file’s, are merged when you settle. That changes this page only; the file is written when you save.'
+    : message));
+  if (!n) { panel.replaceChildren(head); $('take').hidden = false; panel.hidden = false; return; }
+  const list = element('div', 'places');
+  places.forEach((p, i) => {
+    const box = element('div', 'place'), title = element('p', '');
+    title.append(element('b', '', (n > 1 ? (i + 1) + '. ' : '') + p.what), ' ', element('span', 'line', 'line ' + p.line));
+    const sides = element('div', 'sides');
+    const side = (pick, label, text, nothing) => {
+      const card = element('label', 'side');
+      const top = element('span', 'pick'), radio = document.createElement('input');
+      radio.type = 'radio'; radio.name = 'place' + i; radio.value = pick; radio.checked = picked[i] === pick;
+      radio.onchange = () => { picked[i] = pick; whyNot = ''; paintPicks(); };
+      top.append(radio, ' ' + label);
+      card.append(top, text ? markedAgainst(lf(p.base), lf(text)) : element('span', 'none', nothing));
+      sides.append(card);
+    };
+    const gone = p.code === 'merge/added-after-deleted' ? 'Leave it out.' : p.base ? 'Delete it.' : 'Nothing here.';
+    side('mine', 'Mine', p.mine, gone);
+    side('file', 'The file’s', p.file, gone);
+    if (p.together !== null) side('both', 'Both changes together', p.together, '');
+    else if (p.picks.includes('both')) side('both', 'Both', '', 'Mine, then the file’s, as separate blocks.');
+    box.append(title, sides);
+    if (p.base) {
+      const before = document.createElement('details'), pre = document.createElement('pre');
+      pre.textContent = lf(p.base);
+      before.append(element('summary', '', 'Before either change'), pre);
+      box.append(before);
+    }
+    list.append(box);
+  });
+  panel.replaceChildren(head, list, element('div', 'foot'));
+  paintPicks();
+  panel.hidden = false;
+  list.scrollTop = scroll;
+}
+// What depends on the picks, without redrawing the texts being read.
+function paintPicks() {
+  const panel = $('conflict'), n = sent.places.length;
+  for (const radio of panel.querySelectorAll('input')) radio.closest('.side').classList.toggle('chosen', radio.checked);
+  const go = element('button', '', 'Settle with these choices'), left = picked.filter(p => !p).length;
+  go.id = 'settle'; go.disabled = left > 0; go.onclick = settlePlaces;
+  panel.querySelector('.foot').replaceChildren(go, element('span', whyNot ? 'why' : 'none', whyNot || (left ? (n === 1 ? 'Choose one first.' : left + ' of ' + n + ' still to choose.') : 'Undo brings your text back.')));
+}
+async function settlePlaces() {
+  // Text still being typed goes in first; it makes this another situation, and
+  // the server then refuses the choices rather than apply them to it.
+  const { token } = sent, picks = picked.join(',');
+  busy = true;
+  try {
+    await settle();
+    const was = state.text, j = await post('/settle', { token, picks });
+    state = j.state;
+    logRun(j.ok ? 'settled a conflict with the file' : j.message, j.ok, j.commands || [], j.ok ? textDiff(was, state.text) : null);
+    say(j.message, j.ok);
+    if (j.ok) { showConflict(null); $('take').hidden = true; }
+    else if (sent && sent.token === token) { whyNot = j.message; drawConflict(); }
+    render(); probe();
+    if (!j.ok) follow();
+  } finally { busy = false; }
+}
+// Enter presses the panel's buttons, and is not the page's key for editing.
+$('conflict').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) e.stopPropagation(); });
 
 // Add the most probable legal block at a gap (the server picks its kind from
 // the neighbours and tries each until one is legal); a block that needs text
@@ -1710,7 +1844,10 @@ async function follow() {
     if (wasRunning && !j.running && j.last) say('Run ' + j.last + '.', j.last.startsWith('done'));
     wasRunning = j.running;
     $('take').hidden = !j.conflict;
-    if (j.conflict) say(j.message, false);
+    const news = j.conflict && !(sent && sent.token === j.token);
+    showConflict(j.conflict ? j : null);
+    // Said once; the panel stays up with the rest.
+    if (news) say(j.places.length ? 'The file and the page changed the same place. Choose below what to keep.' : 'The file changed, and it can’t be merged with your edits.', false);
     else if (j.changed) {
       state = j.state;
       logRun('the file changed on disk', true, j.commands || []);

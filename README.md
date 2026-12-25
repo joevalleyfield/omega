@@ -1121,6 +1121,26 @@ separated as they were there. Otherwise the merge is refused as
 while the other added an item with the old bullet, is caught and not split
 silently in two.
 
+**Settling places.** `decided (cycle)`
+(`tasks/closed/261224-settle-conflicts-in-block-view.md`,
+`crates/omega-block-view/tests/settle.rs`). `compare3` gives the merge and its
+*places*: each conflict in the table above except `merge/reads-differently`,
+each block that holds changes of both (`merge/same-block`) and each respelling
+that gave way (`merge/respelling-dropped`). A place has the texts of the base,
+OURS and THEIRS there. `settle3` takes one *pick* for each place and merges
+again with it:
+- **OURS** or **THEIRS** puts that side's pieces there, which may be none, where
+  that side deleted something.
+- **Both** puts OURS's pieces and then THEIRS's, where both added something or
+  both changed one piece. For a block that already holds changes of both, it
+  accepts that block. Where one side has nothing, or only the spelling differs,
+  it isn't offered.
+
+What didn't conflict merges as before, and the settled text gets the same check:
+each piece picked must read as it did in the side it came from. If it doesn't,
+nothing is settled and the reason is `merge/reads-differently`. A respelling
+that has to give way to a pick is reported, as in a merge.
+
 **Laws.**
 - `merge3(b, b, t) = t` and `merge3(b, o, b) = o`, byte for byte, where all
   three are in one format.
@@ -3920,9 +3940,37 @@ steps. When they changed different blocks, both changes stay, in the page, by
 the rules of [merging two edits](#merging-two-edits-of-one-document-proposed),
 and undo takes back the page's edits alone (`decided (cycle)`, 2026-12-24).
 When that conflicts, or one block would hold changes of both, neither is
-touched, and the page offers to **take the file's version**. That is one undo
+touched, and the page shows the conflict. Nothing is written to the file until
+the user saves or sends.
+
+**Settling a conflict** (`decided (cycle)`, 2026-12-24,
+`tasks/closed/261224-settle-conflicts-in-block-view.md`; tests
+`crates/omega-block-view/tests/wire.rs` and `tools/page_test.mjs`). The page
+lists each [place](#merging-two-edits-of-one-document-proposed) that needs a
+decision, says what happened there ("You changed this; the file deleted it."),
+and shows the page's text and the file's side by side, with the text both
+started from on request.
+- The person picks **mine**, **the file's** or, where it is offered, **both**
+  for every place. The session then merges with those picks. The result goes
+  into the page only, as one undo step.
+- A block with changes of both sides on different lines is shown put together,
+  with *both* already picked, so accepting it is one click. Where the only
+  thing at stake is a respelling, the change of meaning is picked to start with.
+  No other place has a pick until the person makes one.
+- **Undo** brings back the page's text and the conflict with it, so that saving
+  afterwards can't undo the file's change unnoticed. Once the settled text has
+  been saved, Undo is an ordinary one: it brings the page's older text back, the
+  page says that this text lacks the file's changes, and saving it replaces them.
+- Picks belong to the texts they were made for. If the file or the page has
+  changed since, the server applies none of them and the page shows the places
+  as they are now. A pick stays selected only at a place whose texts are all
+  the same as before.
+- If the picked pieces wouldn't read as they did, nothing changes and the page
+  says so. If a merge fails that way and has no place to pick at, the page says
+  that too.
+
+The page always offers to **take the file's version** as well. That is one undo
 step: Undo brings the page's text back, and saving it then replaces the file's.
-Nothing is written to the file until the user saves or sends.
 
 ### Line endings
 

@@ -10,14 +10,15 @@ mod eol;
 mod watchdog;
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use omega_core::{
-    Canon, Change, Diagnosis, Embed, Enclose, Id, Kind, NodeId, ReplaceError, Retype, Session,
-    WriteError,
+    Canon, Change, Clash, Diagnosis, Embed, Enclose, Id, Kind, Meeting, NodeId, Pick, Place,
+    ReplaceError, Retype, Session, SettleError, WriteError, compare3, settle3,
 };
 use omega_md::Panache;
 use omega_rst::Rst;
@@ -26,6 +27,46 @@ use omega_style::project;
 const PAGE: &str = include_str!("index.html");
 
 type Form = Vec<(String, String)>;
+
+/// One undo step: the document as it was before a change.
+struct UndoStep {
+    text: String,
+    /// Where the selection was, as positions in the document's order.
+    selected: Vec<usize>,
+    /// Edits that name the same group make one step.
+    group: String,
+    /// For the step that settled a conflict.
+    settled: Option<Settled>,
+}
+
+/// What undoing a settled conflict goes back to.
+enum Settled {
+    /// The conflict: the text the page and the file both started from.
+    Conflict(String),
+    /// The settled text has been saved, so the page's older text alone.
+    Saved,
+}
+
+impl UndoStep {
+    fn new(text: String) -> Self {
+        Self {
+            text,
+            selected: Vec::new(),
+            group: String::new(),
+            settled: None,
+        }
+    }
+}
+
+/// The page's text was written to the file: undoing past a settled conflict
+/// no longer goes back to the conflict.
+fn saved(history: &mut [UndoStep]) {
+    for step in history {
+        if step.settled.is_some() {
+            step.settled = Some(Settled::Saved);
+        }
+    }
+}
 
 /// What is read of a request. The `Host` and `Origin` headers are kept, every
 /// one of them, to decide whether it is answered ([`allowed`]).
@@ -115,7 +156,7 @@ fn serve<E: Embed + Clone>(
         }
     });
     // The document's text before each change, newest last, for Undo.
-    let mut history: Vec<(String, Vec<usize>, String)> = Vec::new();
+    let mut history: Vec<UndoStep> = Vec::new();
     for (stream, request) in rx {
         if !allowed(&request, port) {
             respond(stream, "403 Forbidden", "text/plain", "forbidden");
@@ -142,7 +183,7 @@ fn handle<E: Embed + Clone>(
     }: Request,
     embedder: &E,
     session: &mut Session<E>,
-    history: &mut Vec<(String, Vec<usize>, String)>,
+    history: &mut Vec<UndoStep>,
     file: &mut File,
 ) {
     let (path, format) = (file.path, file.format);
@@ -166,9 +207,13 @@ fn handle<E: Embed + Clone>(
             // Edits made while the caret stays in one place share a group, and
             // make one undo step: the text from before the first of them.
             let group = get(&form, "group");
-            let continues = !group.is_empty() && history.last().is_some_and(|h| h.2 == group);
+            let continues = !group.is_empty() && history.last().is_some_and(|h| h.group == group);
             if ok && session.flush() != before && !continues {
-                history.push((before, positions, group));
+                history.push(UndoStep {
+                    selected: positions,
+                    group,
+                    ..UndoStep::new(before)
+                });
             }
             let out = reply(
                 ok,
@@ -183,19 +228,30 @@ fn handle<E: Embed + Clone>(
             let mut select = Vec::new();
             let mut undo_call = String::new();
             let (ok, message) = match history.pop() {
-                Some((previous, positions, _)) => {
-                    match write_text(session, &previous) {
+                Some(step) => {
+                    match write_text(session, &step.text) {
                         Ok(call) => {
                             undo_call = call;
                             // The same text gives the same tree, so the old
                             // positions name the blocks that were selected.
                             let order = session.tree().preorder();
-                            select = positions
+                            select = step
+                                .selected
                                 .iter()
                                 .filter_map(|&i| order.get(i))
                                 .map(|&n| token(session.id(n)))
                                 .collect();
-                            (true, "Undone.".to_owned())
+                            let message = match step.settled {
+                                None => "Undone.",
+                                Some(Settled::Conflict(base)) => {
+                                    file.disk = base;
+                                    "Undone. The conflict is back, to settle again."
+                                }
+                                Some(Settled::Saved) => {
+                                    "Undone. This is your text from before the conflict was settled, without the file's changes; saving it replaces them."
+                                }
+                            };
+                            (true, message.to_owned())
                         }
                         Err(e) => (false, why(&e)),
                     }
@@ -213,19 +269,25 @@ fn handle<E: Embed + Clone>(
             ("200 OK", JSON, out)
         }
         ("POST", "/take") => ("200 OK", JSON, take(session, history, file)),
+        ("POST", "/settle") => ("200 OK", JSON, settle(session, history, file, &form)),
         ("POST", "/follow") => ("200 OK", JSON, follow(session, history, file)),
-        ("POST", "/send") => ("200 OK", JSON, send(session, file, &get(&form, "ids"))),
+        ("POST", "/send") => (
+            "200 OK",
+            JSON,
+            send(session, history, file, &get(&form, "ids")),
+        ),
         ("POST", "/cancel") => ("200 OK", JSON, cancel(file)),
         ("POST", "/save") => {
             // Somebody else wrote the file since it was last read: saving now
             // would overwrite their text, so the page must follow it first.
             let changed = std::fs::read_to_string(path).is_ok_and(|now| now != file.disk);
             let message = if changed {
-                "The file changed on disk; the page follows it first, then you can save. In a conflict, take the file's version or undo your edits.".to_owned()
+                "The file changed on disk; the page follows it first, then you can save. In a conflict, settle each place, take the file's version or undo your edits.".to_owned()
             } else {
                 match std::fs::write(path, session.flush()) {
                     Ok(()) => {
                         file.disk = session.flush().to_owned();
+                        saved(history);
                         String::new()
                     }
                     Err(e) => e.to_string(),
@@ -483,7 +545,12 @@ fn next_line_with_text(text: &str, end: usize) -> usize {
 /// should land in `OMEGA_SEND_AT`. The command may change the
 /// file while it runs; `/follow` carries those changes into the page, and its
 /// reply says when the run ends.
-fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File, ids: &str) -> String {
+fn send<E: Embed + Clone>(
+    session: &Session<E>,
+    history: &mut [UndoStep],
+    file: &mut File,
+    ids: &str,
+) -> String {
     let refuse = |message: &str| format!("{{\"ok\":false,\"message\":{}}}", quote(message));
     let Some(command) = file.send.clone() else {
         return refuse("No send command was given (--send-command).");
@@ -506,6 +573,7 @@ fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File, ids: &str) -> S
         return refuse(&e.to_string());
     }
     file.disk = session.flush().to_owned();
+    saved(history);
     if let Ok(mut run) = file.run.lock() {
         run.number += 1;
         run.running = true;
@@ -543,7 +611,7 @@ fn send<E: Embed + Clone>(session: &Session<E>, file: &mut File, ids: &str) -> S
 /// them can't take it.
 fn follow<E: Embed + Clone>(
     session: &mut Session<E>,
-    history: &mut Vec<(String, Vec<usize>, String)>,
+    history: &mut Vec<UndoStep>,
     file: &mut File,
 ) -> String {
     let (path, format) = (file.path, file.format);
@@ -560,10 +628,12 @@ fn follow<E: Embed + Clone>(
         })
         .unwrap_or_default();
     let can_send = file.send.is_some();
-    let say = |changed: bool, conflict: bool, message: &str, state: &str, calls: &str| {
+    let say = |changed: bool, conflict: Option<&str>, message: &str, state: &str, calls: &str| {
         format!(
-            "{{\"ok\":{},\"changed\":{changed},\"conflict\":{conflict},\"message\":{},\"commands\":[{calls}],\"send\":{can_send},\"running\":{running},\"cancelling\":{cancelling},\"last\":{},\"preview\":{},\"state\":{state}}}",
-            !conflict && message.is_empty(),
+            "{{\"ok\":{},\"changed\":{changed},\"conflict\":{}{},\"message\":{},\"commands\":[{calls}],\"send\":{can_send},\"running\":{running},\"cancelling\":{cancelling},\"last\":{},\"preview\":{},\"state\":{state}}}",
+            conflict.is_none() && message.is_empty(),
+            conflict.is_some(),
+            conflict.unwrap_or_default(),
             quote(message),
             quote(&last),
             quote(&preview)
@@ -571,37 +641,63 @@ fn follow<E: Embed + Clone>(
     };
     let now = match std::fs::read_to_string(path) {
         Ok(now) => now,
-        Err(e) => return say(false, false, &e.to_string(), "null", ""),
+        Err(e) => return say(false, None, &e.to_string(), "null", ""),
     };
     if now == file.disk {
-        return say(false, false, "", "null", "");
+        return say(false, None, "", "null", "");
     }
     let mine = session.flush().to_owned();
     let mut appended = None;
     let mut merged = false;
     // Both changes, if they are to different blocks. A block that holds
     // changes of both is left for a person to look at.
+    let compare = |base: &str, page: &str| compare3(session.embedder(), base, page, &now);
     let merge = |base: &str, page: &str| {
-        omega_core::merge3(session.embedder(), base, page, &now)
-            .ok()
-            .filter(|m| m.woven.is_empty() && m.dropped.is_empty())
-            .map(|m| m.text)
+        let compared = compare(base, page);
+        match compared.merge {
+            Ok(merged) if compared.places.is_empty() => Ok(merged.text),
+            other => Err((compared.places, other.err())),
+        }
     };
     let target = if mine == file.disk {
         now.clone()
     } else if let Some(added) = now.strip_prefix(file.disk.as_str()) {
         appended = Some(added.to_owned());
         format!("{mine}{added}")
-    } else if let Some(both) = merge(&file.disk, &mine) {
-        merged = true;
-        both
     } else {
-        let message = "The file changed on disk and so did the page, in the same place; take the file's version or undo your edits.";
-        return say(false, true, message, "null", "");
+        match merge(&file.disk, &mine) {
+            Ok(both) => {
+                merged = true;
+                both
+            }
+            Err((places, refused)) => {
+                let message = if places.is_empty() {
+                    let near = refused
+                        .and_then(|r| r.conflicts.into_iter().next())
+                        .map(|c| c.excerpt)
+                        .filter(|e| !e.is_empty())
+                        .map_or_else(String::new, |e| format!(", near “{e}”"));
+                    format!(
+                        "The file and the page both changed. No block was changed by both, but put together the text would read differently than either has it{near}, so there is no place to choose at. Take the file's version or undo your edits."
+                    )
+                } else {
+                    "The file and the page both changed the same place. Choose what to keep, take the file's version or undo your edits.".to_owned()
+                };
+                let details = format!(
+                    ",\"token\":{},\"places\":[{}]",
+                    quote(&situation(&file.disk, &mine, &now)),
+                    places.iter().map(place).collect::<Vec<_>>().join(",")
+                );
+                return say(false, Some(&details), &message, "null", "");
+            }
+        }
     };
     // The older texts with what arrived, so that undoing an edit keeps it.
     let older: Option<Vec<String>> = merged
-        .then(|| history.iter().map(|h| merge(&file.disk, &h.0)).collect())
+        .then(|| {
+            let texts = history.iter().map(|h| merge(&file.disk, &h.text).ok());
+            texts.collect()
+        })
         .flatten();
     match write_text(session, &target) {
         Ok(call) => {
@@ -609,15 +705,15 @@ fn follow<E: Embed + Clone>(
             // from the saved one, where the new text could join its last line.
             let newline = file.disk.ends_with('\n');
             match appended {
-                Some(added) if history.iter().all(|h| h.0.ends_with('\n') == newline) => {
+                Some(added) if history.iter().all(|h| h.text.ends_with('\n') == newline) => {
                     for step in history.iter_mut() {
-                        step.0.push_str(&added);
+                        step.text.push_str(&added);
                     }
                 }
                 _ => match older {
                     Some(older) => {
                         for (step, text) in history.iter_mut().zip(older) {
-                            step.0 = text;
+                            step.text = text;
                         }
                     }
                     None => history.clear(),
@@ -625,9 +721,9 @@ fn follow<E: Embed + Clone>(
             }
             file.disk = now;
             let state = state(session, path, format, history.len());
-            say(true, false, "", &state, &quote(&call))
+            say(true, None, "", &state, &quote(&call))
         }
-        Err(e) => say(false, false, &why(&e), "null", ""),
+        Err(e) => say(false, None, &why(&e), "null", ""),
     }
 }
 
@@ -636,7 +732,7 @@ fn follow<E: Embed + Clone>(
 /// The file is not written.
 fn take<E: Embed + Clone>(
     session: &mut Session<E>,
-    history: &mut Vec<(String, Vec<usize>, String)>,
+    history: &mut Vec<UndoStep>,
     file: &mut File,
 ) -> String {
     let before = session.flush().to_owned();
@@ -646,7 +742,7 @@ fn take<E: Embed + Clone>(
         Ok(now) => match write_text(session, &now) {
             Ok(call) => {
                 if before != now {
-                    history.push((before, Vec::new(), String::new()));
+                    history.push(UndoStep::new(before));
                 }
                 file.disk = now;
                 Ok(call)
@@ -661,6 +757,128 @@ fn take<E: Embed + Clone>(
                 .to_owned(),
             vec![call],
         ),
+        Err(message) => (false, message, Vec::new()),
+    };
+    let state = state(session, file.path, file.format, history.len());
+    reply(ok, &message, &[], &commands, state)
+}
+
+/// A name for a conflict: the same three texts have the same one, so choices
+/// made for other texts are told apart without keeping anything.
+fn situation(base: &str, page: &str, file: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    (base, page, file).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// The name of a pick on the wire, where OURS is the page.
+fn pick_name(pick: Pick) -> &'static str {
+    match pick {
+        Pick::Ours => "mine",
+        Pick::Theirs => "file",
+        Pick::Both => "both",
+    }
+}
+
+/// The JSON for a place that needs a decision, with what happened there in
+/// words for the person at the page.
+fn place(place: &Place) -> String {
+    let mine = !place.ours.is_empty();
+    let what = match place.meeting {
+        Meeting::Clash(Clash::ChangedAndDeleted) if mine => {
+            "You changed this; the file deleted it."
+        }
+        Meeting::Clash(Clash::ChangedAndDeleted) => "You deleted this; the file changed it.",
+        Meeting::Clash(Clash::BothAdded) => "You and the file each added something here.",
+        Meeting::Clash(Clash::AddedAfterDeleted) if mine => {
+            "You added this after a block that the file deleted."
+        }
+        Meeting::Clash(Clash::AddedAfterDeleted) => {
+            "The file added this after a block that you deleted."
+        }
+        Meeting::Clash(Clash::BothChanged | Clash::ReadsDifferently) => {
+            "You and the file both changed this."
+        }
+        Meeting::SameBlock => {
+            "You and the file changed different lines of this. Read them together before you accept."
+        }
+        Meeting::RespellingDropped if place.suggested == Some(Pick::Ours) => {
+            "You changed this; the file only wrote the same thing another way."
+        }
+        Meeting::RespellingDropped if place.suggested == Some(Pick::Theirs) => {
+            "The file changed this; you only wrote the same thing another way."
+        }
+        Meeting::RespellingDropped => "You and the file wrote this in two different ways.",
+    };
+    let picks: Vec<String> = place.picks.iter().map(|&p| quote(pick_name(p))).collect();
+    let or_null = |text: Option<&str>| text.map_or_else(|| "null".to_owned(), quote);
+    format!(
+        "{{\"code\":{},\"what\":{},\"line\":{},\"base\":{},\"mine\":{},\"file\":{},\"together\":{},\"picks\":[{}],\"suggested\":{}}}",
+        quote(place.meeting.code()),
+        quote(what),
+        place.line,
+        quote(&place.base),
+        quote(&place.ours),
+        quote(&place.theirs),
+        or_null(place.together.as_deref()),
+        picks.join(","),
+        or_null(place.suggested.map(pick_name))
+    )
+}
+
+/// Merge the file's change into the page with a pick for each place that
+/// needs one. The page's text, and the conflict with it, is one more undo
+/// step. The file is not written.
+fn settle<E: Embed + Clone>(
+    session: &mut Session<E>,
+    history: &mut Vec<UndoStep>,
+    file: &mut File,
+    form: &Form,
+) -> String {
+    let before = session.flush().to_owned();
+    let result = std::fs::read_to_string(file.path)
+        .map_err(|e| e.to_string())
+        .and_then(|now| {
+            if get(form, "token") != situation(&file.disk, &before, &now) {
+                return Err("Not settled: the file or the page changed after these choices were shown. Look at the places again.".to_owned());
+            }
+            let picks: Option<Vec<Pick>> = get(form, "picks")
+                .split(',')
+                .filter(|name| !name.is_empty())
+                .map(|name| {
+                    let all = [Pick::Ours, Pick::Theirs, Pick::Both];
+                    all.into_iter().find(|&p| pick_name(p) == name)
+                })
+                .collect();
+            let settled = picks
+                .ok_or(SettleError::Picks)
+                .and_then(|picks| settle3(session.embedder(), &file.disk, &before, &now, &picks))
+                .map_err(|e| match e {
+                    SettleError::Picks => {
+                        "Not settled: each place needs one of the choices it offers.".to_owned()
+                    }
+                    SettleError::Refused(refused) => format!(
+                        "Not settled: with these choices the text would read differently near “{}” than the pieces you chose. Choose otherwise, take the file's version or undo your edits.",
+                        refused.conflicts[0].excerpt
+                    ),
+                })?;
+            let call = write_text(session, &settled.text).map_err(|e| why(&e))?;
+            history.push(UndoStep {
+                settled: Some(Settled::Conflict(std::mem::replace(&mut file.disk, now))),
+                ..UndoStep::new(before)
+            });
+            Ok((call, settled.dropped.len()))
+        });
+    let (ok, message, commands) = match result {
+        Ok((call, dropped)) => {
+            let mut message = "Settled, in the page only: save to write it to the file. Undo brings your text and the conflict back.".to_owned();
+            if dropped > 0 {
+                message.push_str(&format!(
+                    " In {dropped} place(s) a respelling gave way to a change of the same words."
+                ));
+            }
+            (true, message, vec![call])
+        }
         Err(message) => (false, message, Vec::new()),
     };
     let state = state(session, file.path, file.format, history.len());

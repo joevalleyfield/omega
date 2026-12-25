@@ -2,9 +2,10 @@
 //! document"): three texts in one format, the base and two edits of it, are
 //! cut into pieces at line starts, aligned piece by piece, and put together
 //! again. The result is read back, and refused unless it says what the pieces
-//! said where they came from.
+//! said where they came from. [`compare3`] also lists the places that need a
+//! decision, and [`settle3`] merges with one made for each.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::save::{Op, overlap, pairing};
@@ -88,6 +89,77 @@ pub struct Unmerged {
     /// Never empty, in document order.
     pub conflicts: Vec<Conflict>,
     parts: Vec<Part>,
+}
+
+/// What a [`Place`] is there for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Meeting {
+    /// The two conflict. Never [`Clash::ReadsDifferently`], which has no place.
+    Clash(Clash),
+    /// The merge puts changes of both in one piece.
+    SameBlock,
+    /// One side's respelling gives way to the other side's change.
+    RespellingDropped,
+}
+
+impl Meeting {
+    /// The stable code (README, "Merging two edits of one document").
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Clash(clash) => clash.code(),
+            Self::SameBlock => "merge/same-block",
+            Self::RespellingDropped => "merge/respelling-dropped",
+        }
+    }
+}
+
+/// Which text to put at a [`Place`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Pick {
+    Ours,
+    Theirs,
+    /// OURS's pieces and then THEIRS's; for [`Meeting::SameBlock`], the one
+    /// piece with the changes of both.
+    Both,
+}
+
+/// One place where a merge needs a decision, or where someone should look at
+/// what it did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub meeting: Meeting,
+    /// The line in OURS, from 1.
+    pub line: usize,
+    /// The text of each there, without the blank lines and the line ending
+    /// after it. Empty where a side has nothing.
+    pub base: String,
+    pub ours: String,
+    pub theirs: String,
+    /// The piece with the changes of both, for [`Meeting::SameBlock`].
+    pub together: Option<String>,
+    /// The picks it takes.
+    pub picks: Vec<Pick>,
+    /// What the merge does there by itself, if it isn't refused for it.
+    pub suggested: Option<Pick>,
+}
+
+/// A merge and the places in it that need a decision ([`compare3`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compared {
+    /// What [`merge3`] gives.
+    pub merge: Result<Merged, Unmerged>,
+    /// In document order.
+    pub places: Vec<Place>,
+}
+
+/// Why [`settle3`] settled nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettleError {
+    /// There isn't one pick for each place, or a place doesn't take its pick.
+    Picks,
+    /// The text with these picks wouldn't read as the pieces picked.
+    Refused(Unmerged),
 }
 
 /// What to call the texts in conflict markers, and how long the markers are.
@@ -608,6 +680,8 @@ struct Placed {
     like: Vec<(usize, usize)>,
     /// Whether it holds edits of both sides, so that its meaning is neither's.
     woven: bool,
+    /// Whether it is a second version of the list item before it.
+    second_item: bool,
 }
 
 enum Out {
@@ -620,12 +694,24 @@ enum Out {
     },
 }
 
+/// Where in the base a [`Place`] is, which names it from one run to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Site {
+    /// The text before the first piece.
+    Head,
+    /// Before this base piece, or at the end.
+    Added(usize),
+    Piece(usize),
+}
+
 struct Merger<'a> {
     base: &'a [Piece],
     sides: [&'a [Piece]; 2],
     edits: [Edits; 2],
     /// Whether to merge a respelling with a change word by word.
     by_words: bool,
+    picks: &'a BTreeMap<Site, Pick>,
+    places: Vec<(Site, Place)>,
     out: Vec<Out>,
     /// The line in OURS reached so far.
     line: usize,
@@ -643,6 +729,7 @@ impl Merger<'_> {
             of,
             like: vec![(side, at)],
             woven: false,
+            second_item: false,
         }));
     }
 
@@ -654,7 +741,122 @@ impl Merger<'_> {
         }
     }
 
-    fn clash(&mut self, clash: Clash, base: &[usize], ours: &[usize], theirs: &[usize]) {
+    /// Note a place where the sides have these pieces, and return the pick
+    /// made for it.
+    fn place(
+        &mut self,
+        site: Site,
+        meeting: Meeting,
+        [base, ours, theirs]: [&[usize]; 3],
+        together: Option<String>,
+        suggested: Option<Pick>,
+    ) -> Option<Pick> {
+        let text = |pieces: &[Piece], at: &[usize]| -> String {
+            let Some((&last, rest)) = at.split_last() else {
+                return String::new();
+            };
+            let mut out: String = rest.iter().map(|&i| pieces[i].whole()).collect();
+            out.push_str(&pieces[last].body);
+            out
+        };
+        let mut picks = vec![Pick::Ours, Pick::Theirs];
+        if matches!(
+            meeting,
+            Meeting::Clash(Clash::BothChanged | Clash::BothAdded) | Meeting::SameBlock
+        ) {
+            picks.push(Pick::Both);
+        }
+        let place = Place {
+            meeting,
+            line: ours.first().map_or(self.line, |&i| self.sides[0][i].line),
+            base: text(self.base, base),
+            ours: text(self.sides[0], ours),
+            theirs: text(self.sides[1], theirs),
+            together,
+            picks,
+            suggested,
+        };
+        self.places.push((site, place));
+        self.picks.get(&site).copied()
+    }
+
+    /// Put the picked pieces at a place.
+    fn put(&mut self, pick: Pick, site: Site, ours: &[usize], theirs: &[usize]) {
+        // Where both have the base's piece, its gap is merged as elsewhere.
+        let gap = match (site, ours.last(), theirs.last()) {
+            (Site::Piece(at), Some(&i), Some(&j)) => Some(self.gap(at, i, j)),
+            _ => None,
+        };
+        let sides = [ours, theirs];
+        // A side that deleted what stood here may have closed the gap before
+        // it; pieces kept after all need the one they had.
+        let first = usize::from(pick == Pick::Theirs);
+        if let Some(&next) = sides[first].first()
+            && let Some(Out::Piece(before)) = self.out.last_mut()
+            && next > 0
+            && before.of[first] == Some(next - 1)
+        {
+            let had = &self.sides[first][next - 1].gap;
+            if before.gap.matches('\n').count() < had.matches('\n').count() {
+                before.gap.clone_from(had);
+            }
+        }
+        if pick == Pick::Both {
+            for &i in ours {
+                self.take(0, i, None);
+            }
+            let item = |side: usize| {
+                let opens = sides[side].first().map(|&i| &self.sides[side][i].opens);
+                opens.is_some_and(|o| o.last().is_some_and(|row| row.1 == Kind::ListItem))
+            };
+            let second_item = matches!(site, Site::Piece(_)) && item(0) && item(1);
+            for (k, &j) in theirs.iter().enumerate() {
+                let last = k + 1 == theirs.len();
+                self.take(1, j, gap.clone().filter(|_| last));
+                if k == 0
+                    && let Some(Out::Piece(placed)) = self.out.last_mut()
+                {
+                    placed.second_item = second_item;
+                }
+            }
+            return;
+        }
+        let side = usize::from(pick == Pick::Theirs);
+        for (k, &i) in sides[side].iter().enumerate() {
+            let last = k + 1 == sides[side].len();
+            self.take(side, i, gap.clone().filter(|_| last));
+        }
+        // One piece in place of one like it stands where the other stood.
+        if let (&[one], &[other]) = (sides[side], sides[1 - side])
+            && self.sides[side][one].is_like(&self.sides[1 - side][other])
+            && let Some(Out::Piece(placed)) = self.out.last_mut()
+        {
+            placed.of[1 - side] = Some(other);
+        }
+    }
+
+    fn count_pick(&mut self, pick: Pick) {
+        match pick {
+            Pick::Ours => self.merged.ours += 1,
+            Pick::Theirs => self.merged.theirs += 1,
+            Pick::Both => self.merged.both += 1,
+        }
+    }
+
+    fn clash(
+        &mut self,
+        clash: Clash,
+        site: Site,
+        base: &[usize],
+        ours: &[usize],
+        theirs: &[usize],
+    ) {
+        let meeting = Meeting::Clash(clash);
+        if let Some(pick) = self.place(site, meeting, [base, ours, theirs], None, None) {
+            self.put(pick, site, ours, theirs);
+            self.count_pick(pick);
+            return;
+        }
         let text = |pieces: &[Piece], at: &[usize]| -> String {
             at.iter().map(|&i| pieces[i].whole()).collect()
         };
@@ -712,11 +914,15 @@ impl Merger<'_> {
             |side: usize| head == 0 && at > 0 && self.edits[side].did[at - 1] == Did::Deleted;
         match (middle[0].is_empty(), middle[1].is_empty()) {
             (true, true) => {}
-            (false, false) => self.clash(Clash::BothAdded, &[], middle[0], middle[1]),
+            (false, false) => {
+                let site = Site::Added(at);
+                self.clash(Clash::BothAdded, site, &[], middle[0], middle[1]);
+            }
             (_, none_theirs) => {
                 let side = usize::from(!none_theirs);
                 if gone(1 - side) {
-                    self.clash(Clash::AddedAfterDeleted, &[], middle[0], middle[1]);
+                    let site = Site::Added(at);
+                    self.clash(Clash::AddedAfterDeleted, site, &[], middle[0], middle[1]);
                 } else {
                     for &i in middle[side] {
                         self.take(side, i, None);
@@ -765,6 +971,29 @@ impl Merger<'_> {
     /// One side respelled base piece `at` as `spelled`; the other, `side`,
     /// has `new` for it.
     fn change_respelled(&mut self, side: usize, at: usize, new: &[usize], spelled: usize) {
+        let site = Site::Piece(at);
+        let (kept, spelled_alone) = (new, [spelled]);
+        let sides: [&[usize]; 2] = if side == 0 {
+            [kept, &spelled_alone]
+        } else {
+            [&spelled_alone, kept]
+        };
+        let note = |merger: &mut Self| {
+            let suggested = [Pick::Ours, Pick::Theirs][side];
+            merger.place(
+                site,
+                Meeting::RespellingDropped,
+                [&[at], sides[0], sides[1]],
+                None,
+                Some(suggested),
+            )
+        };
+        if self.picks.contains_key(&site) {
+            if let Some(pick) = note(self) {
+                self.put(pick, site, sides[0], sides[1]);
+            }
+            return;
+        }
         self.change(side, at, new, spelled);
         let both = match new {
             &[i] if self.by_words => merge_words(
@@ -776,7 +1005,10 @@ impl Merger<'_> {
         };
         match (both, self.out.last_mut()) {
             (Some(text), Some(Out::Piece(placed))) => placed.body = text,
-            _ => self.merged.dropped.push(self.base[at].line),
+            _ => {
+                self.merged.dropped.push(self.base[at].line);
+                note(self);
+            }
         }
     }
 
@@ -833,6 +1065,20 @@ impl Merger<'_> {
                     if let (&[i], &[j]) = (a.as_slice(), b.as_slice())
                         && let Some(text) = merge_lines(&self.base[at].body, &x[i].body, &y[j].body)
                     {
+                        let pick = self.place(
+                            Site::Piece(at),
+                            Meeting::SameBlock,
+                            [&[at], &a, &b],
+                            Some(text.clone()),
+                            Some(Pick::Both),
+                        );
+                        if let Some(pick) = pick {
+                            self.count_pick(pick);
+                            if pick != Pick::Both {
+                                self.put(pick, Site::Piece(at), &a, &b);
+                                return;
+                            }
+                        }
                         let gap = self.gap(at, i, j);
                         self.take(0, i, Some(gap));
                         self.also(1, j);
@@ -840,10 +1086,12 @@ impl Merger<'_> {
                             placed.body = text;
                             placed.woven = true;
                         }
-                        self.merged.woven.push(x[i].line);
+                        if pick.is_none() {
+                            self.merged.woven.push(x[i].line);
+                        }
                         return;
                     }
-                    self.clash(Clash::BothChanged, &[at], &a, &b);
+                    self.clash(Clash::BothChanged, Site::Piece(at), &[at], &a, &b);
                     return;
                 }
                 for (&i, &j) in a.iter().zip(&b) {
@@ -854,10 +1102,10 @@ impl Merger<'_> {
             }
             (Did::Deleted, Did::Deleted) => self.merged.both += 1,
             (Did::Deleted, Did::Changed(new)) => {
-                self.clash(Clash::ChangedAndDeleted, &[at], &[], &new);
+                self.clash(Clash::ChangedAndDeleted, Site::Piece(at), &[at], &[], &new);
             }
             (Did::Changed(new), Did::Deleted) => {
-                self.clash(Clash::ChangedAndDeleted, &[at], &new, &[]);
+                self.clash(Clash::ChangedAndDeleted, Site::Piece(at), &[at], &new, &[]);
             }
             (Did::Deleted, _) => self.count(0, 1),
             (_, Did::Deleted) => self.count(1, 1),
@@ -909,6 +1157,7 @@ impl Merger<'_> {
                         if self.neighbours(before, placed).next().is_none()
                             && last.gap.matches('\n').count() < 2
                             && !an_item
+                            && !placed.second_item
                         {
                             text.push_str(eol);
                         }
@@ -992,6 +1241,143 @@ impl Merger<'_> {
     }
 }
 
+/// Three texts cut for merging.
+struct Cuts<'a, E: ?Sized> {
+    reader: &'a E,
+    mark: &'static str,
+    /// The text before the first piece of the base, of OURS and of THEIRS.
+    heads: [String; 3],
+    pieces: [Vec<Piece>; 3],
+    eol: &'static str,
+}
+
+impl<'a, E: Embed + ?Sized> Cuts<'a, E> {
+    fn new(reader: &'a E, texts: [&str; 3]) -> Self {
+        let marks = texts.map(|t| t.starts_with(lock::BYTE_ORDER_MARK));
+        let texts = texts.map(|t| t.strip_prefix(lock::BYTE_ORDER_MARK).unwrap_or(t));
+        let [(base_head, base), (our_head, ours), (their_head, theirs)] =
+            texts.map(|text| cut(reader, text));
+        let eol = texts
+            .iter()
+            .rev()
+            .find_map(|t| line_ending(t))
+            .unwrap_or("\n");
+        Self {
+            reader,
+            mark: if *either(&marks[0], &marks[1], &marks[2]) {
+                lock::BYTE_ORDER_MARK
+            } else {
+                ""
+            },
+            heads: [base_head, our_head, their_head],
+            pieces: [base, ours, theirs],
+            eol,
+        }
+    }
+
+    fn run(
+        &self,
+        by_words: bool,
+        picks: &BTreeMap<Site, Pick>,
+    ) -> (Vec<(Site, Place)>, Result<Merged, Unmerged>) {
+        let [base, ours, theirs] = &self.pieces;
+        let [base_head, our_head, their_head] = &self.heads;
+        let mut merger = Merger {
+            base,
+            sides: [ours, theirs],
+            edits: [edits(base, ours), edits(base, theirs)],
+            by_words,
+            picks,
+            places: Vec::new(),
+            out: Vec::new(),
+            line: 1,
+            merged: Merged::default(),
+        };
+        // Text that no piece holds and two sides changed would be lost.
+        let mut head = either(base_head, our_head, their_head).as_str();
+        if our_head != their_head
+            && our_head != base_head
+            && their_head != base_head
+            && [our_head, their_head].iter().any(|h| !blank(h, false))
+        {
+            merger.places.push((
+                Site::Head,
+                Place {
+                    meeting: Meeting::Clash(Clash::BothChanged),
+                    line: 1,
+                    base: base_head.trim_end().to_owned(),
+                    ours: our_head.trim_end().to_owned(),
+                    theirs: their_head.trim_end().to_owned(),
+                    together: None,
+                    picks: vec![Pick::Ours, Pick::Theirs],
+                    suggested: None,
+                },
+            ));
+            if let Some(&pick) = picks.get(&Site::Head) {
+                head = if pick == Pick::Theirs {
+                    their_head
+                } else {
+                    our_head
+                };
+                merger.count_pick(pick);
+            } else {
+                head = "";
+                merger.out.push(Out::Clash {
+                    clash: Clash::BothChanged,
+                    line: 1,
+                    excerpt: our_head.trim().chars().take(50).collect(),
+                    texts: self.heads.clone(),
+                });
+            }
+        }
+        for at in 0..base.len() {
+            merger.additions(at);
+            merger.piece(at);
+        }
+        merger.additions(base.len());
+        let start = format!("{}{head}", self.mark);
+        let (parts, conflicts) = merger.assemble(&start, self.eol);
+        let places = std::mem::take(&mut merger.places);
+        if !conflicts.is_empty() {
+            return (places, Err(Unmerged { conflicts, parts }));
+        }
+        let text: String = parts
+            .iter()
+            .map(|part| match part {
+                Part::Text(text) => text.as_str(),
+                Part::Clash { .. } => "",
+            })
+            .collect();
+        let bare = text.strip_prefix(lock::BYTE_ORDER_MARK).unwrap_or(&text);
+        let result = match merger.check(self.reader, bare) {
+            Ok(()) => Ok(Merged {
+                text,
+                ..merger.merged
+            }),
+            Err(conflict) => Err(Unmerged {
+                conflicts: vec![conflict],
+                parts,
+            }),
+        };
+        (places, result)
+    }
+
+    fn merge(
+        &self,
+        picks: &BTreeMap<Site, Pick>,
+    ) -> (Vec<(Site, Place)>, Result<Merged, Unmerged>) {
+        // A respelling and a change joined word by word may not read as
+        // either; the change alone then stands.
+        let first = self.run(true, picks);
+        match &first.1 {
+            Err(refused) if refused.conflicts[0].clash == Clash::ReadsDifferently => {
+                self.run(false, picks)
+            }
+            _ => first,
+        }
+    }
+}
+
 /// Merge `ours` and `theirs`, two edits of `base`, all in `reader`'s format.
 ///
 /// # Errors
@@ -1004,84 +1390,55 @@ pub fn merge3<E: Embed + ?Sized>(
     ours: &str,
     theirs: &str,
 ) -> Result<Merged, Unmerged> {
-    let texts = [base, ours, theirs];
-    let marks = texts.map(|t| t.starts_with(lock::BYTE_ORDER_MARK));
-    let texts = texts.map(|t| t.strip_prefix(lock::BYTE_ORDER_MARK).unwrap_or(t));
-    let [(base_head, base), (our_head, ours), (their_head, theirs)] =
-        texts.map(|text| cut(reader, text));
-    let eol = texts
-        .iter()
-        .rev()
-        .find_map(|t| line_ending(t))
-        .unwrap_or("\n");
-    let mark = if *either(&marks[0], &marks[1], &marks[2]) {
-        lock::BYTE_ORDER_MARK
-    } else {
-        ""
-    };
-    // Text that no piece holds and two sides changed would be lost.
-    let head = either(&base_head, &our_head, &their_head);
-    let head_clash = our_head != their_head
-        && our_head != base_head
-        && their_head != base_head
-        && [&our_head, &their_head].iter().any(|h| !blank(h, false));
-    let run = |by_words: bool| {
-        let mut merger = Merger {
-            base: &base,
-            sides: [&ours, &theirs],
-            edits: [edits(&base, &ours), edits(&base, &theirs)],
-            by_words,
-            out: Vec::new(),
-            line: 1,
-            merged: Merged::default(),
-        };
-        if head_clash {
-            merger.out.push(Out::Clash {
-                clash: Clash::BothChanged,
-                line: 1,
-                excerpt: our_head.trim().chars().take(50).collect(),
-                texts: [base_head.clone(), our_head.clone(), their_head.clone()],
-            });
-        }
-        for at in 0..base.len() {
-            merger.additions(at);
-            merger.piece(at);
-        }
-        merger.additions(base.len());
-        let start = if head_clash {
-            mark.to_owned()
-        } else {
-            format!("{mark}{head}")
-        };
-        let (parts, conflicts) = merger.assemble(&start, eol);
-        if !conflicts.is_empty() {
-            return Err(Unmerged { conflicts, parts });
-        }
-        let text: String = parts
+    Cuts::new(reader, [base, ours, theirs])
+        .merge(&BTreeMap::new())
+        .1
+}
+
+/// [`merge3`], with the places that need a decision or a look.
+#[must_use]
+pub fn compare3<E: Embed + ?Sized>(reader: &E, base: &str, ours: &str, theirs: &str) -> Compared {
+    let cuts = Cuts::new(reader, [base, ours, theirs]);
+    let (places, merge) = cuts.merge(&BTreeMap::new());
+    // Where the merge as it stands is refused for how it reads, what it does
+    // by itself is no suggestion.
+    let refused = matches!(&merge, Err(e) if e.conflicts[0].clash == Clash::ReadsDifferently);
+    let places = places
+        .into_iter()
+        .map(|(_, mut place)| {
+            place.suggested = place.suggested.filter(|_| !refused);
+            place
+        })
+        .collect();
+    Compared { merge, places }
+}
+
+/// Merge with a pick for each of [`compare3`]'s places, in order. What isn't
+/// at a place merges as [`merge3`] does it, and the result gets the same check.
+///
+/// # Errors
+///
+/// [`SettleError::Picks`] if the picks don't fit the places, and
+/// [`SettleError::Refused`] if the text wouldn't read as the pieces picked.
+pub fn settle3<E: Embed + ?Sized>(
+    reader: &E,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    picks: &[Pick],
+) -> Result<Merged, SettleError> {
+    let cuts = Cuts::new(reader, [base, ours, theirs]);
+    let (places, _) = cuts.merge(&BTreeMap::new());
+    let fit = places.len() == picks.len()
+        && places
             .iter()
-            .map(|part| match part {
-                Part::Text(text) => text.as_str(),
-                Part::Clash { .. } => "",
-            })
-            .collect();
-        let bare = text.strip_prefix(lock::BYTE_ORDER_MARK).unwrap_or(&text);
-        match merger.check(reader, bare) {
-            Ok(()) => Ok(Merged {
-                text,
-                ..merger.merged
-            }),
-            Err(conflict) => Err(Unmerged {
-                conflicts: vec![conflict],
-                parts,
-            }),
-        }
-    };
-    // A respelling and a change joined word by word may not read as either;
-    // the change alone then stands.
-    run(true).or_else(|refused| match refused.conflicts[0].clash {
-        Clash::ReadsDifferently => run(false),
-        _ => Err(refused),
-    })
+            .zip(picks)
+            .all(|((_, place), pick)| place.picks.contains(pick));
+    if !fit {
+        return Err(SettleError::Picks);
+    }
+    let picks = places.iter().map(|p| p.0).zip(picks.iter().copied());
+    cuts.merge(&picks.collect()).1.map_err(SettleError::Refused)
 }
 
 #[cfg(test)]

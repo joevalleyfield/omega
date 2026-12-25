@@ -874,7 +874,6 @@ Markdown round trips).
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
 - **[`261224-rst-unicode-blank-lines`]** A line that docutils reads as blank is read as blank, or the difference is reported.
-- **[`261224-settle-conflicts-in-block-view`]** In a conflict the page names each place in plain words and shows the page's text and the file's, with the text both started from. For each place the p...
 - **[`261224-three-way-merge`]** README, "Merging two edits of one document": `merge3`, `save-view --base` and a git merge driver, with the laws there. The block view merging in place...
 <!-- WORKBOARD:NOW:END -->
 
@@ -909,7 +908,6 @@ Markdown round trips).
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
   - `261224-rst-unicode-blank-lines`: A line that docutils reads as blank is read as blank, or the difference is reported. (related `261205-rst-view-silent-meaning-changes`, `261224-views-drop-list-spacing-and-link-names`)
-  - `261224-settle-conflicts-in-block-view`: In a conflict the page names each place in plain words and shows the page's text and the file's, with the text both started from. For each place the p... (related `261224-three-way-merge`, `261018-block-view-skeleton`)
   - `261224-three-way-merge`: README, "Merging two edits of one document": `merge3`, `save-view --base` and a git merge driver, with the laws there. The block view merging in place... (related `261214-save-whole-edited-view`, `261018-block-view-skeleton`, `261222-edit-journal`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
@@ -923,6 +921,7 @@ Markdown round trips).
 
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261224-views-drop-list-spacing-and-link-names`]** A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write.
+- **[`261224-settle-conflicts-in-block-view`]** *Observed*, 2026-12-24:
 - **[`261224-print-in-style`]** Built 2026-12-24. README, "Printing a document in a style".
 - **[`261224-headings-through-views`]** *Observed*, 2026-12-24:
 - **[`261222-residual-refused-shapes`]** `cargo run --release -p omega-cli --example residual_sweep -- DIR...`; `scripts/check.sh`.
@@ -931,5 +930,4 @@ Markdown round trips).
 - **[`261221-cli-read-one-block`]** Observed on 2026-12-21.
 - **[`261220-omega-adoc-stage-0`]** - `omega roundtrip adoc`: 6/6 exact (corpus and dogfood; 189 skipped).
 - **[`261220-omega-adoc-sem`]** - `cargo test -p omega-adoc`: 23 unit tests (11 new for the embedder: section levels with and without a document title, 
-- **[`261220-asciidoc-parser-fork`]** - observed (2026-12-20): fork, `cargo test --release -p asciidoc-parser --lib`: 6087 passed, 0 failed, 57 ignored (6076 
 <!-- WORKBOARD:CLOSED:END -->

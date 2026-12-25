@@ -41,7 +41,8 @@ All three observations lack the same thing, a base to compare both texts with.
 - The `scripts/check.sh` steps pass, run separately. Two block-view tests that signal processes hang in the agent's sandbox and pass outside it.
 
 ## Open Fronts
-- The block view merges changes to different blocks by itself (`crates/omega-block-view/tests/wire.rs`, `follow_merges_a_change_to_another_block_and_undo_keeps_it`). A conflict there still offers only the file's version; showing the places that conflict, side by side, is not built.
+- The block view merges changes to different blocks by itself (`crates/omega-block-view/tests/wire.rs`, `follow_merges_a_change_to_another_block_and_undo_keeps_it`). A conflict there is settled place by place since `261224-settle-conflicts-in-block-view`.
 - Headings changed in a THEIRS of the other format merge since `261224-headings-through-views`.
+- Seen while settling conflicts: an item one side added just before a list the other replaced with a paragraph is refused as `merge/reads-differently`, for want of a blank line. The block view takes an append without the merge's check.
 - A moved block that the other side changed conflicts.
 - `jj` runs its own merge tools; whether `merge3 --output` serves as one is not tried.

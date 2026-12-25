@@ -611,6 +611,231 @@ fn a_conflict_can_be_left_by_taking_the_files_version_and_undo_brings_the_pages_
     assert_eq!(std::fs::read_to_string(&server.file).unwrap(), mine);
 }
 
+/// The page changes its first paragraph to `mine`, another writer makes the
+/// file `theirs`, and `/follow` answers with the conflict.
+fn conflict(server: &Server, mine: &str, theirs: &str) -> String {
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    let edit = [("op", "replace"), ("ids", &first), ("text", mine)];
+    assert!(ok(&server.op(&edit)));
+    follow_conflict(server, theirs)
+}
+
+fn follow_conflict(server: &Server, theirs: &str) -> String {
+    std::fs::write(&server.file, theirs).unwrap();
+    let reply = server.request("POST", "/follow", "");
+    assert!(reply.contains("\"conflict\":true"), "{reply}");
+    reply
+}
+
+fn settle(server: &Server, reply: &str, picks: &str) -> String {
+    let token = string_after(reply, "\"token\":");
+    server.request("POST", "/settle", &format!("token={token}&picks={picks}"))
+}
+
+fn on_disk(server: &Server) -> String {
+    std::fs::read_to_string(&server.file).unwrap()
+}
+
+#[test]
+fn a_conflict_names_its_places_and_settling_merges_the_rest() {
+    let server = Server::start("settle.md", DOC);
+    let theirs = "# Title\n\nTheirs.\n\nSecond paragraph, by them.\n";
+    let reply = conflict(&server, "Mine.", theirs);
+    for want in [
+        "\"code\":\"merge/both-changed\"",
+        "\"what\":\"You and the file both changed this.\"",
+        "\"line\":3",
+        "\"base\":\"First paragraph.\",\"mine\":\"Mine.\",\"file\":\"Theirs.\",\"together\":null",
+        "\"picks\":[\"mine\",\"file\",\"both\"],\"suggested\":null",
+    ] {
+        assert!(reply.contains(want), "{want} in {reply}");
+    }
+    let page = server.text();
+    for (picks, first) in [
+        ("mine", "Mine."),
+        ("file", "Theirs."),
+        ("both", "Mine.\n\nTheirs."),
+    ] {
+        let settled = settle(&server, &reply, picks);
+        assert!(ok(&settled), "{settled}");
+        let want = format!("# Title\n\n{first}\n\nSecond paragraph, by them.\n");
+        assert_eq!(server.text(), want);
+        assert_eq!(on_disk(&server), theirs, "settling writes no file");
+        assert_eq!(undo_steps(&settled), 2, "one step more");
+        let after = server.request("POST", "/follow", "");
+        assert!(after.contains("\"conflict\":false"), "{after}");
+        // Undo brings the page's text back, and the conflict, so that a save
+        // can't undo the file's change unnoticed.
+        assert!(ok(&server.undo()));
+        assert_eq!(server.text(), page);
+        assert!(!ok(&server.request("POST", "/save", "")));
+        let again = server.request("POST", "/follow", "");
+        assert_eq!(
+            string_after(&again, "\"token\":"),
+            string_after(&reply, "\"token\":")
+        );
+    }
+    // Saving after settling writes both changes.
+    assert!(ok(&settle(&server, &reply, "mine")));
+    assert!(ok(&server.request("POST", "/save", "")));
+    let both = "# Title\n\nMine.\n\nSecond paragraph, by them.\n";
+    assert_eq!(on_disk(&server), both);
+    // Past a save, undo is an ordinary one, and says what it leaves out.
+    let undone = server.undo();
+    assert!(ok(&undone) && undone.contains("without the file's changes"));
+    assert_eq!(server.text(), page);
+    let after = server.request("POST", "/follow", "");
+    assert!(after.contains("\"conflict\":false"), "{after}");
+    assert_eq!(server.text(), page, "following doesn't settle it again");
+}
+
+#[test]
+fn a_change_against_a_deletion_is_kept_or_deleted() {
+    let server = Server::start("settle-deleted.md", DOC);
+    let deleted = "# Title\n\nSecond paragraph.\n";
+    let reply = conflict(&server, "Mine.", deleted);
+    assert!(
+        reply.contains("You changed this; the file deleted it."),
+        "{reply}"
+    );
+    assert!(reply.contains("\"file\":\"\""), "{reply}");
+    assert!(
+        !ok(&settle(&server, &reply, "both")),
+        "there is no other text to keep"
+    );
+    assert!(ok(&settle(&server, &reply, "file")));
+    assert_eq!(server.text(), deleted);
+    assert!(ok(&server.undo()));
+    assert!(ok(&settle(&server, &reply, "mine")));
+    assert_eq!(server.text(), "# Title\n\nMine.\n\nSecond paragraph.\n");
+}
+
+#[test]
+fn a_deletion_against_a_change_and_two_additions_are_places_too() {
+    let server = Server::start("settle-added.md", DOC);
+    let first = id_of(&server.get("/state"), "paragraph", 0);
+    assert!(ok(&server.op(&[("op", "delete"), ("ids", &first)])));
+    let second = id_of(&server.get("/state"), "paragraph", 0);
+    let add = [("op", "insert_after"), ("ids", &second), ("text", "Mine.")];
+    assert!(ok(&server.op(&add)));
+    let theirs = "# Title\n\nFirst paragraph, by them.\n\nSecond paragraph.\n\nTheirs.\n";
+    let reply = follow_conflict(&server, theirs);
+    let deleted = reply.find("You deleted this; the file changed it.");
+    let added = reply.find("You and the file each added something here.");
+    assert!(deleted.is_some() && deleted < added, "{reply}");
+    assert!(!ok(&settle(&server, &reply, "file")), "one pick for two");
+    // One place the file's and the other mine.
+    assert!(ok(&settle(&server, &reply, "file,mine")));
+    assert_eq!(server.text(), theirs.replace("Theirs.", "Mine."));
+    assert!(ok(&server.undo()));
+    assert!(ok(&settle(&server, &reply, "mine,both")));
+    let want = "# Title\n\nSecond paragraph.\n\nMine.\n\nTheirs.\n";
+    assert_eq!(server.text().trim_end(), want.trim_end());
+}
+
+#[test]
+fn a_block_with_changes_of_both_is_shown_put_together() {
+    let server = Server::start("settle-woven.md", "a\nb\nc\nd\n\nEnd.\n");
+    let reply = conflict(&server, "A\nb\nc\nd", "a\nb\nc\nD\n\nEnd.\n");
+    assert!(reply.contains("\"code\":\"merge/same-block\""), "{reply}");
+    assert!(reply.contains("\"together\":\"A\\nb\\nc\\nD\""), "{reply}");
+    assert!(reply.contains("\"suggested\":\"both\""), "{reply}");
+    assert!(ok(&settle(&server, &reply, "both")));
+    assert_eq!(server.text(), "A\nb\nc\nD\n\nEnd.\n");
+}
+
+#[test]
+fn choices_made_before_another_change_are_not_applied() {
+    let server = Server::start("settle-stale.md", DOC);
+    let old = conflict(&server, "Mine.", &DOC.replace("First paragraph.", "One."));
+    let page = server.text();
+    // The file changes again, before the page has asked.
+    let now = DOC.replace("First paragraph.", "Two.");
+    std::fs::write(&server.file, &now).unwrap();
+    let late = settle(&server, &old, "file");
+    assert!(!ok(&late) && late.contains("changed after these choices"));
+    assert_eq!(server.text(), page);
+    assert_eq!(undo_steps(&late), 1);
+    let new = server.request("POST", "/follow", "");
+    assert!(new.contains("\"file\":\"Two.\""), "{new}");
+    // The page's text changes: the same.
+    let second = id_of(&server.get("/state"), "paragraph", 1);
+    let edit = [("op", "replace"), ("ids", &second), ("text", "More.")];
+    assert!(ok(&server.op(&edit)));
+    assert!(!ok(&settle(&server, &new, "file")));
+    let new = server.request("POST", "/follow", "");
+    assert!(ok(&settle(&server, &new, "file")));
+    assert_eq!(server.text(), now.replace("Second paragraph.", "More."));
+    // And with no conflict at all there is nothing to settle.
+    assert!(!ok(&settle(&server, &new, "file")));
+}
+
+#[test]
+fn a_conflict_with_no_place_says_so_and_offers_the_files_version() {
+    let server = Server::start("settle-nowhere.md", "- one\n- two\n");
+    let whole = id_of(&server.get("/state"), "document", 0);
+    let edit = [("op", "text"), ("ids", &whole), ("text", "* one\n* two\n")];
+    assert!(ok(&server.op(&edit)));
+    let reply = follow_conflict(&server, "- zero\n- one\n- two\n");
+    assert!(reply.contains("\"places\":[]"), "{reply}");
+    assert!(reply.contains("there is no place to choose at"), "{reply}");
+    assert!(!ok(&settle(&server, &reply, "")));
+    assert!(ok(&server.request("POST", "/take", "")));
+}
+
+#[test]
+fn a_choice_that_would_read_differently_is_refused_and_changes_nothing() {
+    let server = Server::start("settle-refused.md", "P.\n\n- one\n- two\n");
+    let whole = id_of(&server.get("/state"), "document", 0);
+    let text = "P mine.\n\n* one\n* two\n";
+    assert!(ok(&server.op(&[
+        ("op", "text"),
+        ("ids", &whole),
+        ("text", text)
+    ])));
+    let theirs = "P theirs.\n\n- one\n- two\n- three\n";
+    let reply = follow_conflict(&server, theirs);
+    let refused = settle(&server, &reply, "mine");
+    assert!(
+        !ok(&refused) && refused.contains("read differently near"),
+        "{refused}"
+    );
+    assert_eq!(server.text(), text);
+    assert_eq!(undo_steps(&refused), 1);
+}
+
+#[test]
+fn a_settled_crlf_file_stays_crlf() {
+    let crlf = |text: &str| text.replace('\n', "\r\n");
+    let server = Server::start("settle-crlf.md", &crlf(DOC));
+    let theirs = crlf("# Title\n\nTheirs.\n\nSecond paragraph, by them.\n");
+    let reply = conflict(&server, "Mine.", &theirs);
+    assert!(ok(&settle(&server, &reply, "both")));
+    assert!(ok(&server.request("POST", "/save", "")));
+    let want = "# Title\n\nMine.\n\nTheirs.\n\nSecond paragraph, by them.\n";
+    assert_eq!(on_disk(&server), crlf(want));
+}
+
+#[test]
+fn another_site_cannot_settle() {
+    let server = Server::start("settle-origin.md", DOC);
+    let reply = conflict(
+        &server,
+        "Mine.",
+        "# Title\n\nTheirs.\n\nSecond paragraph.\n",
+    );
+    let page = server.text();
+    let token = string_after(&reply, "\"token\":");
+    let headers = [
+        format!("Host: 127.0.0.1:{}", server.port),
+        "Origin: http://example.invalid".to_owned(),
+    ];
+    let body = format!("token={token}&picks=file");
+    let refused = server.request_with(&headers, "POST", "/settle", &body);
+    assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+    assert_eq!(server.text(), page);
+}
+
 #[test]
 fn a_rewrite_after_a_merged_append_can_be_left_by_undoing() {
     let server = Server::start("follow-append-rewrite.md", DOC);

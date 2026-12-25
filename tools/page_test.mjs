@@ -431,6 +431,118 @@ test('a conflict shows a button that takes the file\'s version, and Undo brings 
   await waitFor('the page\'s text back', async () => (await serverState(port)).text.includes('First paragraph. Mine.'));
 });
 
+// Make the page's text `mine`, let another writer make the file `theirs`, and
+// wait for the panel.
+const SIDES = `[...document.querySelectorAll('#conflict .place')].map(p => ({
+  what: p.querySelector('p b').textContent,
+  sides: [...p.querySelectorAll('.side')].map(s => s.querySelector('.pick').textContent.trim() + ': ' + (s.querySelector('pre, .none').textContent)),
+  chosen: p.querySelector('input:checked')?.value ?? null }))`;
+async function makeConflict(port, file, mine, theirs) {
+  await loadPage(port);
+  await evaluate(`(async () => { await post('/op', { ids: state.tree.id, op: 'text', text: ${JSON.stringify(mine)} }); state = inPage(await (await fetch('/state')).json()); render(); })()`);
+  writeFileSync(file, theirs);
+  return conflictShown();
+}
+const conflictShown = () => waitFor('the conflict panel', () => evaluate(`!document.getElementById('conflict').hidden && ${SIDES}`), 4000);
+const choose = (n, pick) => evaluate(`document.querySelectorAll('#conflict .place')[${n}].querySelector('input[value=${pick}]').click()`);
+const canSettle = () => evaluate(`!document.getElementById('settle').disabled`);
+const settleNow = () => evaluate(`document.getElementById('settle').click()`);
+const panelGone = () => waitFor('the panel to go', () => evaluate(`document.getElementById('conflict').hidden && document.getElementById('take').hidden`), 4000);
+
+test('a conflict is settled place by place, Undo brings it back, and saving keeps the file\'s other changes', async ({ port, file }) => {
+  const mine = '# Title\n\nFirst paragraph, mine.\n\nAlso mine.\n';
+  const theirs = '# Title, theirs\n\nFirst paragraph, theirs.\n\nSecond paragraph, theirs.\n';
+  const places = await makeConflict(port, file, mine, theirs);
+  assert(places.length === 2 && places.every(p => p.chosen === null), `two places, none chosen: ${JSON.stringify(places)}`);
+  assert(places[0].what === '1. You and the file both changed this.', places[0].what);
+  assert(places[0].sides[0] === 'Mine: First paragraph, mine.' && places[0].sides[1] === 'The file’s: First paragraph, theirs.', JSON.stringify(places[0]));
+  assert(await evaluate(`document.querySelector('#conflict mark').textContent`) === ', mine', 'the words that differ are marked');
+  assert(!await canSettle(), 'nothing to settle with before each place has a choice');
+  await choose(0, 'mine');
+  assert(!await canSettle(), 'one choice is still missing');
+  await choose(1, 'file');
+  assert(await canSettle(), 'both are chosen');
+  // The panel is left alone while nothing changes.
+  await sleep(1500);
+  assert((await evaluate(SIDES)).map(p => p.chosen).join() === 'mine,file', 'the choices stay');
+  await settleNow();
+  await panelGone();
+  const settled = '# Title, theirs\n\nFirst paragraph, mine.\n\nSecond paragraph, theirs.\n';
+  assert(await evaluate(`state.text`) === settled && (await serverState(port)).text === settled, 'the choices and the rest are merged');
+  assert(readFileSync(file, 'utf8') === theirs, 'settling writes no file');
+  await sleep(1300);
+  assert(await evaluate(`document.getElementById('conflict').hidden`), 'it stays settled');
+  await clickButton('Undo');
+  await waitFor('the page\'s text back', async () => (await serverState(port)).text === mine);
+  await conflictShown();
+  await choose(0, 'mine'); await choose(1, 'file');
+  await settleNow();
+  await panelGone();
+  await clickButton('Save');
+  await waitFor('the save', async () => readFileSync(file, 'utf8') === settled);
+});
+
+test('a conflict with a deletion, two additions and hostile text shows them as text', async ({ port, file }) => {
+  const evil = '<img src=x onerror="window.ran=1"> <b>mine</b>';
+  const places = await makeConflict(port, file,
+    `# Title\n\n${evil}\n\nSecond paragraph.\n\nAdded by me.\n`, '# Title\n\nSecond paragraph.\n\nAdded <script>window.ran=2</script> by them.\n\nMore.\n');
+  assert(places.length === 2, JSON.stringify(places));
+  assert(/You changed this; the file deleted it\./.test(places[0].what) && places[0].sides.length === 2, JSON.stringify(places[0]));
+  assert(places[0].sides[0] === 'Mine: ' + evil && places[0].sides[1] === 'The file’s: Delete it.', JSON.stringify(places[0]));
+  assert(/each added something here/.test(places[1].what) && places[1].sides[2].startsWith('Both:'), JSON.stringify(places[1]));
+  assert(await evaluate(`!document.querySelector('#conflict img, #conflict b b, #conflict script') && window.ran === undefined`), 'nothing in it is markup');
+  await choose(0, 'file'); await choose(1, 'both');
+  await settleNow();
+  await panelGone();
+  const text = await evaluate(`state.text`);
+  assert(text === '# Title\n\nSecond paragraph.\n\nAdded by me.\n\nAdded <script>window.ran=2</script> by them.\n\nMore.\n', JSON.stringify(text));
+});
+
+test('a block with changes of both is shown put together, and accepting it is one click', async ({ port, file }) => {
+  const places = await makeConflict(port, file, '# T\r\n\r\nA\r\nb\r\nc\r\nd\r\n\r\nEnd.\r\n', '# T\r\n\r\na\r\nb\r\nc\r\nD\r\n\r\nEnd.\r\n');
+  assert(places.length === 1 && places[0].chosen === 'both', JSON.stringify(places));
+  assert(places[0].sides[2] === 'Both changes together: A\nb\nc\nD', JSON.stringify(places[0]));
+  const marks = await evaluate(`[...document.querySelectorAll('#conflict .side')].map(s => [...s.querySelectorAll('mark')].map(m => m.textContent).join())`);
+  assert(JSON.stringify(marks) === '["A","D","A,D"]', `each line's change is marked on its own: ${JSON.stringify(marks)}`);
+  await settleNow();
+  await panelGone();
+  await clickButton('Save');
+  await waitFor('the save, in CRLF', async () => readFileSync(file, 'utf8') === '# T\r\n\r\nA\r\nb\r\nc\r\nD\r\n\r\nEnd.\r\n');
+}, '# T\r\n\r\na\r\nb\r\nc\r\nd\r\n\r\nEnd.\r\n');
+
+test('a change to the file while choosing clears the choices it touches and shows the new places', async ({ port, file }) => {
+  const mine = '# Title\n\nFirst paragraph, mine.\n\nSecond paragraph, mine.\n';
+  await makeConflict(port, file, mine, '# Title\n\nFirst paragraph, theirs.\n\nSecond paragraph, theirs.\n');
+  await choose(0, 'mine'); await choose(1, 'file');
+  const later = '# Title\n\nFirst paragraph, theirs.\n\nSecond paragraph, theirs again.\n';
+  // Pressed before the page has seen the change: the server refuses it.
+  await evaluate(`(() => { const orig = post; window.held = true; post = async (u, b) => { while (u === '/follow' && window.held) await new Promise(r => setTimeout(r, 20)); return orig(u, b); }; return true; })()`);
+  await sleep(1200);
+  writeFileSync(file, later);
+  await settleNow();
+  await waitFor('the refusal', () => evaluate(`/changed after these choices/.test(document.getElementById('conflict').textContent)`), 3000);
+  assert((await serverState(port)).text === mine, 'nothing is applied');
+  await evaluate(`window.held = false`);
+  const places = await waitFor('the new places', async () => { const p = await evaluate(SIDES); return p[1]?.sides[1].includes('theirs again') && p; }, 4000);
+  assert(places[0].chosen === 'mine' && places[1].chosen === null, `the choice at the changed place is gone: ${JSON.stringify(places)}`);
+  assert(await evaluate(`/changed again/.test(document.querySelector('#conflict .why').textContent)`), 'the panel says it changed');
+  await choose(1, 'file');
+  await settleNow();
+  await panelGone();
+  assert(await evaluate(`state.text`) === '# Title\n\nFirst paragraph, mine.\n\nSecond paragraph, theirs again.\n', 'settled with the new text');
+});
+
+test('a conflict with no place says why, and still offers the file\'s version', async ({ port, file }) => {
+  await loadPage(port);
+  await evaluate(`post('/op', { ids: state.tree.id, op: 'text', text: '* one\\n* two\\n' })`);
+  const theirs = '- zero\n- one\n- two\n';
+  writeFileSync(file, theirs);
+  await waitFor('the panel', () => evaluate(`/no place to choose at/.test(document.getElementById('conflict').textContent) && !document.getElementById('settle')`), 4000);
+  await evaluate(`document.getElementById('take').click()`);
+  await panelGone();
+  assert(await evaluate(`state.text`) === theirs, 'the file\'s text');
+}, '- one\n- two\n');
+
 test('a change to the file keeps the caret in the block being edited', async ({ port, file }) => {
   await loadPage(port);
   await focusLeaf(0, 5);
