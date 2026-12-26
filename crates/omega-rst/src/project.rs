@@ -143,7 +143,7 @@ fn write(tree: &Tree, source: &str, from: Source) -> String {
         tree,
         source,
         from,
-        uses_role: false,
+        roles: Vec::new(),
         uses_math_role: false,
         uses_nest_role: false,
         carried: Vec::new(),
@@ -157,8 +157,8 @@ fn write(tree: &Tree, source: &str, from: Source) -> String {
         },
     );
     let mut head = Vec::new();
-    if projector.uses_role {
-        head.push(carrier::role_declaration("md"));
+    for format in &projector.roles {
+        head.push(carrier::role_declaration(format));
     }
     if projector.uses_math_role {
         head.push(carrier::role_declaration("math"));
@@ -235,11 +235,18 @@ fn holds(raw: &str, name: &str, before: &str, after: &str) -> bool {
     })
 }
 
-/// Another format's locked text: shown verbatim, or, when it is blank lines
-/// alone, in the ordinary block carrier.
-fn locked_lines(format: &str, raw: &str) -> Vec<String> {
-    carrier::encode_locked(format, raw)
-        .unwrap_or_else(|| carrier::encode_block(format, "LOCKED", raw))
+/// Another format's block: shown verbatim if it is locked text or one its own
+/// format shows (`omega_core::shown_in_views`), else, or when it is blank
+/// lines alone, in the ordinary block carrier.
+fn foreign_lines(format: &str, kind: &str, raw: &str) -> Vec<String> {
+    let shown = if format == "md" && kind == "LOCKED" {
+        carrier::encode_locked(format, raw)
+    } else if omega_core::shown_in_views(format, kind, raw) {
+        carrier::encode_shown(format, kind, raw)
+    } else {
+        None
+    };
+    shown.unwrap_or_else(|| carrier::encode_block(format, kind, raw))
 }
 
 /// Underline characters by depth.
@@ -297,7 +304,9 @@ struct Projector<'a> {
     tree: &'a Tree,
     source: &'a str,
     from: Source,
-    uses_role: bool,
+    /// The other formats whose opaque text was carried inline, each of whose
+    /// roles the document declares.
+    roles: Vec<&'static str>,
     /// Some math was carried inline, so the document declares `omega-math`.
     uses_math_role: bool,
     /// Nested inline markup was carried, so the document declares `omega-nest`.
@@ -574,10 +583,8 @@ impl Projector<'_> {
                     } else {
                         raw.split('\n').map(str::to_owned).collect()
                     }
-                } else if *format == "md" && kind == "LOCKED" {
-                    locked_lines(format, &raw)
                 } else {
-                    carrier::encode_block(format, kind, &raw)
+                    foreign_lines(format, kind, &raw)
                 };
                 (lines, Prev::Other)
             }
@@ -592,7 +599,7 @@ impl Projector<'_> {
                         .map(str::to_owned)
                         .collect()
                 } else {
-                    locked_lines(format, &raw)
+                    foreign_lines(format, "LOCKED", &raw)
                 };
                 (lines, Prev::Other)
             }
@@ -641,7 +648,9 @@ impl Projector<'_> {
             return (lines, class);
         }
         let text = self.title_line(&title_children);
-        let width = text.width().max(4);
+        // docutils counts a column for a zero-width space, which `width`
+        // doesn't; an adornment that is too long is fine.
+        let width = text.width().max(text.chars().count()).max(4);
         let depth = ctx.depth.min(25);
         let adornment = ADORNMENTS[depth % ADORNMENTS.len()];
         let rule: String = std::iter::repeat_n(adornment, width).collect();
@@ -976,7 +985,9 @@ impl Projector<'_> {
                     if format == "rst" {
                         out.push(Piece::Markup(raw, None));
                     } else {
-                        self.uses_role = true;
+                        if !self.roles.contains(&format) {
+                            self.roles.push(format);
+                        }
                         out.push(Piece::Markup(
                             carrier::encode_inline(format, &kind, &raw),
                             None,
@@ -1197,7 +1208,7 @@ impl Projector<'_> {
         link.push('<');
         for c in target.chars() {
             match c {
-                '\\' | '>' => {
+                '\\' | '<' | '>' => {
                     link.push('\\');
                     link.push(c);
                 }
@@ -1211,7 +1222,9 @@ impl Projector<'_> {
         }
         link.push_str(if self.is_named(&text) { ">`_" } else { ">`__" });
         match bare {
-            Some(address) if safe_uri(address) || safe_email(address) => {
+            Some(address)
+                if (safe_uri(address) || safe_email(address)) && !holds_reference(address) =>
+            {
                 out.push(Piece::Markup(address.to_owned(), Some(link)));
             }
             _ => out.push(Piece::Markup(link, None)),
@@ -1323,6 +1336,16 @@ fn spellable_literal(value: &str) -> bool {
                 .is_none_or(|c| c.is_whitespace() || CLOSE_OK.contains(c))
     });
     first == Some(value.len())
+}
+
+/// Whether an address holds what docutils reads as a reference (`name_`)
+/// before it looks for bare addresses: an underscore that no word follows.
+fn holds_reference(address: &str) -> bool {
+    address.match_indices('_').any(|(at, _)| {
+        !address[at..]
+            .trim_start_matches('_')
+            .starts_with(|c: char| c.is_ascii_alphanumeric())
+    })
 }
 
 /// A URI docutils recognizes bare, and ends unambiguously.

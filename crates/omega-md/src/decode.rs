@@ -745,6 +745,7 @@ pub(crate) struct Carried {
 fn known_format(name: &str) -> Option<&'static str> {
     match name {
         "rst" => Some("rst"),
+        "adoc" => Some("adoc"),
         // Not a format: math the flavor's own spellings couldn't hold.
         "math" => Some("math"),
         _ => None,
@@ -812,6 +813,41 @@ pub(crate) fn decode_carrier(text: &str, starts: &[usize]) -> Option<Carried> {
         format,
         kind: kind.to_owned(),
         raw,
+    })
+}
+
+/// What a shown block's label ends in when its text has CRLF line endings.
+pub(crate) const SHOWN_CRLF: &str = ":crlf";
+
+/// Decode a shown block: a fenced code block labeled `omega:FORMAT:KIND`,
+/// whose content is the raw text (see `project.rs`).
+pub(crate) fn decode_shown(block: &SyntaxNode) -> Option<Carried> {
+    if block.kind() != Md::CODE_BLOCK {
+        return None;
+    }
+    let info = block.descendants().find(|c| c.kind() == Md::CODE_INFO)?;
+    let info = info.text().to_string();
+    let label = info.trim().strip_prefix("omega:")?;
+    let (label, crlf) = match label.strip_suffix(SHOWN_CRLF) {
+        Some(label) => (label, true),
+        None => (label, false),
+    };
+    let (format, kind) = label.split_once(':')?;
+    let format = known_format(format).filter(|f| *f != "math")?;
+    if kind.is_empty() || kind.contains(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+        return None;
+    }
+    let (value, _) = code_block_value(block);
+    // Every line of the value ends in `\n`; the last is the fence's.
+    let raw = value.strip_suffix('\n').unwrap_or(&value);
+    Some(Carried {
+        format,
+        kind: kind.to_owned(),
+        raw: if crlf {
+            raw.replace('\n', "\r\n")
+        } else {
+            raw.to_owned()
+        },
     })
 }
 

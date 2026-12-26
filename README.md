@@ -90,13 +90,14 @@ style](#printing-a-document-in-a-style).
 `--help` for every command):
 
 - `sem FILE` and `tree FILE` show a `.md`, `.rst` or `.adoc` file's semantic
-  tree and lossless syntax tree (AsciiDoc has these two and `roundtrip adoc`;
-  the other commands refuse it); `sem --text FILE` adds each row's number and a
+  tree and lossless syntax tree (AsciiDoc has these two, `view` and
+  `roundtrip adoc`; the other commands refuse it); `sem --text FILE` adds each row's number and a
   one-line excerpt of its text, so a program can find the row an editing
   command takes ([listing rows with text](#listing-rows-with-text));
 - `show FILE ROW` prints that row's own text in full, in the form `replace`
   takes ([reading a block](#reading-a-block));
-- `view --as md|rst FILE` prints it as viewed in the other format, and names on
+- `view --as md|rst FILE` prints it as viewed in the other format (an `.adoc`
+  file in [either](#asciidoc-in-a-view)), and names on
   standard error what the printed text, read on its own, loses
   ([loss codes](#loss-codes)). It doesn't check the trip back: on 15,145
   real documents (2026-12-12) the trip through rST changed the meaning of 3
@@ -171,7 +172,7 @@ when the server ends is stopped (proposed;
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.38.1, upstream `d6e8eae2` plus six local fixes) | Byte-exact on 22/22 corpus Markdown files, and 136/136 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Observed 2026-12-09: every example of the CommonMark 0.31.2 and GFM 0.29 specs (1,324) prints back in all three flavors, and so does every one of 13,974 distinct real documents in CommonMark and GFM; Pandoc panics on 3 of those (inline punctuation, `inlines/core.rs`), and its inputs of that kind open as [locked blocks](#locked-blocks) (a panic locks the whole file). Against the references over the same documents CommonMark differs in block structure from cmark-gfm in 18: 16 where markdown-it agrees with Ω (a closing tag right after a list item's text) and 2 with lone CR line endings, which Ω does not read as line ends. GFM differs in the same 18, one alert quote, and 17 with front matter or math. Pandoc differs from `pandoc` in 15: raw HTML and rare shapes. Misreadings that print back are known and nothing contains them; among them, lone CR line endings, noted above. Text that fails the checks opens as locked blocks, which doesn't repair the parser. The tests of locked blocks fail the front end by a mark (`omega-md`'s `test-failures` feature) and don't rest on a parser bug; `crates/omega-md/tests/canary.rs` lists the real failures. Measure with `tools/md_parse_check.py` and `tools/spec_examples.py`. See `tasks/open/261126-lossy-markdown-parses.md` and `tasks/open/261013-panache-local-fixes.md`. |
 | rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
-| AsciiDoc front end (`omega-adoc`, stage 0, on Ω's fork of `asciidoc-parser` 0.32.0) | Print-back, `omega tree` and `omega sem` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Two-line (man-page-style) headings read as sections through Ω's fork of the parser, which adds that one rule (`tasks/closed/261220-asciidoc-parser-fork.md`): over git's 852 files `omega sem` finds 3,988 section titles, where Asciidoctor counts 3,987 sections, and leaves no file unread. The semantic tree is conservative: most block kinds are opaque; inline markup is read into strong, emphasis, code, links and hard breaks, with attribute references, macros, cross references and the rest opaque piece by piece (`tasks/closed/261221-adoc-inline-structure.md`; measured against Asciidoctor's HTML for git's documentation). No structural oracle yet. Every other command refuses an `.adoc` file. |
+| AsciiDoc front end (`omega-adoc`, stage 0, on Ω's fork of `asciidoc-parser` 0.32.0) | Print-back, `omega tree`, `omega sem` and `omega view` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Two-line (man-page-style) headings read as sections through Ω's fork of the parser, which adds that one rule (`tasks/closed/261220-asciidoc-parser-fork.md`): over git's 852 files `omega sem` finds 3,988 section titles, where Asciidoctor counts 3,987 sections, and leaves no file unread. The semantic tree is conservative: most block kinds are opaque; inline markup is read into strong, emphasis, code, links and hard breaks, with attribute references, macros, cross references and the rest opaque piece by piece (`tasks/closed/261221-adoc-inline-structure.md`; measured against Asciidoctor's HTML for git's documentation). No structural oracle yet. `omega view` shows an AsciiDoc file [as Markdown or rST](#asciidoc-in-a-view), read only: over git's 852 files every Markdown view and 851 rST views mean what the document means, with what Ω doesn't read shown as AsciiDoc text (`tasks/closed/261225-view-asciidoc.md`). Every other command refuses an `.adoc` file. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (45 files) and the project's own documents (195 files in all, 2026-12-20). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
@@ -2632,6 +2633,9 @@ says its items' leading boxes are checkboxes ([task items](#task-items)).
   - or the raw text has a blank line and the carrier sits where Panache misreads
     HTML blocks as paragraphs (on a list marker's line, or in a list item
     nested two deep).
+- **Shown block:** an AsciiDoc block that AsciiDoc shows its reader is a fenced
+  code block labeled `omega:adoc:KIND`, so that a rendered view shows it
+  ([AsciiDoc in a view](#asciidoc-in-a-view)).
 - **Inline carrier:** a link to `omega:FORMAT:KIND` whose text is the raw
   text escaped as Markdown, e.g. ``[:ref:`x`](omega:rst:INTERPRETED_TEXT)``.
   - Unlike an inline HTML comment, it's safe at the start of a line (a comment
@@ -2640,7 +2644,11 @@ says its items' leading boxes are checkboxes ([task items](#task-items)).
     not as an emoji shortcode (*observed*, 2026-12-07: until then every rST
     role carried into a GFM view was read back as an ordinary link).
   - It keeps the content visible to Markdown readers.
-  - Raw text with a line break uses `omega64:FORMAT:KIND` with base64 text.
+  - Raw text with a line break stays readable too, as a soft break in the
+    link's text (*decided (cycle)*, 2026-12-25; until then it was encoded).
+    Where a line of it is blank, has white space at an edge or looks like the
+    start of a block, or the text has a tab or a carriage return, the carrier is `omega64:FORMAT:KIND` with
+    base64 text.
 - **Code carrier** (*decided (cycle)*, `tasks/closed/261217-code-span-line-break.md`,
   test `an_rst_literal_over_lines_crosses_markdown_as_a_carrier` in
   `crates/omega-cli/tests/cross.rs`): a code span reads each line ending in it
@@ -2679,8 +2687,11 @@ literal block, so that a reader sees it.
   (the spelling is proposed). A reader of rST sees the notation and no image.
   A hard break inside such markup still flattens the nesting (the break
   itself is carried by the paragraph's comment, "Hard line breaks in rST").
+- **Shown block:** an AsciiDoc block that AsciiDoc shows its reader takes a
+  marker, `.. omega:shown adoc KIND`, and a literal block ([AsciiDoc in a
+  view](#asciidoc-in-a-view)).
 - **Preamble:** if any inline carrier occurs, the document starts with
-  `.. role:: omega-md`, declaring a role with no base. Docutils renders such
+  `.. role:: omega-md` (`omega-adoc` for AsciiDoc's), declaring a role with no base. Docutils renders such
   text as a plain `inline` element, and the embedder drops exactly this
   directive.
 - **Block carrier:** a comment whose first line is
@@ -3461,11 +3472,12 @@ mismatches.
 
 *Proposed, 2026-12-19* (`tasks/open/261218-asciidoc-third-format.md`; parser
 choice and measurements in `tasks/closed/261218-choose-asciidoc-parser.md`).
-Of this section only stage 0 of the front end is built (print-back,
+Of this section stage 0 of the front end is built (print-back,
 `omega tree` and `omega sem`, `tasks/closed/261220-omega-adoc-stage-0.md`,
 `tasks/closed/261220-omega-adoc-sem.md` and
-`tasks/closed/261221-adoc-inline-structure.md`); every carrier is a
-proposal until L3 tests over real documents prove it. AsciiDoc joins Markdown and rST as a third
+`tasks/closed/261221-adoc-inline-structure.md`), and so are the views [as
+Markdown and rST](#asciidoc-in-a-view). The carriers *into* AsciiDoc are
+proposals until L3 tests over real documents prove them. AsciiDoc joins Markdown and rST as a third
 format; it is not an rST dialect: its block grammar (`=` heading prefixes,
 delimited blocks, `[attr]` lines) and inline grammar (constrained and
 unconstrained marks) differ from rST's at every construct.
@@ -3506,6 +3518,10 @@ Asciidoctor's behavior; not yet measured):
   block's own type; an unknown macro renders as text.
 
 **Draft mismatch matrix, AsciiDoc × CommonMark × rST** (proposed, draft v0).
+Built so far, from AsciiDoc into the other two: the rows that the semantic tree
+[names](#asciidoc-in-a-view) (paragraphs, headings, plain lists and checklists,
+continuations, plain code blocks and quotes, thematic breaks, emphasis, strong,
+code, links, hard breaks). Every other row crosses as its AsciiDoc text for now.
 Differences that are only spelling are trivia and are listed after the table.
 
 | Construct | AsciiDoc | CommonMark | rST | Carrier where not native (proposed) |
@@ -3587,7 +3603,7 @@ opaque (`Opaque:adoc:KIND`, by the CST's kind name) rather than guess:
   to the next level-1 section. The header's other lines (author, revision,
   attribute entries) are one `HEADER` opaque after the title; attribute and
   anchor lines above a section title are a `BLOCK_ATTRIBUTES` opaque just
-  before the section, as rST's label targets are.
+  before the section, inside the one before it, as rST's label targets are.
 - *Two-line headings* are sections, read by Ω's fork of the parser
   (Asciidoctor's test: an underline of one of `=` `-` `~` `^` `+` within one
   character of the title's length); the underline's character gives the level
@@ -3610,15 +3626,17 @@ opaque (`Opaque:adoc:KIND`, by the CST's kind name) rather than guess:
     → `Emphasis`, nested as written, when they carry no role, id or
     attribute (`[.role]*x*` is not plain strong).
   - `` `code` `` → `InlineCode`, when its content is text alone (a `+…+`
-    passthrough inside it, the literal-monospace idiom, is text); a code span
+    passthrough inside it, the literal-monospace idiom, is text) and with a
+    line ending in it read as the space it shows as; a code span
     with markup inside is opaque, since `InlineCode` holds a value and no
     children.
   - URLs (`https://x`, `https://x[text]`, `<https://x>`), `link:` and
     `mailto:` macros and bare e-mail addresses → `Link` with the target as
     written (`mailto:` added for an address), when the link carries no
-    attributes (window, role, id). Its children are its text, or the address
+    attributes (window, role, id), character references in it decoded. Its children are its text, or the address
     as written when it has none.
-  - A trailing ` +` → `HardBreak`, its span through the line ending.
+  - A trailing ` +` → `HardBreak`, its span through the line ending, except
+    at the end of the paragraph ([why](#asciidoc-in-a-view)).
   - `Text` values are the reader's text: replacements decoded as Asciidoctor
     decodes them (`--` between words an em dash and a zero-width space,
     `...` an ellipsis, `(C)` ©, the apostrophe between letters ’, arrows),
@@ -3681,12 +3699,93 @@ opaque (`Opaque:adoc:KIND`, by the CST's kind name) rather than guess:
 - *Block quotes* delimited by `____` with no attribute line; `'''` and the
   Markdown-style breaks are thematic breaks; `//` comment paragraphs are a
   `COMMENT` opaque.
-- *Directive lines* between blocks are `DIRECTIVE` opaques where they stand.
+- *Directive lines* between blocks are `DIRECTIVE` opaques where they stand;
+  between two sections, in the innermost section before them.
   Inside a paragraph the paragraph is opaque, which keeps the open question
   under "Directive lines" open rather than settling it.
 - Everything else (admonitions, example, sidebar, open, verse, pass, stem and
   comment blocks, tables, media, breaks, attribute entries, discrete headings)
   is an opaque node of its CST kind.
+
+#### AsciiDoc in a view
+
+*Decided (cycle), 2026-12-25*, `tasks/closed/261225-view-asciidoc.md`; tests in
+`crates/omega-cli/tests/view_adoc.rs`. `omega view --as md|rst FILE.adoc` prints
+an AsciiDoc document as Markdown or rST. It only reads: Ω has no AsciiDoc
+projector, so no view is written back, `--as adoc` is refused, and so is every
+other command on an `.adoc` file except `roundtrip`, `tree` and `sem`.
+
+- **Native:** whatever the semantic tree names (above) is written in the
+  target's default spelling, as for any other document.
+- **An opaque in a sentence** uses the [inline
+  carrier](#carriers-implemented-v0) with the format `adoc`:
+  `[linkgit:git-log\[1\]](omega:adoc:MACRO)` in Markdown, and
+  `` :omega-adoc:`MACRO linkgit:git-log[1]` `` in rST, with the role declared at
+  the top.
+- **An opaque block that AsciiDoc shows its reader** is shown in the view too,
+  as the AsciiDoc text it is. Stage 0 keeps description lists, titled listings,
+  admonitions and tables opaque, and in a manual page those are most of the
+  content; a comment would leave a rendered view without them. In Markdown it is a fenced
+  code block labeled `omega:adoc:KIND`:
+
+  ````text
+  ```omega:adoc:LIST
+  `-n`::
+  `--dry-run`::
+  	Do nothing; only show what would happen
+  ```
+  ````
+
+  The label is one word because Pandoc reads a fence with two as inline code.
+  In rST it is the form [locked text](#locked-blocks-in-rst-proposed) has, a
+  marker and a literal block:
+
+  ```rst
+  .. omega:shown adoc LIST
+
+  ::
+
+     `-n`::
+     `--dry-run`::
+     	Do nothing; only show what would happen
+  ```
+
+  The marker takes the same words as a locked block's (`crlf`, `esc`, `lead=`,
+  `tail=`), except that no `tail=` means no line ending after the last line. In
+  Markdown the label ends in `:crlf` when every line ending of the text is CRLF.
+  A text the form can't hold (a carriage return elsewhere) takes the comment.
+- **An opaque block that AsciiDoc doesn't show** stays out of sight, in the
+  [block carrier](#carriers-implemented-v0), a comment: header lines
+  under the title, attribute entries, block attribute and anchor lines above a
+  heading, comments, page breaks, and directive lines other than `include::`.
+  An `include::` line is shown, so that a reader sees where text is missing.
+- **What a view loses** is reported by [loss code](#loss-codes), as for the
+  other formats.
+
+Two readings of the semantic tree were settled by comparing it with its views:
+- *A block between two sections is in the first.* Only a title ends a section,
+  in AsciiDoc as in Markdown and rST, so an `include::` line after a section's
+  last paragraph, or the anchor above the next title, is in the innermost
+  section before it.
+- *A ` +` that ends a paragraph is layout*, not a `HardBreak`: there is no line
+  after it to break to, and neither Markdown nor rST can write one there.
+
+*Measured* (2026-12-25, `cargo run --release -p omega-cli --example adoc_views --
+DIR`, git 2.53.0's 852 documentation files): 852 of 852 Markdown views mean
+what the document means in each flavor, and 851 of 852 rST views. The one that
+doesn't has an ideographic space (U+3000) at the end of a line, which AsciiDoc
+keeps as text and rST strips; it is reported as `rst/meaning-changed`. The six
+corpus files keep their meaning in every view. The views hold 1,592 inline
+carriers (ten in base64), 1,625 shown blocks and 319 blocks in comments. Read by other
+tools, docutils reports nothing on any of the 852 rST views, and Pandoc finds
+the same links and code blocks in the Markdown ones as Ω wrote. This is the
+meaning Ω reads: what the document says beyond that is in the opaques, as text.
+
+*Limits.* A description list is shown as its source, not as a list, until the
+matrix maps it, and the same holds for admonitions and tables. A renderer that
+follows links finds none at `omega:adoc:MACRO`. The document's list spacing is
+kept where a blank line stands between two items, though AsciiDoc shows both
+alike.
 
 **AsciiDoc spellings to inventory** (*proposed*, for `omega spellings`):
 the heading form by depth (single-line, two-line, and for single-line

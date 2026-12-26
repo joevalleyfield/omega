@@ -52,3 +52,19 @@ pub fn info_names(info: &str, language: Option<&str>) -> bool {
                 .split([' ', '\t'])
                 .any(|word| word.strip_prefix('.') == Some(language)))
 }
+
+/// Whether a view in another format shows an opaque block of `format` to its
+/// reader, as the text it is, rather than keeping it in a comment (README,
+/// "AsciiDoc in a view"). `kind` is the front end's name for the block and
+/// `raw` its text. AsciiDoc's are shown where AsciiDoc itself shows something
+/// for them, and an `include::` line, since what it stands for is missing.
+/// Other formats' blocks travel in comments.
+pub fn shown_in_views(format: &str, kind: &str, raw: &str) -> bool {
+    format == "adoc"
+        && match kind {
+            "HEADER" | "BLOCK_ATTRIBUTES" | "ATTRIBUTE_ENTRY" | "COMMENT" | "COMMENT_BLOCK"
+            | "PAGE_BREAK" => false,
+            "DIRECTIVE" => raw.starts_with("include::"),
+            _ => true,
+        }
+}

@@ -277,6 +277,10 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, literal: bool) {
         tree.set_attr(id, "display", "true");
         return;
     }
+    if let Some(carried) = decode::decode_shown(node) {
+        push_carried(tree, parent, carried, span(node));
+        return;
+    }
     if let Some(math) = sole_display_math(node) {
         let id = tree.push(parent, Kind::Math, vec![span(node)]);
         set_math(tree, id, &math);

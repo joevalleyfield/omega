@@ -874,6 +874,21 @@ fn links() {
         project(&[link("t", "a b>c\\d_")]),
         "x `t <a\\ b\\>c\\\\d\\_>`__ y\n"
     );
+    // docutils reads `mail_` before it looks for an address, so an address
+    // that holds such a reference isn't written bare; and an unescaped `<`
+    // would end the search for the embedded one.
+    assert_eq!(
+        project(&[link("http://x.org/e-mail_-_b", "http://x.org/e-mail_-_b")]),
+        "x `http://x.org/e-mail_-_b <http://x.org/e-mail_-_b>`__ y\n"
+    );
+    assert_eq!(
+        project(&[link("http://x.org/a_b", "http://x.org/a_b")]),
+        "x http://x.org/a_b y\n"
+    );
+    assert_eq!(
+        project(&[link("t", "http://<u>@<h>/r")]),
+        "x `t <http://\\<u\\>@\\<h\\>/r>`__ y\n"
+    );
     // Sentence punctuation after a bare address stays outside it; anything
     // else that could continue the address is separated.
     let bare = |after: &str| {
@@ -900,6 +915,9 @@ fn links() {
         ("me@x.org", "mailto:me@x.org"),
         ("a `b` <c>", "u"),
         ("t", "a b>c\\d_"),
+        ("http://x.org/e-mail_-_b", "http://x.org/e-mail_-_b"),
+        ("a_-_@x.test", "mailto:a_-_@x.test"),
+        ("t", "http://<u>@<h>/r"),
         ("t", "#frag"),
         ("t", "../rel/x.html?q=1&r=2"),
         ("http://x.org/a.", "http://x.org/a."),

@@ -36,10 +36,13 @@
 //!   the container's indentation or prefix, which decoding removes. If the
 //!   raw text contains `-->` or a lone CR, the body is base64 (wrapped at
 //!   76 columns) and the comment opens with `omega64:` instead.
+//! - **Shown block:** an AsciiDoc block that AsciiDoc shows its reader is a
+//!   fenced code block of its text, labeled `omega:adoc:KIND`, so that a
+//!   rendered view shows it too (`omega_core::shown_in_views`).
 //! - **Inline:** a link to `omega:FORMAT:KIND` whose text is the raw text,
 //!   escaped as Markdown text, so a Markdown reader still sees it:
 //!   `[:ref:\`x\`](omega:rst:INTERPRETED_TEXT)`. If the raw text has a line
-//!   break, the target is `omega64:FORMAT:KIND` and the text is base64. (An
+//!   break with white space or nothing on a side of it, the target is `omega64:FORMAT:KIND` and the text is base64. (An
 //!   inline HTML comment would be invisible, but one at the start of a line
 //!   would open an HTML block.)
 //! - **Code:** a code span whose value holds a line ending, which a code span
@@ -280,6 +283,12 @@ impl Writer<'_> {
             matches!(&self.tree.node(id).kind, Kind::Opaque { format, .. }
                 if *format != "md" || self.tree.raw(id, self.source).starts_with("<!--"))
         };
+        // To Pandoc a comment right after text is part of the text.
+        let shown = matches!(&next.kind, Kind::Opaque { format, kind }
+            if omega_core::shown_in_views(format, kind, &self.tree.raw(id, self.source)));
+        if self.dollars && !self.gfm && comment(id) && !shown {
+            return *previous == Kind::CodeBlock || comment(before);
+        }
         if comment(id) || (next.kind == Kind::Paragraph && comment(before)) {
             return true;
         }
@@ -703,7 +712,10 @@ impl Writer<'_> {
             let raw = raw.strip_suffix('\n').unwrap_or(&raw);
             return raw.split('\n').map(str::to_owned).collect();
         }
-        block_carrier(format, kind, &raw)
+        omega_core::shown_in_views(format, kind, &raw)
+            .then(|| shown_block(format, kind, &raw))
+            .flatten()
+            .unwrap_or_else(|| block_carrier(format, kind, &raw))
     }
 
     /// Text as Markdown: escaped, and where the flavor has markup of its
@@ -1155,7 +1167,8 @@ fn destination(target: &str) -> String {
     }) == Some(0);
     let simple = !target.is_empty()
         && balanced
-        && !target.contains(|c: char| c.is_whitespace() || c.is_control() || c == '<');
+        // The parser takes a quotation mark for the start of a title.
+        && !target.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '<' | '"'));
     let escaped: String = target
         .chars()
         .flat_map(|c| {
@@ -1401,6 +1414,24 @@ fn math_fence(source: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// The carrier for an opaque block that its own format shows its reader: a
+/// fenced code block of its text, labeled in one word (Pandoc reads a fence
+/// with two as inline code). `None` if a carriage return other than those of
+/// CRLF line endings would be lost.
+fn shown_block(format: &str, kind: &str, raw: &str) -> Option<Vec<String>> {
+    let crlf = raw.contains('\r');
+    let text = raw.replace("\r\n", "\n");
+    if text.contains('\r') || (crlf && text.matches('\n').count() != raw.matches('\r').count()) {
+        return None;
+    }
+    let fence = "`".repeat(longest_run(&text, '`').max(2) + 1);
+    let flag = if crlf { decode::SHOWN_CRLF } else { "" };
+    let mut out = vec![format!("{fence}omega:{format}:{kind}{flag}")];
+    out.extend(text.split('\n').map(str::to_owned));
+    out.push(fence);
+    Some(out)
+}
+
 /// A block carrier (see the module docs).
 fn block_carrier(format: &str, kind: &str, raw: &str) -> Vec<String> {
     // `-->` would end the comment early; a lone CR would split a line.
@@ -1434,9 +1465,17 @@ fn block_carrier(format: &str, kind: &str, raw: &str) -> Vec<String> {
 
 /// An inline carrier (see the module docs).
 fn inline_carrier(format: &str, kind: &str, raw: &str) -> String {
-    // Link text loses whitespace at its edges and at the end of a line, and
-    // a tab is not safe in it, so raw text with any of those is encoded.
-    if raw.contains(['\n', '\r', '\t']) || raw != raw.trim() {
+    // Link text loses whitespace at the edges of a line, and a tab is not safe
+    // in it, so raw text with any of those is encoded. A line break with text
+    // against it on both sides is a soft break, which reads back as written
+    // (a code span's own carrier is encoded all the same). A line that looks
+    // like the start of a block may be indented by the paragraph it is in
+    // ([`Spelling::indent`]), which would change the text.
+    let kept = raw.is_empty()
+        || raw.split('\n').all(|l| !l.is_empty() && l == l.trim())
+            && !(format == "code" && raw.contains('\n'))
+            && !raw.split('\n').skip(1).any(opens_in_paragraph);
+    if !kept || raw.contains(['\r', '\t']) {
         let encoded = base64::encode(raw.as_bytes());
         format!("[{encoded}](omega64:{format}:{kind})")
     } else {
@@ -1505,8 +1544,35 @@ mod tests {
         assert_eq!(trip("<ab@cd.ef>\n"), "<ab@cd.ef>\n");
         assert_eq!(trip("[a *b*](<x y> \"t\")\n"), "[a *b*](<x y> \"t\")\n");
         trip("[a](x(y)z)\n");
+        // The parser takes a bare `"` for the start of a title.
+        assert_eq!(trip("[a](<http://x/r\">)\n"), "[a](<http://x/r\">)\n");
         // Text equal to a relative target isn't an autolink.
         assert_eq!(trip("[a.md](a.md)\n"), "[a.md](a.md)\n");
+    }
+
+    #[test]
+    fn an_inline_carrier_over_lines_is_readable() {
+        let shown = |raw: &str| inline_carrier("rst", "X", raw);
+        assert_eq!(shown("a_\nb"), "[a\\_\nb](omega:rst:X)");
+        // The paragraph may indent a line that looks like a block's start.
+        assert!(shown("a\n: b").contains("omega64:"));
+        for raw in [
+            "a\nb",
+            "a\n: b",
+            "a\n# b",
+            "a\n1. b\nc",
+            "a\n  b",
+            "a \nb",
+            "a\n\nb",
+            "a\r\nb",
+        ] {
+            let text = format!("x {} y\n", shown(raw));
+            let tree = Panache::default().embed(&text);
+            let paragraph = tree.node(tree.root()).children[0];
+            let carried = tree.node(paragraph).children[1];
+            assert_eq!(tree.raw(carried, &text), raw, "{text}");
+        }
+        assert!(shown("a\n  b").contains("omega64:"));
     }
 
     #[test]

@@ -155,6 +155,10 @@ pub(crate) fn read(seed: &str) -> Option<Vec<Piece>> {
     .ok()??;
     let mut pieces = merge(pieces);
     breaks_through_line_ends(&mut pieces, seed);
+    // A ` +` with no line after it breaks nothing: layout, not a hard break.
+    while pieces.len() > 1 && matches!(pieces.last(), Some(Piece::Break(_))) {
+        pieces.pop();
+    }
     trim(&mut pieces, true, true);
     Some(pieces)
 }
@@ -419,7 +423,9 @@ impl Reader<'_> {
                         }
                     }
                 }
-                Some(Piece::Code(value, span))
+                // AsciiDoc's output shows a line ending here as a space, as
+                // Markdown reads one in a code span.
+                Some(Piece::Code(value.replace('\n', " "), span))
             }
             _ => Some(Piece::Opaque("SPAN", span)),
         }
@@ -483,12 +489,58 @@ impl Reader<'_> {
         }
         let mut children = merge(children);
         trim(&mut children, true, true);
+        let target = unescaped(&link.target);
         if children.is_empty() {
             // `link:x[]`: the target as written is the text.
-            children.push(Piece::Text(link.target.to_string(), span.clone()));
+            children.push(Piece::Text(target.clone(), span.clone()));
         }
-        Some(Piece::Link(link.target.to_string(), children, span))
+        Some(Piece::Link(target, children, span))
     }
+}
+
+/// A link's address from the parser's `target`, which is the text of an HTML
+/// attribute: its character references are decoded, once.
+fn unescaped(target: &str) -> String {
+    let mut out = String::with_capacity(target.len());
+    let mut rest = target;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let end = rest.find(';').map_or(1, |end| end + 1);
+        match entity(&rest[..end]) {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character a reference (`&amp;`, `&#8230;`, `&#x41;`) stands for: a
+/// numeric one, or one of the five XML entities.
+fn entity(reference: &str) -> Option<char> {
+    let name = reference.strip_prefix('&')?.strip_suffix(';')?;
+    if let Some(number) = name.strip_prefix('#') {
+        let code = match number.strip_prefix(['x', 'X']) {
+            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+            None => number.parse().ok()?,
+        };
+        return char::from_u32(code);
+    }
+    Some(match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        _ => return None,
+    })
 }
 
 /// A character reference's text: special characters and replacements as the
@@ -497,25 +549,7 @@ fn decode(value: &CharRef) -> Option<String> {
     match value {
         CharRef::Special(c) => Some(c.to_string()),
         CharRef::Replacement(s) => Some((*s).to_owned()),
-        CharRef::Entity(entity) => {
-            let name = entity.strip_prefix('&')?.strip_suffix(';')?;
-            if let Some(number) = name.strip_prefix('#') {
-                let code = match number.strip_prefix(['x', 'X']) {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                    None => number.parse().ok()?,
-                };
-                return char::from_u32(code).map(String::from);
-            }
-            let c = match name {
-                "amp" => '&',
-                "lt" => '<',
-                "gt" => '>',
-                "quot" => '"',
-                "apos" => '\'',
-                _ => return None,
-            };
-            Some(c.to_string())
-        }
+        CharRef::Entity(reference) => entity(reference).map(String::from),
         _ => None,
     }
 }
@@ -836,5 +870,28 @@ Strong «*option*»
         assert!(sets_inline_attribute(":!hardbreaks-option:\n"));
         assert!(!sets_inline_attribute("a :compat-mode: b\n"));
         assert!(!sets_inline_attribute(":toc:\n"));
+    }
+
+    #[test]
+    fn a_links_address_is_decoded_from_the_parsers_html() {
+        for (address, target) in [
+            ("https://x.test/a?b=1&c=2", "https://x.test/a?b=1&c=2"),
+            ("https://x.test/a?b=1&amp;c=2", "https://x.test/a?b=1&c=2"),
+            ("link:x&#8230;y", "x\u{2026}y"),
+        ] {
+            let read = inlines(&format!("{address}[T]\n"));
+            assert!(
+                read.starts_with(&format!("Link target={target:?}")),
+                "{read}"
+            );
+        }
+        assert_eq!(unescaped("a&b;&amp;amp;&"), "a&b;&amp;&");
+    }
+
+    #[test]
+    fn a_break_with_no_line_after_it_and_a_line_ending_in_code_are_layout() {
+        assert_eq!(inlines("one +\n"), "Text value=\"one\" «one»\n");
+        assert!(inlines("one +\ntwo\n").contains("HardBreak"));
+        assert_eq!(inlines("`a\nb`\n"), "InlineCode value=\"a b\" «`a\nb`»\n");
     }
 }

@@ -117,7 +117,10 @@ fn tree_reads_asciidoc_and_other_commands_refuse_it() {
     assert!(text.contains("DIRECTIVE@"), "{text}");
     for args in [
         &["spellings", file][..],
-        &["view", "--as", "md", file],
+        &["save-view", file, file],
+        &["get", file, "1"],
+        &["show", file, "1"],
+        &["format", file],
         &["delete", file, "1"],
         &["replace", file, "1", "x"],
     ] {

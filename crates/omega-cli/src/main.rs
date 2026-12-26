@@ -77,7 +77,7 @@ usage: omega roundtrip [--root DIR] [--only corpus|dogfood] [-v] ADAPTER
        omega replace [--flavor FLAVOR] FILE ROW TEXT|-
        omega task [--flavor FLAVOR] FILE ROW open|done
        omega show [--flavor FLAVOR] FILE.md|FILE.rst ROW
-       omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst
+       omega view --as md|rst [--flavor FLAVOR] FILE.md|FILE.rst|FILE.adoc
        omega spellings [--flavor FLAVOR] FILE.md|FILE.rst
        omega residual STYLE|STYLE.toml FILE.md|FILE.rst...
        omega style [-v] [--flavor FLAVOR] FILE.md|FILE.rst
@@ -106,12 +106,12 @@ ADAPTER:
   panache[:FLAVOR]      Markdown front end (panache-parser); FLAVOR is
                         commonmark (default), gfm or pandoc
   rst                   reStructuredText front end (omega-rst)
-  adoc                  AsciiDoc front end (omega-adoc; stage 0: print-back, tree and sem)
+  adoc                  AsciiDoc front end (omega-adoc; stage 0: print-back, tree, sem and view)
   exec -- PROGRAM ARGS  runs PROGRAM as a stdin -> stdout filter
 
 tree prints the lossless CST of a .md (default flavor commonmark), .rst or
-.adoc file. AsciiDoc is at stage 0: roundtrip, tree and sem read .adoc files,
-and every other command refuses them (exit 2). README, \"AsciiDoc (proposed)\".
+.adoc file. AsciiDoc is at stage 0: roundtrip, tree, sem and view read .adoc
+files, and every other command refuses them (exit 2). README, \"AsciiDoc (proposed)\".
 sem prints the semantic tree (Ω stage 0) of a .md, .rst or .adoc file, one node per
 line as `depth kind spans`: kind is e.g. `Paragraph`, `Section:2` or
 `Opaque:rst:DIRECTIVE`, spans are comma-separated byte ranges; --values adds
@@ -166,7 +166,9 @@ BY blocks, changing which blocks the section holds. It stops at any other
 heading.
 view prints a document as viewed in another format through Ω (a projection
 in that format's default spelling, with carriers for what it can't express);
-viewing a document in its own format prints it unchanged.
+viewing a document in its own format prints it unchanged. An .adoc file can be
+viewed as Markdown or rST but not written back; what Ω doesn't read of it is
+shown as its AsciiDoc text. README, \"AsciiDoc in a view\".
 spellings reports how a document spells some choices (its bullets, heading
 forms and so on): each spelling used, how often, and the first line that has
 it, with `mixed` where a choice has more than one. In an ordered delimiter,
@@ -254,6 +256,7 @@ fn main() -> ExitCode {
         && command != "roundtrip"
         && command != "tree"
         && command != "sem"
+        && command != "view"
         && command != "style"
         && command != "merge-driver"
         && args[1..]
@@ -1375,20 +1378,24 @@ fn view(args: &[String]) -> ExitCode {
     };
     let format = Format::from_path(std::path::Path::new(path));
     if format.is_none() {
-        return usage_error(Some("view needs a .md or .rst file"));
+        return usage_error(Some("view needs a .md, .rst or .adoc file"));
     }
     match std::fs::read_to_string(path) {
         Ok(source) => {
             let panache = Panache::new(flavor);
+            // Pandoc and GFM read `$…$` as math, so they get math in it.
+            let markdown: &dyn omega_core::Project = match flavor {
+                Flavor::CommonMark => &omega_md::CommonMark,
+                Flavor::Gfm => &omega_md::Gfm,
+                Flavor::Pandoc => &omega_md::Pandoc,
+            };
             let (text, said) = match (format, target) {
-                // Pandoc and GFM read `$…$` as math, so they get math in it.
-                (Some(Format::Rst), "md") => {
-                    let markdown: &dyn omega_core::Project = match flavor {
-                        Flavor::CommonMark => &omega_md::CommonMark,
-                        Flavor::Gfm => &omega_md::Gfm,
-                        Flavor::Pandoc => &omega_md::Pandoc,
-                    };
-                    view_across(path, source, Rst, markdown, panache)
+                (Some(Format::Rst), "md") => view_across(path, source, Rst, markdown, panache),
+                (Some(Format::AsciiDoc), "md") => {
+                    view_across(path, source, Adoc, markdown, panache)
+                }
+                (Some(Format::AsciiDoc), "rst") => {
+                    view_across(path, source, Adoc, &omega_rst::RstProjector, Rst)
                 }
                 (Some(Format::Markdown), "rst") => {
                     view_across(path, source, panache, &omega_rst::RstProjector, Rst)
@@ -1610,7 +1617,7 @@ fn save_view(args: &[String]) -> ExitCode {
         return merge::save_view_from(flavor, base, path, edited);
     }
     let Some(format) = Format::from_path(std::path::Path::new(path)) else {
-        return usage_error(Some("save-view needs a .md or .rst file"));
+        return usage_error(Some("save-view needs a .md, .rst or .adoc file"));
     };
     let read = |from: &str| {
         if from == "-" {
@@ -2068,11 +2075,11 @@ fn unread_two_line_heading(path: &str, tree: &omega_core::Tree, source: &str) {
     }
 }
 
-/// Every command but `roundtrip`, `tree` and `sem` refuses an AsciiDoc file until
-/// its stage reaches that command (`tasks/closed/261220-omega-adoc-stage-0.md`).
+/// Every command but `roundtrip`, `tree`, `sem` and `view` refuses an AsciiDoc
+/// file until its stage reaches that command (README, "AsciiDoc in a view").
 fn asciidoc_not_yet(command: &str) -> ExitCode {
     note!(
-        "omega: {command} doesn't read AsciiDoc yet (stage 0 has `omega roundtrip adoc`, `omega tree FILE.adoc` and `omega sem FILE.adoc`)"
+        "omega: {command} doesn't read AsciiDoc yet (these do: `omega view --as md|rst FILE.adoc`, `omega sem FILE.adoc`, `omega tree FILE.adoc` and `omega roundtrip adoc`)"
     );
     ExitCode::from(2)
 }

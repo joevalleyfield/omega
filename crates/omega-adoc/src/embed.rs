@@ -17,7 +17,8 @@
 //!   entries) are one `HEADER` opaque after the title. Block attribute and
 //!   anchor lines above a section title (`[[id]]`, `[appendix]`) are a
 //!   `BLOCK_ATTRIBUTES` opaque just before the section, as rST's label
-//!   targets are.
+//!   targets are. A block between two sections, such as a directive line, is
+//!   in the first one, since only a title ends a section.
 //! - **A two-line heading the parser did not read as one** (a safety net
 //!   since the fork reads them; none is known): from the top-level block
 //!   that holds it to the end of the document, the text is one
@@ -432,8 +433,29 @@ impl Embedder<'_> {
         out
     }
 
+    /// Where a block that isn't a section goes among `parent`'s children: in
+    /// the innermost section that is still open there, since no block closes
+    /// a section and only the next title does. The parser ends a section with
+    /// its last block, so a directive line after that, or the attribute lines
+    /// above the next title, come beside it. The sections grow to `end`.
+    fn open_section(&mut self, parent: NodeId, end: usize) -> NodeId {
+        let mut at = parent;
+        while let Some(&last) = self.tree.node(at).children.last()
+            && matches!(self.tree.node(last).kind, Kind::Section { .. })
+        {
+            let end = end.max(self.tree.node(last).extent().end);
+            self.tree.set_end(last, end);
+            at = last;
+        }
+        at
+    }
+
     fn emit(&mut self, parent: NodeId, items: &[Item]) {
         for item in items {
+            let parent = match item {
+                Item::Node(node) if node.kind() == SyntaxKind::SECTION => parent,
+                _ => self.open_section(parent, item.range().end),
+            };
             match item {
                 Item::Node(node) => self.block(parent, node),
                 Item::Text(range) => {
@@ -485,6 +507,7 @@ impl Embedder<'_> {
             };
             if cut.is_some() && i == cut_in_rest {
                 let end = end_of(rest).expect("an item");
+                let parent = self.open_section(parent, end);
                 self.opaque(parent, TWO_LINE_HEADING, item.range().start..end);
                 break;
             }
@@ -743,12 +766,14 @@ impl Embedder<'_> {
 
     fn section(&mut self, parent: NodeId, node: &SyntaxNode) {
         let Some((line, level, text, title_end)) = self.title_line(node) else {
+            let parent = self.open_section(parent, node_range(node).end);
             self.opaque_node(parent, node);
             return;
         };
         let range = node_range(node);
         if line.start > range.start {
-            self.opaque(parent, "BLOCK_ATTRIBUTES", range.start..line.start);
+            let before = self.open_section(parent, line.start);
+            self.opaque(before, "BLOCK_ATTRIBUTES", range.start..line.start);
         }
         let section = self
             .tree
@@ -965,6 +990,32 @@ Section:1
         assert_eq!(
             sem("== A\n\n# B\n"),
             "Section:2\n  Title\n    Text value=\"A\"\nSection:1\n  Title\n    Text value=\"B\"\n"
+        );
+    }
+
+    #[test]
+    fn a_block_between_two_sections_is_in_the_innermost_one_before_it() {
+        // The parser ends a section with its last block, and leaves directive
+        // lines and the lines above the next title beside it.
+        let source = "== A\n\n=== B\n\ninclude::x[]\n\n[[c]]\n== C\n\ny\n\nendif::[]\n";
+        assert_eq!(
+            sem(source),
+            "\
+Section:2
+  Title
+    Text value=\"A\"
+  Section:3
+    Title
+      Text value=\"B\"
+    Opaque:DIRECTIVE
+    Opaque:BLOCK_ATTRIBUTES
+Section:2
+  Title
+    Text value=\"C\"
+  Paragraph
+    Text value=\"y\"
+  Opaque:DIRECTIVE
+"
         );
     }
 

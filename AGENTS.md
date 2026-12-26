@@ -209,7 +209,7 @@ fidelity (exit 0 only if everything is exact). Built-in adapters: `identity`
 `exec -- PROGRAM ARGS` for any stdin → stdout tool, and `panache[:FLAVOR]`,
 the Markdown front end in `omega-md`, `rst`, Ω's own rST parser in
 `omega-rst`, and `adoc`, the AsciiDoc front end in `omega-adoc` (stage 0:
-print-back, `tree` and `sem`; every other command refuses `.adoc`).
+print-back, `tree`, `sem` and `view`; every other command refuses `.adoc`).
 `omega tree FILE.md|FILE.rst|FILE.adoc` dumps the lossless CST,
 `omega sem [--flavor F] FILE.md|FILE.rst|FILE.adoc` the Ω stage 0 semantic tree, and
 `omega spellings [--flavor F] FILE.md|FILE.rst` how the document spells some
@@ -220,6 +220,9 @@ counts the files that print back, the places the parser's tree had to be
 repaired, with `--variants` the same files read with CRLF, a byte order
 mark and no final newline, and with `--sem` the semantic trees (malformed,
 locked, unread from a two-line heading on, node kinds).
+`cargo run --release -p omega-cli --example adoc_views -- DIR [-v]` counts the
+`.adoc` files whose Markdown (each flavor) and rST views mean what the file
+means, and with `-v` shows the first difference of the others.
 `python3 tools/adoc_inline_oracle.py [-v] DIR` compares `omega sem`'s inline
 reading with Asciidoctor's HTML for each `.adoc` that has one beside it
 (git's installed documentation has 264); a report, not a gate (build

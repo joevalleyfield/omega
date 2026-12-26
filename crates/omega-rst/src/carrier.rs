@@ -41,7 +41,7 @@ use crate::text::{is_blank_char, is_line_special};
 /// whose source the native `:math:` role or `.. math::` directive can't hold
 /// (a backquote inside a role, a blank line inside a directive). Its kind is
 /// `INLINE` or `DISPLAY` and its raw text is the LaTeX source.
-pub(crate) const FORMATS: &[&str] = &["md", "math", "nest"];
+pub(crate) const FORMATS: &[&str] = &["md", "adoc", "math", "nest"];
 
 /// `nest` is not a format either: it carries inline markup that nests
 /// (code in strong, a link in emphasis), which rST can't write natively. Its
@@ -232,11 +232,17 @@ pub(crate) fn encode_block(format: &str, kind: &str, raw: &str) -> Vec<String> {
 /// The first words of the marker over a locked block's verbatim text.
 const LOCKED_MARKER: &str = ".. omega:locked ";
 
-/// The marker over a verbatim block: how to get the locked text's bytes back
-/// from the lines the block shows (README, "Locked blocks in rST").
+/// The first words of the marker over another format's block that a view
+/// shows (README, "AsciiDoc in a view"): the format and the kind follow.
+const SHOWN_MARKER: &str = ".. omega:shown ";
+
+/// The marker over a verbatim block: how to get the bytes of a locked or
+/// shown text back from the lines the block shows (README, "Locked blocks in
+/// rST").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Marker {
     pub(crate) format: &'static str,
+    kind: String,
     crlf: bool,
     esc: bool,
     lead: String,
@@ -247,6 +253,19 @@ pub(crate) struct Marker {
 /// `raw`, the text of a locked block. `None` if `raw` is blank lines alone,
 /// which no literal block can hold.
 pub(crate) fn encode_locked(format: &str, raw: &str) -> Option<Vec<String>> {
+    encode_verbatim(format!("{LOCKED_MARKER}{format}"), "\n", raw)
+}
+
+/// The same for an opaque block that the view shows. Its marker says nothing
+/// of the end where the text has no final line ending.
+pub(crate) fn encode_shown(format: &str, kind: &str, raw: &str) -> Option<Vec<String>> {
+    let marker = format!("{SHOWN_MARKER}{format} {}", encode_kind(kind));
+    encode_verbatim(marker, "", raw)
+}
+
+/// A marker beginning with `marker`, and the literal block that shows `raw`;
+/// `usual` is the tail the marker doesn't mention.
+fn encode_verbatim(mut marker: String, usual: &str, raw: &str) -> Option<Vec<String>> {
     let count = |of: &str| raw.matches(of).count();
     let pairs = count("\r\n");
     let crlf = pairs > 0 && pairs == count("\r") && pairs == count("\n");
@@ -259,7 +278,6 @@ pub(crate) fn encode_locked(format: &str, raw: &str) -> Option<Vec<String>> {
     let (lead, rest) = text.split_at(text[..first].rfind('\n').map_or(0, |at| at + 1));
     let (head, tail) = rest.split_at(rest.trim_end_matches(is_blank_char).len());
     let esc = head.chars().any(is_line_special);
-    let mut marker = format!("{LOCKED_MARKER}{format}");
     if crlf {
         marker.push_str(" crlf");
     }
@@ -270,7 +288,7 @@ pub(crate) fn encode_locked(format: &str, raw: &str) -> Option<Vec<String>> {
         marker.push_str(" lead=");
         marker.push_str(&encode_tail(lead));
     }
-    if tail != "\n" {
+    if tail != usual {
         marker.push_str(" tail=");
         marker.push_str(&encode_tail(tail));
     }
@@ -291,16 +309,27 @@ pub(crate) fn encode_locked(format: &str, raw: &str) -> Option<Vec<String>> {
 }
 
 /// The marker a comment's text is, if it is one whole and well-formed line.
-/// Locked text is Markdown: no other format has this form.
+/// Locked text is Markdown, and shown text is AsciiDoc: no other format has
+/// these forms.
 pub(crate) fn decode_marker(text: &str) -> Option<Marker> {
-    let mut words = text.trim_end().strip_prefix(LOCKED_MARKER)?.split(' ');
-    let format = format_name(words.next()?).filter(|&f| f == "md")?;
+    let text = text.trim_end();
+    let (mut words, format, tail) = match text.strip_prefix(LOCKED_MARKER) {
+        Some(rest) => (rest.split(' '), "md", "\n"),
+        None => (text.strip_prefix(SHOWN_MARKER)?.split(' '), "adoc", ""),
+    };
+    let format = format_name(words.next()?).filter(|&f| f == format)?;
+    let kind = if format == "md" {
+        "LOCKED".to_owned()
+    } else {
+        decode_kind(words.next()?)?
+    };
     let mut marker = Marker {
         format,
+        kind,
         crlf: false,
         esc: false,
         lead: String::new(),
-        tail: "\n".to_owned(),
+        tail: tail.to_owned(),
     };
     for word in words {
         match word {
@@ -334,7 +363,7 @@ impl Marker {
         }
         Some(Carried {
             format: self.format,
-            kind: "LOCKED".to_owned(),
+            kind: self.kind.clone(),
             raw,
         })
     }
@@ -868,7 +897,7 @@ pub(crate) enum Frag {
 }
 
 /// The formats whose opaque nodes the `nest` notation holds.
-const OPAQUE_FORMATS: &[&str] = &["md", "rst"];
+const OPAQUE_FORMATS: &[&str] = &["md", "rst", "adoc"];
 
 fn escape_markup(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

@@ -893,7 +893,6 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
-- **[`261225-view-asciidoc`]** Acceptance criteria: `omega view --as md FILE.adoc` (in each flavor) and `--as rst FILE.adoc` print a document. Sections, paragraphs, inline markup, l...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -922,7 +921,6 @@ Markdown round trips).
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
   - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261220-omega-adoc-sem`, `261221-adoc-inline-structure`, `261225-view-asciidoc`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
-    - `261225-view-asciidoc`: Acceptance criteria: `omega view --as md FILE.adoc` (in each flavor) and `--as rst FILE.adoc` print a document. Sections, paragraphs, inline markup, l... (depends on `261221-adoc-inline-structure`; related `261220-omega-adoc-sem`, `261012-cross-format-projection`, `261126-locked-blocks`)
   - `261221-egress-audit-gate`: No push happens without that examination. The user's words: "I don't want pushing to be more automatic than checking if what we're pushing is appropri... (depends on `261221-pin-parser-forks`)
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
@@ -938,6 +936,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261225-view-asciidoc`]** - Tests: `crates/omega-cli/tests/view_adoc.rs` (native constructs in both views; an opaque in a sentence, over lines and
 - **[`261224-views-drop-list-spacing-and-link-names`]** A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write.
 - **[`261224-three-way-merge`]** *Observed*, 2026-12-24, `merge3`, `save-view --base` and `merge-driver`:
 - **[`261224-settle-conflicts-in-block-view`]** *Observed*, 2026-12-24:
@@ -947,5 +946,4 @@ Markdown round trips).
 - **[`261224-append-skips-merge-check`]** *Observed*, 2026-12-25:
 - **[`261222-residual-refused-shapes`]** `cargo run --release -p omega-cli --example residual_sweep -- DIR...`; `scripts/check.sh`.
 - **[`261222-md-text-missing-from-meaning`]** Every row of the first table is either held in the meaning and carried through rST and back, or reported with a stable loss code.
-- **[`261221-pin-parser-forks`]** - observed (2026-12-21): `scripts/check.sh` passed with both pins.
 <!-- WORKBOARD:CLOSED:END -->
