@@ -1,7 +1,7 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
-> **Last Sync:** 2026-12-25
+> **Last Sync:** 2026-12-26
 
 ## Current Focus (manual triage)
 
@@ -901,6 +901,7 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
+- **[`261226-definition-lists`]** Acceptance criteria: The model has definition lists: items with one or more terms (inline content), rST's classifiers, and zero or more definitions (b...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -933,6 +934,7 @@ Markdown round trips).
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
+  - `261226-definition-lists`: Acceptance criteria: The model has definition lists: items with one or more terms (inline content), rST's classifiers, and zero or more definitions (b... (depends on `261225-view-asciidoc`; related `261218-asciidoc-third-format`, `261216-task-item-checkbox-state`, `261012-cross-format-projection`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
