@@ -1,9 +1,15 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists are read and written across formats; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
 > **Last Sync:** 2026-12-26
 
 ## Current Focus (manual triage)
+
+*PM, 2026-12-26, twenty-sixth scheduled cycle (definition lists in every format).*
+
+**Lists of terms and their explanations, such as a manual page's options, now show as readable lists in every view.** Before, an rST or Pandoc definition list was hidden in a comment when viewed in the other format, and an AsciiDoc one appeared as raw source. Now Ω reads the terms and their text, so you can edit a paragraph inside a definition, and two people's edits to different entries merge instead of conflicting. Chosen because these lists were the largest part of AsciiDoc still shown as source, and because the one-pager asks whether Ω can take a new kind of content that some formats lack. It can: this is the first one added since the original set.
+
+**Choices you might overturn (decided (cycle)), README "Definition lists":** plain Markdown and GitHub Markdown have no such list, so they get an ordinary bullet list with a comment `<!-- omega:definitions -->` above it; in rST, terms that share one explanation become separate entries, and the first shows as empty in a browser. **Cost:** three of 243 rST test files no longer survive a trip through GitHub or Pandoc Markdown, because the list no longer hides an equation, a numbered list or a comment that already failed inside ordinary lists. **Left:** 32 of the 475 description lists in git's documentation are still shown as source, nearly all because an `ifdef` line stands between entries; that waits on how such lines are modelled inside a block (`261218-asciidoc-third-format`). Terms can't be edited alone from the command line yet. **Next in line (an idea of mine):** AsciiDoc paragraphs and listings with an attribute line or title, because every manual page's synopsis is one. Task `261226-definition-lists`, closed. Parser fork did not move; nothing pushed. Maintenance count: 2.
 
 *PM, 2026-12-25, twenty-fifth scheduled cycle (AsciiDoc: finished work recovered, and the first view).*
 
