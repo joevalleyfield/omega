@@ -907,6 +907,7 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
+- **[`261226-tables-as-structure`]** Acceptance criteria for this slice: The model has tables: rows, cells with inline content, one header row, and a column alignment. `omega sem` shows t...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -939,6 +940,7 @@ Markdown round trips).
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
+  - `261226-tables-as-structure`: Acceptance criteria for this slice: The model has tables: rows, cells with inline content, one header row, and a column alignment. `omega sem` shows t... (depends on `261012-rst-tables`; related `261226-definition-lists`, `261224-print-in-style`, `261218-asciidoc-third-format`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
