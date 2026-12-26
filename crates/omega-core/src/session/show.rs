@@ -30,6 +30,12 @@ impl<E: Embed> Session<E> {
         let range = match held.kind {
             Kind::Document => return Ok(self.source.clone()),
             Kind::Locked { .. } => return Ok(joined()),
+            // A line break in a cell is a space.
+            _ if held.spans.len() > 1 && self.in_a_cell(node) => {
+                let lines = held.spans.iter().map(|s| self.source[s.clone()].trim());
+                return Ok(lines.collect::<Vec<_>>().join(" "));
+            }
+            Kind::TableCell => return Ok(joined()),
             Kind::Title => match (held.children.first(), held.children.last()) {
                 (Some(&first), Some(&last)) => {
                     self.tree.node(first).extent().start..self.tree.node(last).extent().end
@@ -73,6 +79,11 @@ impl<E: Embed> Session<E> {
             out.push('\n');
         }
         Ok(out)
+    }
+
+    fn in_a_cell(&self, node: NodeId) -> bool {
+        std::iter::successors(Some(node), |&n| self.tree.parent(n))
+            .any(|n| self.tree.node(n).kind == Kind::TableCell)
     }
 
     /// Where the own text of the block `node` begins, and what the later

@@ -262,10 +262,7 @@ fn sem_prints_the_semantic_tree_of_either_format() {
         text.lines().any(|l| l.starts_with("1 Section:1 ")),
         "{text}"
     );
-    assert!(
-        text.lines().any(|l| l.contains(" Opaque:md:PIPE_TABLE ")),
-        "{text}"
-    );
+    assert!(text.lines().any(|l| l.contains(" TableCell ")), "{text}");
 }
 
 #[test]

@@ -86,6 +86,8 @@ pub fn parse(source: &str, flavor: Flavor) -> SyntaxNode {
 pub struct Panache {
     flavor: Flavor,
     name: String,
+    /// Whether a paragraph under an `omega:table` comment is a table.
+    marked_tables: bool,
     #[cfg(feature = "test-failures")]
     failures: Vec<failures::Failure>,
 }
@@ -95,9 +97,17 @@ impl Panache {
         Self {
             flavor,
             name: format!("panache:{}", flavor.name()),
+            marked_tables: true,
             #[cfg(feature = "test-failures")]
             failures: failures::from_environment(),
         }
+    }
+
+    /// This reader, taking a table under an `omega:table` comment for the
+    /// comment and the paragraph it is to CommonMark.
+    pub(crate) fn without_marked_tables(mut self) -> Self {
+        self.marked_tables = false;
+        self
     }
 }
 

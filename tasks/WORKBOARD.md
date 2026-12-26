@@ -907,7 +907,6 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
-- **[`261226-tables-as-structure`]** Acceptance criteria for this slice: The model has tables: rows, cells with inline content, one header row, and a column alignment. `omega sem` shows t...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -940,7 +939,6 @@ Markdown round trips).
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
-  - `261226-tables-as-structure`: Acceptance criteria for this slice: The model has tables: rows, cells with inline content, one header row, and a column alignment. `omega sem` shows t... (depends on `261012-rst-tables`; related `261226-definition-lists`, `261224-print-in-style`, `261218-asciidoc-third-format`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -952,6 +950,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261226-tables-as-structure`]** 2026-12-26. "Before" is commit 9aab559f; both binaries read the same files: this repository's 195 Markdown files as they
 - **[`261226-definition-lists`]** Slice 1 (2026-12-26; rST, Pandoc, CommonMark and GFM; before is commit 2cc67acb, over the same files):
 - **[`261225-view-asciidoc`]** - Tests: `crates/omega-cli/tests/view_adoc.rs` (native constructs in both views; an opaque in a sentence, over lines and
 - **[`261224-views-drop-list-spacing-and-link-names`]** A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write.
@@ -961,5 +960,4 @@ Markdown round trips).
 - **[`261224-print-in-style`]** Built 2026-12-24. README, "Printing a document in a style".
 - **[`261224-headings-through-views`]** *Observed*, 2026-12-24:
 - **[`261224-append-skips-merge-check`]** *Observed*, 2026-12-25:
-- **[`261222-residual-refused-shapes`]** `cargo run --release -p omega-cli --example residual_sweep -- DIR...`; `scripts/check.sh`.
 <!-- WORKBOARD:CLOSED:END -->

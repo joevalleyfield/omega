@@ -352,6 +352,8 @@ fn a_kept_value_is_layout_a_mark_or_a_number() {
                 Value::Number(s) => s.bytes().all(|b| b.is_ascii_digit()),
                 // A section adornment's character: rST's, not Markdown's.
                 Value::Mark(_) => false,
+                // What stands around an rST table's cells.
+                Value::Border(_) => false,
             };
             assert!(allowed, "{path}:{line}: {choice:?} {value:?}");
         }

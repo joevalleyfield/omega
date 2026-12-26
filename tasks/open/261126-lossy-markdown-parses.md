@@ -548,6 +548,11 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
 - inferred: the lock changes the front-end contract, where `toas-omega` has unlanded work. Per AGENTS.md, an architecture or behaviour change starts in the README.
 
 ## Open Fronts
+- observed (2026-12-26, `261226-tables-as-structure`): four things about pipe tables that Panache reads otherwise than the reference; none loses text, and Ω avoids or refuses each. Not fixed.
+  - Pandoc: a table right after a definition's `:   ` is a paragraph to it and a table to `pandoc`. Ω's Pandoc view then writes the marked bullet list.
+  - Pandoc: `Table: t` in a quote after a quote that ends in a table is taken for that table's caption; `pandoc` reads a paragraph. Ω's Pandoc view writes `Table\:`.
+  - Pandoc: a header of two cells over a one-column delimiter row is a two-column table to it and a one-column one to `pandoc`. Ω leaves it opaque.
+  - GFM: `| x \\| y |` is divided after the backslashes; cmark-gfm reads one cell. Ω leaves it opaque.
 - The questions under README "Locked blocks": finding boundaries (including two failures in one file), link definitions, over-locking, cause codes, the rST marker and which crashes can be caught.
 - Which causes to fix first. The setext heading and the list item after a quote are fixed. The earlier idea of fixing `- - > q` after the lock predates the measurement, which found it in no real document. The ranking under Next Actions replaces it.
 - **proposed** (engineer, 2026-11-27, not put to the user): `omega-md` still has no structural oracle for Markdown. `md_parse_check.py` is a block-level comparison over real documents, not a check in `scripts/check.sh`, and it doesn't contain anything at run time.

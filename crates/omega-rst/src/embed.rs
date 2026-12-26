@@ -58,6 +58,7 @@ use omega_core::{Canon, HeadingSpellings};
 use rowan::NodeOrToken;
 
 use crate::block::list::describe_enumerator;
+use crate::block::table;
 use crate::carrier;
 use crate::project::{DEFINITION_INDENT, QUOTE_INDENT, item_columns};
 use crate::text::{
@@ -937,6 +938,12 @@ impl Embedder<'_> {
                 }
             }
             DEFINITION_LIST => self.definition_list(parent, node),
+            TABLE => match self.table_cells(node) {
+                Some((table, cells)) => self.table(parent, node, table, cells),
+                None => {
+                    self.opaque(parent, node, false);
+                }
+            },
             LITERAL_BLOCK if self.shown_by_a_marker(node) => {}
             LITERAL_BLOCK => {
                 let value = literal_value(self.range_text(r.clone()));
@@ -952,6 +959,10 @@ impl Embedder<'_> {
                 }
                 if self.annotates_a_list(node) && self.list_after(node) {
                     // An annotation on the list after it.
+                    return;
+                }
+                if self.aligns_a_table(node) {
+                    // An annotation on the table after it.
                     return;
                 }
                 if carrier::decode_hard_breaks(&text).is_some() && self.hard_breaks_apply(node) {
@@ -1003,6 +1014,69 @@ impl Embedder<'_> {
                 self.opaque(parent, node, false);
             }
         }
+    }
+
+    /// The rows of the table `node`, and what each cell says, read on its own as
+    /// docutils does. `None` for a table outside the model (README, "Tables").
+    fn table_cells(&self, node: &SyntaxNode) -> Option<(table::Plain, Vec<Vec<CellText>>)> {
+        let plain = table::plain(node, self.source)?;
+        let cells = plain
+            .rows
+            .iter()
+            .map(|row| row.cells.iter().map(CellText::read).collect())
+            .collect::<Option<Vec<Vec<_>>>>()?;
+        Some((plain, cells))
+    }
+
+    fn table(
+        &mut self,
+        parent: NodeId,
+        node: &SyntaxNode,
+        plain: table::Plain,
+        cells: Vec<Vec<CellText>>,
+    ) {
+        let mut at = range(node);
+        let align = Self::before(node)
+            .filter(|comment| self.aligns_a_table(comment))
+            .and_then(|comment| {
+                at.start = range(&comment).start;
+                carrier::decode_align(&self.raw_block(&comment)).map(str::to_owned)
+            });
+        let id = self.tree.push(parent, Kind::Table, vec![at]);
+        if let Some(align) = align {
+            self.tree.set_attr(id, "align", align);
+        }
+        for (n, (row, cells)) in plain.rows.into_iter().zip(cells).enumerate() {
+            let row = self.tree.push(id, Kind::TableRow, vec![row.range]);
+            if n == 0 {
+                self.tree.set_attr(row, "header", "true");
+            }
+            for cell in cells {
+                cell.place(&mut self.tree, row);
+            }
+        }
+    }
+
+    /// The block before `node`, blank lines aside.
+    fn before(node: &SyntaxNode) -> Option<SyntaxNode> {
+        std::iter::successors(node.prev_sibling(), SyntaxNode::prev_sibling)
+            .find(|n| n.kind() != SyntaxKind::BLANK_LINE)
+    }
+
+    /// Whether `comment` names the alignment of each column of the table after
+    /// it.
+    fn aligns_a_table(&self, comment: &SyntaxNode) -> bool {
+        if comment.kind() != SyntaxKind::COMMENT {
+            return false;
+        }
+        let text = self.raw_block(comment);
+        let Some(align) = carrier::decode_align(&text) else {
+            return false;
+        };
+        std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
+            .find(|n| n.kind() != SyntaxKind::BLANK_LINE)
+            .and_then(|table| self.table_cells(&table))
+            .is_some_and(|(plain, _)| plain.rows[0].cells.len() == align.split(' ').count())
     }
 
     /// A definition list. An item whose body is the comment that says its
@@ -1508,6 +1582,98 @@ impl Embedder<'_> {
                 self.opaque(parent, node, true);
             }
         }
+    }
+}
+
+/// What a table cell says: its text read as a document of its own, and where
+/// each line of it is in the source.
+struct CellText {
+    tree: Tree,
+    /// For each line, its bytes in the cell's text and in the source.
+    lines: Vec<(Range<usize>, Range<usize>)>,
+}
+
+impl CellText {
+    /// `None` if the cell holds anything but text for one paragraph.
+    fn read(cell: &table::PlainCell) -> Option<Self> {
+        let mut text = String::new();
+        let mut lines = Vec::new();
+        for (n, (line, at)) in cell.lines.iter().enumerate() {
+            if n > 0 {
+                text.push('\n');
+            }
+            lines.push((text.len()..text.len() + line.len(), at.clone()));
+            text.push_str(line);
+        }
+        let blocks: Vec<SyntaxKind> = crate::parse(&text)
+            .children()
+            .map(|block| block.kind())
+            .filter(|&kind| kind != SyntaxKind::BLANK_LINE)
+            .collect();
+        if !matches!(blocks.as_slice(), [] | [SyntaxKind::PARAGRAPH]) {
+            return None;
+        }
+        let mut tree = Rst.embed(&text);
+        for id in tree.preorder() {
+            // The width of a column decides where a cell's lines break.
+            let node = tree.node(id);
+            if matches!(node.kind, Kind::Text | Kind::InlineCode)
+                && let Some(value) = node.attrs.get("value").filter(|v| v.contains('\n'))
+            {
+                let value = value.replace('\n', " ");
+                tree.set_attr(id, "value", value);
+            }
+        }
+        Some(Self { tree, lines })
+    }
+
+    /// Add the cell to `row`, with the spans of the source.
+    fn place(&self, tree: &mut Tree, row: NodeId) {
+        let mut spans: Vec<Range<usize>> = self
+            .lines
+            .iter()
+            .map(|(_, at)| at.clone())
+            .filter(|at| !at.is_empty())
+            .collect();
+        if spans.is_empty() {
+            spans.extend(self.lines.first().map(|(_, at)| at.clone()));
+        }
+        let cell = tree.push(row, Kind::TableCell, spans);
+        let root = self.tree.root();
+        let Some(&paragraph) = self.tree.node(root).children.first() else {
+            return;
+        };
+        let children = |id: NodeId| self.tree.node(id).children.iter().rev().copied();
+        let mut stack: Vec<_> = children(paragraph).map(|c| (c, cell)).collect();
+        while let Some((from, parent)) = stack.pop() {
+            let node = self.tree.node(from);
+            let spans = node.spans.iter().flat_map(|s| self.spans(s)).collect();
+            let id = tree.push(parent, node.kind.clone(), spans);
+            for (key, value) in &node.attrs {
+                tree.set_attr(id, key, value.clone());
+            }
+            stack.extend(children(from).map(|c| (c, id)));
+        }
+    }
+
+    /// The source of the bytes `range` of the cell's text, line by line.
+    fn spans(&self, range: &Range<usize>) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        for (text, at) in &self.lines {
+            let (from, to) = (range.start.max(text.start), range.end.min(text.end));
+            if from < to {
+                out.push(at.start + from - text.start..at.start + to - text.start);
+            }
+        }
+        if out.is_empty() {
+            // Nothing but a line break, or an empty range.
+            let line = self.lines.iter().find(|(text, _)| range.start <= text.end);
+            let at = line.map_or(0, |(text, at)| {
+                at.start + range.start.saturating_sub(text.start)
+            });
+            out.push(at..at);
+        }
+        out
     }
 }
 

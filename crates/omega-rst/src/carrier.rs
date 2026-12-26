@@ -723,6 +723,19 @@ pub(crate) const TASKS_COMMENT: &str = ".. omega:tasks";
 pub(crate) const TIGHT_COMMENT: &str = ".. omega:tight";
 pub(crate) const LOOSE_COMMENT: &str = ".. omega:loose";
 
+/// The comment before a table that gives its columns the alignments `align`
+/// names, which docutils has no place for (README, "Tables").
+pub(crate) fn align_comment(align: &str) -> String {
+    format!(".. omega:align {align}")
+}
+
+/// The alignments an [`align_comment`] names, as the table's `align`.
+pub(crate) fn decode_align(text: &str) -> Option<&str> {
+    let align = text.trim().strip_prefix(".. omega:align ")?;
+    let known = |word: &str| matches!(word, "left" | "center" | "right" | "none");
+    (align.split(' ').all(known) && align.split(' ').any(|word| word != "none")).then_some(align)
+}
+
 /// The comments in the body of a definition list's item that say what rST's
 /// one term and one definition can't (README, "Definition lists"): the term
 /// shares the next item's definition, the terms have none, and a further

@@ -1757,7 +1757,7 @@ impl<E: Embed> Session<E> {
                 || self.tree.parent(n) != Some(parent)
                 || matches!(
                     kind,
-                    Kind::Section { .. } | Kind::ListItem | Kind::DefinitionItem
+                    Kind::Section { .. } | Kind::ListItem | Kind::DefinitionItem | Kind::TableRow
                 )
             {
                 return Err(WriteError::NotABlock(i));
@@ -3155,7 +3155,7 @@ impl<E: Embed> Session<E> {
 
     /// Whether `node` is a block among blocks: the kinds that stand alone in
     /// a container (the document, a section, a quote, a list item or a
-    /// definition), and the items of lists.
+    /// definition), the items of lists and the rows of tables.
     fn is_block(&self, node: NodeId) -> bool {
         let kind = &self.tree.node(node).kind;
         let Some(parent) = self.tree.parent(node) else {
@@ -3172,6 +3172,8 @@ impl<E: Embed> Session<E> {
                 | Kind::ListItem
                 | Kind::DefinitionList
                 | Kind::DefinitionItem
+                | Kind::Table
+                | Kind::TableRow
                 | Kind::CodeBlock
                 | Kind::ThematicBreak
                 | Kind::Locked { .. }
@@ -3186,6 +3188,7 @@ impl<E: Embed> Session<E> {
                 | Kind::OrderedList
                 | Kind::DefinitionList
                 | Kind::Definition
+                | Kind::Table
         )
     }
 

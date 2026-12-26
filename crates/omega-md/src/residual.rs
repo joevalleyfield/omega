@@ -202,7 +202,8 @@ pub struct Reading {
 }
 
 /// Read `source` under `style`: its meaning, and what the style doesn't
-/// predict.
+/// predict. A table under an `omega:table` comment is the comment and the
+/// paragraph that CommonMark takes them for (README, "Tables").
 ///
 /// # Errors
 ///
@@ -210,7 +211,9 @@ pub struct Reading {
 /// has something the walk doesn't write.
 pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
     check_style(style)?;
-    let tree: Tree = Panache::new(Flavor::CommonMark).embed(source);
+    let tree: Tree = Panache::new(Flavor::CommonMark)
+        .without_marked_tables()
+        .embed(source);
     let meaning = tree.semantic(source);
     let mut walk = Walk::new(&meaning, style, Some(source), Vec::new());
     walk.entries.resize(meaning.len(), BTreeMap::new());

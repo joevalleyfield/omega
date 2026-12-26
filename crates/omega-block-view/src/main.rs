@@ -1066,6 +1066,9 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
         Kind::DefinitionList => ("definition list".to_owned(), 0, true),
         Kind::DefinitionItem => ("entry".to_owned(), 0, true),
         Kind::Definition => ("definition".to_owned(), 0, true),
+        Kind::Table => ("table".to_owned(), 0, true),
+        Kind::TableRow => ("row".to_owned(), 0, true),
+        Kind::TableCell => ("cell".to_owned(), 0, false),
         Kind::CodeBlock => ("code".to_owned(), 0, false),
         Kind::ThematicBreak => ("rule".to_owned(), 0, false),
         // Another format's locked text, as an rST file shows it. It is an
@@ -1082,6 +1085,8 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
         Kind::Locked { .. } => RawText::new(session.flush(), &node.extent()).shown,
         Kind::Section { .. } => title_text(session, n),
         _ if container => String::new(),
+        // A cell can be several pieces of the file, one for each line.
+        Kind::TableCell => session.own_text(id).unwrap_or_default().trim().to_owned(),
         _ => session
             .text(id)
             .unwrap_or("(in several pieces)")
@@ -1117,11 +1122,12 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
     };
     // What the page puts at the start of a line added by Enter, where a line
     // without it would leave the block: indentation in rST, and in code.
-    let indent = if container || matches!(node.kind, Kind::Term | Kind::Classifier) {
-        String::new()
-    } else {
-        session.continuation_prefix(id)
-    };
+    let indent =
+        if container || matches!(node.kind, Kind::Term | Kind::Classifier | Kind::TableCell) {
+            String::new()
+        } else {
+            session.continuation_prefix(id)
+        };
     let indented = !indent.is_empty()
         && indent.chars().all(|c| c == ' ' || c == '\t')
         && (session.embedder().format() == "rst" || node.kind == Kind::CodeBlock);
@@ -1988,6 +1994,7 @@ fn write_typed<E: Embed>(session: &mut Session<E>, id: Id, text: &str) -> Result
     match session.replace_typed(id, text) {
         Ok(change) => Ok(change.as_ref().map(what_changed).unwrap_or_default()),
         Err(ReplaceError::Write(e)) => Err(why(&e)),
+        Err(e @ (ReplaceError::CellLines | ReplaceError::Cell(_))) => Err(why_replace(&e)),
         Err(_) => Err(
             "Refused: this would also change the text around this block, not just the block. Nothing changed. (In a list item or quote, later lines need the same indent or > as the lines above.) To change both, edit the whole file text."
                 .to_owned(),
@@ -2045,6 +2052,8 @@ fn noun(kind: &Kind) -> (&'static str, &'static str) {
         Kind::DefinitionList => ("a", "definition list"),
         Kind::Term => ("a", "term"),
         Kind::Classifier => ("a", "classifier"),
+        Kind::Table => ("a", "table"),
+        Kind::TableCell => ("a", "table cell"),
         Kind::CodeBlock => ("a", "code block"),
         Kind::ThematicBreak => ("a", "rule"),
         Kind::Math => ("an", "equation"),
@@ -2062,6 +2071,13 @@ fn why_replace(e: &ReplaceError) -> String {
         }
         ReplaceError::EmptyTitle => "A heading needs some text.".to_owned(),
         ReplaceError::TitleLines => "A heading's text is one line. Nothing changed.".to_owned(),
+        ReplaceError::CellLines => {
+            "A table cell's text is one line. Nothing changed.".to_owned()
+        }
+        ReplaceError::Cell(_) => {
+            "Refused: that text can't stand in the cell. It would change the table around it, or it is wider than the cell's column. Nothing changed."
+                .to_owned()
+        }
         ReplaceError::Container(_) | ReplaceError::Empty | ReplaceError::LockedContent => {
             "Refused: that text can't be written there. Nothing changed.".to_owned()
         }

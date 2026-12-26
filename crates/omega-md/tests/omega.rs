@@ -2730,7 +2730,7 @@ fn a_gfm_table_takes_in_lines_without_a_pipe() {
             .children
             .iter()
             .map(|&n| tree.node(n))
-            .filter(|n| matches!(&n.kind, Kind::Opaque { kind, .. } if kind == "PIPE_TABLE"))
+            .filter(|n| matches!(&n.kind, Kind::Table))
             .map(|n| (n.extent().start, n.extent().end))
             .collect();
         assert_eq!(&found, tables, "{source:?}");

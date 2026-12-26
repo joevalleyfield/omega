@@ -88,13 +88,23 @@ fn kept(reading: &Reading, keep_indents: bool, keep_escapes: bool) -> Residual {
             .iter()
             .map(|(depth, kind, _)| (*depth, matches!(kind, Kind::ListItem | Kind::Definition))),
     );
+    let in_tables = inside_items(
+        reading
+            .meaning
+            .iter()
+            .map(|(depth, kind, _)| (*depth, matches!(kind, Kind::Table))),
+    );
     let nodes = reading
         .residual
         .nodes()
         .iter()
         .zip(reading.free.nodes())
-        .zip(listed)
-        .map(|((all, free), listed)| {
+        .zip(listed.into_iter().zip(in_tables))
+        .map(|((all, free), (listed, in_table))| {
+            // A cell spelled another way wouldn't fit the borders around it.
+            if in_table {
+                return all.clone();
+            }
             let mut kept: Entries = free.clone();
             for (&(choice, at), value) in all {
                 let value = match choice {

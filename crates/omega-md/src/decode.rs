@@ -884,13 +884,17 @@ pub(crate) fn decode_link_carrier(target: &str, text: &str) -> Option<Carried> {
 /// `<!-- omega:level N -->` gives a heading a depth past six;
 /// `<!-- omega:enumtype KIND -->` gives an ordered list alphabetic or Roman
 /// numbering; `<!-- omega:definitions -->` makes a bullet list a definition
-/// list (README, "Definition lists").
+/// list (README, "Definition lists"); `<!-- omega:table -->` makes a paragraph
+/// that GFM reads as a table one (README, "Tables").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Annotation {
     Level(usize),
     Enumtype(&'static str),
     Definitions,
+    Table,
 }
+
+pub(crate) const TABLE: &str = "<!-- omega:table -->";
 
 /// The comments inside a definition list: what starts another definition in a
 /// marked bullet list, what says in Pandoc's syntax that there is none, and
@@ -905,6 +909,9 @@ pub(crate) const CLASSIFIER: (&str, &str) = (" : ", "<!-- omega:classifier -->")
 pub(crate) fn decode_annotation(comment: &str) -> Option<Annotation> {
     if comment.trim() == DEFINITIONS {
         return Some(Annotation::Definitions);
+    }
+    if comment.trim() == TABLE {
+        return Some(Annotation::Table);
     }
     let body = comment
         .trim()

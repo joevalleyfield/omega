@@ -16,7 +16,8 @@
 //! text outside the meaning. Opaque constructs are part of the meaning, as
 //! their text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::ops::Range;
 
 use omega_core::{Embed, Kind, Tree};
 pub use omega_style::residual::{Uncovered, Value};
@@ -88,6 +89,14 @@ pub enum Choice {
     LinkSpace,
     /// Blanks inside a link's address, which docutils drops.
     AddressSpace,
+    /// The borders and blanks before a cell's text on a line of a table, or up
+    /// to the line's end.
+    TableBorder,
+    /// Which cell's text comes after that, counted from 1, or 0 at the line's
+    /// end.
+    TableCell,
+    /// A space in a table cell that the source writes as a line break.
+    CellBreak,
 }
 
 impl Choice {
@@ -124,6 +133,9 @@ impl Choice {
             Self::LinkForm => "link-form",
             Self::LinkSpace => "link-space",
             Self::AddressSpace => "space-in-link-address",
+            Self::TableBorder => "table-border",
+            Self::TableCell => "table-cell-place",
+            Self::CellBreak => "table-cell-line-break",
         }
     }
 }
@@ -202,9 +214,19 @@ pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
     check_source(source)?;
     let tree: Tree = Rst.embed(source);
     let meaning = tree.semantic(source);
+    let nodes = tree.preorder();
+    let spans: Vec<_> = nodes.iter().map(|&n| tree.node(n).spans.clone()).collect();
+    let cells: Vec<(usize, CellSource)> = nodes
+        .iter()
+        .enumerate()
+        .filter(|&(_, &id)| tree.node(id).kind == Kind::TableCell)
+        .map(|(n, _)| (n, CellSource::read(&spans[n], source)))
+        .collect();
     let mut walk = Walk::new(&meaning, style, Some(source), Vec::new());
     walk.entries.resize(meaning.len(), BTreeMap::new());
     walk.free.resize(meaning.len(), BTreeMap::new());
+    walk.spans = spans;
+    walk.cells = cells.iter().map(|(n, cell)| (*n, cell)).collect();
     walk.document()?;
     if walk.out.len() != source.len() {
         return Err(walk.fail("text is left over after the last construct"));
@@ -309,10 +331,39 @@ struct List {
     start: u64,
 }
 
+/// A table cell as it is written.
+struct CellSource {
+    /// Its lines, without the borders and blanks around them.
+    text: String,
+    /// The value of each node under it, in order, with the line breaks as they
+    /// are in the text (empty for a node that has none).
+    values: Vec<String>,
+}
+
+impl CellSource {
+    fn read(spans: &[Range<usize>], source: &str) -> Self {
+        let lines: Vec<&str> = spans.iter().map(|span| &source[span.clone()]).collect();
+        let text = lines.join("\n");
+        let tree = Rst.embed(&text);
+        // The document and its one paragraph come first.
+        let nodes = tree.preorder().into_iter().skip(2);
+        let value = |n| tree.node(n).attrs.get("value").cloned();
+        let values = nodes.map(|n| value(n).unwrap_or_default()).collect();
+        Self { text, values }
+    }
+}
+
 struct Walk<'a> {
     meaning: &'a Meaning,
     /// Each node's children.
     children: Vec<Vec<usize>>,
+    /// Where each node is in the text being read.
+    spans: Vec<Vec<Range<usize>>>,
+    /// What each table cell of the text being read holds, by node.
+    cells: BTreeMap<usize, &'a CellSource>,
+    /// The values in a table cell with a line break where the meaning has a
+    /// space.
+    broken: BTreeMap<usize, String>,
     style: &'a Config,
     /// The text being read, or `None` when writing. In read mode `out` is
     /// always a prefix of it.
@@ -661,6 +712,9 @@ impl<'a> Walk<'a> {
         Self {
             meaning,
             children,
+            spans: Vec::new(),
+            cells: BTreeMap::new(),
+            broken: BTreeMap::new(),
             style,
             source,
             out: String::new(),
@@ -1093,6 +1147,10 @@ impl<'a> Walk<'a> {
     /// text after the blank lines can't be one of them.
     fn check_dropped(&self) -> Result<(), Uncovered> {
         let line = line_of(self.rest()).trim();
+        // A table's alignment is in the meaning, or the comment is a comment.
+        if carrier::decode_align(line).is_some() {
+            return Ok(());
+        }
         let reason = if line.starts_with(".. omega") || crate::carrier::is_role_declaration(line) {
             "an annotation comment of Ω's, which the meaning drops"
         } else {
@@ -1176,6 +1234,7 @@ impl<'a> Walk<'a> {
             Kind::CodeBlock => self.code_block(node),
             Kind::ThematicBreak => self.transition(node),
             Kind::Opaque { .. } => self.opaque_block(node),
+            Kind::Table => self.table(node),
             Kind::Math => self.math_directive(node),
             Kind::Locked { .. } => Err(self.fail("a locked block")),
             other => Err(self.fail(format!("{other:?} as a block"))),
@@ -1417,6 +1476,203 @@ impl<'a> Walk<'a> {
         };
         self.emit(&rule)?;
         self.end_line(node)
+    }
+
+    /// A table. What its cells say is written first, each as a text of its own;
+    /// then the lines of the table, on which those texts alternate with borders
+    /// and blanks. No style names how a table is laid out and the writer has no
+    /// rule for it, so all of that is kept (README, "The residual").
+    fn table(&mut self, node: usize) -> Result<(), Uncovered> {
+        if let Some(align) = self.attr(node, "align") {
+            self.start_line(node, 0, Next::Text)?;
+            self.emit(&carrier::align_comment(align))?;
+            self.end_line(node)?;
+            self.blank_lines(node, Choice::BlankLines, Some(1))?;
+        }
+        let rows = self.children[node].clone();
+        let cells: Vec<usize> = rows
+            .into_iter()
+            .flat_map(|row| self.children[row].clone())
+            .collect();
+        let mut texts = Vec::new();
+        for &cell in &cells {
+            let text = self.cell(cell)?;
+            let lines = text
+                .split('\n')
+                .map(|l| l.trim_end_matches('\r').to_owned());
+            let lines: VecDeque<String> = lines.filter(|line| !line.is_empty()).collect();
+            texts.push(lines);
+        }
+        // Reading: which cell each stretch of cell text belongs to, in order.
+        let placed: Vec<(Range<usize>, usize)> = {
+            let of = |(n, &cell): (usize, &usize)| {
+                let spans = self.spans.get(cell).cloned().unwrap_or_default();
+                spans.into_iter().map(move |span| (span, n + 1))
+            };
+            let mut all: Vec<_> = cells.iter().enumerate().flat_map(of).collect();
+            all.retain(|(span, _)| !span.is_empty());
+            all.sort_by_key(|(span, _)| span.start);
+            all
+        };
+        let mut placed = placed.into_iter().peekable();
+        let end = self.spans.get(node).and_then(|s| s.last()).map(|s| s.end);
+        let mut fresh = true;
+        for at in 0.. {
+            if fresh
+                && match end {
+                    Some(end) => self.out.len() >= end,
+                    None => !self.entries[node].contains_key(&(Choice::TableBorder, at)),
+                }
+            {
+                break;
+            }
+            // What stands before the next cell's text on the line, or up to
+            // the line's end. At a line's start the container's prefix is not
+            // part of it.
+            let line = line_of(self.rest());
+            let from = self.out.len();
+            let next = placed
+                .peek()
+                .filter(|(span, _)| span.start <= from + line.len())
+                .cloned();
+            let seen = &line[..next
+                .as_ref()
+                .map_or(line.len(), |(span, _)| span.start - from)];
+            let border = if self.source.is_none() {
+                match self.entries[node].get(&(Choice::TableBorder, at)) {
+                    Some(Value::Border(border)) => border.clone(),
+                    _ => return Err(self.fail("no table border is kept")),
+                }
+            } else if !fresh {
+                seen.to_owned()
+            } else if at == 0 {
+                self.ahead(self.rest()).to_owned()
+            } else {
+                let outer = self.continuation().len().min(run(seen, blank).len());
+                seen[outer..].to_owned()
+            };
+            if !border.chars().all(|c| " |+-=".contains(c)) {
+                return Err(self.fail("a table whose cells aren't where they were read"));
+            }
+            let bare = match self.source {
+                Some(_) => next.is_none(),
+                None => self.entries[node].get(&(Choice::TableCell, at)) == Some(&Value::Count(0)),
+            };
+            if fresh && border.is_empty() && !bare {
+                self.start_line(node, 0, Next::Text)?;
+            } else if fresh {
+                self.start_line(node, 0, Next::Starts(&border))?;
+            }
+            self.choose_at(node, Choice::TableBorder, at, None, |_| {
+                Some(Value::Border(border.clone()))
+            })?;
+            self.emit(&border)?;
+            // Then a line of one of the cells, counted from 1, or the line's
+            // end.
+            let owner = next.map_or(0, |(_, owner)| owner);
+            let owner = self.choose_at(node, Choice::TableCell, at, None, |_| {
+                Some(Value::Count(owner))
+            })?;
+            let Value::Count(owner) = owner else {
+                return Err(self.wrong_type());
+            };
+            fresh = owner == 0;
+            if fresh {
+                self.line_ending(node)?;
+                continue;
+            }
+            placed.next();
+            let text = texts.get_mut(owner - 1).and_then(|lines| lines.pop_front());
+            let Some(text) = text else {
+                return Err(self.fail("a table cell with fewer lines than its place"));
+            };
+            self.emit(&text)?;
+        }
+        if texts.iter().any(|lines| !lines.is_empty()) {
+            return Err(self.fail("a table cell with more lines than its place"));
+        }
+        Ok(())
+    }
+
+    /// The text of the table cell `node`, its lines without what the table
+    /// puts around them.
+    fn cell(&mut self, node: usize) -> Result<String, Uncovered> {
+        let line = self.line();
+        let read = self.cells.get(&node).copied();
+        // The spaces that are line breaks in the cell.
+        for (offset, inner) in self.under(node).into_iter().enumerate() {
+            if !matches!(self.kind(inner), Kind::Text | Kind::InlineCode) {
+                continue;
+            }
+            let value = self.attr(inner, "value").unwrap_or_default();
+            let mut broken = value.to_owned();
+            let written = read.map(|cell| cell.values[offset].as_str());
+            for (at, _) in value.match_indices(' ') {
+                let is_break = written.is_some_and(|w| w.as_bytes().get(at) == Some(&b'\n'));
+                let kept = self.choose_at(
+                    inner,
+                    Choice::CellBreak,
+                    at,
+                    Some(Value::Flag(false)),
+                    |_| Some(Value::Flag(is_break)),
+                )?;
+                if kept == Value::Flag(true) {
+                    broken.replace_range(at..at + 1, "\n");
+                }
+            }
+            if broken != value {
+                self.broken.insert(inner, broken);
+            }
+        }
+        let source = std::mem::replace(&mut self.source, read.map(|cell| cell.text.as_str()));
+        let out = std::mem::take(&mut self.out);
+        let frames = std::mem::take(&mut self.frames);
+        let noted = self.noted.len();
+        self.content_start = 0;
+        let result = self.cell_text(node);
+        let text = std::mem::replace(&mut self.out, out);
+        self.frames = frames;
+        self.source = source;
+        for entry in &mut self.noted[noted..] {
+            entry.0 = line;
+        }
+        result.map_err(|why| Uncovered { line, ..why })?;
+        Ok(text)
+    }
+
+    fn cell_text(&mut self, node: usize) -> Result<(), Uncovered> {
+        self.inlines(node)?;
+        // A backslash that says nothing: an empty cell's in a simple table.
+        let empty = self.children[node].is_empty();
+        let slash = self.choose_at(
+            node,
+            Choice::EscapedBreak,
+            GAP * 2,
+            Some(Value::Flag(false)),
+            |rest| Some(Value::Flag(empty && rest == "\\")),
+        )?;
+        if slash == Value::Flag(true) {
+            self.emit("\\")?;
+        }
+        if self.source.is_some() && !self.rest().is_empty() {
+            return Err(self.fail("a table cell with more than its text"));
+        }
+        Ok(())
+    }
+
+    /// The nodes under `node`, in order.
+    fn under(&self, node: usize) -> Vec<usize> {
+        let depth = self.meaning[node].0;
+        (node + 1..self.meaning.len())
+            .take_while(|&n| self.meaning[n].0 > depth)
+            .collect()
+    }
+
+    /// The value of a text or a code, with the line breaks of the table cell it
+    /// is in.
+    fn value(&self, node: usize) -> String {
+        let value = || self.attr(node, "value").unwrap_or_default().to_owned();
+        self.broken.get(&node).cloned().unwrap_or_else(value)
     }
 
     fn opaque_block(&mut self, node: usize) -> Result<(), Uncovered> {
@@ -1867,10 +2123,7 @@ impl<'a> Walk<'a> {
 
     fn inline(&mut self, node: usize) -> Result<(), Uncovered> {
         match self.kind(node) {
-            Kind::Text => {
-                let value = self.attr(node, "value").unwrap_or_default();
-                self.text(node, value)
-            }
+            Kind::Text => self.text(node, &self.value(node)),
             Kind::Emphasis => {
                 self.emit("*")?;
                 self.inlines(node)?;
@@ -1882,7 +2135,7 @@ impl<'a> Walk<'a> {
                 self.emit("**")
             }
             Kind::InlineCode => {
-                let value = self.attr(node, "value").unwrap_or_default();
+                let value = self.value(node);
                 self.emit("``")?;
                 for (index, line) in value.split('\n').enumerate() {
                     if index > 0 {

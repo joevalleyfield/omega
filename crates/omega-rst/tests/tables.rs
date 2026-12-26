@@ -27,6 +27,19 @@ macro_rules! outline_test {
     };
 }
 
+/// The blank lines after an unclosed table were in the tree twice inside a
+/// container, so the tree held more than the text.
+#[test]
+fn an_unclosed_table_in_a_container_leaves_the_blank_lines_after_it() {
+    for source in [
+        "    ===  ===\n\n",
+        "- ===  ===\n\n\nx\n",
+        "- a\n\n  ===  ===\n  b    c\n\n",
+    ] {
+        assert_eq!(parse(source).to_string(), source);
+    }
+}
+
 /// Every table's structure, in document order.
 fn tables(source: &str) -> Vec<Table> {
     parse(source)

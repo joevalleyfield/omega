@@ -357,6 +357,14 @@ fn shapes_that_used_to_be_refused_come_back() {
         "a\n  .. omega:same-as-next\n\nb\n  .. omega:no-definition\n\nc\n  ..\n",
         "a\n  x\n\n  .. omega:definition\n\n  y\nb\n  .. omega:definition\n\n  .. omega:definition\n\n  z\n",
         "- a\n    b\n\n  c\n    - d\n",
+        // Tables: cells of several lines, empty ones, borders between rows,
+        // blanks around text, an alignment, escapes, containers.
+        "=  ====\na  b\n=  ====\n1  one\n   `a\n   b <c>`_\n\\\n\n2  \\*x ``y\n   z``\n=  ====\n",
+        "===  ===\n a    b\n===  ===\nc    d  \n---  ---\ne    long\n===  ===\n\ntext\n",
+        "+----+---------+\n| a  |  *b     |\n|    |  c*     |\n+====+=========+\n| d  |         |\n|    | e       |\n+----+---------+\n",
+        ".. omega:align left none\n\n=  =\na  b\n=  =\nc  \\- d\n=  =\n",
+        "- =  =\n  a  b\n  =  =\n  c  d\n  =  =\n\n      =  =\n      a  b\n      =  =\n      c  d\n         e\n      =  =\n",
+        "=  =\r\na  b\r\n=  =\r\nc  d\r\n   e\r\n=  =",
     ] {
         read(source);
     }
@@ -387,6 +395,7 @@ fn no_kept_value_can_hold_a_stretch_of_the_document() {
                 }
                 Value::Number(s) => s.chars().all(|c| c.is_ascii_alphanumeric() || c == '#'),
                 Value::Reference(_) => false,
+                Value::Border(s) => s.chars().all(|c| " |+-=".contains(c)),
             };
             assert!(fine, "{path} line {line}: {} {value}", choice.name());
         }

@@ -1250,6 +1250,23 @@ test('Enter in a Markdown list item adds nothing, since the line carries on as i
   await serverText(port, '- One.\nMore.\n- Two.\n', 'the second line');
 }, ITEMS);
 
+const TABLE = '===  =====\nA    Said\n===  =====\none  two\n     lines\n===  =====\n';
+
+test('a table shows its cells, in the preview as a table, and a cell is edited in place', async ({ port }) => {
+  await loadPage(port);
+  await evaluate(`document.getElementById('v-preview').click()`);
+  await waitFor('the cells', () => evaluate(`document.querySelectorAll('#rendered table tr:nth-child(2) td').length === 2`));
+  const said = await evaluate(`[...document.querySelectorAll('#rendered td')].map(c => c.textContent)`);
+  assert(JSON.stringify(said) === '["A","Said","one","two lines"]', `the cells, got ${JSON.stringify(said)}`);
+  await evaluate(`(() => {
+    const cells = [...document.querySelectorAll('.tree .block')].filter(b => byId.get(b.dataset.id)?.kind === 'cell');
+    cells[2].querySelector('.text.editable').focus();
+    document.execCommand('selectAll');
+  })()`);
+  await type('1');
+  await serverText(port, TABLE.replace('one', '1  '), 'the cell in its column');
+}, TABLE, 'doc.rst');
+
 function assert(ok, message) { if (!ok) throw new Error(message); }
 
 // ---- run ----

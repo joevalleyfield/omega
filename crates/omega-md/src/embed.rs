@@ -32,6 +32,15 @@ use panache_parser::syntax::{SyntaxElement, SyntaxKind as Md};
 use crate::decode::{self, Piece};
 use crate::{Panache, SyntaxNode, parse};
 
+/// What of a reader's flavor and of Ω's own marks matters below the CST.
+#[derive(Clone, Copy)]
+struct Reads {
+    /// `{…}` after a link is text, as to CommonMark and GFM.
+    literal: bool,
+    /// A paragraph under an `omega:table` comment is a table.
+    marked_tables: bool,
+}
+
 impl Embed for Panache {
     fn format(&self) -> &'static str {
         "md"
@@ -40,8 +49,11 @@ impl Embed for Panache {
     fn read(&self, source: &str) -> Reading {
         let cst = parse(source, self.flavor);
         let mut tree = Tree::new(source.len());
-        let literal = self.flavor != crate::Flavor::Pandoc;
-        sections(&cst, &mut tree, source.len(), literal);
+        let reads = Reads {
+            literal: self.flavor != crate::Flavor::Pandoc,
+            marked_tables: self.marked_tables,
+        };
+        sections(&cst, &mut tree, source.len(), reads);
         #[allow(unused_mut)]
         let mut blocks: Vec<Block> = cst.children_with_tokens().map(|e| block(&e)).collect();
         #[cfg(feature = "test-failures")]
@@ -232,8 +244,8 @@ fn first_marker(list: &SyntaxNode) -> Option<String> {
 }
 
 /// Map `node`'s block children under `parent`.
-fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, literal: bool) {
-    walk_blocks(node.children(), parent, tree, literal);
+fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads) {
+    walk_blocks(node.children(), parent, tree, reads);
 }
 
 /// Map `blocks` under `parent`. An enumerator annotation applies to the
@@ -242,7 +254,7 @@ fn walk_blocks(
     blocks: impl IntoIterator<Item = SyntaxNode>,
     parent: NodeId,
     tree: &mut Tree,
-    literal: bool,
+    reads: Reads,
 ) {
     let mut enumtype = None;
     for child in blocks {
@@ -252,10 +264,11 @@ fn walk_blocks(
                 continue;
             }
             Some(decode::Annotation::Definitions) if marked_list(&child).is_some() => continue,
+            Some(decode::Annotation::Table) if marked_table(&child, reads).is_some() => continue,
             _ => {}
         }
         let before = tree.node(parent).children.len();
-        place(&child, parent, tree, literal);
+        place(&child, parent, tree, reads);
         // The annotation waits for the next block that produced a node.
         if let Some(&id) = tree.node(parent).children.get(before)
             && let Some(kind) = enumtype.take()
@@ -324,13 +337,7 @@ fn first_block(item: &SyntaxNode) -> Option<SyntaxNode> {
 
 /// A definition list: Pandoc's own, or a marked bullet list (README,
 /// "Definition lists"). `start` is where it begins with its annotation.
-fn definition_list(
-    node: &SyntaxNode,
-    start: usize,
-    parent: NodeId,
-    tree: &mut Tree,
-    literal: bool,
-) {
+fn definition_list(node: &SyntaxNode, start: usize, parent: NodeId, tree: &mut Tree, reads: Reads) {
     let list = tree.push(parent, Kind::DefinitionList, vec![start..span(node).end]);
     let is_mark = |n: &SyntaxNode, mark: &str| {
         matches!(n.kind(), Md::HTML_BLOCK | Md::HTML_BLOCK_RAW)
@@ -342,7 +349,7 @@ fn definition_list(
                 let item = tree.push(list, Kind::DefinitionItem, vec![span(&entry)]);
                 for part in entry.children() {
                     match part.kind() {
-                        Md::TERM => terms(&part, item, tree, literal),
+                        Md::TERM => terms(&part, item, tree, reads),
                         Md::DEFINITION => {
                             let blocks: Vec<SyntaxNode> = part
                                 .children()
@@ -351,7 +358,7 @@ fn definition_list(
                             if !matches!(blocks.as_slice(), [only] if is_mark(only, decode::NO_DEFINITION))
                             {
                                 let id = tree.push(item, Kind::Definition, vec![span(&part)]);
-                                walk_blocks(blocks, id, tree, literal);
+                                walk_blocks(blocks, id, tree, reads);
                             }
                         }
                         _ => {}
@@ -362,7 +369,7 @@ fn definition_list(
                 let item = tree.push(list, Kind::DefinitionItem, vec![span(&entry)]);
                 let mut blocks = entry.children().filter(|c| c.kind() != Md::BLANK_LINE);
                 if let Some(first) = blocks.next() {
-                    terms(&first, item, tree, literal);
+                    terms(&first, item, tree, reads);
                 }
                 let mut definitions: Vec<(usize, Vec<SyntaxNode>)> = Vec::new();
                 for block in blocks {
@@ -382,7 +389,7 @@ fn definition_list(
                     let held = held
                         .into_iter()
                         .filter(|block| !is_mark(block, decode::DEFINITION));
-                    walk_blocks(held, id, tree, literal);
+                    walk_blocks(held, id, tree, reads);
                 }
             }
             _ => {}
@@ -393,10 +400,10 @@ fn definition_list(
 /// The terms and classifiers in `line`, a Pandoc term or the first paragraph
 /// of an item in a marked bullet list, as children of `item`. A hard break, or
 /// a comma and the `omega:term` comment, stands between terms.
-fn terms(line: &SyntaxNode, item: NodeId, tree: &mut Tree, literal: bool) {
+fn terms(line: &SyntaxNode, item: NodeId, tree: &mut Tree, reads: Reads) {
     let at = span(line);
     let mut parts: Vec<(Kind, Vec<Piece>)> = vec![(Kind::Term, Vec::new())];
-    for piece in inline_pieces(line, literal) {
+    for piece in inline_pieces(line, reads) {
         let held = &mut parts.last_mut().expect("one part").1;
         match piece {
             Piece::HardBreak(_) if !held.is_empty() => parts.push((Kind::Term, Vec::new())),
@@ -444,7 +451,7 @@ fn terms(line: &SyntaxNode, item: NodeId, tree: &mut Tree, literal: bool) {
         };
         from = end;
         let id = tree.push(item, kind, vec![start..end]);
-        inline_nodes(pieces, id, tree, true, literal);
+        inline_nodes(pieces, id, tree, true, reads);
         on_one_line(id, tree);
     }
 }
@@ -464,13 +471,251 @@ fn on_one_line(id: NodeId, tree: &mut Tree) {
     }
 }
 
+fn previous_block(node: &SyntaxNode) -> Option<SyntaxNode> {
+    std::iter::successors(node.prev_sibling(), SyntaxNode::prev_sibling)
+        .find(|n| n.kind() != Md::BLANK_LINE)
+}
+
+/// The table that `comment`, an `omega:table` annotation, belongs to: the next
+/// block, if it is one Ω reads or a paragraph that GFM reads as one.
+fn marked_table(comment: &SyntaxNode, reads: Reads) -> Option<SyntaxNode> {
+    std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
+        .find(|n| n.kind() != Md::BLANK_LINE)
+        .filter(|n| match n.kind() {
+            Md::PIPE_TABLE => alignment(n, reads).is_some(),
+            Md::PARAGRAPH | Md::PLAIN => reads.marked_tables && paragraph_table(n).is_some(),
+            _ => false,
+        })
+}
+
+/// The alignment of each column of the pipe table `node`, if the table is in
+/// the model (README, "Tables"): a header, at least one row, no row with more
+/// cells than the header, no caption, and rows that the parser divides as GFM
+/// and `pandoc` do.
+fn alignment(node: &SyntaxNode, reads: Reads) -> Option<Vec<&'static str>> {
+    if node.kind() != Md::PIPE_TABLE {
+        return None;
+    }
+    let parts: Vec<SyntaxNode> = node.children().collect();
+    let [header, rule, rows @ ..] = parts.as_slice() else {
+        return None;
+    };
+    let shape = header.kind() == Md::TABLE_HEADER
+        && rule.kind() == Md::TABLE_SEPARATOR
+        && !rows.is_empty()
+        && rows.iter().all(|row| row.kind() == Md::TABLE_ROW);
+    if !shape {
+        return None;
+    }
+    let rule = decode::unprefixed_text(rule);
+    let rule = rule.trim();
+    let rule = rule.strip_prefix('|').unwrap_or(rule);
+    let align: Vec<&str> = rule
+        .strip_suffix('|')
+        .unwrap_or(rule)
+        .split('|')
+        .map(
+            |cell| match (cell.trim().starts_with(':'), cell.trim().ends_with(':')) {
+                (true, true) => "center",
+                (true, false) => "left",
+                (false, true) => "right",
+                (false, false) => "none",
+            },
+        )
+        .collect();
+    let count = |row: &SyntaxNode| {
+        row.children()
+            .filter(|c| c.kind() == Md::TABLE_CELL)
+            .count()
+    };
+    let fits = |row: &SyntaxNode| {
+        (1..=align.len()).contains(&count(row))
+            && !splits_otherwise(&decode::unprefixed_text(row))
+            && !row.descendants_with_tokens().any(|e| {
+                e.kind() == Md::HARD_LINE_BREAK
+                    || (reads.literal && e.kind() == Md::AUTO_LINK && e.to_string().contains("\\|"))
+            })
+    };
+    (count(header) == align.len() && std::iter::once(header).chain(rows).all(fits)).then_some(align)
+}
+
+/// Whether `row` has a pipe after an even number of backslashes, which the
+/// parser takes for the end of a cell and cmark-gfm doesn't.
+fn splits_otherwise(row: &str) -> bool {
+    row.match_indices('|').any(|(at, _)| {
+        let before = &row[..at];
+        let slashes = before.len() - before.trim_end_matches('\\').len();
+        slashes > 0 && slashes.is_multiple_of(2)
+    })
+}
+
+/// The pipe table `node`, whose columns are aligned as `align` says. `start` is
+/// where it begins with its annotation.
+fn table(
+    node: &SyntaxNode,
+    align: &[&str],
+    start: usize,
+    parent: NodeId,
+    tree: &mut Tree,
+    reads: Reads,
+) {
+    let id = tree.push(parent, Kind::Table, vec![start..span(node).end]);
+    if align.iter().any(|&column| column != "none") {
+        tree.set_attr(id, "align", align.join(" "));
+    }
+    let rows = node
+        .children()
+        .filter(|row| row.kind() != Md::TABLE_SEPARATOR);
+    for (n, part) in rows.enumerate() {
+        let at = span(&part);
+        let row = tree.push(id, Kind::TableRow, vec![at.clone()]);
+        if n == 0 {
+            tree.set_attr(row, "header", "true");
+        }
+        let cells = part.children().filter(|c| c.kind() == Md::TABLE_CELL);
+        let mut missing = align.len();
+        for cell in cells {
+            missing -= 1;
+            let id = tree.push(row, Kind::TableCell, vec![span(&cell)]);
+            inline(&cell, id, tree, true, reads);
+            if reads.literal {
+                unescape_pipes(&cell, id, tree);
+            }
+        }
+        // The cells a short row leaves out are empty ones at its end.
+        let text = part.text().to_string();
+        let end = at.start + text.trim_end_matches(['\r', '\n']).len();
+        for _ in 0..missing {
+            tree.push(row, Kind::TableCell, vec![end..end]);
+        }
+    }
+}
+
+/// GFM takes the backslash off `\|` before it reads a cell, so it is gone in
+/// code and math too. (A carrier's text is decoded as any text is.)
+fn unescape_pipes(cell: &SyntaxNode, id: NodeId, tree: &mut Tree) {
+    let literal: Vec<Range<usize>> = cell
+        .descendants()
+        .filter(|n| {
+            matches!(
+                n.kind(),
+                Md::INLINE_CODE | Md::INLINE_MATH | Md::DISPLAY_MATH
+            )
+        })
+        .map(|n| span(&n))
+        .collect();
+    let mut stack = vec![id];
+    while let Some(at) = stack.pop() {
+        let node = tree.node(at);
+        stack.extend(&node.children);
+        let written = literal.contains(&node.extent());
+        let key = match node.kind {
+            Kind::InlineCode if written => "value",
+            Kind::Math if written => "source",
+            _ => continue,
+        };
+        if let Some(value) = node.attrs.get(key).filter(|v| v.contains("\\|")) {
+            let value = value.replace("\\|", "|");
+            tree.set_attr(at, key, value);
+        }
+    }
+}
+
+/// Pieces of a text, each with where it is in the source.
+type Pieces = Vec<(Range<usize>, usize)>;
+
+/// `paragraph` read as GFM, if that is a table and nothing else, with where
+/// each piece of the text read is in the source.
+fn paragraph_table(paragraph: &SyntaxNode) -> Option<(Tree, NodeId, Pieces)> {
+    let mut text = String::new();
+    let mut pieces = Vec::new();
+    let tokens = paragraph
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token());
+    for token in tokens.filter(|t| !decode::is_prefix(t.kind())) {
+        let at = decode::token_span(&token).start;
+        let mut offset = 0;
+        for line in token.text().split_inclusive('\n') {
+            // The indentation is a container's, or says nothing.
+            let bare = if text.is_empty() || text.ends_with('\n') {
+                line.trim_start_matches([' ', '\t'])
+            } else {
+                line
+            };
+            let from = at + offset + line.len() - bare.len();
+            pieces.push((text.len()..text.len() + bare.len(), from));
+            text.push_str(bare);
+            offset += line.len();
+        }
+    }
+    if !text.contains('|') {
+        return None;
+    }
+    let tree = Panache::new(crate::Flavor::Gfm).embed(&text);
+    let only = match tree.node(tree.root()).children[..] {
+        [only] if tree.node(only).kind == Kind::Table => only,
+        _ => return None,
+    };
+    Some((tree, only, pieces))
+}
+
+/// The paragraph after an `omega:table` annotation, which starts at `start`,
+/// as the table it is, if it is one.
+fn marked_paragraph(node: &SyntaxNode, start: usize, parent: NodeId, tree: &mut Tree) -> bool {
+    let Some((read, table, pieces)) = paragraph_table(node) else {
+        return false;
+    };
+    // Every node but the table is on one line, whose bytes are all in the
+    // source side by side.
+    let begins = |at: usize| {
+        let piece = pieces.iter().rfind(|(text, _)| text.start <= at);
+        piece.map_or(start, |(text, from)| from + at - text.start)
+    };
+    let ends = |at: usize| {
+        let piece = pieces.iter().find(|(text, _)| at <= text.end);
+        piece.map_or(start, |(text, from)| from + at - text.start)
+    };
+    let mut stack = vec![(table, parent)];
+    while let Some((from, parent)) = stack.pop() {
+        let node_read = read.node(from);
+        let spans = if from == table {
+            vec![start..span(node).end]
+        } else {
+            let place = |s: &Range<usize>| {
+                let end = ends(s.end);
+                begins(s.start).min(end)..end
+            };
+            node_read.spans.iter().map(place).collect()
+        };
+        let id = tree.push(parent, node_read.kind.clone(), spans);
+        for (key, value) in &node_read.attrs {
+            tree.set_attr(id, key, value.clone());
+        }
+        stack.extend(node_read.children.iter().rev().map(|&c| (c, id)));
+    }
+    true
+}
+
 /// Map one CST node under `parent`, by its [`Role`].
-fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, literal: bool) {
+fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads) {
     if matches!(node.kind(), Md::DEFINITION_LIST | Md::LIST) {
         let mark = mark_before(node).filter(|mark| marked_list(mark).is_some());
         if mark.is_some() || node.kind() == Md::DEFINITION_LIST {
             let start = span(mark.as_ref().unwrap_or(node)).start;
-            definition_list(node, start, parent, tree, literal);
+            definition_list(node, start, parent, tree, reads);
+            return;
+        }
+    }
+    if matches!(node.kind(), Md::PIPE_TABLE | Md::PARAGRAPH | Md::PLAIN) {
+        let mark = previous_block(node)
+            .filter(|n| annotation(n) == Some(decode::Annotation::Table))
+            .filter(|_| node.kind() != Md::PIPE_TABLE || alignment(node, reads).is_some());
+        let start = span(mark.as_ref().unwrap_or(node)).start;
+        if let Some(align) = alignment(node, reads) {
+            table(node, &align, start, parent, tree, reads);
+            return;
+        }
+        if reads.marked_tables && mark.is_some() && marked_paragraph(node, start, parent, tree) {
             return;
         }
     }
@@ -499,13 +744,13 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, literal: bool) {
     match role(node) {
         Role::Map(kind) => {
             let mut at = span(node);
-            if let Some(attributes) = decode::link_attributes(node).filter(|_| literal) {
+            if let Some(attributes) = decode::link_attributes(node).filter(|_| reads.literal) {
                 at.end = usize::from(attributes.text_range().start());
             }
             let id = tree.push(parent, kind.clone(), vec![at]);
-            fill(node, id, &kind, tree, literal);
+            fill(node, id, &kind, tree, reads);
         }
-        Role::Wrapper => walk(node, parent, tree, literal),
+        Role::Wrapper => walk(node, parent, tree, reads),
         Role::Syntax => {}
         Role::Opaque => opaque(node, parent, tree),
     }
@@ -521,10 +766,10 @@ fn task_state(item: &SyntaxNode) -> Option<&'static str> {
 }
 
 /// A mapped node's attributes and content.
-fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, literal: bool) {
+fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, reads: Reads) {
     match kind {
-        Kind::Paragraph => inline(node, id, tree, true, literal),
-        Kind::Emphasis | Kind::Strong => inline(node, id, tree, false, literal),
+        Kind::Paragraph => inline(node, id, tree, true, reads),
+        Kind::Emphasis | Kind::Strong => inline(node, id, tree, false, reads),
         Kind::InlineCode => tree.set_attr(id, "value", decode::inline_code_value(node)),
         Kind::Math => set_math(tree, id, node),
         Kind::CodeBlock => {
@@ -551,7 +796,7 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, literal: bo
             if let Some(kind) = enumtype {
                 tree.set_attr(id, "enumtype", kind);
             }
-            walk(node, id, tree, literal);
+            walk(node, id, tree, reads);
         }
         Kind::Link if node.kind() == Md::AUTO_LINK => {
             let text: String = node
@@ -567,7 +812,10 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, literal: bo
             };
             tree.set_attr(id, "target", target);
             let inner = span(node);
-            let t = tree.push(id, Kind::Text, vec![inner.start + 1..inner.end - 1]);
+            // GFM links a bare address too.
+            let marked = usize::from(node.text().char_at(0.into()) == Some('<'));
+            let inside = inner.start + marked..inner.end - marked;
+            let t = tree.push(id, Kind::Text, vec![inside]);
             tree.set_attr(t, "value", text);
         }
         Kind::Link => {
@@ -577,34 +825,34 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, literal: bo
                     tree.set_attr(id, "title", title);
                 }
             }
-            if let Some(attributes) = decode::link_attributes(node).filter(|_| !literal) {
+            if let Some(attributes) = decode::link_attributes(node).filter(|_| !reads.literal) {
                 tree.set_attr(id, "attributes", attributes.text().to_string());
             }
             if let Some(text) = node.children().find(|c| c.kind() == Md::LINK_TEXT) {
-                inline(&text, id, tree, false, literal);
+                inline(&text, id, tree, false, reads);
             }
         }
         Kind::ListItem => {
             if let Some(state) = task_state(node) {
                 tree.set_attr(id, "task", state);
             }
-            walk(node, id, tree, literal);
+            walk(node, id, tree, reads);
         }
         Kind::ThematicBreak => {}
-        _ => walk(node, id, tree, literal),
+        _ => walk(node, id, tree, reads),
     }
 }
 
 /// An inline container's content as `Text` runs, hard breaks and inline
 /// nodes. `edges`: trim the content's start and end (a paragraph or title).
-fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool, literal: bool) {
-    let pieces = inline_pieces(container, literal);
-    inline_nodes(pieces, parent, tree, edges, literal);
+fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool, reads: Reads) {
+    let pieces = inline_pieces(container, reads);
+    inline_nodes(pieces, parent, tree, edges, reads);
 }
 
-fn inline_pieces(container: &SyntaxNode, literal: bool) -> Vec<Piece> {
+fn inline_pieces(container: &SyntaxNode, reads: Reads) -> Vec<Piece> {
     let transparent = |kind: Md| matches!(kind, Md::HEADING_CONTENT | Md::LINK_TEXT);
-    if literal {
+    if reads.literal {
         decode::pieces_with_literal_attributes(container, &transparent)
     } else {
         decode::pieces(container, &transparent)
@@ -612,7 +860,7 @@ fn inline_pieces(container: &SyntaxNode, literal: bool) -> Vec<Piece> {
 }
 
 /// [`inline`], for the pieces of a container's content.
-fn inline_nodes(pieces: Vec<Piece>, parent: NodeId, tree: &mut Tree, edges: bool, literal: bool) {
+fn inline_nodes(pieces: Vec<Piece>, parent: NodeId, tree: &mut Tree, edges: bool, reads: Reads) {
     let n = pieces.len();
     let mut after_break = false;
     for (i, piece) in pieces.into_iter().enumerate() {
@@ -642,7 +890,7 @@ fn inline_nodes(pieces: Vec<Piece>, parent: NodeId, tree: &mut Tree, edges: bool
             }
             Piece::Node(node) => {
                 if !attribute_comment(&node, parent, tree) {
-                    place(&node, parent, tree, literal);
+                    place(&node, parent, tree, reads);
                 }
             }
         }
@@ -797,6 +1045,7 @@ fn opaque(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
                 | Md::LINK_TEXT
                 | Md::HEADING_CONTENT
                 | Md::TERM
+                | Md::TABLE_CELL
         )
     });
     let raw = decode::raw_text(node, inline);
@@ -837,7 +1086,7 @@ fn heading_level(heading: &SyntaxNode) -> usize {
 }
 
 /// The document's top level, with sections built from its headings.
-fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize, literal: bool) {
+fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize, reads: Reads) {
     let blocks: Vec<SyntaxNode> = document.children().collect();
     // Each heading's level, honoring a depth annotation just before it.
     let mut levels = vec![None; blocks.len()];
@@ -856,6 +1105,9 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize, literal: bool) {
             }
             Some(decode::Annotation::Definitions) => {
                 annotations[k] = marked_list(block).is_some();
+            }
+            Some(decode::Annotation::Table) => {
+                annotations[k] = marked_table(block, reads).is_some();
             }
             None => {}
         }
@@ -898,13 +1150,13 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize, literal: bool) {
             let section = tree.push(parent, Kind::Section { level }, vec![at..end_of(at, level)]);
             let title = tree.push(section, Kind::Title, vec![span(block)]);
             if let Some(content) = block.children().find(|c| c.kind() == Md::HEADING_CONTENT) {
-                inline(&content, title, tree, true, literal);
+                inline(&content, title, tree, true, reads);
             }
             open.push((section, end_of(at, level)));
             continue;
         }
         let before = tree.node(parent).children.len();
-        place(block, parent, tree, literal);
+        place(block, parent, tree, reads);
         if let Some(&id) = tree.node(parent).children.get(before)
             && let Some(kind) = pending_enumtype.take()
             && tree.node(id).kind == Kind::OrderedList

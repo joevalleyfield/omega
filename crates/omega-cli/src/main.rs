@@ -152,11 +152,12 @@ replace writes TEXT (`-` for standard input), spelled in the file's own
 format, in place of the block at ROW: a paragraph, list, quote, code block or
 other block, one block of a list item (the item's paragraph row) included. On a
 section's Title row TEXT is the heading's new inline text on one line, and the
-heading's markers stay (an underline or overline is grown to fit). TEXT must
+heading's markers stay (an underline or overline is grown to fit). On a
+TableCell row TEXT is what the cell says, on one line. Elsewhere TEXT must
 hold no heading and be readable on its own. It prints the resulting document;
 it is accepted only if re-reading it gives the old document with that block
 replaced by what TEXT says and no byte changed outside the block; otherwise it
-says why and exits 1. Sections and list items themselves, locked blocks and
+says why and exits 1. Sections, list items and table rows themselves, locked blocks and
 inline rows are refused. README, \"Replacing a block in the file's own format\".
 task ticks (`done`) or clears (`open`) the checkbox of the list item at ROW,
 or at the item whose first paragraph is at ROW. Only the byte inside the box
@@ -601,7 +602,7 @@ fn sem(args: &[String]) -> ExitCode {
                 _ => omega_core::Embed::embed(&Panache::new(flavor), &source),
             };
             unread_two_line_heading(path, &tree, &source);
-            if let Err(problem) = tree.check(source.len()) {
+            if let Err(problem) = tree.check_reading(source.len()) {
                 note!("omega: {path}: malformed semantic tree: {problem}");
                 return ExitCode::from(1);
             }
@@ -681,7 +682,9 @@ fn row_excerpt(
         | Kind::ListItem
         | Kind::DefinitionList
         | Kind::DefinitionItem
-        | Kind::Definition => return String::new(),
+        | Kind::Definition
+        | Kind::Table
+        | Kind::TableRow => return String::new(),
         _ => {}
     }
     let mut bytes: Vec<u8> = Vec::new();
@@ -698,6 +701,11 @@ fn row_excerpt(
         spans.iter()
     }) {
         if let Some(part) = source.as_bytes().get(span.clone()) {
+            // Only what a table cell of several lines holds has several spans
+            // here, and a line break in one is a space.
+            if !bytes.is_empty() && !bytes.ends_with(b" ") {
+                bytes.push(b' ');
+            }
             bytes.extend_from_slice(part);
         }
     }

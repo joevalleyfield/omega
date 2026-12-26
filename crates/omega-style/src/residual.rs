@@ -25,6 +25,9 @@ pub enum Value {
     Number(String),
     /// One punctuation character, such as an rST section adornment's.
     Mark(char),
+    /// What stands between two cells of a table, or beside them, on a line:
+    /// spaces and the characters borders are made of, ` `, `|`, `+`, `-` and `=`.
+    Border(String),
 }
 
 impl Value {
@@ -35,7 +38,11 @@ impl Value {
             Self::Flag(_) => 1,
             Self::Count(n) => n.to_string().len(),
             Self::Name(s) => s.len(),
-            Self::Layout(s) | Self::Rule(s) | Self::Reference(s) | Self::Number(s) => s.len(),
+            Self::Layout(s)
+            | Self::Rule(s)
+            | Self::Reference(s)
+            | Self::Number(s)
+            | Self::Border(s) => s.len(),
             Self::Mark(c) => c.len_utf8(),
         }
     }
@@ -47,7 +54,11 @@ impl fmt::Display for Value {
             Self::Flag(flag) => f.write_str(if *flag { "yes" } else { "no" }),
             Self::Count(n) => write!(f, "{n}"),
             Self::Name(s) => write!(f, "{s:?}"),
-            Self::Layout(s) | Self::Rule(s) | Self::Reference(s) | Self::Number(s) => {
+            Self::Layout(s)
+            | Self::Rule(s)
+            | Self::Reference(s)
+            | Self::Number(s)
+            | Self::Border(s) => {
                 write!(f, "{s:?}")
             }
             Self::Mark(c) => write!(f, "{c:?}"),

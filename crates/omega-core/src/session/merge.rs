@@ -312,6 +312,7 @@ fn is_container(kind: &Kind) -> bool {
             | Kind::DefinitionList
             | Kind::DefinitionItem
             | Kind::Definition
+            | Kind::Table
     )
 }
 

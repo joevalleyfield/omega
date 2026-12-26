@@ -58,7 +58,7 @@ use omega_core::{
     Kind, NodeId, Project, Tree, forced_gap, loose_by_default, markdown_loose, rst_loose,
     spacing_shows,
 };
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::block::list::{describe_enumerator, enumerator_text};
 use crate::carrier;
@@ -416,6 +416,73 @@ fn numbering_reads_back(start: u64, enumtype: Option<&str>, count: usize) -> boo
     describe_enumerator(&format!("{first}.")) == Some((Some(kind_name(kind)), start))
 }
 
+/// The width of each column of `rows`, as docutils counts columns.
+fn column_widths(rows: &[Vec<String>]) -> Vec<usize> {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let width = |at: usize| {
+        let cells = rows.iter().filter_map(|row| row.get(at));
+        cells.map(|cell| columns_of(cell)).max().unwrap_or(0)
+    };
+    (0..columns).map(|at| width(at).max(1)).collect()
+}
+
+fn columns_of(text: &str) -> usize {
+    text.chars().map(|c| c.width().unwrap_or(1)).sum()
+}
+
+/// The cells of a row padded to `widths` with `between` between them.
+fn padded(row: &[String], widths: &[usize], between: &str) -> String {
+    let cells: Vec<String> = widths
+        .iter()
+        .enumerate()
+        .map(|(at, &width)| {
+            let cell = row.get(at).map_or("", String::as_str);
+            format!(
+                "{cell}{}",
+                " ".repeat(width.saturating_sub(columns_of(cell)))
+            )
+        })
+        .collect();
+    cells.join(between)
+}
+
+/// A simple table. A row with nothing in its first column would go on with the
+/// row before it, so an empty cell there is a backslash, which says nothing.
+fn simple_table(rows: &[Vec<String>]) -> Vec<String> {
+    let mut rows = rows.to_vec();
+    for first in rows.iter_mut().filter_map(|row| row.first_mut()) {
+        if first.is_empty() {
+            first.push('\\');
+        }
+    }
+    let widths = column_widths(&rows);
+    let border: Vec<String> = widths.iter().map(|&width| "=".repeat(width)).collect();
+    let border = border.join("  ");
+    let mut out = vec![border.clone()];
+    for (n, row) in rows.iter().enumerate() {
+        out.push(padded(row, &widths, "  ").trim_end().to_owned());
+        if n == 0 {
+            out.push(border.clone());
+        }
+    }
+    out.push(border);
+    out
+}
+
+fn grid_table(rows: &[Vec<String>]) -> Vec<String> {
+    let widths = column_widths(rows);
+    let rule = |mark: &str| {
+        let runs: Vec<String> = widths.iter().map(|&width| mark.repeat(width + 2)).collect();
+        format!("+{}+", runs.join("+"))
+    };
+    let mut out = vec![rule("-")];
+    for (n, row) in rows.iter().enumerate() {
+        out.push(format!("| {} |", padded(row, &widths, " | ")));
+        out.push(rule(if n == 0 { "=" } else { "-" }));
+    }
+    out
+}
+
 fn indent(lines: Vec<String>, by: usize) -> Vec<String> {
     let pad = " ".repeat(by);
     lines
@@ -578,6 +645,7 @@ impl Projector<'_> {
             Kind::BulletList => (self.list(id), Prev::Bullet),
             Kind::OrderedList => (self.list(id), Prev::Ordered),
             Kind::DefinitionList => (self.definition_list(id), Prev::Definitions),
+            Kind::Table => (self.table(id), Prev::Other),
             // A transition is only valid between a document's or a section's
             // blocks; elsewhere it's written as a paragraph of dashes.
             Kind::ThematicBreak if ctx.titles => (vec!["----".to_owned()], Prev::Break),
@@ -867,6 +935,42 @@ impl Projector<'_> {
             line.insert(colon, '\\');
         }
         line
+    }
+
+    /// A table: a simple one if that reads back as the table, else a grid, with
+    /// a comment for the alignment (README, "Tables").
+    fn table(&mut self, id: NodeId) -> Vec<String> {
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for row in self.tree.node(id).children.clone() {
+            let mut cells = Vec::new();
+            for cell in self.tree.node(row).children.clone() {
+                let children = self.tree.node(cell).children.clone();
+                cells.push(if children.is_empty() {
+                    String::new()
+                } else {
+                    self.paragraph(&children).0.join(" ")
+                });
+            }
+            rows.push(cells);
+        }
+        let align = self.attr(id, "align").map(carrier::align_comment);
+        let with_align = |table: Vec<String>| -> Vec<String> {
+            let comment = align.iter().flat_map(|line| [line.clone(), String::new()]);
+            comment.chain(table).collect()
+        };
+        let simple = with_align(simple_table(&rows));
+        if rows.first().is_some_and(|row| row.len() > 1) && self.reads_back(id, &simple) {
+            return simple;
+        }
+        with_align(grid_table(&rows))
+    }
+
+    /// Whether `lines` are read as the block `id` and nothing else.
+    fn reads_back(&self, id: NodeId, lines: &[String]) -> bool {
+        let text = lines.join("\n") + "\n";
+        let tree = omega_core::Embed::embed(&crate::Rst, &text);
+        matches!(tree.node(tree.root()).children[..], [only]
+            if tree.semantic_subtree(&text, only) == self.tree.semantic_subtree(self.source, id))
     }
 
     /// In a list under a [`carrier::TASKS_COMMENT`], writes `item`'s checkbox

@@ -171,7 +171,7 @@ when the server ends is stopped (proposed;
 | Piece | State |
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.38.1, upstream `d6e8eae2` plus six local fixes) | Byte-exact on 22/22 corpus Markdown files, and 136/136 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Observed 2026-12-09: every example of the CommonMark 0.31.2 and GFM 0.29 specs (1,324) prints back in all three flavors, and so does every one of 13,974 distinct real documents in CommonMark and GFM; Pandoc panics on 3 of those (inline punctuation, `inlines/core.rs`), and its inputs of that kind open as [locked blocks](#locked-blocks) (a panic locks the whole file). Against the references over the same documents CommonMark differs in block structure from cmark-gfm in 18: 16 where markdown-it agrees with Ω (a closing tag right after a list item's text) and 2 with lone CR line endings, which Ω does not read as line ends. GFM differs in the same 18, one alert quote, and 17 with front matter or math. Pandoc differs from `pandoc` in 15: raw HTML and rare shapes. Misreadings that print back are known and nothing contains them; among them, lone CR line endings, noted above. Text that fails the checks opens as locked blocks, which doesn't repair the parser. The tests of locked blocks fail the front end by a mark (`omega-md`'s `test-failures` feature) and don't rest on a parser bug; `crates/omega-md/tests/canary.rs` lists the real failures. Measure with `tools/md_parse_check.py` and `tools/spec_examples.py`. See `tasks/open/261126-lossy-markdown-parses.md` and `tasks/open/261013-panache-local-fixes.md`. |
-| rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Over 243 rST files (these and docutils' own documents, 2026-12-26) the 1,911 definition list items have docutils' terms, classifiers and paragraphs. Directives and roles are opaque; markup inside table cells is not compared yet. |
+| rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Over 243 rST files (these and docutils' own documents, 2026-12-26) the 1,911 definition list items have docutils' terms, classifiers and paragraphs. Directives and roles are opaque. The [tables](#tables) that Ω reads (14 of 78 in 260 rST files, 2026-12-26) have docutils' text in every cell. |
 | AsciiDoc front end (`omega-adoc`, stage 0, on Ω's fork of `asciidoc-parser` 0.32.0) | Print-back, `omega tree`, `omega sem` and `omega view` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Two-line (man-page-style) headings read as sections through Ω's fork of the parser, which adds that one rule (`tasks/closed/261220-asciidoc-parser-fork.md`): over git's 852 files `omega sem` finds 3,988 section titles, where Asciidoctor counts 3,987 sections, and leaves no file unread. The semantic tree is conservative: most block kinds are opaque; inline markup is read into strong, emphasis, code, links and hard breaks, with attribute references, macros, cross references and the rest opaque piece by piece (`tasks/closed/261221-adoc-inline-structure.md`; measured against Asciidoctor's HTML for git's documentation). No structural oracle yet. `omega view` shows an AsciiDoc file [as Markdown or rST](#asciidoc-in-a-view), read only: over git's 852 files every Markdown view and 851 rST views mean what the document means, with what Ω doesn't read shown as AsciiDoc text (`tasks/closed/261225-view-asciidoc.md`). Description lists read as [definition lists](#definition-lists) (2026-12-26; all 2,616 entries that Asciidoctor's HTML for git 2.56.1 can check have its terms). Every other command refuses an `.adoc` file. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (45 files) and the project's own documents (195 files in all, 2026-12-20). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
@@ -1280,7 +1280,7 @@ prints nothing and changes nothing.
 - `decided (cycle)`: **which rows.** A paragraph, quote, list, code block,
   thematic break or opaque block, at any depth. A list item's text is its
   paragraph's row, so `replace` on that row edits one item in place. A list
-  item, a section or the document is refused, with a hint (a section is
+  item, a table row, a section or the document is refused, with a hint (a section is
   retitled from its `Title` row or edited through its blocks); so are inline
   rows (`Text`, `Emphasis`, ...). A locked block is refused as `put` refuses
   one ([locked blocks](#locked-blocks)): Ω doesn't read it, so it doesn't guess
@@ -1308,6 +1308,10 @@ prints nothing and changes nothing.
   when shorter (rST and setext need that), never shortened. The check is the
   same, with the section's blocks and neighbours required unchanged and the
   title reading as TEXT does as a heading, alone.
+- `decided (cycle)`: **a table cell.** On a `TableCell` row, TEXT is what the
+  cell says, on one line, in the file's format (a pipe in Markdown is `\|`), and
+  may be empty ([tables](#tables)). The check is the same: every other cell and
+  block means what it did.
 - `decided (cycle)`: **IDs.** The replaced block keeps its ID if TEXT is one
   block of the same kind; every node outside it keeps its own.
 - *Known limit* (*observed*, not closed): the width a rST underline needs for
@@ -1374,8 +1378,8 @@ is about to replace. `omega show [--flavor F] FILE ROW` prints what row ROW of
 - `decided (cycle)`: **line endings.** Nothing is converted. Blank lines after
   the block are left off, and the output ends with the line ending that follows
   the text in the file, or with none where the file has none. A locked block is
-  printed exactly as it is held. A node of several spans (a table cell) is its
-  spans joined.
+  printed exactly as it is held. A table cell of several lines is its lines
+  joined by spaces.
 - `decided (cycle)`: **the round trip.** Where `replace` accepts a row,
   `omega show FILE ROW | omega replace -w FILE ROW -` leaves the file byte for
   byte. `replace` writes nothing when its TEXT means what the block means, so
@@ -1528,6 +1532,91 @@ whole item can be deleted, unless it is the only one. Terms are not written on
 their own by a command yet (the block view edits their text): replace the list. A
 write through a view replaces the whole list and respells it, as for any other
 list. A write that wouldn't read back as meant is refused, as everywhere.
+
+### Tables
+
+*Decided (cycle)*, 2026-12-26 (`tasks/closed/261226-tables-as-structure.md`;
+tests in `crates/omega-cli/tests/tables.rs`). A table of rows and one-line cells
+is structure in Ω: a pipe table read as GFM or Pandoc Markdown, and an rST
+simple or grid table. Until then each was one opaque block, which the other
+format's view hid in a comment.
+
+**The model.** A `Table` holds `TableRow`s, and each row as many `TableCell`s as
+the table has columns. The first row is the header (`header` on the row), and at
+least one row follows it. A cell holds inline content on one line; a line break
+in an rST cell is a space, in text and in inline code. `align` on the table
+names each column's alignment, `left`, `center`, `right` or `none`, and is
+absent where no column has one. A row that says less than the header has empty
+cells at its end. A CommonMark reader has no tables, so a pipe table without Ω's
+comment stays the paragraph it is there.
+
+**What each format writes.**
+
+| | GFM, Pandoc Markdown | rST | CommonMark |
+|---|---|---|---|
+| the table | a pipe table | a simple table; a grid table where a simple one won't do | `<!-- omega:table -->` before a GFM pipe table |
+| alignment | `:--`, `:-:`, `--:` | `.. omega:align left none right` before the table | as in GFM |
+| an empty cell | nothing between the pipes | nothing; `\` in a simple table's first column | as in GFM |
+| a pipe in a cell | `\|`, in GFM inside code too | as it is | as in GFM |
+
+```rst
+.. omega:align none right
+
+=========  =====
+Name       Count
+=========  =====
+``a|b``    1
+*nothing*  0
+=========  =====
+```
+
+- **Why these comments.** Each is the inert place nearest to the table (the
+  escape ladder). docutils has no alignment for a column, so a comment names it,
+  and the table reads as a table without it. CommonMark reads a pipe table as a
+  paragraph, so a reader sees the cells' text with bars between, and GitHub
+  shows the table. The comment says that the paragraph is meant as one: without
+  it a CommonMark file's paragraph of pipes stays a paragraph.
+- **When a comment applies.** `omega:table` applies to the next block if GFM
+  reads that as a table in the shape above, and `omega:align` to a table with as
+  many columns as it has names. Otherwise the comment is a comment. The comment
+  belongs to the table, so deleting or moving the table takes it along.
+- **A simple or a grid table.** A table of one column has no simple form in
+  docutils, so it is written as a grid. So is one whose simple form Ω's reader
+  doesn't read back as the table.
+- **Beside a table in Pandoc** a paragraph that begins `Table:` would be read as
+  its caption, so the Pandoc view writes `Table\:` in a document with tables.
+- **Widths.** Columns are padded to line up, counting a wide character as two
+  columns, as docutils does. How wide a column was, and where a cell's lines
+  were broken, is trivia, and a view in another format doesn't keep it.
+- **Spans in the file.** A cell of an rST table that has several lines is one
+  node with a span for each line (Q9), so cells side by side in a row alternate
+  in the file.
+
+**What stays opaque.** A table that is any other shape, whole and as it was
+before: in rST one with no header or several header rows, with a cell that spans
+rows or columns, with a cell that holds anything but one paragraph (a list, two
+paragraphs, a literal block), or with a tab in it. In Markdown one with no row
+under the header, with a row that has more cells than the header (GFM and
+`pandoc` drop the rest without a word), with a caption, with a row that the
+parser and GFM divide differently (a backslash before `\|`), and Pandoc's
+simple, multiline and grid tables. The table directives of rST (`table`,
+`csv-table`, `list-table`) and AsciiDoc's tables are opaque too.
+
+**In the residual and in styles.** What stands around the cells of an rST table
+(borders, padding, line breaks in a cell) is kept as it is written, since no
+style names it, and `omega format` leaves such a table as it was ([the
+residual](#the-residual)). A CommonMark file's residual, and so its style, takes
+a table under `omega:table` for the comment and the paragraph CommonMark reads.
+
+**Writes.** The table is a block: it can be shown, replaced, deleted, moved, put
+through a view and merged. `omega show` gives a cell's text and `omega replace`
+writes it, in the file's own format, on one line (`decided (cycle)`). The rest
+of the table keeps its bytes, except that blanks after the text give way or grow
+where the columns line up. In rST the new text has to fit in the cell's column;
+where it doesn't, the write is refused, and replacing the table, or putting it
+through a Markdown view, lays it out again. A row can be deleted, unless it is
+the header or the only row under it. A write through a view respells the whole
+table.
 
 ### Adding items and sections
 
@@ -1791,9 +1880,9 @@ marked `mixed`. A place whose spelling the inventory can't tell is listed as
 
 What it doesn't see:
 - structure the chosen flavor doesn't read. Under the default, CommonMark, a
-  pipe table is paragraph text, so markers in it are counted; under GFM the
-  table is opaque and they aren't;
-- anything inside an opaque or locked block, such as a table, a directive, or in
+  pipe table is paragraph text; markers in it are counted all the same, as they
+  are in the cells of a [table](#tables);
+- anything inside an opaque or locked block, such as a directive, or in
   Markdown a heading inside a quote or list item. The report says how many of
   each it didn't look inside, counting opaque inline constructs too;
 - choices that aren't in the table. Line wrapping, blank lines, indentation, the
@@ -1985,7 +2074,7 @@ and compared with the document: for Markdown under both the CommonMark and the
 GFM reading (the style's flavor is CommonMark, and most `.md` files are shown by
 GFM), for rST under Ω's docutils reading. Formatting the printed text must also
 give it back unchanged. A GFM table is compared cell by cell, so a cell may be
-spelled in the style. Where either fails, where the document holds something
+spelled in the style. An rST table's cells and borders stay as they are. Where either fails, where the document holds something
 the residual walk doesn't write, or where a block is locked, nothing is printed
 and standard error says why. Where keeping the document's indentation or
 escapes would fail, the writer's own are tried.
@@ -2227,9 +2316,10 @@ walk, the entries (a choice of a node at its n-th place) and the three-way
 split of predictions (the style's value, Ω's rule, none) are those above; the
 value and refusal types are shared (`omega_style::residual`). What differs,
 because rST is not Markdown:
-- **Much of an rST document is opaque.** Directives, tables, field lists,
-  comments and roles are; until 2026-12-26 definition lists were too, and
-  opaque nodes were 412 of the corpus's 1,921.
+- **Much of an rST document is opaque.** Directives, field lists, comments,
+  roles and tables outside [the model](#tables) are; until 2026-12-26 definition
+  lists and every table were too, and opaque nodes were 412 of the corpus's
+  1,921.
   The meaning holds each as its text, so the walk writes the lines as given
   and keeps only what surrounds them: each line's indentation against its
   containers (`line-prefix`), trailing spaces and line endings.
@@ -2282,6 +2372,16 @@ because rST is not Markdown:
   are covered instead: a `.. math::` directive, more than one space before a
   link's address, blanks inside the address (`space-in-link-address`), and `::`
   that opens a container.
+
+- **Tables** (*decided (cycle)*, 2026-12-26,
+  `tasks/closed/261226-tables-as-structure.md`, same test). Each cell is written
+  first, as a text of its own, with the line breaks it has in the source
+  (`table-cell-line-break`). Then the table's lines are borders and blanks
+  (`table-border`: spaces, `|`, `+`, `-` and `=`) alternating with lines of the
+  cells (`table-cell-place` says whose). Nothing predicts the borders, so all
+  of them are kept, and a release keeps them too. `omega format` keeps every
+  entry in a table, because a cell spelled another way wouldn't fit the borders
+  around it.
 
 **Measured** (observed, 2026-12-18): under `community-rst`, 17 of the 18 rST
 documents of the corpus and dogfood were given back, 79,306 bytes of text
@@ -2703,6 +2803,10 @@ says its items' leading boxes are checkboxes ([task items](#task-items)).
 **Definition lists**: the comments that hold what a format's own list can't,
 and CommonMark's marked bullet list, are under [definition
 lists](#definition-lists).
+
+**Tables**: `.. omega:align` before an rST table, and `<!-- omega:table -->`
+before a pipe table in CommonMark, are under [tables](#tables). An inline
+carrier in a cell is one line, so a text with a line break in it is encoded.
 
 **CommonMark+Ω** (`omega-md`, `project.rs`). All valid CommonMark.
 - **Block carrier:** an HTML comment. The first line names the format and
@@ -3549,7 +3653,7 @@ mismatches.
 | Option list | none | native | → MD: open; candidate: the [definition-list](#definition-lists) form |
 | Line block | none (hard breaks approximate it) | native, nesting by indent | → MD: paragraph with hard breaks plus a marker (nesting via a marker attribute) |
 | Doctest block | none | native | → MD: fenced code with info `pycon` (a TODO in docutils' own parser plans the same) |
-| Table | none in CommonMark core (GFM pipe tables) | grid and simple, spans | → CommonMark: raw HTML table (cell contents become HTML). GFM: pipe tables can't span; spans need a marker or HTML. Open. |
+| Table | none in CommonMark core (GFM pipe tables) | grid and simple, spans | *Built (2026-12-26) for one header row and one-line cells.* → GFM, Pandoc: a pipe table. → CommonMark: a comment `<!-- omega:table -->` before one. → rST: a simple or grid table, with a comment for the alignment ([tables](#tables)). Spans, blocks in cells and other headers are opaque; how a pipe table would mark them is open. |
 | Footnote / citation | none in CommonMark core (GFM/Pandoc have footnotes) | native, labels: number, `#`, `#name`, `*`, citations | → CommonMark: open (HTML anchors plus a marker). GFM: footnotes native; citations open |
 | Comment | HTML comment | `..` comment | native both ways |
 | Directive | none (MyST: ```` ```{name} ````) | native (opaque in v0) | → MD: a fenced block in MyST syntax, readable as code to CommonMark readers |
@@ -4018,14 +4122,15 @@ move along two separate axes, and the view keeps them separate:
 
 - **Blocks** (proposed). Sections (the title is the label), paragraphs, block
   quotes, lists and list items, definition lists with their entries, terms and
-  definitions, code blocks, thematic breaks and opaque nodes.
+  definitions, tables with their rows and cells, code blocks, thematic breaks
+  and opaque nodes.
   Each shows its ID, kind and attributes. A paragraph or code block also shows
   its text.
 - **Emphasis, links and code spans stay inside their paragraph** (proposed).
   They aren't blocks. You edit the paragraph's text, and the operations refuse
   to split a paragraph in the middle of one of them.
 - **Opaque nodes show as opaque blocks** (proposed): their format, kind and
-  text. "Locked block" is kept for the next kind. A directive or a table can be moved or deleted whole but not
+  text. "Locked block" is kept for the next kind. A directive can be moved or deleted whole but not
   opened (L8). Observed: `delete` and `move` accept any block, opaque ones
   included. The corpus tests try `delete` on every kind of node but `move`
   mostly on paragraphs, so moving opaque blocks has had less testing.
@@ -4437,10 +4542,11 @@ section doesn't cover.
   scratch copy of the session (`/can`, `/probe`), which is what greys out a
   button and marks every drop zone, and it is fast enough on documents of this
   size (a few milliseconds a try). *Observed in the skeleton.*
-- **V6. Tables and directives.** These are opaque in v0, so
-  the view can't edit inside them. Definition lists were too until 2026-12-26: the
-  view now shows each entry's terms, whose text can be edited in place, and its
-  definitions, which take blocks as a list item does. Turning a construct from opaque into
+- **V6. Tables and directives.** These were opaque in v0, so
+  the view couldn't edit inside them. Since 2026-12-26 it shows a definition
+  list's entries, whose terms can be edited in place and whose definitions take
+  blocks as a list item does, and the rows of a [table](#tables), whose cells
+  can be edited in place. Directives, and tables of other shapes, still are. Turning a construct from opaque into
   something with structure, one at a time, widens what the view can do. Math is the first candidate; see
   [Math expressions](#math-expressions).
 - **V7. The first surface.** Terminal, web or Godot isn't chosen. The first
@@ -4454,7 +4560,7 @@ section doesn't cover.
   without its markers. Inline markup is shown as written, not rendered.
   *Observed in the skeleton.*
 - **V9. Which Markdown flavor.** The flavor decides what a block is: in the
-  default flavor a pipe table is a paragraph, in others a locked block. The
+  default flavor a pipe table is a paragraph, in others a table. The
   view should show the flavor the session opened with and let the user choose
   it.
 - **V10. Actions on a group.** The skeleton does an action on a group as

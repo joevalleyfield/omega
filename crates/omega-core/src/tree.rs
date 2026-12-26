@@ -6,8 +6,8 @@ use std::ops::Range;
 
 /// What a node is: the vocabulary.
 ///
-/// The constructs Markdown and rST both express natively, plus sections and
-/// definition lists.
+/// The constructs Markdown and rST both express natively, plus sections,
+/// definition lists and tables.
 /// Everything else is [`Kind::Opaque`], carried exactly and never interpreted
 /// (law L8). Payloads live in [`Node::attrs`]; the contract per kind:
 ///
@@ -20,6 +20,9 @@ use std::ops::Range;
 /// | `OrderedList` | `start` (decimal) |
 /// | `ListItem` | `task` (`"open"` or `"done"`) if it begins with a checkbox, `[ ]` or `[x]`, which its content doesn't hold (README, "Task items") |
 /// | `DefinitionList`, `DefinitionItem`, `Term`, `Classifier`, `Definition` | none; which children each has is on the kinds |
+/// | `Table` | `align`: `left`, `center`, `right` or `none` for each column, with spaces between, where any column has one |
+/// | `TableRow` | `header` (`"true"`) on the first row |
+/// | `TableCell` | none |
 /// | `Math` | `source`: the LaTeX as the author wrote it, without delimiters, after the format's own unescaping; `display` (`"true"`) for a displayed equation, absent for inline math |
 /// | `Opaque` | `raw`, when the opaque's exact text differs from its source spans: it arrived in a carrier, or its spans include container prefixes (a Markdown block quote's `> `) that aren't its own |
 ///
@@ -40,7 +43,7 @@ use std::ops::Range;
 ///    `InlineCode.value` is the code as the format defines it.
 /// 5. A `Title` holds only the title's inline content.
 /// 6. A `Term` or `Classifier` is one line: a line break in its text is a
-///    space.
+///    space. So is a `TableCell`, in inline code too.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Kind {
     Document,
@@ -74,6 +77,15 @@ pub enum Kind {
     Classifier,
     /// What an item says of its terms (blocks; none is an empty definition).
     Definition,
+    /// A table: [`Kind::TableRow`]s, the first of them the header and at least
+    /// one more (README, "Tables").
+    Table,
+    /// One row: as many [`Kind::TableCell`]s as the table has columns.
+    TableRow,
+    /// One cell (inline content; none is an empty cell). An rST cell of several
+    /// lines has a span for each, so the cells of a row can alternate in the
+    /// source.
+    TableCell,
     CodeBlock,
     ThematicBreak,
     Emphasis,
@@ -128,6 +140,15 @@ impl Node {
         let end = self.spans.last().map_or(0, |s| s.end);
         start..end
     }
+}
+
+/// Whether no spans of `a` and `b` overlap and `a` begins first: cells side by
+/// side in a row, each a rectangle over the row's lines.
+fn alternate(a: &Node, b: &Node) -> bool {
+    a.extent().start <= b.extent().start
+        && a.spans
+            .iter()
+            .all(|x| b.spans.iter().all(|y| x.end <= y.start || y.end <= x.start))
 }
 
 /// A semantic tree, stored as an arena: nodes live in one vector and refer
@@ -337,7 +358,7 @@ impl Tree {
     /// [`Tree::check`] as a test of a front end's reading: siblings may also
     /// share exactly the same spans, as the nodes decoded from one rST nesting
     /// carrier do (they have no bytes of their own).
-    pub(crate) fn check_reading(&self, len: usize) -> Result<(), String> {
+    pub fn check_reading(&self, len: usize) -> Result<(), String> {
         self.check_shape(len, true)
     }
 
@@ -375,6 +396,9 @@ impl Tree {
             }
             for pair in node.children.windows(2) {
                 let (a, b) = (self.node(pair[0]), self.node(pair[1]));
+                if a.kind == Kind::TableCell && b.kind == Kind::TableCell && alternate(a, b) {
+                    continue;
+                }
                 if a.extent().end > b.extent().start && !(shared && a.spans == b.spans) {
                     return Err(format!(
                         "siblings {:?} {:?} and {:?} {:?} overlap or are out of order",

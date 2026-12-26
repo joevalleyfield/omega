@@ -13,8 +13,8 @@ use std::fmt;
 
 use super::put::{meaning_of, under_root};
 use super::{
-    Embed, Id, Row, Session, Write, WriteError, ensure_newline, last_line_ending, row_of, splice,
-    subtree_len, with_line_ending,
+    Embed, Id, Row, Session, Write, WriteError, ensure_newline, last_line_ending, line_start,
+    row_of, splice, subtree_len, with_line_ending,
 };
 use crate::lock;
 use crate::tree::{Kind, NodeId, Tree};
@@ -27,7 +27,7 @@ pub enum ReplaceError {
     /// writes ([`WriteError::UnknownId`], [`WriteError::NotABlock`],
     /// [`WriteError::NotContiguous`], [`WriteError::Locked`]).
     Write(WriteError),
-    /// The node is a section or a list item (or the document): replace its
+    /// The node is a section, a list item or a table row (or the document): replace its
     /// title, or a block inside it.
     Container(Id),
     /// The front end can't read the text faithfully on its own.
@@ -42,6 +42,10 @@ pub enum ReplaceError {
     EmptyTitle,
     /// A heading's text is more than one line.
     TitleLines,
+    /// A table cell's text is more than one line.
+    CellLines,
+    /// The text can't stand in the table cell without changing the table.
+    Cell(Id),
     /// The text can be written, but no way of putting it in that place reads
     /// back as the intended document.
     Inexpressible(Id),
@@ -71,8 +75,8 @@ impl fmt::Display for ReplaceError {
             }
             Self::Write(_) => "the write can't be expressed",
             Self::Container(_) => {
-                "that row is a section, a list item or the document: replace its Title row to retitle a \
-                 section, or the paragraph or other block inside it"
+                "that row is a section, a list item or the document, or a table's row: replace its \
+                 Title row to retitle a section, or the paragraph, cell or other block inside it"
             }
             Self::Unreadable => "the text can't be read faithfully in the file's format",
             Self::Empty => "the text holds no block (delete removes one)",
@@ -82,6 +86,11 @@ impl fmt::Display for ReplaceError {
             }
             Self::LockedContent => "the text holds locked text, which a write can't make",
             Self::EmptyTitle => "a heading needs some text",
+            Self::CellLines => "a table cell's text is one line",
+            Self::Cell(_) => {
+                "that text can't stand in the cell: it would change the table around it, or in \
+                 rST it is wider than the cell's column; replace the table"
+            }
             Self::TitleLines => "a heading's text is one line",
             Self::Inexpressible(_) => {
                 "no way of writing that text there reads back as the intended document"
@@ -137,6 +146,9 @@ impl<E: Embed> Session<E> {
                 locked: false,
             }));
         }
+        if was == Kind::TableCell {
+            return self.replace_cell(id, target, raw, false).map(|()| None);
+        }
         let equation = was == Kind::Math
             && self
                 .tree
@@ -144,7 +156,11 @@ impl<E: Embed> Session<E> {
                 .is_some_and(|parent| self.is_container(parent));
         let container = matches!(
             was,
-            Kind::Section { .. } | Kind::ListItem | Kind::DefinitionItem | Kind::Document
+            Kind::Section { .. }
+                | Kind::ListItem
+                | Kind::DefinitionItem
+                | Kind::TableRow
+                | Kind::Document
         );
         // A term or classifier is written as the text it is, and checked as a
         // block is.
@@ -263,6 +279,11 @@ impl<E: Embed> Session<E> {
         if kind == Kind::Title {
             return self.retitle(id, target, source);
         }
+        if kind == Kind::TableCell {
+            return self
+                .replace_cell(id, target, source, true)
+                .map(|()| vec![id]);
+        }
         // A displayed equation may stand as a block of its own.
         let equation = kind == Kind::Math
             && self
@@ -271,7 +292,11 @@ impl<E: Embed> Session<E> {
                 .is_some_and(|parent| self.is_container(parent));
         if matches!(
             kind,
-            Kind::Section { .. } | Kind::ListItem | Kind::DefinitionItem | Kind::Document
+            Kind::Section { .. }
+                | Kind::ListItem
+                | Kind::DefinitionItem
+                | Kind::TableRow
+                | Kind::Document
         ) {
             return Err(ReplaceError::Container(id));
         }
@@ -338,6 +363,175 @@ impl<E: Embed> Session<E> {
                 .map(|(_, id)| id),
         );
         Ok(ids)
+    }
+
+    /// Write `text` in the table cell `target`, on one line (README, "Tables").
+    /// The rest of the table keeps its bytes, apart from the blanks after the
+    /// cell's text: they give way or grow so that what follows on the line
+    /// stays in its column, unless the table's columns don't line up anyway.
+    /// `by_meaning`: text that says what the cell says already changes nothing.
+    fn replace_cell(
+        &mut self,
+        id: Id,
+        target: NodeId,
+        text: &str,
+        by_meaning: bool,
+    ) -> Result<(), ReplaceError> {
+        let text = text.trim();
+        if text.contains(['\n', '\r']) {
+            return Err(ReplaceError::CellLines);
+        }
+        if by_meaning && self.own_text(id).is_ok_and(|held| held.trim() == text) {
+            return Ok(());
+        }
+        let spans = self.tree.node(target).spans.clone();
+        // An empty cell of a line that ends before its column stands at the
+        // line's end; the header says how far away the column is.
+        let short = if spans.iter().all(std::ops::Range::is_empty)
+            && self.source[spans[0].end..].starts_with(['\n', '\r'])
+        {
+            self.columns_short(target, spans[0].start)
+        } else {
+            0
+        };
+        let padded_text = format!("{}{text}", " ".repeat(short));
+        let text = if text.is_empty() {
+            text
+        } else {
+            padded_text.as_str()
+        };
+        let (first, others) = spans.split_first().ok_or(WriteError::NotContiguous(id))?;
+        let place = |span: &std::ops::Range<usize>, new: &str| splice(&self.source, span, new);
+        let mut texts = Vec::new();
+        // In its place, with what follows moved over.
+        if others.is_empty() {
+            let before = self.source[..first.start].ends_with(['|']);
+            let after = self.source[first.end..].starts_with('|');
+            let pad = |needed: bool| if needed && !text.is_empty() { " " } else { "" };
+            texts.push(place(
+                first,
+                &format!("{}{text}{}", pad(before), pad(after)),
+            ));
+        }
+        // In its column. The cell's later lines are left blank.
+        let line = &self.source[first.end..];
+        let line = &line[..line.find(['\n', '\r']).unwrap_or(line.len())];
+        let blanks = line.len() - line.trim_start_matches(' ').len();
+        let (old, new) = (
+            self.source[first.clone()].chars().count(),
+            text.chars().count(),
+        );
+        let room = if blanks == line.len() {
+            usize::MAX
+        } else {
+            old + blanks.saturating_sub(1)
+        };
+        if new <= room {
+            let taken = new.saturating_sub(old).min(blanks);
+            let padded = if blanks == line.len() {
+                text.to_owned()
+            } else {
+                format!("{text}{}", " ".repeat(old.saturating_sub(new)))
+            };
+            let mut whole = self.source.clone();
+            for span in others.iter().rev() {
+                let blank = " ".repeat(self.source[span.clone()].chars().count());
+                whole.replace_range(span.clone(), &blank);
+            }
+            whole.replace_range(first.start..first.end + taken, &padded);
+            let at = if self.columns_matter(target) {
+                0
+            } else {
+                texts.len()
+            };
+            texts.insert(at, whole);
+        }
+
+        let rows = self.rows();
+        let at = row_of(&rows, target);
+        let len = subtree_len(&rows, at);
+        let depth = rows[at].0.0;
+        let tail = rows.len() - at - len;
+        let locked = locks(&self.tree);
+        for whole in texts {
+            if whole == self.source {
+                return Ok(());
+            }
+            let tree = self.embedder.embed(&whole);
+            let got = tree.semantic(&whole);
+            let same = |a: &[Row], b: &[(Row, NodeId)]| a.iter().eq(b.iter().map(|(row, _)| row));
+            let fits = got.len() > at + tail
+                && same(&got[..at], &rows[..at])
+                && same(&got[got.len() - tail..], &rows[at + len..])
+                && got[at].0 == depth
+                && got[at].1 == Kind::TableCell
+                && got[at + 1..got.len() - tail]
+                    .iter()
+                    .all(|row| row.0 > depth)
+                && locks(&tree) <= locked;
+            if !fits {
+                continue;
+            }
+            if by_meaning && same(&got, &rows) {
+                return Ok(());
+            }
+            let mut aligned: Vec<Option<NodeId>> =
+                rows[..=at].iter().map(|(_, node)| Some(*node)).collect();
+            aligned.extend(std::iter::repeat_n(None, got.len() - tail - at - 1));
+            aligned.extend(rows[at + len..].iter().map(|(_, node)| Some(*node)));
+            self.commit(whole, tree, Write::Aligned(aligned));
+            return Ok(());
+        }
+        Err(ReplaceError::Cell(id))
+    }
+
+    /// How many columns after `at`, where the text of a line ends, the column of
+    /// the cell `target` begins in the table's header, in rST.
+    fn columns_short(&self, target: NodeId, at: usize) -> usize {
+        let column = |at: usize| {
+            let line = line_start(self.source.as_bytes(), at);
+            self.source[line..at].chars().count()
+        };
+        let place = self.tree.parent(target).and_then(|row| {
+            let nth = self
+                .tree
+                .node(row)
+                .children
+                .iter()
+                .position(|&c| c == target)?;
+            let header = *self.tree.node(self.tree.parent(row)?).children.first()?;
+            let cell = *self.tree.node(header).children.get(nth)?;
+            Some(self.tree.node(cell).extent().start)
+        });
+        match place {
+            Some(place) if self.embedder.format() == "rst" => {
+                column(place).saturating_sub(column(at))
+            }
+            _ => 0,
+        }
+    }
+
+    /// Whether what follows the cell `target` on its line should stay in its
+    /// column: always in rST, where a column is a place on the line, and in
+    /// Markdown where the rows of the table are all as long.
+    fn columns_matter(&self, target: NodeId) -> bool {
+        if self.embedder.format() == "rst" {
+            return true;
+        }
+        let table = self
+            .tree
+            .parent(target)
+            .and_then(|row| self.tree.parent(row));
+        let mut widths = table.into_iter().flat_map(|table| {
+            self.tree.node(table).children.iter().map(|&row| {
+                self.source[self.tree.node(row).extent()]
+                    .trim()
+                    .chars()
+                    .count()
+            })
+        });
+        let first = widths.next();
+        widths.all(|width| Some(width) == first)
     }
 
     /// Rewrite the title `target` of a section to say `source`: the heading's

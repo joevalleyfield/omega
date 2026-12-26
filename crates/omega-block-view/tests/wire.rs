@@ -236,6 +236,41 @@ fn a_definition_list_shows_its_terms_and_takes_edits_inside() {
     assert_eq!(server.text(), "a : b\n  One.\n\nc *d*\n  Two.\n\n  End.\n");
 }
 
+#[test]
+fn a_table_shows_its_cells_and_takes_edits_in_them() {
+    let grid =
+        "+-----+----+\n| a   | b  |\n+=====+====+\n| one | 2  |\n| two |    |\n+-----+----+\n";
+    let server = Server::start("table.rst", grid);
+    let state = server.get("/state");
+    for (kind, count) in [("table", 1), ("row", 2), ("cell", 4)] {
+        let wanted = format!("\"kind\":\"{kind}\"");
+        assert_eq!(state.matches(&wanted).count(), count, "{kind}: {state}");
+    }
+    // A cell of two lines shows one, and an edit writes one.
+    assert!(state.contains("\"text\":\"one two\""), "{state}");
+    let cell = |n: usize| id_of(&server.get("/state"), "cell", n);
+    let write =
+        |n: usize, text: &str| server.op(&[("op", "replace"), ("ids", &cell(n)), ("text", text)]);
+    assert!(ok(&write(2, "*x*")));
+    let written = grid.replace("one", "*x*").replace("two", "   ");
+    assert_eq!(server.text(), written);
+    let reply = write(2, "too wide");
+    assert!(
+        !ok(&reply) && reply.contains("wider than the cell"),
+        "{reply}"
+    );
+    assert_eq!(server.text(), written);
+    // Nothing is dropped in beside rows or cells.
+    let table = id_of(&server.get("/state"), "table", 0);
+    let reply = server.op(&[
+        ("op", "drop"),
+        ("ids", &table),
+        ("parent", &id_of(&server.get("/state"), "row", 0)),
+        ("index", "0"),
+    ]);
+    assert!(!ok(&reply), "{reply}");
+}
+
 /// The `POST`s that change the document or the file, as a body that would
 /// replace the whole text.
 fn changing_posts(server: &Server) -> [(&'static str, String); 3] {

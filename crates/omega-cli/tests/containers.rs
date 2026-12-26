@@ -39,7 +39,7 @@ const RST: &[(&str, &str)] = &[
     ("grid-table", "+---+---+\n| a | b |\n|   | c |\n+---+---+"),
     (
         "simple-table",
-        "=====  =====\na      b\n=====  =====\n1      2\n=====  =====",
+        "=====  =====\na      b\n1      2\n=====  =====",
     ),
     ("field-list", ":name: value\n   continued\n     deeper"),
     (

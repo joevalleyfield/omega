@@ -432,7 +432,7 @@ impl<E: Embed> Session<E> {
         }
         if matches!(
             self.tree.node(node).kind,
-            Kind::Section { .. } | Kind::ListItem | Kind::DefinitionItem
+            Kind::Section { .. } | Kind::ListItem | Kind::DefinitionItem | Kind::TableRow
         ) {
             return Err(PutError::Target(id));
         }

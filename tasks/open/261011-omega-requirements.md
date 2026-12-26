@@ -91,6 +91,7 @@ Everything in Desired Reality is still to be written. The decisions that gate it
 ## Open Fronts
 - Still open (README "Open questions"): Q4 (deferred), Q6 (rewrite threshold, alignment quality), Q7 (semantic equality rules), Q12 (Ω-flavor design: carriers per flavor, telling carriers from ordinary content; floor is reader-relative, proposed), Markdown per-flavor oracles, durable-anchor carrier syntax.
 - Proposals still awaiting the user: detached views with back-references; what a CRDT view holds; validity repair after merge; Ω flavors staying valid base-flavor documents; the matrix's individual carriers.
+- **Tables** beyond the first slice (`261226-tables-as-structure`, closed; README "Tables"), observed 2026-12-26 over 260 `.rst` files, where 64 of 78 tables are still opaque: no header (37, 10 of them otherwise in the model), cells over several rows or columns (46), several paragraphs or other blocks in a cell (21), several header rows (5); a table can have several of these. A pipe table has none of these, so each needs a mark. Then: a cell's text wider than its rST column is refused, where the table could be laid out again; rows and columns can't be added on their own; Pandoc's own table syntaxes, captions, table directives and AsciiDoc tables are opaque; long cells make long lines in rST.
 
 ## Next Actions
 - `261130-carried-text-in-containers` (opened 2026-11-30): carried text keeps

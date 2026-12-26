@@ -52,9 +52,143 @@ pub fn structure(node: &SyntaxNode) -> Option<Table> {
         return None;
     }
     let root = node.ancestors().last()?.to_string();
+    read_rows(node, &root, |rows, block| {
+        parsed(rows[0].body, block).map(|(table, _)| table)
+    })
+}
+
+/// The table on the lines `block`, the first of which is `top`, and whether it
+/// is a grid.
+fn parsed(top: &str, block: &[ColLine<'_>]) -> Option<(Table, bool)> {
+    if grid_top(top) {
+        parse_grid(block).ok().map(|(table, _)| (table, true))
+    } else {
+        parse_simple(block).ok().map(|table| (table, false))
+    }
+}
+
+/// A table that Ω reads as structure (README, "Tables"): one header row, more
+/// rows, and no cell over several rows or columns.
+pub(crate) struct Plain {
+    pub rows: Vec<PlainRow>,
+}
+
+pub(crate) struct PlainRow {
+    /// The row's whole lines, with the border under them if there is one that
+    /// belongs to it.
+    pub range: Range<usize>,
+    pub cells: Vec<PlainCell>,
+}
+
+/// A cell's text lines and where each is in the source. A line with no text is
+/// an empty range at a place in the cell.
+pub(crate) struct PlainCell {
+    pub lines: Vec<(String, Range<usize>)>,
+}
+
+/// The table `node`, a `TABLE` of the document `source`, if it is [`Plain`].
+pub(crate) fn plain(node: &SyntaxNode, source: &str) -> Option<Plain> {
+    if node.kind() != TABLE || node.text().contains_char('\t') {
+        return None;
+    }
+    read_rows(node, source, |rows, block| {
+        let (table, grid) = parsed(rows[0].body, block)?;
+        if table.head.len() != 1 || table.body.is_empty() {
+            return None;
+        }
+        // Where each column starts.
+        let starts: Vec<usize> = if grid {
+            table
+                .columns
+                .iter()
+                .scan(1, |at, width| {
+                    let start = *at;
+                    *at += width + 1;
+                    Some(start)
+                })
+                .collect()
+        } else {
+            let top = &block[0].chars;
+            (0..top.len())
+                .filter(|&c| top[c] == '=' && (c == 0 || top[c - 1] == ' '))
+                .collect()
+        };
+        let all: Vec<&Vec<Option<Cell>>> = table.head.iter().chain(&table.body).collect();
+        let mut out = Vec::new();
+        for (n, row) in all.iter().enumerate() {
+            let mut cells = Vec::new();
+            let (mut from, mut to) = (0, 0);
+            for (cell, &start) in row.iter().zip(&starts) {
+                let cell = cell.as_ref()?;
+                if cell.more_rows + cell.more_cols > 0 {
+                    return None;
+                }
+                (from, to) = (cell.line, cell.line + cell.text.len());
+                let lines = cell.text.iter().zip(from..to);
+                let lines = lines
+                    .map(|(text, k)| placed(text, &rows[k], &block[k], start, source))
+                    .collect::<Option<Vec<_>>>()?;
+                cells.push(PlainCell { lines });
+            }
+            // The border under a row goes with it, in a simple table only one
+            // between rows: the last one closes the table.
+            let border = grid
+                || (n + 1 < all.len()
+                    && block
+                        .get(to)
+                        .is_some_and(|line| simple_border(&line.chars) || span_line(&line.chars)));
+            let last = if border { to } else { to.checked_sub(1)? };
+            let start = rows[from].start.max(rows[0].body_at);
+            out.push(PlainRow {
+                range: start..rows[last].end,
+                cells,
+            });
+        }
+        Some(Plain { rows: out })
+    })
+}
+
+/// Where `text`, a line of a cell whose column starts at `start`, is in the
+/// source.
+fn placed(
+    text: &str,
+    row: &Row<'_>,
+    line: &ColLine<'_>,
+    start: usize,
+    source: &str,
+) -> Option<(String, Range<usize>)> {
+    let end = row.body_at + row.body.trim_end().len();
+    if text.is_empty() {
+        // Past the blank that pads a cell, where the line goes that far.
+        let blank = |c: usize| line.chars.get(c) == Some(&' ');
+        let at = if blank(start)
+            && blank(start + 1)
+            && start > 0
+            && line.chars.get(start - 1) == Some(&'|')
+        {
+            start + 1
+        } else {
+            start
+        };
+        let at = line.spans.get(at).map_or(end, |span| span.start).min(end);
+        return Some((String::new(), at..at));
+    }
+    let first = (start..line.len()).find(|&c| !line.chars[c].is_whitespace())?;
+    let lead = text.len() - text.trim_start().len();
+    let from = line.spans[first].start.checked_sub(lead)?;
+    let range = from..from + text.len();
+    (source.get(range.clone()) == Some(text)).then(|| (text.to_owned(), range))
+}
+
+/// Read the lines of the `TABLE` node `node` of the document `root`.
+fn read_rows<T>(
+    node: &SyntaxNode,
+    root: &str,
+    read: impl FnOnce(&[Row<'_>], &[ColLine<'_>]) -> Option<T>,
+) -> Option<T> {
     let start = usize::from(node.text_range().start());
     let end = usize::from(node.text_range().end());
-    let lines = src_lines(&root);
+    let lines = src_lines(root);
     let first = lines.partition_point(|l| l.end() <= start);
     let last = lines.partition_point(|l| l.end() < end);
     // Columns are relative to where the table's first line starts.
@@ -81,11 +215,7 @@ pub fn structure(node: &SyntaxNode) -> Option<Table> {
         })
         .collect();
     let block: Vec<ColLine<'_>> = rows.iter().map(ColLine::new).collect();
-    if grid_top(rows[0].body) {
-        parse_grid(&block).ok().map(|(table, _)| table)
-    } else {
-        parse_simple(&block).ok()
-    }
+    read(&rows, &block)
 }
 
 /// Column reached after `prefix`, with tabs expanded to 8-column stops and
@@ -248,7 +378,11 @@ impl Parser<'_, '_> {
         }
         let Some(end) = end else {
             // No closing border: up to the last border found, or the rest.
-            let stop = found.map_or(self.rows.len(), |k| k + 1);
+            // The blank lines after it are the container's.
+            let mut stop = found.map_or(self.rows.len(), |k| k + 1);
+            while stop > i + 1 && self.rows[stop - 1].is_blank() {
+                stop -= 1;
+            }
             return self.malformed(i..stop);
         };
         let block: Vec<ColLine<'_>> = self.rows[i..end].iter().map(ColLine::new).collect();

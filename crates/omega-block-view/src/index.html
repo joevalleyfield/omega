@@ -322,9 +322,9 @@ function zone(parent, index) {
   z.className = 'zone';
   z.dataset.parent = parent.id;
   z.dataset.index = index;
-  // A list's children are its items, and an entry's its terms and
-  // definitions, which `+` does not add yet.
-  if (!/(list|entry)$/.test(parent.kind)) {
+  // A list's children are its items, an entry's its terms and definitions,
+  // and a table's its rows of cells, which `+` does not add yet.
+  if (!/(list|entry|table|row)$/.test(parent.kind)) {
     const bar = document.createElement('button');
     bar.className = 'addbar';
     bar.textContent = '+'; bar.draggable = false;
@@ -1383,6 +1383,9 @@ function previewNode(n) {
     case 'item': return kids(mk('li'));
     case 'definition list': return kids(mk('dl'));
     case 'definition': return kids(mk('dd'));
+    case 'table': { const e = kids(mk('table')); for (const c of (e.rows[0] || { cells: [] }).cells) c.style.fontWeight = '600'; return e; }
+    case 'row': return kids(mk('tr'));
+    case 'cell': { const e = mk('td'); if (md) e.append(...inlineNodes(n.text)); else e.textContent = n.text; return e; }
     case 'term': case 'classifier': { const e = mk('dt', n.kind); if (md) e.append(...inlineNodes(n.text)); else e.textContent = n.text; return e; }
     case 'rule': return mk('hr');
     default: { if (n.container) return kids(mk('div')); const e = mk('pre', 'opaque'); e.textContent = n.text; if (n.lock) e.title = 'Locked text, shown as it is written'; return e; }

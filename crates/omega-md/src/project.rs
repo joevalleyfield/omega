@@ -113,24 +113,7 @@ enum Source {
 }
 
 fn write(tree: &Tree, source: &str, from: Source, dollars: bool, gfm: bool) -> String {
-    let writer = Writer {
-        tree,
-        source,
-        from,
-        dollars,
-        gfm,
-        spelling: RefCell::default(),
-        depth: Cell::new(0),
-        mask: Cell::new(None),
-        items: Cell::new(0),
-        paragraph: Cell::new(false),
-        nesting: Cell::new(0),
-        follower: Cell::new(false),
-        linked: Cell::new(false),
-        opener: Cell::new(None),
-        native: Cell::new(!gfm && dollars),
-        nested: Cell::new(false),
-    };
+    let writer = Writer::new(tree, source, from, dollars, gfm);
     let lines = writer.blocks(&tree.node(tree.root()).children);
     let mut out = lines.join("\n");
     if !out.is_empty() && !ends_in_unterminated_text(tree, source) {
@@ -249,6 +232,11 @@ struct Writer<'t> {
     /// Whether what is being written is inside a block of the document or of a
     /// section.
     nested: Cell<bool>,
+    /// Whether what is being written is a table cell's, where a line starts no
+    /// block and a pipe ends the cell.
+    in_cell: Cell<bool>,
+    /// Whether the document has a table.
+    tables: bool,
 }
 
 /// The choices of spelling that leave a document's meaning alone and are made
@@ -280,7 +268,33 @@ const MASKS: [u8; 15] = [2, 1, 10, 5, 4, 6, 3, 7, 8, 9, 11, 12, 13, 14, 15];
 /// The bit of a pattern that tells apart two nodes side by side.
 const SWAP: u8 = 16;
 
-impl Writer<'_> {
+impl<'t> Writer<'t> {
+    fn new(tree: &'t Tree, source: &'t str, from: Source, dollars: bool, gfm: bool) -> Self {
+        Self {
+            tree,
+            source,
+            from,
+            dollars,
+            gfm,
+            spelling: RefCell::default(),
+            depth: Cell::new(0),
+            mask: Cell::new(None),
+            items: Cell::new(0),
+            paragraph: Cell::new(false),
+            nesting: Cell::new(0),
+            follower: Cell::new(false),
+            linked: Cell::new(false),
+            opener: Cell::new(None),
+            native: Cell::new(!gfm && dollars),
+            nested: Cell::new(false),
+            in_cell: Cell::new(false),
+            tables: tree
+                .preorder()
+                .iter()
+                .any(|&n| tree.node(n).kind == Kind::Table),
+        }
+    }
+
     /// Whether the flavor is Pandoc's, which has definition lists.
     fn pandoc(&self) -> bool {
         self.dollars && !self.gfm
@@ -297,6 +311,11 @@ impl Writer<'_> {
         let id = next;
         let next = self.tree.node(id);
         if self.has_definitions(before) || next.kind == Kind::DefinitionList {
+            return false;
+        }
+        // A line after a table can be one more row of it, and the parser takes
+        // some that open with a container for something else.
+        if self.has(before, &Kind::Table) || self.has(id, &Kind::Table) {
             return false;
         }
         // Ω's carriers of blocks and Markdown's own comments are HTML
@@ -327,7 +346,8 @@ impl Writer<'_> {
         match next.kind {
             Kind::CodeBlock => true,
             Kind::Paragraph => *previous == Kind::CodeBlock,
-            Kind::BlockQuote => *previous != Kind::BlockQuote,
+            // Pandoc wants a blank line before a quote.
+            Kind::BlockQuote => *previous != Kind::BlockQuote && !self.pandoc(),
             // An empty first item, or a number other than 1, doesn't begin a
             // list in the middle of a paragraph.
             Kind::BulletList | Kind::OrderedList => {
@@ -372,7 +392,11 @@ impl Writer<'_> {
                 // Two of Pandoc's lists side by side would be one.
                 out.extend([decode::DEFINITIONS.to_owned(), String::new()]);
             }
-            out.extend(self.block(child, alternate));
+            let mut lines = self.block(child, alternate);
+            if self.pandoc() && *kind == Kind::Paragraph && self.tables {
+                escape_caption(&mut lines);
+            }
+            out.extend(lines);
             previous = Some(kind);
             before = Some(child);
         }
@@ -398,8 +422,13 @@ impl Writer<'_> {
     }
 
     fn has_definitions(&self, id: NodeId) -> bool {
+        self.has(id, &Kind::DefinitionList)
+    }
+
+    /// Whether `id` is of the kind `kind` or holds a node that is.
+    fn has(&self, id: NodeId, kind: &Kind) -> bool {
         let node = self.tree.node(id);
-        node.kind == Kind::DefinitionList || node.children.iter().any(|&c| self.has_definitions(c))
+        node.kind == *kind || node.children.iter().any(|&c| self.has(c, kind))
     }
 
     /// Whether `lines` are read, as Pandoc Markdown, as the block `id`. They
@@ -468,6 +497,14 @@ impl Writer<'_> {
             Kind::DefinitionList => self
                 .native_definitions(id)
                 .unwrap_or_else(|| self.marked_list(id)),
+            Kind::Table if self.dollars => self.pipe_table(id),
+            Kind::Table => {
+                // CommonMark has no tables: GFM's, under a comment that says so.
+                let gfm = Writer::new(self.tree, self.source, self.from, true, true);
+                let mut out = vec![decode::TABLE.to_owned(), String::new()];
+                out.extend(gfm.pipe_table(id));
+                out
+            }
             Kind::ListItem => self.blocks(&node.children),
             Kind::CodeBlock => self.code_block(id),
             Kind::ThematicBreak => vec!["---".to_owned()],
@@ -629,13 +666,17 @@ impl Writer<'_> {
             (false, false) => Flavor::CommonMark,
         };
         let tree = Panache::new(flavor).embed(document);
-        // The block itself: a title is inside its section.
+        // The block itself: a title is inside its section, and a cell in the
+        // first row of its table.
         let mut at = tree.root();
         loop {
             let [only] = tree.node(at).children[..] else {
                 return (0, 0);
             };
             at = only;
+            if tree.node(at).kind == Kind::Table {
+                at = tree.node(tree.node(at).children[0]).children[0];
+            }
             if !matches!(tree.node(at).kind, Kind::Section { .. }) {
                 break;
             }
@@ -831,6 +872,73 @@ impl Writer<'_> {
         out
     }
 
+    /// A pipe table (README, "Tables").
+    fn pipe_table(&self, id: NodeId) -> Vec<String> {
+        let rows = &self.tree.node(id).children;
+        let mut out: Vec<String> = Vec::new();
+        for (n, &row) in rows.iter().enumerate() {
+            let cells = &self.tree.node(row).children;
+            let mut line = String::from("|");
+            for &cell in cells {
+                let text = self.cell(cell);
+                line.push_str(&if text.is_empty() {
+                    "  |".to_owned()
+                } else {
+                    format!(" {text} |")
+                });
+            }
+            out.push(line);
+            if n == 0 {
+                let align = self.attr(id, "align").unwrap_or_default();
+                let mut align = align.split(' ');
+                let mut rule = String::from("|");
+                for _ in cells {
+                    rule.push_str(match align.next() {
+                        Some("left") => ":--|",
+                        Some("center") => ":-:|",
+                        Some("right") => "--:|",
+                        _ => "---|",
+                    });
+                }
+                out.push(rule);
+            }
+        }
+        out
+    }
+
+    /// A table cell's content, on one line, with the pipes in it escaped.
+    fn cell(&self, id: NodeId) -> String {
+        let was = self.in_cell.replace(true);
+        let render = || {
+            vec![
+                self.inlines(&self.tree.node(id).children)
+                    .replace('\n', " "),
+            ]
+        };
+        let document = |lines: &[String]| format!("| {} |\n|---|\n| x |\n", lines.join(" "));
+        let text = self.respell(id, render, document).join(" ");
+        self.in_cell.set(was);
+        text
+    }
+
+    /// `text`, spelled as Markdown, with a backslash before each pipe that has
+    /// none, in a table cell.
+    fn pipes(&self, text: String) -> String {
+        if !self.in_cell.get() || !text.contains('|') {
+            return text;
+        }
+        let mut out = String::with_capacity(text.len() + 4);
+        let mut slashes = 0_usize;
+        for c in text.chars() {
+            if c == '|' && slashes.is_multiple_of(2) {
+                out.push('\\');
+            }
+            slashes = if c == '\\' { slashes + 1 } else { 0 };
+            out.push(c);
+        }
+        out
+    }
+
     /// The bullet list that stands for a definition list in CommonMark and
     /// GFM, and in Pandoc where its own syntax won't do, under an `omega:definitions` comment: each item its terms, a hard
     /// break between them, then its definitions' blocks.
@@ -928,7 +1036,7 @@ impl Writer<'_> {
                 escape_where(&out, '@', opens_citation)
             };
         }
-        out
+        self.pipes(out)
     }
 
     /// Inline children as text (may contain line breaks). Text is escaped one
@@ -946,7 +1054,7 @@ impl Writer<'_> {
             let at_line_start = out.is_empty() || out.ends_with('\n');
             if self.tree.node(child).kind == Kind::Text {
                 let value = self.attr(child, "value").unwrap_or("");
-                let mut text = self.text(value, at_line_start);
+                let mut text = self.text(value, at_line_start && !self.in_cell.get());
                 if text.is_empty() {
                     continue;
                 }
@@ -1073,8 +1181,13 @@ impl Writer<'_> {
                 // A code span reads each line ending in it as a space, so a
                 // value with one (an rST literal wrapped over lines) is
                 // carried.
-                if value.contains(['\n', '\r']) {
-                    inline_carrier("code", "INLINE", value)
+                // GFM takes the backslash off every `\|` in a cell, so a code
+                // that has one is carried there too.
+                let gfm_cell = self.in_cell.get() && self.gfm;
+                if value.contains(['\n', '\r']) || (gfm_cell && value.contains("\\|")) {
+                    self.carried("code", "INLINE", value)
+                } else if gfm_cell {
+                    code_span(&value.replace('|', "\\|"))
                 } else {
                     code_span(value)
                 }
@@ -1086,7 +1199,7 @@ impl Writer<'_> {
                 if *format == "md" {
                     raw.into_owned()
                 } else {
-                    inline_carrier(format, kind, &raw)
+                    self.carried(format, kind, &raw)
                 }
             }
             _ => self.inlines(&node.children),
@@ -1098,11 +1211,30 @@ impl Writer<'_> {
     fn math_inline(&self, id: NodeId, digit_next: bool) -> String {
         let source = self.attr(id, "source").unwrap_or("");
         let display = self.attr(id, "display").is_some();
-        if self.dollars && !digit_next && dollar_inline_holds(source) {
+        let gfm_cell = self.in_cell.get() && self.gfm;
+        if self.dollars
+            && !digit_next
+            && dollar_inline_holds(source)
+            && !(gfm_cell && source.contains("\\|"))
+        {
             let mark = if display { "$$" } else { "$" };
+            let source = if gfm_cell {
+                source.replace('|', "\\|")
+            } else {
+                source.to_owned()
+            };
             return format!("{mark}{source}{mark}");
         }
-        inline_carrier("math", if display { "DISPLAY" } else { "INLINE" }, source)
+        self.carried("math", if display { "DISPLAY" } else { "INLINE" }, source)
+    }
+
+    /// An inline carrier, which in a table cell is one line.
+    fn carried(&self, format: &str, kind: &str, raw: &str) -> String {
+        if self.in_cell.get() && raw.contains('\n') {
+            encoded_carrier(format, kind, raw)
+        } else {
+            inline_carrier(format, kind, raw)
+        }
     }
 
     /// A math node among blocks: a displayed equation in its own paragraph.
@@ -1145,6 +1277,7 @@ impl Writer<'_> {
         // and email addresses.
         let attributes = self.attr(id, "attributes");
         let autolink = title.is_none()
+            && !(self.in_cell.get() && target.contains('|'))
             && attributes.is_none()
             && !target
                 .contains(|c: char| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
@@ -1158,12 +1291,12 @@ impl Writer<'_> {
         let linked = self.linked.replace(true);
         let mut out = format!("[{}](", self.inlines(&node.children));
         self.linked.set(linked);
-        out.push_str(&destination(target));
+        out.push_str(&self.pipes(destination(target)));
         if let Some(title) = title {
-            out.push_str(&format!(
+            out.push_str(&self.pipes(format!(
                 " \"{}\"",
                 title.replace('\\', "\\\\").replace('"', "\\\"")
-            ));
+            )));
         }
         out.push(')');
         // Pandoc alone has a syntax for them.
@@ -1654,6 +1787,23 @@ fn block_carrier(format: &str, kind: &str, raw: &str) -> Vec<String> {
     out
 }
 
+fn encoded_carrier(format: &str, kind: &str, raw: &str) -> String {
+    let encoded = base64::encode(raw.as_bytes());
+    format!("[{encoded}](omega64:{format}:{kind})")
+}
+
+/// Pandoc takes a paragraph that begins with `Table:` beside a table for its
+/// caption, and its parser here some that are further away.
+fn escape_caption(lines: &mut [String]) {
+    if let Some(first) = lines.first_mut()
+        && ["Table:", "table:"]
+            .iter()
+            .any(|mark| first.starts_with(mark))
+    {
+        first.insert("Table".len(), '\\');
+    }
+}
+
 /// An inline carrier (see the module docs).
 fn inline_carrier(format: &str, kind: &str, raw: &str) -> String {
     // Link text loses whitespace at the edges of a line, and a tab is not safe
@@ -1667,8 +1817,7 @@ fn inline_carrier(format: &str, kind: &str, raw: &str) -> String {
             && !(format == "code" && raw.contains('\n'))
             && !raw.split('\n').skip(1).any(opens_in_paragraph);
     if !kept || raw.contains(['\r', '\t']) {
-        let encoded = base64::encode(raw.as_bytes());
-        format!("[{encoded}](omega64:{format}:{kind})")
+        encoded_carrier(format, kind, raw)
     } else {
         // Pandoc and GFM give meaning to `$`, `^`, `~`, `@`, braces and `|`
         // in text; a backslash removes it in every flavor.
