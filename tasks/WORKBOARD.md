@@ -1,9 +1,17 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists are read and written across formats; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists and simple tables are read and written across formats; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
 > **Last Sync:** 2026-12-26
 
 ## Current Focus (manual triage)
+
+*PM, 2026-12-26, twenty-seventh scheduled cycle (tables).*
+
+**A Markdown table now shows as a table in an rST view, and a simple rST table shows as a table in a Markdown view.** Before, the other format's view hid every table in a comment, so a reader never saw it. You can also list and read single cells, change one with `omega replace` or in the block view, and merge edits that two people made to different rows. Chosen because a table was the most common block Ω could not read in this repository's own Markdown, and agents write many of them. This was picked over AsciiDoc attribute lines, last cycle's suggestion, since those help only a format that can be viewed but not edited.
+
+**How far it reaches:** as GitHub Markdown, 94 of the 96 tables in this repository are read, and as Pandoc Markdown all 96. Of 78 rST tables in the reference documents only 14 are; the rest have merged cells, no header row, or lists and several paragraphs in a cell, and still go into a comment. No file's views lost meaning compared with before.
+
+**Choices you might overturn (decided (cycle)), README "Tables":** plain CommonMark has no tables, so it gets a GitHub table with a comment `<!-- omega:table -->` above it; column alignment in rST is a comment, because rST has no place for it; and long cells are not wrapped, so an rST table can have very long lines. **Left:** in an rST file, a cell cannot take text wider than its column (replace the table, or edit it through a Markdown view), and rows and columns cannot be added one at a time (`261011-omega-requirements`, Open Fronts). **Next in line (an idea of mine):** rST code blocks and notes (`.. code-block::`, `.. note::`), because a Markdown view still hides them in comments and they are ordinary content in rST documents. Task `261226-tables-as-structure`, closed. Parser fork did not move; nothing pushed. Maintenance count: 3.
 
 *PM, 2026-12-26, twenty-sixth scheduled cycle (definition lists in every format).*
 
