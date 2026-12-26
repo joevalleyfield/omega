@@ -893,6 +893,7 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
+- **[`261225-view-asciidoc`]** Acceptance criteria: `omega view --as md FILE.adoc` (in each flavor) and `--as rst FILE.adoc` print a document. Sections, paragraphs, inline markup, l...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -920,7 +921,8 @@ Markdown round trips).
   - `261205-rst-view-silent-meaning-changes`: Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor... (depends on `261012-cross-format-projection`; related `261204-spec-examples-as-oracle`, `261129-foreign-view-writes`, `261130-rst-code-text-lost`, `261126-lossy-markdown-parses`)
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
-  - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261220-omega-adoc-sem`, `261221-adoc-inline-structure`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
+  - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261220-omega-adoc-sem`, `261221-adoc-inline-structure`, `261225-view-asciidoc`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
+    - `261225-view-asciidoc`: Acceptance criteria: `omega view --as md FILE.adoc` (in each flavor) and `--as rst FILE.adoc` print a document. Sections, paragraphs, inline markup, l... (depends on `261221-adoc-inline-structure`; related `261220-omega-adoc-sem`, `261012-cross-format-projection`, `261126-locked-blocks`)
   - `261221-egress-audit-gate`: No push happens without that examination. The user's words: "I don't want pushing to be more automatic than checking if what we're pushing is appropri... (depends on `261221-pin-parser-forks`)
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.

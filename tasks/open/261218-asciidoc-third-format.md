@@ -9,7 +9,7 @@ Parent: `261011-omega-requirements`
 Depends on:
 Blocks:
 Blocked by:
-Related: `261218-choose-asciidoc-parser` (closed); `261220-omega-adoc-stage-0`; `261220-omega-adoc-sem`; `261221-adoc-inline-structure`; `261011-omega-rst-parser`; `261011-choose-rst-concrete-syntax-parser`
+Related: `261218-choose-asciidoc-parser` (closed); `261220-omega-adoc-stage-0`; `261220-omega-adoc-sem`; `261221-adoc-inline-structure`; `261225-view-asciidoc`; `261011-omega-rst-parser`; `261011-choose-rst-concrete-syntax-parser`
 
 # AsciiDoc as a third format
 
