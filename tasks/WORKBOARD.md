@@ -1,9 +1,17 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
 > **Last Sync:** 2026-12-25
 
 ## Current Focus (manual triage)
+
+*PM, 2026-12-25, twenty-fifth scheduled cycle (AsciiDoc: finished work recovered, and the first view).*
+
+**You can now read an AsciiDoc file as Markdown or rST: `omega view --as md FILE.adoc`, or `--as rst`.** Headings, text, plain lists, code and links come out as normal Markdown or rST. What Ω does not understand yet, such as description lists and tables, is shown as its AsciiDoc source in a labelled block, so nothing is hidden. Over git's documentation every Markdown view keeps the meaning Ω reads, and all rST views but one, which is reported. The `.adoc` file is never changed, and editing commands still refuse it. Chosen because the third format is the first real test of whether Ω works beyond Markdown and rST, and until now an operator could only inspect such a file.
+
+**Recovered on the way:** reading bold, italic, code and links in AsciiDoc was finished on 2026-12-21 but never reached `main`. That cycle worked in a scratch workspace, its commits stayed on a side line, and later work started without them. They are landed now. No other side line holds missing work. **An idea of mine:** a cycle that uses a scratch workspace should not end until its commits are on the main line or its report says they are not, because nothing else would notice.
+
+**Choices you might overturn (decided (cycle)), README "AsciiDoc in a view":** blocks Ω cannot read are shown as source instead of hidden in comments; an AsciiDoc block between two sections now belongs to the section before it; and Markdown and rST views changed slightly, so carried text that spans lines is readable instead of encoded. **Left:** a manual page's options are description lists, so they still look like AsciiDoc source. The block view's browser test could not run in this sandbox. **Next in line (an idea of mine):** description lists, because they are the largest part still shown as source and rST has them natively. Tasks `261221-adoc-inline-structure` and `261225-view-asciidoc`, both closed. Parser fork did not move; nothing pushed. Maintenance count: 1.
 
 *2026-12-25, asked for by the user (unusual spaces in rST).*
 
