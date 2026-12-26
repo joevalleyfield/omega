@@ -200,6 +200,42 @@ fn state_shows_the_file_its_format_and_the_blocks() {
     );
 }
 
+#[test]
+fn a_definition_list_shows_its_terms_and_takes_edits_inside() {
+    let text = "a : b\n  One.\n\nc\n  Two.\n\nEnd.\n";
+    let server = Server::start("definitions.rst", text);
+    let state = server.get("/state");
+    for (kind, count) in [
+        ("definition list", 1),
+        ("entry", 2),
+        ("term", 2),
+        ("classifier", 1),
+        ("definition", 2),
+    ] {
+        let wanted = format!("\"kind\":\"{kind}\"");
+        assert_eq!(state.matches(&wanted).count(), count, "{kind}: {state}");
+    }
+    let term = id_of(&state, "term", 1);
+    let reply = server.op(&[("op", "replace"), ("ids", &term), ("text", "c *d*")]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), text.replace("c\n", "c *d*\n"));
+    // A block goes into a definition, and not beside an entry's terms.
+    let end = id_of(&server.get("/state"), "paragraph", 2);
+    let into = |kind: &str| {
+        let parent = id_of(&server.get("/state"), kind, 1);
+        server.op(&[
+            ("op", "drop"),
+            ("ids", &end),
+            ("parent", &parent),
+            ("index", "1"),
+        ])
+    };
+    assert!(!ok(&into("entry")));
+    let reply = into("definition");
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), "a : b\n  One.\n\nc *d*\n  Two.\n\n  End.\n");
+}
+
 /// The `POST`s that change the document or the file, as a body that would
 /// replace the whole text.
 fn changing_posts(server: &Server) -> [(&'static str, String); 3] {

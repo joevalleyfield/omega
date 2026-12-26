@@ -2111,7 +2111,11 @@ pub fn line_endings<E: Embed + Clone + 'static>(
     let containers = places(&|k| {
         matches!(
             k,
-            Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+            Kind::Document
+                | Kind::Section { .. }
+                | Kind::BlockQuote
+                | Kind::ListItem
+                | Kind::Definition
         )
     });
     let lists = places(&|k| matches!(k, Kind::BulletList | Kind::OrderedList));

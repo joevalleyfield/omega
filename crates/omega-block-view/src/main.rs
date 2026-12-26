@@ -1063,6 +1063,9 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
         Kind::BulletList => ("bullet list".to_owned(), 0, true),
         Kind::OrderedList => ("ordered list".to_owned(), 0, true),
         Kind::ListItem => ("item".to_owned(), 0, true),
+        Kind::DefinitionList => ("definition list".to_owned(), 0, true),
+        Kind::DefinitionItem => ("entry".to_owned(), 0, true),
+        Kind::Definition => ("definition".to_owned(), 0, true),
         Kind::CodeBlock => ("code".to_owned(), 0, false),
         Kind::ThematicBreak => ("rule".to_owned(), 0, false),
         // Another format's locked text, as an rST file shows it. It is an
@@ -1114,7 +1117,7 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
     };
     // What the page puts at the start of a line added by Enter, where a line
     // without it would leave the block: indentation in rST, and in code.
-    let indent = if container {
+    let indent = if container || matches!(node.kind, Kind::Term | Kind::Classifier) {
         String::new()
     } else {
         session.continuation_prefix(id)
@@ -1710,7 +1713,11 @@ fn plan_drop<E: Embed>(
     if !into_list
         && !matches!(
             tree.node(into).kind,
-            Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+            Kind::Document
+                | Kind::Section { .. }
+                | Kind::BlockQuote
+                | Kind::ListItem
+                | Kind::Definition
         )
     {
         return Err("Blocks can't go inside that.".to_owned());
@@ -1731,10 +1738,12 @@ fn plan_drop<E: Embed>(
     if gap > kids.len() || gap < offset {
         return Err("Nothing goes above a section's heading.".to_owned());
     }
-    if matches!(tree.node(into).kind, Kind::BlockQuote | Kind::ListItem)
-        && members.iter().any(|&m| is_section(session, m))
+    if matches!(
+        tree.node(into).kind,
+        Kind::BlockQuote | Kind::ListItem | Kind::Definition
+    ) && members.iter().any(|&m| is_section(session, m))
     {
-        return Err("A section can't go inside a quote or a list item.".to_owned());
+        return Err("A section can't go inside a quote, a list item or a definition.".to_owned());
     }
     if matches!(tree.node(into).kind, Kind::ListItem) && gap == 0 {
         return Err(
@@ -1805,6 +1814,7 @@ fn plan_drop<E: Embed>(
         Kind::Section { .. } => format!("'{}'", title_text(session, into)),
         Kind::BlockQuote => "the quote".to_owned(),
         Kind::ListItem => "the list item".to_owned(),
+        Kind::Definition => "the definition".to_owned(),
         _ => "the list".to_owned(),
     };
     let who = describe(session, members);
@@ -2032,6 +2042,9 @@ fn noun(kind: &Kind) -> (&'static str, &'static str) {
         Kind::BlockQuote => ("a", "quote"),
         Kind::BulletList => ("a", "list"),
         Kind::OrderedList => ("a", "numbered list"),
+        Kind::DefinitionList => ("a", "definition list"),
+        Kind::Term => ("a", "term"),
+        Kind::Classifier => ("a", "classifier"),
         Kind::CodeBlock => ("a", "code block"),
         Kind::ThematicBreak => ("a", "rule"),
         Kind::Math => ("an", "equation"),

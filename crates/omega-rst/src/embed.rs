@@ -59,7 +59,7 @@ use rowan::NodeOrToken;
 
 use crate::block::list::describe_enumerator;
 use crate::carrier;
-use crate::project::{QUOTE_INDENT, item_columns};
+use crate::project::{DEFINITION_INDENT, QUOTE_INDENT, item_columns};
 use crate::text::{
     column_at, dedented, dedented_untabbed, expand, is_blank_char, tab_reaches_past, unescape,
 };
@@ -387,6 +387,13 @@ impl Embedder<'_> {
                     for (&item, column) in node.children.iter().zip(columns) {
                         stack.extend(self.tree.node(item).children.iter().map(|&c| (c, column)));
                     }
+                }
+                Kind::DefinitionList | Kind::DefinitionItem => {
+                    stack.extend(node.children.iter().map(|&c| (c, column)));
+                }
+                Kind::Definition => {
+                    let column = column + DEFINITION_INDENT;
+                    stack.extend(node.children.iter().map(|&c| (c, column)));
                 }
                 Kind::Opaque { format: "rst", .. } => {
                     let extent = node.extent();
@@ -929,6 +936,7 @@ impl Embedder<'_> {
                     self.block(id, &child);
                 }
             }
+            DEFINITION_LIST => self.definition_list(parent, node),
             LITERAL_BLOCK if self.shown_by_a_marker(node) => {}
             LITERAL_BLOCK => {
                 let value = literal_value(self.range_text(r.clone()));
@@ -993,6 +1001,112 @@ impl Embedder<'_> {
             }
             _ => {
                 self.opaque(parent, node, false);
+            }
+        }
+    }
+
+    /// A definition list. An item whose body is the comment that says its
+    /// term shares the next item's definition is one item with that one.
+    fn definition_list(&mut self, parent: NodeId, node: &SyntaxNode) {
+        use SyntaxKind::*;
+        // A term that says nothing (`\` alone on its line) has no spelling
+        // in the other formats.
+        let blank = |part: &SyntaxNode| {
+            let elems: Vec<Element> = part.children_with_tokens().collect();
+            matches!(part.kind(), TERM | CLASSIFIER) && self.segments(&elems, true, true).is_empty()
+        };
+        if node
+            .children()
+            .any(|item| item.children().any(|p| blank(&p)))
+        {
+            self.opaque(parent, node, false);
+            return;
+        }
+        let list = self
+            .tree
+            .push(parent, Kind::DefinitionList, vec![range(node)]);
+        let items: Vec<SyntaxNode> = node
+            .children()
+            .filter(|c| c.kind() == DEFINITION_LIST_ITEM)
+            .collect();
+        let mut from = 0;
+        while from < items.len() {
+            let mut last = from;
+            while last + 1 < items.len() && self.body_is(&items[last], carrier::SAME_AS_NEXT) {
+                last += 1;
+            }
+            let span = range(&items[from]).start..range(&items[last]).end;
+            let item = self.tree.push(list, Kind::DefinitionItem, vec![span]);
+            for shared in &items[from..=last] {
+                for part in shared.children() {
+                    let kind = match part.kind() {
+                        TERM => Kind::Term,
+                        CLASSIFIER => Kind::Classifier,
+                        _ => continue,
+                    };
+                    let id = self.tree.push(item, kind, vec![range(&part)]);
+                    let elems: Vec<Element> = part.children_with_tokens().collect();
+                    self.inline(id, &elems, true);
+                }
+            }
+            if !self.body_is(&items[last], carrier::NO_DEFINITION)
+                && let Some(body) = items[last].children().find(|c| c.kind() == DEFINITION)
+            {
+                self.definitions(item, &body);
+            }
+            from = last + 1;
+        }
+    }
+
+    /// Whether the body of the definition list item `item` is the comment
+    /// `mark` and nothing else.
+    fn body_is(&self, item: &SyntaxNode, mark: &str) -> bool {
+        let body = item
+            .children()
+            .find(|c| c.kind() == SyntaxKind::DEFINITION)
+            .into_iter()
+            .flat_map(|body| body.children())
+            .filter(|c| c.kind() != SyntaxKind::BLANK_LINE)
+            .collect::<Vec<_>>();
+        matches!(body.as_slice(), [only] if self.is_mark(only, mark))
+    }
+
+    fn is_mark(&self, node: &SyntaxNode, mark: &str) -> bool {
+        node.kind() == SyntaxKind::COMMENT && self.raw_block(node).trim() == mark
+    }
+
+    /// The definitions in the body of an item: one, or more where the comment
+    /// that starts another stands in it. An empty first one is a definition
+    /// where the body begins with that comment.
+    fn definitions(&mut self, item: NodeId, body: &SyntaxNode) {
+        let blocks: Vec<SyntaxNode> = body
+            .children()
+            .filter(|c| c.kind() != SyntaxKind::BLANK_LINE)
+            .collect();
+        let marks: Vec<usize> = (0..blocks.len())
+            .filter(|&n| self.is_mark(&blocks[n], carrier::DEFINITION))
+            .collect();
+        let mut starts = marks.clone();
+        if starts.first() != Some(&0) {
+            starts.insert(0, 0);
+        }
+        for (n, &from) in starts.iter().enumerate() {
+            let to = starts.get(n + 1).copied().unwrap_or(blocks.len());
+            let held = &blocks[from..to];
+            let start = if n == 0 {
+                range(body).start
+            } else {
+                range(&held[0]).start
+            };
+            let end = match held.last() {
+                Some(last) if to < blocks.len() => range(last).end,
+                _ => range(body).end,
+            };
+            let id = self.tree.push(item, Kind::Definition, vec![start..end]);
+            for (at, block) in held.iter().enumerate() {
+                if !marks.contains(&(from + at)) {
+                    self.block(id, block);
+                }
             }
         }
     }

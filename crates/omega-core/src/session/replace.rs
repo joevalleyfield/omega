@@ -142,8 +142,14 @@ impl<E: Embed> Session<E> {
                 .tree
                 .parent(target)
                 .is_some_and(|parent| self.is_container(parent));
-        let container = matches!(was, Kind::Section { .. } | Kind::ListItem | Kind::Document);
-        if container || !(self.is_block(target) || equation) {
+        let container = matches!(
+            was,
+            Kind::Section { .. } | Kind::ListItem | Kind::DefinitionItem | Kind::Document
+        );
+        // A term or classifier is written as the text it is, and checked as a
+        // block is.
+        let term = matches!(was, Kind::Term | Kind::Classifier);
+        if container || !(self.is_block(target) || equation || term) {
             self.replace_in(id, raw)?;
             return Ok(None);
         }
@@ -263,7 +269,10 @@ impl<E: Embed> Session<E> {
                 .tree
                 .parent(target)
                 .is_some_and(|parent| self.is_container(parent));
-        if matches!(kind, Kind::Section { .. } | Kind::ListItem | Kind::Document) {
+        if matches!(
+            kind,
+            Kind::Section { .. } | Kind::ListItem | Kind::DefinitionItem | Kind::Document
+        ) {
             return Err(ReplaceError::Container(id));
         }
         if !self.is_block(target) && !equation {

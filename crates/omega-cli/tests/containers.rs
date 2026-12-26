@@ -48,7 +48,6 @@ const RST: &[(&str, &str)] = &[
     ),
     ("doctest", ">>> if x:\n...     y()\n    out"),
     ("line-block", "| one\n|    two\n  three"),
-    ("definition-list", "term\n    definition\n\n        quoted"),
     ("tabs", ".. note::\n\n   a\tb\n\n   \tindented by a tab"),
     (
         "blank-with-spaces",
@@ -262,15 +261,13 @@ fn matrix(
                 let source = wrap(&wrapped, eol);
                 documents += 1;
                 let mut how = lost(&source, from, view, to, back);
-                // An rST definition list is itself carried, so what it holds
-                // isn't a node of its own.
                 let texts = carried_texts(&source, from);
                 // A tab is as wide as the column it is at, so a text that
                 // holds one is read at the column of its container (task
                 // `261201-rst-tab-width-after-respelling`; the meaning is
                 // still checked by `lost`).
                 let tabbed = body.contains('\t');
-                if how.is_none() && container != "definition" && !tabbed && texts != top {
+                if how.is_none() && !tabbed && texts != top {
                     how = Some(format!(
                         "carried {texts:?}, at the top level {top:?}\n--- F\n{source:?}"
                     ));

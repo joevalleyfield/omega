@@ -231,14 +231,28 @@ fn first_marker(list: &SyntaxNode) -> Option<String> {
         .map(|t| t.text().to_owned())
 }
 
-/// Map `node`'s block children under `parent`. An enumerator annotation
-/// applies to the ordered list right after it.
+/// Map `node`'s block children under `parent`.
 fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, literal: bool) {
+    walk_blocks(node.children(), parent, tree, literal);
+}
+
+/// Map `blocks` under `parent`. An enumerator annotation applies to the
+/// ordered list right after it.
+fn walk_blocks(
+    blocks: impl IntoIterator<Item = SyntaxNode>,
+    parent: NodeId,
+    tree: &mut Tree,
+    literal: bool,
+) {
     let mut enumtype = None;
-    for child in node.children() {
-        if let Some(decode::Annotation::Enumtype(kind)) = annotation(&child) {
-            enumtype = Some(kind);
-            continue;
+    for child in blocks {
+        match annotation(&child) {
+            Some(decode::Annotation::Enumtype(kind)) => {
+                enumtype = Some(kind);
+                continue;
+            }
+            Some(decode::Annotation::Definitions) if marked_list(&child).is_some() => continue,
+            _ => {}
         }
         let before = tree.node(parent).children.len();
         place(&child, parent, tree, literal);
@@ -262,8 +276,204 @@ fn annotation(node: &SyntaxNode) -> Option<decode::Annotation> {
     }
 }
 
+/// The definition list that `comment`, an `omega:definitions` annotation,
+/// belongs to: the next block, if it is Pandoc's own list (which the comment
+/// only sets apart from one before it) or a bullet list that can be read as
+/// one.
+fn marked_list(comment: &SyntaxNode) -> Option<SyntaxNode> {
+    std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
+        .find(|n| n.kind() != Md::BLANK_LINE)
+        .filter(|n| match n.kind() {
+            Md::DEFINITION_LIST => true,
+            Md::LIST => !ordered(n) && holds_definitions(n),
+            _ => false,
+        })
+}
+
+/// The `omega:definitions` annotation right before `list`, if there is one.
+fn mark_before(list: &SyntaxNode) -> Option<SyntaxNode> {
+    std::iter::successors(list.prev_sibling(), SyntaxNode::prev_sibling)
+        .find(|n| n.kind() != Md::BLANK_LINE)
+        .filter(|n| annotation(n) == Some(decode::Annotation::Definitions))
+}
+
+/// Whether every item of the bullet list `list` begins with a paragraph that
+/// can be terms: not a checkbox's, and with no hard break but between terms.
+fn holds_definitions(list: &SyntaxNode) -> bool {
+    let is_break = |e: &SyntaxElement| e.kind() == Md::HARD_LINE_BREAK;
+    let mut items = list
+        .children()
+        .filter(|c| c.kind() == Md::LIST_ITEM)
+        .peekable();
+    items.peek().is_some()
+        && items.all(|item| {
+            task_state(&item).is_none()
+                && first_block(&item).is_some_and(|first| {
+                    matches!(first.kind(), Md::PARAGRAPH | Md::PLAIN)
+                        && !first.to_string().trim().is_empty()
+                        && !first
+                            .children()
+                            .any(|inner| inner.descendants_with_tokens().any(|e| is_break(&e)))
+                })
+        })
+}
+
+fn first_block(item: &SyntaxNode) -> Option<SyntaxNode> {
+    item.children().find(|c| c.kind() != Md::BLANK_LINE)
+}
+
+/// A definition list: Pandoc's own, or a marked bullet list (README,
+/// "Definition lists"). `start` is where it begins with its annotation.
+fn definition_list(
+    node: &SyntaxNode,
+    start: usize,
+    parent: NodeId,
+    tree: &mut Tree,
+    literal: bool,
+) {
+    let list = tree.push(parent, Kind::DefinitionList, vec![start..span(node).end]);
+    let is_mark = |n: &SyntaxNode, mark: &str| {
+        matches!(n.kind(), Md::HTML_BLOCK | Md::HTML_BLOCK_RAW)
+            && decode::raw_text(n, false).trim() == mark
+    };
+    for entry in node.children() {
+        match entry.kind() {
+            Md::DEFINITION_ITEM => {
+                let item = tree.push(list, Kind::DefinitionItem, vec![span(&entry)]);
+                for part in entry.children() {
+                    match part.kind() {
+                        Md::TERM => terms(&part, item, tree, literal),
+                        Md::DEFINITION => {
+                            let blocks: Vec<SyntaxNode> = part
+                                .children()
+                                .filter(|c| c.kind() != Md::BLANK_LINE)
+                                .collect();
+                            if !matches!(blocks.as_slice(), [only] if is_mark(only, decode::NO_DEFINITION))
+                            {
+                                let id = tree.push(item, Kind::Definition, vec![span(&part)]);
+                                walk_blocks(blocks, id, tree, literal);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Md::LIST_ITEM => {
+                let item = tree.push(list, Kind::DefinitionItem, vec![span(&entry)]);
+                let mut blocks = entry.children().filter(|c| c.kind() != Md::BLANK_LINE);
+                if let Some(first) = blocks.next() {
+                    terms(&first, item, tree, literal);
+                }
+                let mut definitions: Vec<(usize, Vec<SyntaxNode>)> = Vec::new();
+                for block in blocks {
+                    if is_mark(&block, decode::DEFINITION) {
+                        // The mark is part of the definition it starts.
+                        definitions.push((span(&block).start, vec![block]));
+                        continue;
+                    }
+                    match definitions.last_mut() {
+                        Some((_, held)) => held.push(block),
+                        None => definitions.push((span(&block).start, vec![block])),
+                    }
+                }
+                for (from, held) in definitions {
+                    let end = held.last().map_or(from, |last| span(last).end);
+                    let id = tree.push(item, Kind::Definition, vec![from..end]);
+                    let held = held
+                        .into_iter()
+                        .filter(|block| !is_mark(block, decode::DEFINITION));
+                    walk_blocks(held, id, tree, literal);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The terms and classifiers in `line`, a Pandoc term or the first paragraph
+/// of an item in a marked bullet list, as children of `item`. A hard break, or
+/// a comma and the `omega:term` comment, stands between terms.
+fn terms(line: &SyntaxNode, item: NodeId, tree: &mut Tree, literal: bool) {
+    let at = span(line);
+    let mut parts: Vec<(Kind, Vec<Piece>)> = vec![(Kind::Term, Vec::new())];
+    for piece in inline_pieces(line, literal) {
+        let held = &mut parts.last_mut().expect("one part").1;
+        match piece {
+            Piece::HardBreak(_) if !held.is_empty() => parts.push((Kind::Term, Vec::new())),
+            Piece::Node(node) if node.kind() == Md::INLINE_HTML => {
+                let text = node.text().to_string();
+                let next = [
+                    (decode::TERM, Kind::Term),
+                    (decode::CLASSIFIER, Kind::Classifier),
+                ]
+                .into_iter()
+                .find(|((before, comment), _)| {
+                    text == *comment
+                        && matches!(held.last(), Some(Piece::Text(value, ..)) if value.ends_with(before))
+                });
+                match (next, held.last_mut()) {
+                    (Some(((before, _), kind)), Some(Piece::Text(value, span, _))) => {
+                        value.truncate(value.len() - before.len());
+                        span.end = span.end.saturating_sub(before.len()).max(span.start);
+                        if value.is_empty() {
+                            held.pop();
+                        }
+                        parts.push((kind, Vec::new()));
+                    }
+                    _ => held.push(Piece::Node(node)),
+                }
+            }
+            piece => held.push(piece),
+        }
+    }
+    let of = |piece: &Piece| match piece {
+        Piece::Text(_, span, _) | Piece::HardBreak(span) => span.clone(),
+        Piece::Node(node) => span(node),
+    };
+    let last = parts.len() - 1;
+    let mut from = at.start;
+    for (n, (kind, pieces)) in parts.into_iter().enumerate() {
+        let start = match pieces.first() {
+            Some(first) if n > 0 => of(first).start,
+            _ => from,
+        };
+        let end = match pieces.last() {
+            _ if n == last => at.end,
+            Some(piece) => of(piece).end,
+            None => start,
+        };
+        from = end;
+        let id = tree.push(item, kind, vec![start..end]);
+        inline_nodes(pieces, id, tree, true, literal);
+        on_one_line(id, tree);
+    }
+}
+
+/// Make each line break in the text under `id` a space.
+fn on_one_line(id: NodeId, tree: &mut Tree) {
+    let mut stack = tree.node(id).children.clone();
+    while let Some(at) = stack.pop() {
+        let node = tree.node(at);
+        stack.extend(&node.children);
+        if node.kind == Kind::Text
+            && let Some(value) = node.attrs.get("value").filter(|v| v.contains('\n'))
+        {
+            let value = value.replace('\n', " ");
+            tree.set_attr(at, "value", value);
+        }
+    }
+}
+
 /// Map one CST node under `parent`, by its [`Role`].
 fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, literal: bool) {
+    if matches!(node.kind(), Md::DEFINITION_LIST | Md::LIST) {
+        let mark = mark_before(node).filter(|mark| marked_list(mark).is_some());
+        if mark.is_some() || node.kind() == Md::DEFINITION_LIST {
+            let start = span(mark.as_ref().unwrap_or(node)).start;
+            definition_list(node, start, parent, tree, literal);
+            return;
+        }
+    }
     if let Some(carried) = link_carrier(node) {
         push_carried(tree, parent, carried, span(node));
         return;
@@ -388,12 +598,21 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, literal: bo
 /// An inline container's content as `Text` runs, hard breaks and inline
 /// nodes. `edges`: trim the content's start and end (a paragraph or title).
 fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool, literal: bool) {
+    let pieces = inline_pieces(container, literal);
+    inline_nodes(pieces, parent, tree, edges, literal);
+}
+
+fn inline_pieces(container: &SyntaxNode, literal: bool) -> Vec<Piece> {
     let transparent = |kind: Md| matches!(kind, Md::HEADING_CONTENT | Md::LINK_TEXT);
-    let pieces = if literal {
+    if literal {
         decode::pieces_with_literal_attributes(container, &transparent)
     } else {
         decode::pieces(container, &transparent)
-    };
+    }
+}
+
+/// [`inline`], for the pieces of a container's content.
+fn inline_nodes(pieces: Vec<Piece>, parent: NodeId, tree: &mut Tree, edges: bool, literal: bool) {
     let n = pieces.len();
     let mut after_break = false;
     for (i, piece) in pieces.into_iter().enumerate() {
@@ -577,6 +796,7 @@ fn opaque(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) {
                 | Md::STRONG
                 | Md::LINK_TEXT
                 | Md::HEADING_CONTENT
+                | Md::TERM
         )
     });
     let raw = decode::raw_text(node, inline);
@@ -633,6 +853,9 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize, literal: bool) {
             Some(decode::Annotation::Enumtype(_)) => {
                 annotations[k] = true;
                 continue;
+            }
+            Some(decode::Annotation::Definitions) => {
+                annotations[k] = marked_list(block).is_some();
             }
             None => {}
         }

@@ -6,7 +6,8 @@ use std::ops::Range;
 
 /// What a node is: the vocabulary.
 ///
-/// The constructs Markdown and rST both express natively, plus sections.
+/// The constructs Markdown and rST both express natively, plus sections and
+/// definition lists.
 /// Everything else is [`Kind::Opaque`], carried exactly and never interpreted
 /// (law L8). Payloads live in [`Node::attrs`]; the contract per kind:
 ///
@@ -18,6 +19,7 @@ use std::ops::Range;
 /// | `Link` | `target` (only links whose target is written inline; reference-style links are opaque in v0); `title`; `attributes` (the `{…}` after it, as written, in Pandoc) |
 /// | `OrderedList` | `start` (decimal) |
 /// | `ListItem` | `task` (`"open"` or `"done"`) if it begins with a checkbox, `[ ]` or `[x]`, which its content doesn't hold (README, "Task items") |
+/// | `DefinitionList`, `DefinitionItem`, `Term`, `Classifier`, `Definition` | none; which children each has is on the kinds |
 /// | `Math` | `source`: the LaTeX as the author wrote it, without delimiters, after the format's own unescaping; `display` (`"true"`) for a displayed equation, absent for inline math |
 /// | `Opaque` | `raw`, when the opaque's exact text differs from its source spans: it arrived in a carrier, or its spans include container prefixes (a Markdown block quote's `> `) that aren't its own |
 ///
@@ -37,6 +39,8 @@ use std::ops::Range;
 /// 4. `CodeBlock.value` ends every line, the last included, in `\n`.
 ///    `InlineCode.value` is the code as the format defines it.
 /// 5. A `Title` holds only the title's inline content.
+/// 6. A `Term` or `Classifier` is one line: a line break in its text is a
+///    space.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Kind {
     Document,
@@ -57,6 +61,19 @@ pub enum Kind {
     BulletList,
     OrderedList,
     ListItem,
+    /// A definition list: [`Kind::DefinitionItem`]s, at least one (README,
+    /// "Definition lists").
+    DefinitionList,
+    /// One entry: at least one [`Kind::Term`], each followed by its
+    /// [`Kind::Classifier`]s, then any number of [`Kind::Definition`]s.
+    DefinitionItem,
+    /// What is defined (inline content).
+    Term,
+    /// What kind of thing the term before it is, in rST's `term : classifier`
+    /// (inline content).
+    Classifier,
+    /// What an item says of its terms (blocks; none is an empty definition).
+    Definition,
     CodeBlock,
     ThematicBreak,
     Emphasis,

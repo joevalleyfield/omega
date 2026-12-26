@@ -141,7 +141,23 @@ fn list_marks(tree: &Tree, body: &str, outer: usize) -> Vec<ListMark> {
     let mut marks = Vec::new();
     let mut stack = vec![(tree.root(), outer, true, false)];
     while let Some((node, depth, top, second)) = stack.pop() {
-        let kind = tree.node(node).kind.clone();
+        let mut kind = tree.node(node).kind.clone();
+        // Markdown's marked bullet list (README, "Definition lists") is one as
+        // far as its neighbours and its bullets go.
+        let marked = |node: NodeId| {
+            tree.node(node).kind == Kind::DefinitionList
+                && body[tree.node(node).extent().start..]
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with("<!--")
+                && tree.node(node).children.iter().all(|&item| {
+                    let line =
+                        body[tree.node(item).extent().start..].trim_start_matches([' ', '\t']);
+                    ["- ", "* ", "+ "].iter().any(|b| line.starts_with(b))
+                })
+        };
+        if marked(node) {
+            kind = Kind::BulletList;
+        }
         let list = matches!(kind, Kind::BulletList | Kind::OrderedList);
         let depth = depth + usize::from(kind == Kind::BulletList);
         let mut before: Option<(Kind, bool)> = None;
@@ -176,7 +192,10 @@ fn list_marks(tree: &Tree, body: &str, outer: usize) -> Vec<ListMark> {
                     }
                 }
             }
-            let child_kind = tree.node(child).kind.clone();
+            let mut child_kind = tree.node(child).kind.clone();
+            if marked(child) {
+                child_kind = Kind::BulletList;
+            }
             let turn = matches!(child_kind, Kind::BulletList | Kind::OrderedList)
                 && before
                     .as_ref()
@@ -413,7 +432,7 @@ impl<E: Embed> Session<E> {
         }
         if matches!(
             self.tree.node(node).kind,
-            Kind::Section { .. } | Kind::ListItem
+            Kind::Section { .. } | Kind::ListItem | Kind::DefinitionItem
         ) {
             return Err(PutError::Target(id));
         }

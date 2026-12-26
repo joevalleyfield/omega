@@ -46,12 +46,12 @@ fn moved(source: &str, row: usize, parent: usize, index: usize) -> Option<String
 /// The first example of the task: the inner list goes to the top.
 #[test]
 fn a_tab_that_reaches_past_the_container_moves_with_its_block() {
-    let source = "- - term\n\t  deeper\n\nzz\n";
+    let source = "- - | line\n\t  deeper\n\nzz\n";
     let got = moved(source, 2, 0, 0).expect("moves like the spaced text");
     let want = moved(&spaced(source), 2, 0, 0).expect("the spaced text moves");
     // The line is 6 columns past the inner item and ends up 6 columns past
     // the new item's content, which is 2 columns in.
-    assert_eq!(got, "\n- term\n        deeper\n\nzz\n");
+    assert_eq!(got, "\n- | line\n        deeper\n\nzz\n");
     assert_eq!(got, want);
 }
 

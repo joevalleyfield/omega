@@ -408,6 +408,12 @@ fn compare(before: &Snap, after: &Snap, asked: &[Id]) -> Verdict {
         let mut loose: Vec<Choice> = Vec::new();
         if fp.following.contains(id) {
             loose.extend(BEFORE_IT);
+            // An empty comment that separated what went is now before this
+            // node, with the blanks at the end of its line.
+            let comment = |e: &Entries| e.keys().any(|(c, _)| *c == Choice::EmptyComment);
+            if comment(new) && !comment(old) {
+                loose.push(Choice::TrailingSpace);
+            }
         }
         if fp.preceding.contains(id) {
             loose.push(Choice::LineEnding);

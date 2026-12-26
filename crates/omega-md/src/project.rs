@@ -127,6 +127,9 @@ fn write(tree: &Tree, source: &str, from: Source, dollars: bool, gfm: bool) -> S
         nesting: Cell::new(0),
         follower: Cell::new(false),
         linked: Cell::new(false),
+        opener: Cell::new(None),
+        native: Cell::new(!gfm && dollars),
+        nested: Cell::new(false),
     };
     let lines = writer.blocks(&tree.node(tree.root()).children);
     let mut out = lines.join("\n");
@@ -150,6 +153,9 @@ fn ends_in_unterminated_text(tree: &Tree, source: &str) -> bool {
             | Kind::BulletList
             | Kind::OrderedList
             | Kind::ListItem
+            | Kind::DefinitionList
+            | Kind::DefinitionItem
+            | Kind::Definition
     ) {
         match tree.node(last).children.last() {
             Some(&child) => last = child,
@@ -235,6 +241,14 @@ struct Writer<'t> {
     /// Whether what is being written is a link's text, where no flavor links
     /// a bare address again.
     linked: Cell<bool>,
+    /// The block on a list marker's line. A term there could be read with the
+    /// marker as a term of a definition list before it.
+    opener: Cell<Option<NodeId>>,
+    /// Whether a definition list may be written in Pandoc's own syntax.
+    native: Cell<bool>,
+    /// Whether what is being written is inside a block of the document or of a
+    /// section.
+    nested: Cell<bool>,
 }
 
 /// The choices of spelling that leave a document's meaning alone and are made
@@ -267,6 +281,11 @@ const MASKS: [u8; 15] = [2, 1, 10, 5, 4, 6, 3, 7, 8, 9, 11, 12, 13, 14, 15];
 const SWAP: u8 = 16;
 
 impl Writer<'_> {
+    /// Whether the flavor is Pandoc's, which has definition lists.
+    fn pandoc(&self) -> bool {
+        self.dollars && !self.gfm
+    }
+
     fn attr(&self, id: NodeId, key: &str) -> Option<&str> {
         self.tree.node(id).attrs.get(key).map(String::as_str)
     }
@@ -277,17 +296,22 @@ impl Writer<'_> {
         let previous = &self.tree.node(before).kind;
         let id = next;
         let next = self.tree.node(id);
+        if self.has_definitions(before) || next.kind == Kind::DefinitionList {
+            return false;
+        }
         // Ω's carriers of blocks and Markdown's own comments are HTML
         // comments, which may stand against what is before and after them.
         let comment = |id: NodeId| {
             matches!(&self.tree.node(id).kind, Kind::Opaque { format, .. }
                 if *format != "md" || self.tree.raw(id, self.source).starts_with("<!--"))
         };
-        // To Pandoc a comment right after text is part of the text.
+        // To Pandoc a comment right after text is part of the text, and Ω's
+        // reader takes one after code in a list item for a paragraph where a
+        // list came before the code.
         let shown = matches!(&next.kind, Kind::Opaque { format, kind }
             if omega_core::shown_in_views(format, kind, &self.tree.raw(id, self.source)));
         if self.dollars && !self.gfm && comment(id) && !shown {
-            return *previous == Kind::CodeBlock || comment(before);
+            return comment(before);
         }
         if comment(id) || (next.kind == Kind::Paragraph && comment(before)) {
             return true;
@@ -334,11 +358,17 @@ impl Writer<'_> {
                 continue;
             }
             // Two adjacent lists of one kind would merge: alternate markers.
-            let same_list =
-                matches!(kind, Kind::BulletList | Kind::OrderedList) && previous == Some(kind);
+            // A marked bullet list is one that the next would join.
+            let same_list = matches!(kind, Kind::BulletList | Kind::OrderedList)
+                && (previous == Some(kind)
+                    || (*kind == Kind::BulletList && previous == Some(&Kind::DefinitionList)));
             alternate = same_list && !alternate;
             if !out.is_empty() && !(tight && before.is_some_and(|b| self.joins(b, child))) {
                 out.push(String::new());
+            }
+            if *kind == Kind::DefinitionList && previous == Some(kind) && self.pandoc() {
+                // Two of Pandoc's lists side by side would be one.
+                out.extend([decode::DEFINITIONS.to_owned(), String::new()]);
             }
             out.extend(self.block(child, alternate));
             previous = Some(kind);
@@ -348,6 +378,39 @@ impl Writer<'_> {
     }
 
     fn block(&self, id: NodeId, alternate: bool) -> Vec<String> {
+        let section = matches!(self.tree.node(id).kind, Kind::Section { .. });
+        if self.nested.get() || section {
+            return self.block_lines(id, alternate);
+        }
+        self.nested.set(true);
+        let mut lines = self.block_lines(id, alternate);
+        // Ω's reader takes some blocks for something else inside Pandoc's
+        // definitions inside other containers.
+        if self.native.get() && self.has_definitions(id) && !self.reads_back(id, &lines) {
+            self.native.set(false);
+            lines = self.block_lines(id, alternate);
+            self.native.set(true);
+        }
+        self.nested.set(false);
+        lines
+    }
+
+    fn has_definitions(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        node.kind == Kind::DefinitionList || node.children.iter().any(|&c| self.has_definitions(c))
+    }
+
+    /// Whether `lines` are read, as Pandoc Markdown, as the block `id`. They
+    /// are read after another block, since a document's first lines can be a
+    /// title block.
+    fn reads_back(&self, id: NodeId, lines: &[String]) -> bool {
+        let text = format!("x\n\n{}\n", lines.join("\n"));
+        let tree = Panache::new(Flavor::Pandoc).embed(&text);
+        matches!(tree.node(tree.root()).children[..], [_, only]
+            if tree.semantic_subtree(&text, only) == self.tree.semantic_subtree(self.source, id))
+    }
+
+    fn block_lines(&self, id: NodeId, alternate: bool) -> Vec<String> {
         let node = self.tree.node(id);
         match &node.kind {
             Kind::Section { level } => self.section(id, *level),
@@ -400,6 +463,9 @@ impl Writer<'_> {
                 out.extend(self.list(id, |i| format!("{}{delimiter}", start + i as u64)));
                 out
             }
+            Kind::DefinitionList => self
+                .native_definitions(id)
+                .unwrap_or_else(|| self.marked_list(id)),
             Kind::ListItem => self.blocks(&node.children),
             Kind::CodeBlock => self.code_block(id),
             Kind::ThematicBreak => vec!["---".to_owned()],
@@ -500,7 +566,11 @@ impl Writer<'_> {
         let mut lines = render();
         let crowded = self.crowded(id);
         if !crowded.is_empty() || lines.iter().any(|l| opens_in_paragraph(l)) {
-            let want = self.tree.semantic_subtree(self.source, id);
+            let mut want = self.tree.semantic_subtree(self.source, id);
+            // A term is read here as the paragraph that its line would be.
+            if matches!(want[0].1, Kind::Term | Kind::Classifier) {
+                want[0].1 = Kind::Paragraph;
+            }
             let mut best = self.agreement(&want, &document(&lines));
             let mut kept = Spelling::default();
             let patterns = || MASKS.into_iter().chain(MASKS.map(|m| m | SWAP));
@@ -649,6 +719,7 @@ impl Writer<'_> {
             // An item's first block starts on the marker's line, a block
             // carrier included (CommonMark starts an HTML block there).
             self.items.set(self.items.get() + 1);
+            self.opener.set(children.first().copied());
             let mut lines = self.blocks_spaced(children, tight);
             self.items.set(self.items.get() - 1);
             if let Some(state) = self.attr(item, "task") {
@@ -674,6 +745,124 @@ impl Writer<'_> {
                 });
             }
         }
+        out
+    }
+
+    /// The terms of a definition list's item on their lines, with their
+    /// classifiers, and the blocks of each definition.
+    fn definition_item(&self, item: NodeId) -> (Vec<String>, Vec<Vec<String>>) {
+        let mut terms: Vec<String> = Vec::new();
+        let mut definitions = Vec::new();
+        for &part in &self.tree.node(item).children {
+            match self.tree.node(part).kind {
+                Kind::Term | Kind::Classifier => {
+                    let render = || {
+                        let was = self.paragraph.replace(true);
+                        let text = self.inlines(&self.tree.node(part).children);
+                        self.paragraph.set(was);
+                        vec![text.replace('\n', " ")]
+                    };
+                    let line = self.respell(part, render, |l| l.join("\n")).join(" ");
+                    match terms.last_mut() {
+                        Some(term) if self.tree.node(part).kind == Kind::Classifier => {
+                            term.push_str(decode::CLASSIFIER.0);
+                            term.push_str(decode::CLASSIFIER.1);
+                            term.push_str(&line);
+                        }
+                        _ => terms.push(line),
+                    }
+                }
+                _ => definitions.push(self.blocks(&self.tree.node(part).children)),
+            }
+        }
+        (terms, definitions)
+    }
+
+    /// A definition list in Pandoc's syntax, if the flavor has it and Ω's
+    /// reader reads it back as the same list (README, "Definition lists").
+    fn native_definitions(&self, id: NodeId) -> Option<Vec<String>> {
+        if !self.native.get() || self.opener.get() == Some(id) {
+            return None;
+        }
+        let lines = self.pandoc_list(id);
+        self.reads_back(id, &lines).then_some(lines)
+    }
+
+    fn pandoc_list(&self, id: NodeId) -> Vec<String> {
+        let mut out = Vec::new();
+        for &item in &self.tree.node(id).children {
+            let (terms, definitions) = self.definition_item(item);
+            if !out.is_empty() {
+                out.push(String::new());
+            }
+            out.push(terms.join(&[decode::TERM.0, decode::TERM.1].concat()));
+            if definitions.is_empty() {
+                out.push(format!(":   {}", decode::NO_DEFINITION));
+            }
+            // Pandoc runs the paragraphs of a tight definition together.
+            let loose = self.tree.node(item).children.iter().any(|&part| {
+                let node = self.tree.node(part);
+                let paragraphs = node
+                    .children
+                    .iter()
+                    .filter(|&&c| self.tree.node(c).kind == Kind::Paragraph);
+                node.kind == Kind::Definition && paragraphs.count() > 1
+            });
+            for (n, blocks) in definitions.into_iter().enumerate() {
+                if n > 0 || loose {
+                    out.push(String::new());
+                }
+                if blocks.is_empty() {
+                    out.push(":".to_owned());
+                }
+                out.extend(blocks.into_iter().enumerate().map(|(k, line)| {
+                    if k == 0 {
+                        format!(":   {line}")
+                    } else if line.is_empty() {
+                        line
+                    } else {
+                        format!("    {line}")
+                    }
+                }));
+            }
+        }
+        out
+    }
+
+    /// The bullet list that stands for a definition list in CommonMark and
+    /// GFM, and in Pandoc where its own syntax won't do, under an `omega:definitions` comment: each item its terms, a hard
+    /// break between them, then its definitions' blocks.
+    fn marked_list(&self, id: NodeId) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for &item in &self.tree.node(id).children {
+            self.items.set(self.items.get() + 1);
+            let (terms, definitions) = self.definition_item(item);
+            self.items.set(self.items.get() - 1);
+            let terms = terms.join("\\\n");
+            let mut lines: Vec<String> = terms.split('\n').map(str::to_owned).collect();
+            for (n, blocks) in definitions.into_iter().enumerate() {
+                if n > 0 || blocks.is_empty() {
+                    lines.extend([String::new(), decode::DEFINITION.to_owned()]);
+                }
+                if !blocks.is_empty() {
+                    lines.push(String::new());
+                    lines.extend(blocks);
+                }
+            }
+            if !out.is_empty() {
+                out.push(String::new());
+            }
+            out.extend(lines.into_iter().enumerate().map(|(k, line)| {
+                if k == 0 {
+                    format!("- {line}")
+                } else if line.is_empty() {
+                    line
+                } else {
+                    format!("  {line}")
+                }
+            }));
+        }
+        out.splice(0..0, [decode::DEFINITIONS.to_owned(), String::new()]);
         out
     }
 

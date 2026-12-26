@@ -25,6 +25,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::Rst;
 use crate::block::list::enumerator_text;
+use crate::carrier;
 use crate::project::QUOTE_INDENT;
 use crate::text::{is_blank_char, is_trailing_blank};
 
@@ -55,6 +56,10 @@ pub enum Choice {
     QuoteIndent,
     /// How far a literal block is indented from its container.
     CodeIndent,
+    /// How far a definition is indented from its term.
+    DefinitionIndent,
+    /// The spaces on either side of the `:` before a classifier.
+    ClassifierSpace,
     /// How a literal block is introduced: `::` ending the paragraph before
     /// it, ` ::` after the paragraph's text, or a `::` line of its own.
     LiteralMarker,
@@ -81,6 +86,8 @@ pub enum Choice {
     LinkForm,
     /// What stands between a link's text and its address.
     LinkSpace,
+    /// Blanks inside a link's address, which docutils drops.
+    AddressSpace,
 }
 
 impl Choice {
@@ -100,6 +107,8 @@ impl Choice {
             Self::MarkerSpaces => "spaces-after-list-marker",
             Self::QuoteIndent => "quote-indent",
             Self::CodeIndent => "code-indent",
+            Self::DefinitionIndent => "definition-indent",
+            Self::ClassifierSpace => "spaces-around-classifier-colon",
             Self::LiteralMarker => "literal-block-marker",
             Self::LiteralSpace => "literal-block-marker-space",
             Self::EmptyComment => "empty-comment",
@@ -114,6 +123,7 @@ impl Choice {
             Self::EscapedBreak => "escaped-line-ending",
             Self::LinkForm => "link-form",
             Self::LinkSpace => "link-space",
+            Self::AddressSpace => "space-in-link-address",
         }
     }
 }
@@ -324,6 +334,8 @@ struct Walk<'a> {
     /// Where in `out` the content of the current line begins, after the
     /// markers and indentation of its containers.
     content_start: usize,
+    /// Whether a term's line is being written.
+    in_term: bool,
 }
 
 /// What may stand just before a start-string, besides whitespace.
@@ -660,6 +672,7 @@ impl<'a> Walk<'a> {
             markers: BTreeMap::new(),
             table: BTreeMap::new(),
             content_start: 0,
+            in_term: false,
         }
     }
 
@@ -971,7 +984,8 @@ impl<'a> Walk<'a> {
         choice: Choice,
         predicted: Option<usize>,
     ) -> Result<(), Uncovered> {
-        self.lines_of(node, choice, predicted, is_blank_line)
+        self.lines_of(node, choice, predicted, is_blank_line)?;
+        self.check_dropped()
     }
 
     /// [`Walk::blank_lines`], with `blank_line` saying what counts as one.
@@ -1000,7 +1014,7 @@ impl<'a> Walk<'a> {
             self.emit(&text)?;
             self.line_ending(node)?;
         }
-        self.check_dropped()
+        Ok(())
     }
 
     /// The separation before a block: blank lines, and any comment of
@@ -1017,9 +1031,17 @@ impl<'a> Walk<'a> {
             && self.previous_sibling(node).is_some_and(|before| {
                 matches!(
                     self.kind(before),
-                    Kind::BlockQuote | Kind::CodeBlock | Kind::Opaque { .. }
+                    Kind::BlockQuote
+                        | Kind::CodeBlock
+                        | Kind::DefinitionList
+                        | Kind::Opaque { .. }
                 )
-            });
+            })
+            // Two definition lists side by side would be one.
+            || matches!(self.kind(node), Kind::DefinitionList)
+                && self
+                    .previous_sibling(node)
+                    .is_some_and(|before| matches!(self.kind(before), Kind::DefinitionList));
         loop {
             let present = self.choose_at(
                 node,
@@ -1062,6 +1084,7 @@ impl<'a> Walk<'a> {
             self.end_line(node)?;
             // A line of such spacing under the comment is blank to docutils.
             self.lines_of(node, Choice::BlankLines, after, is_spacing_line)?;
+            self.check_dropped()?;
             index += 1;
         }
     }
@@ -1149,10 +1172,11 @@ impl<'a> Walk<'a> {
         match self.kind(node) {
             Kind::Paragraph => self.paragraph(node, code),
             Kind::BlockQuote => self.quote(node),
+            Kind::DefinitionList => self.definition_list(node),
             Kind::CodeBlock => self.code_block(node),
             Kind::ThematicBreak => self.transition(node),
             Kind::Opaque { .. } => self.opaque_block(node),
-            Kind::Math => Err(self.fail("math written as a directive")),
+            Kind::Math => self.math_directive(node),
             Kind::Locked { .. } => Err(self.fail("a locked block")),
             other => Err(self.fail(format!("{other:?} as a block"))),
         }
@@ -1237,6 +1261,145 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// A definition list: each term on its line with its classifiers, and the
+    /// definitions indented under the last (README, "Definition lists").
+    fn definition_list(&mut self, node: usize) -> Result<(), Uncovered> {
+        for (index, item) in self.children[node].clone().into_iter().enumerate() {
+            if index > 0 {
+                self.blank_lines(item, Choice::ListGap, Some(0))?;
+            }
+            let (definitions, line): (Vec<usize>, Vec<usize>) = self.children[item]
+                .iter()
+                .partition(|&&part| *self.kind(part) == Kind::Definition);
+            let starts: Vec<usize> = (0..line.len())
+                .filter(|&n| *self.kind(line[n]) == Kind::Term)
+                .collect();
+            for (n, &from) in starts.iter().enumerate() {
+                let to = starts.get(n + 1).copied().unwrap_or(line.len());
+                if n > 0 {
+                    // The item before this one says that it shares.
+                    self.blank_lines(line[from], Choice::ListGap, Some(0))?;
+                }
+                self.term(&line[from..to])?;
+                if to < line.len() {
+                    self.definition_mark(line[from], carrier::SAME_AS_NEXT)?;
+                }
+            }
+            match definitions.as_slice() {
+                [] => self.definition_mark(item, carrier::NO_DEFINITION)?,
+                definitions => self.definitions(item, definitions)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// The line of a term, the first of `parts`, and its classifiers.
+    fn term(&mut self, parts: &[usize]) -> Result<(), Uncovered> {
+        self.start_line(parts[0], 0, Next::Text)?;
+        for (n, &part) in parts.iter().enumerate() {
+            if n > 0 {
+                for side in ["before", "after"] {
+                    if side == "after" {
+                        self.emit(":")?;
+                    }
+                    let value = self.choose(
+                        part,
+                        Choice::ClassifierSpace,
+                        Value::Layout(" ".to_owned()),
+                        |rest| Some(Value::Layout(run(rest, blank).to_owned())),
+                    )?;
+                    let Value::Layout(space) = value else {
+                        return Err(self.wrong_type());
+                    };
+                    self.emit(&space)?;
+                }
+            }
+            self.in_term = true;
+            self.inlines(part)?;
+            self.in_term = false;
+        }
+        // Blanks and a backslash that the term's text ends before.
+        let at = self.place(parts[0], Choice::EscapedBreak);
+        let escaped = self.choose_at(
+            parts[0],
+            Choice::EscapedBreak,
+            at,
+            Some(Value::Flag(false)),
+            |rest| {
+                let line = line_of(rest).trim_start_matches(blank);
+                Some(Value::Flag(line == "\\"))
+            },
+        )?;
+        if escaped == Value::Flag(true) {
+            let space = self.choose(
+                parts[0],
+                Choice::TrailingSpace,
+                Value::Layout(String::new()),
+                |rest| Some(Value::Layout(run(rest, blank).to_owned())),
+            )?;
+            let Value::Layout(space) = space else {
+                return Err(self.wrong_type());
+            };
+            self.emit(&space)?;
+            self.emit("\\")?;
+        }
+        self.end_line(parts[0])
+    }
+
+    /// How far the body of an item is indented, as a choice of `node`: the
+    /// least of its lines.
+    fn definition_indent(&mut self, node: usize) -> Result<usize, Uncovered> {
+        let outer = self.continuation().len();
+        self.count(node, Choice::DefinitionIndent, Some(4), |rest| {
+            rest.split_inclusive('\n')
+                .map(line_of)
+                .filter(|line| !is_blank_line(line))
+                .map(|line| run(line, blank).len().saturating_sub(outer))
+                .take_while(|&indent| indent > 0)
+                .min()
+                .unwrap_or(0)
+        })
+    }
+
+    /// A body that is only the comment `mark`.
+    fn definition_mark(&mut self, node: usize, mark: &str) -> Result<(), Uncovered> {
+        let width = self.definition_indent(node)?;
+        self.frames.push(Frame::Indent(width));
+        self.start_line(node, 0, Next::Text)?;
+        self.emit(mark)?;
+        self.end_line(node)?;
+        self.frames.pop();
+        Ok(())
+    }
+
+    fn definitions(&mut self, item: usize, definitions: &[usize]) -> Result<(), Uncovered> {
+        let width = self.definition_indent(item)?;
+        self.frames.push(Frame::Indent(width));
+        let between = self.number_set("blank-lines-between-blocks");
+        for (n, &node) in definitions.iter().enumerate() {
+            let empty = self.children[node].is_empty();
+            if empty && definitions.len() == 1 {
+                self.start_line(node, 0, Next::Text)?;
+                self.emit("..")?;
+                self.end_line(node)?;
+            }
+            if n > 0 || (empty && definitions.len() > 1) {
+                if n > 0 {
+                    self.lines_of(node, Choice::BlankLines, between, is_blank_line)?;
+                }
+                self.start_line(node, 0, Next::Text)?;
+                self.emit(carrier::DEFINITION)?;
+                self.end_line(node)?;
+                if !empty {
+                    self.blank_lines(node, Choice::BlankLines, between)?;
+                }
+            }
+            self.blocks(node)?;
+        }
+        self.frames.pop();
+        Ok(())
+    }
+
     fn transition(&mut self, node: usize) -> Result<(), Uncovered> {
         self.start_line(node, 0, Next::Text)?;
         let predicted = match self.style.fixed("transition") {
@@ -1270,6 +1433,32 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// A displayed equation: a `.. math::` line, then the source indented
+    /// under it.
+    fn math_directive(&mut self, node: usize) -> Result<(), Uncovered> {
+        let source = self.attr(node, "source").unwrap_or_default();
+        self.start_line(node, 0, Next::Text)?;
+        self.emit(".. math::")?;
+        self.end_line(node)?;
+        self.blank_lines(node, Choice::BlankLines, Some(1))?;
+        let outer = self.continuation().len();
+        let wanted = source.split('\n').count();
+        let indent = self.count(node, Choice::CodeIndent, Some(3), |rest| {
+            rest.split_inclusive('\n')
+                .take(wanted)
+                .map(|line| run(line_of(line), blank).len())
+                .min()
+                .unwrap_or(0)
+                .saturating_sub(outer)
+        })?;
+        for line in source.split('\n') {
+            self.start_line(node, indent, Next::Starts(line))?;
+            self.emit(line)?;
+            self.end_line(node)?;
+        }
+        Ok(())
+    }
+
     fn code_block(&mut self, node: usize) -> Result<(), Uncovered> {
         let value = self.attr(node, "value").unwrap_or_default();
         if self.attr(node, "language").is_some() {
@@ -1284,13 +1473,15 @@ impl<'a> Walk<'a> {
             Some(how) => how,
             None => {
                 let at = self.place(node, Choice::LiteralMarker);
+                // Its line's prefix is still to be written.
+                let line = self.ahead(self.rest());
                 let value = self.choose_at(
                     node,
                     Choice::LiteralMarker,
                     at,
                     Some(Value::Name("expanded")),
-                    |rest| {
-                        (line_of(rest).trim_end_matches(is_trailing_blank) == "::")
+                    |_| {
+                        (line.trim_end_matches(is_trailing_blank) == "::")
                             .then_some(Value::Name("expanded"))
                     },
                 )?;
@@ -1792,8 +1983,11 @@ impl<'a> Walk<'a> {
         )?;
         if broken == Value::Flag(true) {
             self.emit("\\")?;
-            self.line_ending(node)?;
-            self.start_line(node, 0, Next::Text)?;
+            // A term is one line, so a backslash there ends it.
+            if !self.in_term {
+                self.line_ending(node)?;
+                self.start_line(node, 0, Next::Text)?;
+            }
         }
         Ok(())
     }
@@ -1812,7 +2006,10 @@ impl<'a> Walk<'a> {
             joins: at == 0,
             more: self.more_follows(node),
         };
-        let escape = needs_escape(&before, c, left);
+        // A colon between spaces would start a classifier.
+        let splits =
+            self.in_term && c == ':' && before.since.ends_with(' ') && left[1..].starts_with(' ');
+        let escape = splits || needs_escape(&before, c, left);
         self.spell(node, at, c, escape)
     }
 
@@ -1906,19 +2103,21 @@ impl<'a> Walk<'a> {
                     at,
                     Some(Value::Name("space")),
                     |rest| {
-                        if rest.starts_with(" <") {
-                            Some(Value::Name("space"))
-                        } else {
-                            let line = line_of(rest);
-                            is_blank_line(line).then_some(Value::Name("break"))
+                        let spaces = run(rest, |c| c == ' ').len();
+                        match spaces {
+                            1 if rest.starts_with(" <") => Some(Value::Name("space")),
+                            2.. if rest[spaces..].starts_with('<') => Some(Value::Count(spaces)),
+                            _ => is_blank_line(line_of(rest)).then_some(Value::Name("break")),
                         }
                     },
                 )?;
-                if gap == Value::Name("break") {
-                    self.end_line(node)?;
-                    self.start_line(node, 0, Next::Text)?;
-                } else {
-                    self.emit(" ")?;
+                match gap {
+                    Value::Name("break") => {
+                        self.end_line(node)?;
+                        self.start_line(node, 0, Next::Text)?;
+                    }
+                    Value::Count(spaces) => self.emit(&" ".repeat(spaces))?,
+                    _ => self.emit(" ")?,
                 }
                 self.emit("<")?;
                 self.link_target(node, target)?;
@@ -1942,9 +2141,26 @@ impl<'a> Walk<'a> {
             let Some(c) = target[at..].chars().next() else {
                 break;
             };
+            if !c.is_whitespace() {
+                self.address_space(node, at)?;
+            }
             at += self.spell(node, at, c, c == '\\')?;
         }
-        Ok(())
+        self.address_space(node, at)
+    }
+
+    fn address_space(&mut self, node: usize, at: usize) -> Result<(), Uncovered> {
+        let value = self.choose_at(
+            node,
+            Choice::AddressSpace,
+            at,
+            Some(Value::Layout(String::new())),
+            |rest| Some(Value::Layout(run(rest, blank).to_owned())),
+        )?;
+        let Value::Layout(space) = value else {
+            return Err(self.wrong_type());
+        };
+        self.emit(&space)
     }
 }
 

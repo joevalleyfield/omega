@@ -723,6 +723,14 @@ pub(crate) const TASKS_COMMENT: &str = ".. omega:tasks";
 pub(crate) const TIGHT_COMMENT: &str = ".. omega:tight";
 pub(crate) const LOOSE_COMMENT: &str = ".. omega:loose";
 
+/// The comments in the body of a definition list's item that say what rST's
+/// one term and one definition can't (README, "Definition lists"): the term
+/// shares the next item's definition, the terms have none, and a further
+/// definition starts here.
+pub(crate) const SAME_AS_NEXT: &str = ".. omega:same-as-next";
+pub(crate) const NO_DEFINITION: &str = ".. omega:no-definition";
+pub(crate) const DEFINITION: &str = ".. omega:definition";
+
 /// The checkbox `line` begins with, if it begins with one and has more on the
 /// line: whether it is ticked, and how many bytes the box and the space after
 /// it take.

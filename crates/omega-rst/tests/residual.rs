@@ -313,9 +313,9 @@ fn what_the_walk_cannot_write_refuses_the_document_with_a_line_and_a_reason() {
         ("a\n\n\tb\n", 3, "a tab"),
         ("a\rb\n", 1, "a bare carriage return"),
         (
-            "a\n\n.. math::\n\n   x^2\n",
-            3,
-            "math written as a directive",
+            "a\n\n.. math:: \n\n   x^2\n\n.. omega:math:DISPLAY\n   x$\n",
+            7,
+            "an annotation comment",
         ),
     ] {
         let why = residual(source, &style).unwrap_err();
@@ -347,6 +347,16 @@ fn shapes_that_used_to_be_refused_come_back() {
         "* `W for\n  <h.html>`__\n",
         "`<a.html>`__\n",
         "Text  ::\n\n    x\n",
+        // What a definition list's text shows, and any other text.
+        "`a  <b.html>`__ and `c <sec: d e>`__\n",
+        "a\n\n  - b\n\n  ::\n\n    x\n",
+        "A term \\\n    its definition\n\nA term\\\n    its definition\n",
+        ".. math::\n\n   a\n     b\n\nc\n\n  .. math::\n    x\n",
+        // Definition lists: terms, classifiers, one to a line or spaced.
+        "a : b  :  *c*\n  x\nd \\: e\n     deep\n\n   less\n\nf\n  ::\n\n    x\n",
+        "a\n  .. omega:same-as-next\n\nb\n  .. omega:no-definition\n\nc\n  ..\n",
+        "a\n  x\n\n  .. omega:definition\n\n  y\nb\n  .. omega:definition\n\n  .. omega:definition\n\n  z\n",
+        "- a\n    b\n\n  c\n    - d\n",
     ] {
         read(source);
     }

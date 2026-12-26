@@ -20,7 +20,7 @@ use omega_core::{Embed, Kind, Tree};
 pub use omega_style::residual::{Uncovered, Value};
 use omega_style::{Config, Format, Value as Set};
 
-use crate::{Flavor, Panache};
+use crate::{Flavor, Panache, decode};
 
 /// One node of a document's meaning, as [`Tree::semantic`] gives it: its
 /// depth, kind and attributes, in preorder.
@@ -1047,6 +1047,12 @@ impl<'a> Walk<'a> {
                 Kind::BulletList | Kind::OrderedList => {
                     mark = self.list(node, previous)?;
                 }
+                Kind::DefinitionList => {
+                    // A bullet list after it would join it.
+                    let mark = self.definition_list(node)?;
+                    previous = Some((&Kind::BulletList, mark));
+                    continue;
+                }
                 _ => self.block(node)?,
             }
             previous = Some((kind, mark));
@@ -1286,6 +1292,88 @@ impl<'a> Walk<'a> {
         Ok(mark)
     }
 
+    /// A definition list: the comment that marks it, then a bullet list of the
+    /// terms and definitions (README, "Definition lists").
+    fn definition_list(&mut self, node: usize) -> Result<&'static str, Uncovered> {
+        self.start_line(node, 0, Next::Text)?;
+        self.emit(decode::DEFINITIONS)?;
+        self.end_line(node)?;
+        self.blank_lines(node, Choice::BlankLines, Some(1))?;
+        let names = &["-", "+", "*"];
+        let predicted = self.set(names, Choice::Bullet.name()).map(Value::Name);
+        let at = self.place(node, Choice::Bullet);
+        let line = self.ahead(self.rest());
+        let value = self.choose_at(node, Choice::Bullet, at, predicted, |_| {
+            names
+                .iter()
+                .copied()
+                .find(|&n| line.starts_with(n))
+                .map(Value::Name)
+        })?;
+        let Value::Name(mark) = value else {
+            return Err(self.fail("a kept value of the wrong type"));
+        };
+        for (index, item) in self.children[node].clone().into_iter().enumerate() {
+            if index > 0 {
+                self.blank_lines(item, Choice::ListGap, Some(1))?;
+            }
+            self.frames.push(Frame::Item {
+                node: item,
+                open: false,
+                marker: mark.to_owned(),
+                task: None,
+                width: 0,
+            });
+            self.definition_item(item)?;
+            self.frames.pop();
+        }
+        Ok(mark)
+    }
+
+    fn definition_item(&mut self, item: usize) -> Result<(), Uncovered> {
+        let parts = self.children[item].clone();
+        let mut line = None;
+        let mut definitions = 0;
+        for &part in &parts {
+            match self.kind(part) {
+                Kind::Term => {
+                    if line.is_some() {
+                        self.hard_break(part)?;
+                    }
+                    self.start_line(part, 0, Next::Text)?;
+                    self.inlines(part, part)?;
+                    line = Some(part);
+                }
+                Kind::Classifier => {
+                    self.emit(decode::CLASSIFIER.0)?;
+                    self.emit(decode::CLASSIFIER.1)?;
+                    self.inlines(part, part)?;
+                }
+                _ => {
+                    if let Some(term) = line.take() {
+                        self.end_line(term)?;
+                    }
+                    let empty = self.children[part].is_empty();
+                    self.blank_lines(part, Choice::BlankLines, Some(1))?;
+                    if definitions > 0 || empty {
+                        self.start_line(part, 0, Next::Text)?;
+                        self.emit(decode::DEFINITION)?;
+                        self.end_line(part)?;
+                        if !empty {
+                            self.blank_lines(part, Choice::BlankLines, Some(1))?;
+                        }
+                    }
+                    definitions += 1;
+                    self.blocks(part, false)?;
+                }
+            }
+        }
+        match line {
+            Some(term) => self.end_line(term),
+            None => Ok(()),
+        }
+    }
+
     fn item(&mut self, node: usize, list: List, number: u64, first: bool) -> Result<(), Uncovered> {
         let marker = if list.ordered {
             // The first item's number is the list's start; the style leaves
@@ -1462,6 +1550,38 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// A hard break, with the line ending it takes, as a choice of `node`.
+    fn hard_break(&mut self, node: usize) -> Result<(), Uncovered> {
+        self.space_read(node, Choice::BreakSpace, "", |rest| {
+            let blanks = run(rest, blank);
+            let slash = rest[blanks.len()..].starts_with('\\');
+            if slash { blanks } else { "" }
+        })?;
+        let predicted = self
+            .set(&["backslash", "spaces"], "hard-break")
+            .map(Value::Name);
+        let at = self.place(node, Choice::HardBreak);
+        let value = self.choose_at(node, Choice::HardBreak, at, predicted, |rest| {
+            if rest.starts_with('\\') {
+                return Some(Value::Name("backslash"));
+            }
+            let spaces = run(rest, |c| c == ' ').len();
+            match spaces {
+                0 | 1 => None,
+                // Two is the plain `spaces` spelling.
+                2 => Some(Value::Name("spaces")),
+                n => Some(Value::Count(n)),
+            }
+        })?;
+        match value {
+            Value::Name("backslash") => self.emit("\\")?,
+            Value::Name(_) => self.emit("  ")?,
+            Value::Count(n) => self.emit(&" ".repeat(n))?,
+            _ => return Err(self.fail("a kept value of the wrong type")),
+        }
+        self.line_ending(node)
+    }
+
     fn inline(&mut self, block: usize, node: usize) -> Result<(), Uncovered> {
         match self.kind(node) {
             Kind::Text => {
@@ -1481,34 +1601,7 @@ impl<'a> Walk<'a> {
                 self.emit(mark)
             }
             Kind::HardBreak => {
-                self.space_read(node, Choice::BreakSpace, "", |rest| {
-                    let blanks = run(rest, blank);
-                    let slash = rest[blanks.len()..].starts_with('\\');
-                    if slash { blanks } else { "" }
-                })?;
-                let predicted = self
-                    .set(&["backslash", "spaces"], "hard-break")
-                    .map(Value::Name);
-                let at = self.place(node, Choice::HardBreak);
-                let value = self.choose_at(node, Choice::HardBreak, at, predicted, |rest| {
-                    if rest.starts_with('\\') {
-                        return Some(Value::Name("backslash"));
-                    }
-                    let spaces = run(rest, |c| c == ' ').len();
-                    match spaces {
-                        0 | 1 => None,
-                        // Two is the plain `spaces` spelling.
-                        2 => Some(Value::Name("spaces")),
-                        n => Some(Value::Count(n)),
-                    }
-                })?;
-                match value {
-                    Value::Name("backslash") => self.emit("\\")?,
-                    Value::Name(_) => self.emit("  ")?,
-                    Value::Count(n) => self.emit(&" ".repeat(n))?,
-                    _ => return Err(self.fail("a kept value of the wrong type")),
-                }
-                self.line_ending(node)?;
+                self.hard_break(node)?;
                 let indent = if self.html_block_start_follows(node) {
                     4
                 } else {

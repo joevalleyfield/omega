@@ -91,7 +91,7 @@ fn kept(reading: &Reading, keep_escapes: bool) -> Residual {
         reading
             .meaning
             .iter()
-            .map(|(depth, kind, _)| (*depth, matches!(kind, Kind::ListItem))),
+            .map(|(depth, kind, _)| (*depth, matches!(kind, Kind::ListItem | Kind::Definition))),
     );
     let packed = follows_a_definition(&reading.meaning);
     let nodes = reading

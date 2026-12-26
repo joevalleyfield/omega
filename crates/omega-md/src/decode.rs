@@ -883,14 +883,29 @@ pub(crate) fn decode_link_carrier(target: &str, text: &str) -> Option<Carried> {
 /// An Ω-native annotation on the block after it (a CommonMark+Ω carrier):
 /// `<!-- omega:level N -->` gives a heading a depth past six;
 /// `<!-- omega:enumtype KIND -->` gives an ordered list alphabetic or Roman
-/// numbering.
+/// numbering; `<!-- omega:definitions -->` makes a bullet list a definition
+/// list (README, "Definition lists").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Annotation {
     Level(usize),
     Enumtype(&'static str),
+    Definitions,
 }
 
+/// The comments inside a definition list: what starts another definition in a
+/// marked bullet list, what says in Pandoc's syntax that there is none, and
+/// what stands between terms and before a classifier on a line, with the text
+/// before it that belongs to it.
+pub(crate) const DEFINITIONS: &str = "<!-- omega:definitions -->";
+pub(crate) const DEFINITION: &str = "<!-- omega:definition -->";
+pub(crate) const NO_DEFINITION: &str = "<!-- omega:no-definition -->";
+pub(crate) const TERM: (&str, &str) = (", ", "<!-- omega:term -->");
+pub(crate) const CLASSIFIER: (&str, &str) = (" : ", "<!-- omega:classifier -->");
+
 pub(crate) fn decode_annotation(comment: &str) -> Option<Annotation> {
+    if comment.trim() == DEFINITIONS {
+        return Some(Annotation::Definitions);
+    }
     let body = comment
         .trim()
         .strip_prefix("<!-- omega:")?

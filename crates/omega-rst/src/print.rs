@@ -86,7 +86,7 @@ fn kept(reading: &Reading, keep_indents: bool, keep_escapes: bool) -> Residual {
         reading
             .meaning
             .iter()
-            .map(|(depth, kind, _)| (*depth, matches!(kind, Kind::ListItem))),
+            .map(|(depth, kind, _)| (*depth, matches!(kind, Kind::ListItem | Kind::Definition))),
     );
     let nodes = reading
         .residual
@@ -104,9 +104,13 @@ fn kept(reading: &Reading, keep_indents: bool, keep_escapes: bool) -> Residual {
                         Some(value.clone())
                     }
                     // No style names these, and authors choose them: how far
-                    // literal blocks and quotes are indented, and how items
+                    // literal blocks, quotes and definitions are indented, and how items
                     // are numbered.
-                    Choice::CodeIndent | Choice::QuoteIndent if keep_indents => Some(value.clone()),
+                    Choice::CodeIndent | Choice::QuoteIndent | Choice::DefinitionIndent
+                        if keep_indents =>
+                    {
+                        Some(value.clone())
+                    }
                     Choice::ItemNumber => Some(value.clone()),
                     // `_` names a target and `__` doesn't, which the meaning
                     // leaves out.

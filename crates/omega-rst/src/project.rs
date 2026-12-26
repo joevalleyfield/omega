@@ -20,7 +20,9 @@
 //!   [`crate::carrier`]).
 //! - **Lists** use `- ` and `1.` (honoring `start` and `enumtype`); items
 //!   are separated by blank lines only if some item has several blocks.
-//! - **Block quotes** are indented 4 spaces.
+//! - **Block quotes** are indented 4 spaces, and so are definitions, with a
+//!   blank line between the items of a definition list. Comments hold what
+//!   rST's list can't (README, "Definition lists").
 //! - **Transitions** are `----`, between the blocks of a document or section;
 //!   inside a list item or quote, which can't hold one, a paragraph `\----`.
 //! - **Links** are anonymous embedded URIs, `` `text <url>`__ ``, or the bare
@@ -287,6 +289,7 @@ enum Prev {
     Quote,
     Bullet,
     Ordered,
+    Definitions,
     Break,
     Other,
 }
@@ -391,6 +394,9 @@ pub(crate) fn item_columns(tree: &Tree, id: NodeId, list_column: usize) -> Vec<u
 
 /// The indentation of a block quote's content in the default spelling.
 pub(crate) const QUOTE_INDENT: usize = 4;
+
+/// The indentation of a definition in the default spelling.
+pub(crate) const DEFINITION_INDENT: usize = 4;
 
 /// Whether a list of `count` items numbered from `start` in the kind
 /// `enumtype` names reads back as that kind: past `z` and past 4999
@@ -527,9 +533,9 @@ impl Projector<'_> {
                 let merges = match (prev, class) {
                     (Some(Prev::Paragraph(_) | Prev::Break), Prev::Quote) => false,
                     (Some(_), Prev::Quote) => true,
-                    (Some(Prev::Bullet), Prev::Bullet) | (Some(Prev::Ordered), Prev::Ordered) => {
-                        true
-                    }
+                    (Some(Prev::Bullet), Prev::Bullet)
+                    | (Some(Prev::Ordered), Prev::Ordered)
+                    | (Some(Prev::Definitions), Prev::Definitions) => true,
                     _ => false,
                 };
                 if merges {
@@ -571,6 +577,7 @@ impl Projector<'_> {
             }
             Kind::BulletList => (self.list(id), Prev::Bullet),
             Kind::OrderedList => (self.list(id), Prev::Ordered),
+            Kind::DefinitionList => (self.definition_list(id), Prev::Definitions),
             // A transition is only valid between a document's or a section's
             // blocks; elsewhere it's written as a paragraph of dashes.
             Kind::ThematicBreak if ctx.titles => (vec!["----".to_owned()], Prev::Break),
@@ -771,6 +778,95 @@ impl Projector<'_> {
             out.extend(indent(lines.collect(), width));
         }
         out
+    }
+
+    /// A definition list. rST has one term and one definition to an item, so
+    /// comments say the rest (README, "Definition lists").
+    fn definition_list(&mut self, id: NodeId) -> Vec<String> {
+        let mut out = Vec::new();
+        for item in self.tree.node(id).children.clone() {
+            // Each term's line, its classifiers on it.
+            let mut lines: Vec<String> = Vec::new();
+            let mut definitions = Vec::new();
+            for part in self.tree.node(item).children.clone() {
+                let children = self.tree.node(part).children.clone();
+                match self.tree.node(part).kind {
+                    Kind::Classifier if !lines.is_empty() => {
+                        let line = self.term_line(&children);
+                        let last = lines.last_mut().expect("a term before it");
+                        last.push_str(" : ");
+                        last.push_str(&line);
+                    }
+                    Kind::Term | Kind::Classifier => lines.push(self.term_line(&children)),
+                    _ => definitions.push(children),
+                }
+            }
+            let mut body = self.definition_body(&definitions);
+            let last = lines.len().saturating_sub(1);
+            for (n, line) in lines.into_iter().enumerate() {
+                if !out.is_empty() {
+                    out.push(String::new());
+                }
+                out.push(line);
+                let body = if n < last {
+                    vec![carrier::SAME_AS_NEXT.to_owned()]
+                } else {
+                    std::mem::take(&mut body)
+                };
+                out.extend(indent(body, DEFINITION_INDENT));
+            }
+        }
+        out
+    }
+
+    /// The body of an item: its definitions' blocks, with a comment before
+    /// each one after the first.
+    fn definition_body(&mut self, definitions: &[Vec<NodeId>]) -> Vec<String> {
+        if definitions.is_empty() {
+            return vec![carrier::NO_DEFINITION.to_owned()];
+        }
+        let mut out: Vec<String> = Vec::new();
+        for (n, children) in definitions.iter().enumerate() {
+            let blocks = self.blocks(
+                children,
+                Ctx {
+                    titles: false,
+                    depth: 0,
+                },
+            );
+            if n > 0 || (blocks.is_empty() && definitions.len() > 1) {
+                if !out.is_empty() {
+                    out.push(String::new());
+                }
+                out.push(carrier::DEFINITION.to_owned());
+            }
+            if blocks.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push(String::new());
+            }
+            // A quote's indentation would be the definition's, or the
+            // comment's before it.
+            if children.first().is_some_and(|&c| self.is_indented_quote(c)) {
+                out.extend(["..".to_owned(), String::new()]);
+            }
+            out.extend(blocks);
+        }
+        if out.is_empty() {
+            out.push("..".to_owned());
+        }
+        out
+    }
+
+    /// A term or a classifier: one line, with no ` : ` in it that docutils
+    /// would split it at.
+    fn term_line(&mut self, children: &[NodeId]) -> String {
+        let mut line = self.title_line(children);
+        for colon in crate::block::classifier_colons(&line).into_iter().rev() {
+            line.insert(colon, '\\');
+        }
+        line
     }
 
     /// In a list under a [`carrier::TASKS_COMMENT`], writes `item`'s checkbox

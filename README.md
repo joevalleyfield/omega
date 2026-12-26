@@ -68,7 +68,7 @@ when Node and Chrome are installed.
 
 ## Status
 
-*Observed, 2026-12-23.*
+*Observed, 2026-12-26.*
 
 Both front ends produce lossless concrete syntax trees, and both embed into
 Ω's stage 0 semantic tree (`omega-core`), with sessions and checked structured
@@ -171,13 +171,13 @@ when the server ends is stopped (proposed;
 | Piece | State |
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.38.1, upstream `d6e8eae2` plus six local fixes) | Byte-exact on 22/22 corpus Markdown files, and 136/136 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Observed 2026-12-09: every example of the CommonMark 0.31.2 and GFM 0.29 specs (1,324) prints back in all three flavors, and so does every one of 13,974 distinct real documents in CommonMark and GFM; Pandoc panics on 3 of those (inline punctuation, `inlines/core.rs`), and its inputs of that kind open as [locked blocks](#locked-blocks) (a panic locks the whole file). Against the references over the same documents CommonMark differs in block structure from cmark-gfm in 18: 16 where markdown-it agrees with Ω (a closing tag right after a list item's text) and 2 with lone CR line endings, which Ω does not read as line ends. GFM differs in the same 18, one alert quote, and 17 with front matter or math. Pandoc differs from `pandoc` in 15: raw HTML and rare shapes. Misreadings that print back are known and nothing contains them; among them, lone CR line endings, noted above. Text that fails the checks opens as locked blocks, which doesn't repair the parser. The tests of locked blocks fail the front end by a mark (`omega-md`'s `test-failures` feature) and don't rest on a parser bug; `crates/omega-md/tests/canary.rs` lists the real failures. Measure with `tools/md_parse_check.py` and `tools/spec_examples.py`. See `tasks/open/261126-lossy-markdown-parses.md` and `tasks/open/261013-panache-local-fixes.md`. |
-| rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Directives and roles are opaque; markup inside table cells is not compared yet. |
+| rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Over 243 rST files (these and docutils' own documents, 2026-12-26) the 1,911 definition list items have docutils' terms, classifiers and paragraphs. Directives and roles are opaque; markup inside table cells is not compared yet. |
 | AsciiDoc front end (`omega-adoc`, stage 0, on Ω's fork of `asciidoc-parser` 0.32.0) | Print-back, `omega tree`, `omega sem` and `omega view` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Two-line (man-page-style) headings read as sections through Ω's fork of the parser, which adds that one rule (`tasks/closed/261220-asciidoc-parser-fork.md`): over git's 852 files `omega sem` finds 3,988 section titles, where Asciidoctor counts 3,987 sections, and leaves no file unread. The semantic tree is conservative: most block kinds are opaque; inline markup is read into strong, emphasis, code, links and hard breaks, with attribute references, macros, cross references and the rest opaque piece by piece (`tasks/closed/261221-adoc-inline-structure.md`; measured against Asciidoctor's HTML for git's documentation). No structural oracle yet. `omega view` shows an AsciiDoc file [as Markdown or rST](#asciidoc-in-a-view), read only: over git's 852 files every Markdown view and 851 rST views mean what the document means, with what Ω doesn't read shown as AsciiDoc text (`tasks/closed/261225-view-asciidoc.md`). Every other command refuses an `.adoc` file. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (45 files) and the project's own documents (195 files in all, 2026-12-20). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
 | Writes through a foreign view | A first slice: replace or insert blocks spelled in the other format, both directions. PutGet holds byte for byte for content in the view's own spelling and by meaning otherwise, which is what it promises (see [Writes through a foreign view](#writes-through-a-foreign-view-proposed)). Saving a whole edited view is a first slice too (see [Saving a whole edited view](#saving-a-whole-edited-view-proposed)). |
-| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype`, `set_task`, `shift_heading`, `insert_item` and `insert_sub_item` on blocks in the document, sections, quotes and list items, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
+| Structured writes | `replace`, `delete`, `insert`, `move`, `enclose`, `enclose_section`, `insert_section`, `dissolve`, `nest_item`, `unnest_item`, `split`, `merge`, `retype`, `set_task`, `shift_heading`, `insert_item` and `insert_sub_item` on blocks in the document, sections, quotes, list items and definitions, in both formats. Each write is checked: the session reads the result again and keeps it only if it matches what the operation was meant to produce. The lens laws (GetPut, PutGet) and one law per operation are checks that run over the corpus (`omega_core::laws`). |
 | Math | A `Math` node both front ends read and write; `omega-math` reads and writes LaTeX and Unicode notation as one expression tree (see [Built so far](#built-so-far)). |
 | Block view | Drafted below as **proposed**. The first surface, a web page in `crates/omega-block-view`, calls every operation (`261018-block-view-skeleton`). |
 | Loss codes | `view --as` reports them ([loss codes](#loss-codes)). |
@@ -898,7 +898,7 @@ text), and the titles of `enclose_section` and `insert_section`.
 
 | Name | When |
 |---|---|
-| `Target` | the block is a section or list item |
+| `Target` | the block is a section, a list item or a definition list's item |
 | `Hidden` | the view doesn't show all of the block (step 2) |
 | `Unreadable` | `G`'s front end can't read `g` faithfully |
 | `Empty` | `g` holds no block |
@@ -1446,6 +1446,88 @@ taken as no change, and the rST view dropped every box without saying so.
 - *Known limit* (*inferred*): a structured write that would take a task item
   out from under its comment (a move to another list, say) is refused by the
   check, not rewritten.
+
+### Definition lists
+
+*Decided (cycle)*, 2026-12-26 (`tasks/open/261226-definition-lists.md`; tests in
+`crates/omega-cli/tests/definitions.rs`). A definition list is structure in Ω:
+rST's definition list, Pandoc's, and AsciiDoc's description list (*proposed*:
+still opaque in the AsciiDoc front end). Until then each was one opaque block,
+so a view in another format hid its text or showed its source.
+
+**The model.** A `DefinitionList` holds `DefinitionItem`s. An item holds one or
+more `Term`s, each followed by its `Classifier`s, and then zero or more
+`Definition`s. A term and a classifier hold inline content on one line; a
+definition holds blocks. No one format can say all of this: rST has one term
+with classifiers and one definition, Pandoc one term and several definitions,
+AsciiDoc several terms and at most one definition.
+
+**What each format writes.** Each format's own list, where it has one, and
+marks where its syntax stops:
+
+| | rST | Pandoc Markdown | CommonMark, GFM |
+|---|---|---|---|
+| the list | term, indented body | term, `:   ` body | `<!-- omega:definitions -->` before a bullet list; each item is the terms, then the definition's blocks |
+| several terms | each but the last is an item of its own whose body is `.. omega:same-as-next` | on one line, `, <!-- omega:term -->` between them | on the item's first lines, a hard break between them |
+| a classifier | `term : classifier` | ` : <!-- omega:classifier -->` before it | as in Pandoc |
+| no definition | the body is `.. omega:no-definition` | the body is `<!-- omega:no-definition -->` | an item with only its terms |
+| further definitions | `.. omega:definition` in the body before each | `:   ` again | `<!-- omega:definition -->` in the item before each |
+
+```markdown
+<!-- omega:definitions -->
+
+- `-f`\
+  `--force`
+
+  Force renaming or moving of a file.
+
+- `-n`
+
+  Do nothing; only show what would happen.
+```
+
+- **Why a bullet list in CommonMark.** A renderer shows the terms and their
+  text, with the inline markup working; a comment hides both, and a raw `<dl>`
+  stops Markdown from being read inside it unless blank lines are placed just
+  so. The comment before the list is the form [task lists](#task-items) have in
+  rST. It names no items, so items can be added, removed and edited in a view
+  and saved back.
+- **When the comment applies.** The next block has to be a bullet list whose
+  every item begins with a paragraph (not a checkbox) with no hard break
+  inside other markup. Otherwise the comment is a comment and the list a list.
+  A soft line break in a term reads as a space.
+- **Where Pandoc's own syntax won't do**, the Pandoc view writes the marked
+  bullet list too: on a list marker's line, where a term could be read with the
+  marker as a term of a list before it, and wherever Ω's reader doesn't read the
+  native spelling back as the list (some blocks inside definitions inside other
+  containers). Each list is read back when it is written.
+- **Bytes.** The comment belongs to the list, so deleting or moving the list
+  takes it along. In Pandoc and rST, whose lists have their own syntax, two such lists
+  side by side would join: rST puts its empty comment `..` between them, and
+  the Pandoc view the `omega:definitions` comment.
+- **Empty definitions.** A `:` with nothing after it, or an rST body of nothing
+  but `..`, is a definition with no blocks, which is not the same as no
+  definition. In a CommonMark item, and in an rST body with more than one
+  definition, a comment also comes before an empty first definition.
+- **Spacing.** Which blank lines stand in the list is trivia. The Pandoc view
+  leaves out the blank line between a term and its definition where that
+  is at most one paragraph, and has one otherwise, since `pandoc` runs the
+  paragraphs of a tight definition together. (Whether a Pandoc list is loose is
+  not kept through rST.)
+
+**What stays opaque.** In rST, a list with a term that says nothing (a lone `\`
+on its line). In AsciiDoc, a list with attribute or title lines
+(`[horizontal]`, `[qanda]`), with a directive line between its entries, or with
+more than one marker at a level. Field lists and option lists are other
+constructs, and opaque.
+
+**Writes.** The list is a block like any other: it can be shown, replaced,
+deleted, moved, put through a view and merged. A definition is a container, as
+a list item is, so blocks can be replaced, inserted, deleted and moved in it. A
+whole item can be deleted, unless it is the only one. Terms are not written on
+their own by a command yet (the block view edits their text): replace the list. A
+write through a view replaces the whole list and respells it, as for any other
+list. A write that wouldn't read back as meant is refused, as everywhere.
 
 ### Adding items and sections
 
@@ -2145,8 +2227,9 @@ walk, the entries (a choice of a node at its n-th place) and the three-way
 split of predictions (the style's value, Ω's rule, none) are those above; the
 value and refusal types are shared (`omega_style::residual`). What differs,
 because rST is not Markdown:
-- **Most of an rST document is opaque.** Directives, tables, definition and
-  field lists, comments and roles are 412 of the corpus's 1,921 nodes.
+- **Much of an rST document is opaque.** Directives, tables, field lists,
+  comments and roles are; until 2026-12-26 definition lists were too, and
+  opaque nodes were 412 of the corpus's 1,921.
   The meaning holds each as its text, so the walk writes the lines as given
   and keeps only what surrounds them: each line's indentation against its
   containers (`line-prefix`), trailing spaces and line endings.
@@ -2182,12 +2265,23 @@ because rST is not Markdown:
   else `` `text <address>`_ ``; the anonymous `__` and the address as bare
   phrase text keep a name, and a break between the text and `<` keeps one.
 - **Refused, with the line and the reason:** a tab (the meaning holds it as the
-  spaces docutils reads), a lone carriage return, a math
-  directive and display math, a hard break, a code block with a language
+  spaces docutils reads), a lone carriage return, a hard break, a code block with a language
   (those are written as directives), a task list, an annotation comment of
   Ω's, a title over more than one line, and a block quote that begins a list
   item. Inline `:math:` and the roles, references and substitutions that
   are opaque are written.
+- **Definition lists** (*decided (cycle)*, 2026-12-26,
+  `tasks/open/261226-definition-lists.md`, test
+  `shapes_that_used_to_be_refused_come_back` in each front end's
+  `tests/residual.rs`). In rST a definition is predicted indented 4 columns
+  (`definition-indent`, one for each item), with one space on each side of a
+  classifier's colon (`spaces-around-classifier-colon`), and a ` : ` in a term's
+  text predicted escaped. In CommonMark the marked list's bullet is the style's.
+  The text of such a list used to be opaque, so what a residual couldn't write
+  in it didn't matter. Four shapes in docutils' own documents now would, and
+  are covered instead: a `.. math::` directive, more than one space before a
+  link's address, blanks inside the address (`space-in-link-address`), and `::`
+  that opens a container.
 
 **Measured** (observed, 2026-12-18): under `community-rst`, 17 of the 18 rST
 documents of the corpus and dogfood were given back, 79,306 bytes of text
@@ -2605,6 +2699,10 @@ carrier choices, written so later styles can offer others.*
 
 **rST+Ω task lists** (`omega-rst`): the comment `.. omega:tasks` before a list
 says its items' leading boxes are checkboxes ([task items](#task-items)).
+
+**Definition lists**: the comments that hold what a format's own list can't,
+and CommonMark's marked bullet list, are under [definition
+lists](#definition-lists).
 
 **CommonMark+Ω** (`omega-md`, `project.rs`). All valid CommonMark.
 - **Block carrier:** an HTML comment. The first line names the format and
@@ -3446,9 +3544,9 @@ mismatches.
 | Code block | fenced (info string) or indented | literal block (`::`, quoted or indented); `code` directive with a language | native for literal ↔ indented/fenced. Language: MD info string ↔ docutils `.. code:: lang` ([built](#carriers-implemented-v0)); the rest of the info string: a comment before the block ([built](#carriers-implemented-v0), "Text that has to be in the meaning"). Indentation shared by all lines, tabs, whitespace at the end of a line and blank lines at the ends: proposed above; code of whitespace alone goes to the md block carrier, [Code in rST](#carriers-implemented-v0) |
 | Bullet list | `-` `+` `*` | `-` `+` `*` `•` `‣` `⁃` | native; the bullet character is trivia (and outside a style's fixed choices) |
 | Enumerated list | arabic; `.` or `)`; start number | arabic, alpha, roman; `.` `)` `()`; `#` auto | → MD: alpha/roman and `(1)` have no syntax; arabic list plus an HTML-comment marker naming the enumerator kind |
-| Definition list | none (Pandoc/MyST extension) | native, with classifiers | → MD: open. A raw HTML `<dl>` hides inner Markdown; a structured comment marker plus paragraphs is the leading candidate |
+| Definition list | none (Pandoc/MyST extension) | native, with classifiers | *Built (2026-12-26).* → Pandoc: native. → CommonMark, GFM: a comment `<!-- omega:definitions -->` before a bullet list of terms and definitions ([definition lists](#definition-lists)) |
 | Field list | none (front matter is a flavor extension) | native | → MD: open; same family as definition lists |
-| Option list | none | native | → MD: open; candidate: definition-list carrier |
+| Option list | none | native | → MD: open; candidate: the [definition-list](#definition-lists) form |
 | Line block | none (hard breaks approximate it) | native, nesting by indent | → MD: paragraph with hard breaks plus a marker (nesting via a marker attribute) |
 | Doctest block | none | native | → MD: fenced code with info `pycon` (a TODO in docutils' own parser plans the same) |
 | Table | none in CommonMark core (GFM pipe tables) | grid and simple, spans | → CommonMark: raw HTML table (cell contents become HTML). GFM: pipe tables can't span; spans need a marker or HTML. Open. |
@@ -3538,7 +3636,7 @@ Differences that are only spelling are trivia and are listed after the table.
 | Example, sidebar, open, quote, verse blocks | `====` `****` `--` `____`; `[verse]` | none (quote is `>`) | none (`.. sidebar::`, `.. topic::`, block quote, line block) | → MD, rST: a marker carrier naming the kind. `[verse]` ↔ line block (rST), paragraph with hard breaks (MD). Open. |
 | Bullet list | `*` `**` `***` or `-`; depth by marker repetition | `-` `+` `*`; depth by indentation | `-` `+` `*` `•` `‣` `⁃`; depth by indentation | native; the marker per depth is trivia. |
 | Ordered list | `.` `..` or `1.`; styles `[loweralpha]`, `[start=n]` | arabic, `.` or `)` | arabic, alpha, roman; `#` | the numbering style → MD: an enumerator-kind marker, as for rST. |
-| Description list | `term::` (`:::` nests); horizontal and Q&A styles | none | definition list | native to rST. → MD: same open question as rST definition lists. |
+| Description list | `term::` (`:::` nests); several terms may share a text; horizontal and Q&A styles | none (Pandoc: definition list) | definition list | → rST and Pandoc: native, with a comment where terms share a definition. → CommonMark, GFM: a marked bullet list ([definition lists](#definition-lists)). The horizontal and Q&A styles are opaque. |
 | Checklist | `* [x]` | GFM task list | none (carrier: `.. omega:tasks`) | native to GFM; → rST: the existing task-list carrier. |
 | Callout list | `<1> text` after a listing | none | none | → MD, rST: open. |
 | List continuation | `+` attaches the next block to an item; `--` encloses several | indentation | indentation | native as child blocks; the spelling is trivia (`+`, `--`, or none where the item continues). |
@@ -3901,7 +3999,8 @@ move along two separate axes, and the view keeps them separate:
 ### What it shows
 
 - **Blocks** (proposed). Sections (the title is the label), paragraphs, block
-  quotes, lists and list items, code blocks, thematic breaks and opaque nodes.
+  quotes, lists and list items, definition lists with their entries, terms and
+  definitions, code blocks, thematic breaks and opaque nodes.
   Each shows its ID, kind and attributes. A paragraph or code block also shows
   its text.
 - **Emphasis, links and code spans stay inside their paragraph** (proposed).
@@ -3924,8 +4023,8 @@ move along two separate axes, and the view keeps them separate:
 ### What it can do
 
 *Observed.* These are the only operations the view may call (L9). They take
-IDs, not text positions. A container is the document, a section, a block quote
-or a list item.
+IDs, not text positions. A container is the document, a section, a block quote,
+a list item or a definition.
 
 | Operation | What it does | What it returns |
 |---|---|---|
@@ -4320,8 +4419,10 @@ section doesn't cover.
   scratch copy of the session (`/can`, `/probe`), which is what greys out a
   button and marks every drop zone, and it is fast enough on documents of this
   size (a few milliseconds a try). *Observed in the skeleton.*
-- **V6. Tables, definition lists and directives.** These are opaque in v0, so
-  the view can't edit inside them. Turning a construct from opaque into
+- **V6. Tables and directives.** These are opaque in v0, so
+  the view can't edit inside them. Definition lists were too until 2026-12-26: the
+  view now shows each entry's terms, whose text can be edited in place, and its
+  definitions, which take blocks as a list item does. Turning a construct from opaque into
   something with structure, one at a time, widens what the view can do. Math is the first candidate; see
   [Math expressions](#math-expressions).
 - **V7. The first surface.** Terminal, web or Godot isn't chosen. The first

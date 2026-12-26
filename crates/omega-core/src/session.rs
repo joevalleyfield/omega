@@ -526,7 +526,7 @@ impl<E: Embed> Session<E> {
         if !self.is_block(target) {
             return Err(WriteError::NotABlock(id));
         }
-        // The only child of a quote or a list item would leave an empty
+        // The only child of a quote, list item or definition would leave an empty
         // container; delete the container instead.
         let parent = self.tree.parent(target).expect("a block has a parent");
         let siblings = &self.tree.node(parent).children;
@@ -534,7 +534,12 @@ impl<E: Embed> Session<E> {
         if siblings.len() == 1
             && matches!(
                 self.tree.node(parent).kind,
-                Kind::BlockQuote | Kind::ListItem | Kind::BulletList | Kind::OrderedList
+                Kind::BlockQuote
+                    | Kind::ListItem
+                    | Kind::BulletList
+                    | Kind::OrderedList
+                    | Kind::DefinitionList
+                    | Kind::Definition
             )
         {
             return Err(WriteError::Inexpressible(id));
@@ -1750,7 +1755,10 @@ impl<E: Embed> Session<E> {
             let kind = &self.tree.node(n).kind;
             if !self.is_block(n)
                 || self.tree.parent(n) != Some(parent)
-                || matches!(kind, Kind::Section { .. } | Kind::ListItem)
+                || matches!(
+                    kind,
+                    Kind::Section { .. } | Kind::ListItem | Kind::DefinitionItem
+                )
             {
                 return Err(WriteError::NotABlock(i));
             }
@@ -2687,11 +2695,15 @@ impl<E: Embed> Session<E> {
     }
 
     /// A node whose children are blocks: the document, a section, a block
-    /// quote or a list item.
+    /// quote, a list item or a definition.
     fn is_container(&self, node: NodeId) -> bool {
         matches!(
             self.tree.node(node).kind,
-            Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+            Kind::Document
+                | Kind::Section { .. }
+                | Kind::BlockQuote
+                | Kind::ListItem
+                | Kind::Definition
         )
     }
 
@@ -3142,7 +3154,8 @@ impl<E: Embed> Session<E> {
     }
 
     /// Whether `node` is a block among blocks: the kinds that stand alone in
-    /// a container (the document, a section, a quote or a list item).
+    /// a container (the document, a section, a quote, a list item or a
+    /// definition), and the items of lists.
     fn is_block(&self, node: NodeId) -> bool {
         let kind = &self.tree.node(node).kind;
         let Some(parent) = self.tree.parent(node) else {
@@ -3157,6 +3170,8 @@ impl<E: Embed> Session<E> {
                 | Kind::BulletList
                 | Kind::OrderedList
                 | Kind::ListItem
+                | Kind::DefinitionList
+                | Kind::DefinitionItem
                 | Kind::CodeBlock
                 | Kind::ThematicBreak
                 | Kind::Locked { .. }
@@ -3169,6 +3184,8 @@ impl<E: Embed> Session<E> {
                 | Kind::ListItem
                 | Kind::BulletList
                 | Kind::OrderedList
+                | Kind::DefinitionList
+                | Kind::Definition
         )
     }
 

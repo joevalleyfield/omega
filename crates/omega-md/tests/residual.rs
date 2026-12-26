@@ -273,6 +273,11 @@ fn an_uncovered_construct_refuses_the_document() {
 #[test]
 fn shapes_that_used_to_be_refused_come_back() {
     for source in [
+        // Definition lists: terms, classifiers, several definitions or none.
+        "<!-- omega:definitions -->\n\n- a\n\n  x\n\n- b  \n  *c*\n\n  y\n\n  - z\n",
+        "<!-- omega:definitions -->\n* a : <!-- omega:classifier -->b\\\n  c\n* d\n\n- e\n",
+        "> <!-- omega:definitions -->\n>\n> + a\n>\n>   <!-- omega:definition -->\n>\n>   \
+         <!-- omega:definition -->\n>\n>   b\n",
         // Indented code whose first line is indented further, or is a fence.
         "a\n\n        x\n    y\n",
         "    ```\n    x\n\n        y\n",

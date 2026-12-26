@@ -492,11 +492,7 @@ impl Parser<'_, '_> {
         let row = self.rows[i];
         // docutils inline-parses the whole line, then splits classifiers
         // off in the plain text between inline constructs.
-        let found = crate::inline::parse(&[(row.body_at, row.body)]);
-        let protected: Vec<Range<usize>> = found
-            .iter()
-            .map(|c| c.range().start - row.body_at..c.range().end - row.body_at)
-            .collect();
+        let (found, protected) = term_inline(row.body_at, row.body);
         let mut inline = found.into_iter().peekable();
         let mut out = Vec::new();
         let mut start = row.start;
@@ -724,6 +720,27 @@ fn attribution_end(rows: &[Row<'_>], start: usize) -> Option<usize> {
         }
     }
     Some(rows.len())
+}
+
+/// The inline constructs of a term's line, whose text starts at `at`, and
+/// where in the line they stand.
+fn term_inline(at: usize, line: &str) -> (Vec<Child>, Vec<Range<usize>>) {
+    let found = crate::inline::parse(&[(at, line)]);
+    let protected = found
+        .iter()
+        .map(|c| c.range().start - at..c.range().end - at)
+        .collect();
+    (found, protected)
+}
+
+/// The byte offsets of the colons that split `line`, a term's line, into a
+/// term and classifiers.
+pub(crate) fn classifier_colons(line: &str) -> Vec<usize> {
+    let (_, protected) = term_inline(0, line);
+    classifier_delimiters(line, &protected)
+        .into_iter()
+        .map(|(_, colon, _)| colon)
+        .collect()
 }
 
 /// Classifier delimiters ` +: +` in a definition-list term, as `(spaces

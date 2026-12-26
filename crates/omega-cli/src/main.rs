@@ -678,7 +678,10 @@ fn row_excerpt(
         | Kind::BlockQuote
         | Kind::BulletList
         | Kind::OrderedList
-        | Kind::ListItem => return String::new(),
+        | Kind::ListItem
+        | Kind::DefinitionList
+        | Kind::DefinitionItem
+        | Kind::Definition => return String::new(),
         _ => {}
     }
     let mut bytes: Vec<u8> = Vec::new();

@@ -198,6 +198,14 @@ fn corpus(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Found by the generated documents below (2026-12-26): in a tight list item
+/// that holds a list, Ω's Pandoc reader took a comment right after code for a
+/// paragraph.
+#[test]
+fn a_comment_after_code_in_a_list_item_stays_a_comment() {
+    assert_kept("* one\n** two\n\n  code\n\nifdef::x[]\n");
+}
+
 #[test]
 fn every_corpus_document_keeps_its_meaning() {
     for entry in std::fs::read_dir(corpus("")).unwrap() {

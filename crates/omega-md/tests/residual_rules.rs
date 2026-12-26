@@ -19,6 +19,9 @@ const PROBES: &[&str] = &[
     "> A quote\n> over two lines\n\n---\n\nAfter.\n",
     "A [link](https://example.com), <https://example.com> and a\\* star.\n",
     "An \\`escape\\`, snake_case, \\_x\\_ and 2 * 3.\n\\# not a heading\n\n- \\- not a list\n",
+    // Added 2026-12-26; what the writer gives for the others is as it was.
+    "<!-- omega:definitions -->\n\n* One : <!-- omega:classifier -->*kind*\n\n  Text.\n\n* Two\\\n  \
+     Three\n\n  a\n\n  <!-- omega:definition -->\n\n  b\n\n- list\n",
 ];
 
 fn style() -> Config {
@@ -55,7 +58,7 @@ fn the_writers_rules_are_pinned() {
     let print = fingerprint(written.iter().map(String::as_str));
     assert_eq!(
         (RULES, print.as_str()),
-        ("commonmark-2", "c93f9fd914343d79"),
+        ("commonmark-2", "c39b9a79fdcc54f1"),
         "the writer's predictions changed: give RULES a new value and pin the new print"
     );
 }

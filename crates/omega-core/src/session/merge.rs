@@ -309,6 +309,9 @@ fn is_container(kind: &Kind) -> bool {
             | Kind::BulletList
             | Kind::OrderedList
             | Kind::ListItem
+            | Kind::DefinitionList
+            | Kind::DefinitionItem
+            | Kind::Definition
     )
 }
 
