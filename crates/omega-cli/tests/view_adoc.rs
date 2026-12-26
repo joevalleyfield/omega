@@ -101,17 +101,40 @@ fn an_opaque_in_a_sentence_reads_as_its_source() {
 
 #[test]
 fn a_block_asciidoc_shows_is_shown() {
-    let source = "== Options\n\n`-n`::\n\tDry run.\n\n.Titled\n----\n```\n-->\n----\n";
+    let source =
+        "== Options\n\n[horizontal]\n`-n`::\n\tDry run.\n\n.Titled\n----\n```\n-->\n----\n";
     assert_eq!(
         md(source),
-        "## Options\n\n```omega:adoc:LIST\n`-n`::\n\tDry run.\n```\n\n\
+        "## Options\n\n```omega:adoc:LIST\n[horizontal]\n`-n`::\n\tDry run.\n```\n\n\
          ````omega:adoc:LISTING_BLOCK\n.Titled\n----\n```\n-->\n----\n````\n"
     );
     assert_eq!(
         rst(source),
         ".. omega:level 2\n\nOptions\n=======\n\n\
-         .. omega:shown adoc LIST\n\n::\n\n   `-n`::\n   \tDry run.\n\n\
+         .. omega:shown adoc LIST\n\n::\n\n   [horizontal]\n   `-n`::\n   \tDry run.\n\n\
          .. omega:shown adoc LISTING_BLOCK\n\n::\n\n   .Titled\n   ----\n   ```\n   -->\n   ----\n"
+    );
+    assert_kept(source);
+}
+
+/// The options of a manual page: two terms of one text, and an attached block.
+#[test]
+fn a_description_list_is_a_list_in_every_view() {
+    let source = "`-n`::\n`--dry-run`::\n\tDo nothing.\n+\n----\nx\n----\n\nlinkgit:a[1]:: See.\n";
+    assert_eq!(
+        md(source),
+        "<!-- omega:definitions -->\n\n- `-n`\\\n  `--dry-run`\n\n  Do nothing.\n\n  ```\n  x\n  ```\n\n\
+         - [linkgit:a\\[1\\]](omega:adoc:MACRO)\n\n  See.\n"
+    );
+    assert_eq!(
+        view(Adoc, source, &Pandoc),
+        "`-n`, <!-- omega:term -->`--dry-run`\n:   Do nothing.\n\n    ```\n    x\n    ```\n\n\
+         [linkgit:a\\[1\\]](omega:adoc:MACRO)\n:   See.\n"
+    );
+    assert_eq!(
+        rst(source),
+        ".. role:: omega-adoc\n\n``-n``\n    .. omega:same-as-next\n\n``--dry-run``\n    \
+         Do nothing. ::\n\n        x\n\n:omega-adoc:`MACRO linkgit:a[1]`\n    See.\n"
     );
     assert_kept(source);
 }
@@ -136,16 +159,16 @@ fn a_block_asciidoc_does_not_show_stays_in_a_comment() {
 
 #[test]
 fn a_shown_block_keeps_its_line_endings() {
-    let source = "a::\r\n  b\r\n\r\nx\r\n";
+    let source = "[horizontal]\r\na::\r\n  b\r\n\r\nx\r\n";
     let text = md(source);
     assert!(
-        text.starts_with("```omega:adoc:LIST:crlf\na::\n  b\n```\n"),
+        text.starts_with("```omega:adoc:LIST:crlf\n[horizontal]\na::\n  b\n```\n"),
         "{text:?}"
     );
     assert!(rst(source).starts_with(".. omega:shown adoc LIST crlf\n"));
     assert_kept(source);
     // Mixed endings: the comment in Markdown, escapes in rST.
-    let source = "a::\r\n  b\n  c\n\nx\n";
+    let source = "[horizontal]\r\na::\r\n  b\n  c\n\nx\n";
     assert!(md(source).starts_with("<!-- omega:adoc LIST\n"));
     assert_kept(source);
 }
@@ -270,6 +293,10 @@ const BLOCKS: &[&str] = &[
     ". one\n.. deep\n. two",
     "* [x] done\n* [ ] open",
     "term:: definition\n  more",
+    "a::\n b : c::\n  def\n+\n  literal\n+\n* x\n\nd;;",
+    "a:: x\nb::: y\nc:::\n\nd::\n+\n|===\n| t\n|===",
+    "[horizontal]\nh:: x",
+    "[[i]]\na:: b\nifdef::x[]\nc:: d",
     "[source,sh]\n----\nx\n----",
     ".T\n----\nx\n\ny\n----",
     "====\n* x\n====",

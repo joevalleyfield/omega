@@ -39,9 +39,11 @@
 //!   measured, so such blocks stay opaque).
 //! - **Lists**: bullet lists (one marker throughout; `[x]`, `[*]` and `[ ]`
 //!   checkboxes become `task`) and ordered lists numbered `.` or from `1.`.
-//!   Description, callout and other numbered lists, and lists with attribute
-//!   lines or a directive line between items, are opaque. List continuation
-//!   lines (`+`) are trivia.
+//!   Callout and other numbered lists, and lists with attribute lines or a
+//!   directive line between items, are opaque. Anchor lines above a list are
+//!   an opaque before it. List continuation lines (`+`) are trivia.
+//! - **Description lists** with one marker throughout are definition lists; an
+//!   entry with nothing after its marker shares the next one's text.
 //! - **Block quotes**: `____` delimited, with no attribute line.
 //! - **Directive lines** are `DIRECTIVE` opaques where they stand between
 //!   blocks.
@@ -634,7 +636,7 @@ impl Embedder<'_> {
 
     fn block(&mut self, parent: NodeId, node: &SyntaxNode) {
         match node.kind() {
-            SyntaxKind::PARAGRAPH => self.paragraph(parent, node),
+            SyntaxKind::PARAGRAPH => self.paragraph(parent, node, false),
             SyntaxKind::SECTION => self.section(parent, node),
             SyntaxKind::LIST => self.list(parent, node),
             SyntaxKind::LISTING_BLOCK | SyntaxKind::LITERAL_BLOCK => self.verbatim(parent, node),
@@ -657,7 +659,9 @@ impl Embedder<'_> {
             .any(|n| n.kind() == SyntaxKind::DIRECTIVE)
     }
 
-    fn paragraph(&mut self, parent: NodeId, node: &SyntaxNode) {
+    /// A paragraph. `text` says that it is an entry's own text, whose
+    /// indentation is layout and doesn't make it literal.
+    fn paragraph(&mut self, parent: NodeId, node: &SyntaxNode, text: bool) {
         let range = node_range(node);
         let lines = self.lines_in(&(range.start..range.end));
         let first = self.line_at(range.start);
@@ -674,7 +678,7 @@ impl Embedder<'_> {
             self.opaque_node(parent, node);
             return;
         }
-        if range.start == first.start && head.starts_with([' ', '\t']) {
+        if !text && range.start == first.start && head.starts_with([' ', '\t']) {
             self.literal_paragraph(parent, node);
             return;
         }
@@ -811,17 +815,28 @@ impl Embedder<'_> {
     }
 
     fn list(&mut self, parent: NodeId, node: &SyntaxNode) {
-        let range = node_range(node);
+        let mut range = node_range(node);
+        // Anchor lines above the list are an opaque before it, as above a
+        // section's title. Other attribute lines can change what it is.
+        let lead = self
+            .lines_in(&range)
+            .iter()
+            .take_while(|l| anchor_line(l.content(self.source)))
+            .last()
+            .map(|l| l.end);
         let items: Vec<SyntaxNode> = node
             .children()
             .filter(|c| c.kind() != SyntaxKind::BLANK_LINE)
             .collect();
         let well_formed = !items.is_empty()
             && items.iter().all(|i| i.kind() == SyntaxKind::LIST_ITEM)
-            && node_range(&items[0]).start == range.start
-            && !node
-                .children_with_tokens()
-                .any(|e| e.as_token().is_some_and(|t| t.kind() == SyntaxKind::TEXT));
+            && node_range(&items[0]).start == lead.unwrap_or(range.start)
+            && !node.children_with_tokens().any(|e| {
+                e.as_token().is_some_and(|t| {
+                    t.kind() == SyntaxKind::TEXT
+                        && lead.is_none_or(|end| usize::from(t.text_range().start()) >= end)
+                })
+            });
         let markers: Vec<&str> = items
             .iter()
             .map(|item| {
@@ -831,6 +846,7 @@ impl Embedder<'_> {
                 content.split([' ', '\t']).next().unwrap_or("")
             })
             .collect();
+        let terms = well_formed.then(|| self.terms(&items)).flatten();
         let same = markers.windows(2).all(|w| w[0] == w[1]);
         let kind = if !well_formed {
             None
@@ -846,10 +862,19 @@ impl Embedder<'_> {
         } else {
             None
         };
-        let Some(kind) = kind else {
-            self.opaque_node(parent, node);
-            return;
+        let kind = match (kind, terms) {
+            (Some(kind), _) => kind,
+            (None, Some(terms)) => {
+                self.anchors(parent, lead, &mut range);
+                self.description_list(parent, range, &items, &terms);
+                return;
+            }
+            (None, None) => {
+                self.opaque_node(parent, node);
+                return;
+            }
         };
+        self.anchors(parent, lead, &mut range);
         let bullets = kind == Kind::BulletList;
         let ordered = kind == Kind::OrderedList;
         let list = self.tree.push(parent, kind, vec![range]);
@@ -858,6 +883,79 @@ impl Embedder<'_> {
         }
         for item in &items {
             self.item(list, item, bullets);
+        }
+    }
+
+    fn anchors(&mut self, parent: NodeId, lead: Option<usize>, range: &mut Range<usize>) {
+        if let Some(end) = lead {
+            self.opaque(parent, "BLOCK_ATTRIBUTES", range.start..end);
+            range.start = end;
+        }
+    }
+
+    /// For the entries of a description list: where each one's term is, and
+    /// where the text after its marker begins. `None` if some item isn't an
+    /// entry, or the entries have more than one marker.
+    fn terms(&self, items: &[SyntaxNode]) -> Option<Vec<(Range<usize>, usize)>> {
+        let mut marker = None;
+        items
+            .iter()
+            .map(|item| {
+                let line = item
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == SyntaxKind::TEXT)?;
+                let at = range(&NodeOrToken::Token(line.clone()));
+                let text = line.text().trim_end();
+                let own = ["::::", ":::", "::", ";;"]
+                    .into_iter()
+                    .find(|m| text.ends_with(m))?;
+                let term = text[..text.len() - own.len()].trim_end();
+                (*marker.get_or_insert(own) == own && !term.trim().is_empty())
+                    .then(|| (at.start..at.start + term.len(), at.end))
+            })
+            .collect()
+    }
+
+    /// A description list. An entry with nothing after its marker shares what
+    /// the next one says, as in Asciidoctor; the last one says nothing.
+    fn description_list(
+        &mut self,
+        parent: NodeId,
+        range: Range<usize>,
+        entries: &[SyntaxNode],
+        terms: &[(Range<usize>, usize)],
+    ) {
+        let list = self.tree.push(parent, Kind::DefinitionList, vec![range]);
+        let mut from = 0;
+        for (n, (entry, (_, after))) in entries.iter().zip(terms).enumerate() {
+            let held = self.items(entry, *after, &|text| text == "+");
+            if held.is_empty() && n + 1 < entries.len() {
+                continue;
+            }
+            let span = node_range(&entries[from]).start..node_range(entry).end;
+            let item = self.tree.push(list, Kind::DefinitionItem, vec![span]);
+            for (term, _) in &terms[from..=n] {
+                let id = self.tree.push(item, Kind::Term, vec![term.clone()]);
+                self.inline(id, term.clone());
+            }
+            if let (Some(first), Some(last)) = (held.first(), held.last()) {
+                let span = first.range().start..last.range().end;
+                let id = self.tree.push(item, Kind::Definition, vec![span.clone()]);
+                // The text of the entry, on the marker's line or under it. After
+                // a `+` it is an attached block.
+                let own = match first {
+                    Item::Node(node) if node.kind() == SyntaxKind::PARAGRAPH => {
+                        self.source[*after..span.start].trim().is_empty()
+                    }
+                    _ => false,
+                };
+                if let (true, Item::Node(node)) = (own, first) {
+                    self.paragraph(id, node, true);
+                }
+                self.emit(id, &held[usize::from(own)..]);
+            }
+            from = n + 1;
         }
     }
 
@@ -907,6 +1005,14 @@ impl Embedder<'_> {
         let items = self.items(node, first.end, &|text| text == open);
         self.emit(quote, &items);
     }
+}
+
+/// Whether `line` is a block anchor, `[[id]]` or `[[id,text]]`, alone.
+fn anchor_line(line: &str) -> bool {
+    line.trim_end()
+        .strip_prefix("[[")
+        .and_then(|l| l.strip_suffix("]]"))
+        .is_some_and(|id| !id.is_empty() && !id.contains(['[', ']']))
 }
 
 /// A code block's value from its lines, each ending in `\n`; `None` where
@@ -1152,10 +1258,87 @@ Opaque:LISTING_BLOCK
     }
 
     #[test]
+    fn a_description_list_is_a_definition_list() {
+        // Entries with no text share the next one's, blank line or not. The
+        // text under a marker is text however it is indented; a block after a
+        // `+` is itself.
+        assert_eq!(
+            sem(
+                "`-f`::\n--force::\n\tForce *it*.\n\nb:: c\n+\n  literal\n\nin::: deep\n\nd::\n\ne::\n* x\n\nlast::\n"
+            ),
+            "\
+DefinitionList
+  DefinitionItem
+    Term
+      InlineCode value=\"-f\"
+    Term
+      Text value=\"--force\"
+    Definition
+      Paragraph
+        Text value=\"Force \"
+        Strong
+          Text value=\"it\"
+        Text value=\".\"
+  DefinitionItem
+    Term
+      Text value=\"b\"
+    Definition
+      Paragraph
+        Text value=\"c\"
+      CodeBlock value=\"literal\\n\"
+      DefinitionList
+        DefinitionItem
+          Term
+            Text value=\"in\"
+          Definition
+            Paragraph
+              Text value=\"deep\"
+  DefinitionItem
+    Term
+      Text value=\"d\"
+    Term
+      Text value=\"e\"
+    Definition
+      BulletList
+        ListItem
+          Paragraph
+            Text value=\"x\"
+  DefinitionItem
+    Term
+      Text value=\"last\"
+"
+        );
+        // An anchor above the list stands before it.
+        assert_eq!(
+            sem("[[id]]\na:: b\n\n//\n[[id]]\n* c\n"),
+            "\
+Opaque:BLOCK_ATTRIBUTES
+DefinitionList
+  DefinitionItem
+    Term
+      Text value=\"a\"
+    Definition
+      Paragraph
+        Text value=\"b\"
+Opaque:COMMENT
+Opaque:BLOCK_ATTRIBUTES
+BulletList
+  ListItem
+    Paragraph
+      Text value=\"c\"
+"
+        );
+        // Another layout or a directive between entries keeps it opaque.
+        assert_eq!(sem("[horizontal]\na:: b\n"), "Opaque:LIST\n");
+        assert_eq!(sem(".T\na:: b\n"), "Opaque:LIST\n");
+        assert!(sem("a:: b\nifdef::x[]\nc:: d\nendif::[]\n").starts_with("Opaque:LIST\n"));
+    }
+
+    #[test]
     fn lists() {
         assert_eq!(
             sem(
-                "* a\n** b\n* c\n+\nmore\n\n//\n. one\n. two\n\n//\n- [x] done\n- [ ] open\n\n//\nterm:: def\n"
+                "* a\n** b\n* c\n+\nmore\n\n//\n. one\n. two\n\n//\n- [x] done\n- [ ] open\n\n//\n<1> callout\n"
             ),
             "\
 BulletList

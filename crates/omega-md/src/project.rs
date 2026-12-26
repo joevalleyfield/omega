@@ -308,10 +308,12 @@ impl Writer<'_> {
         // To Pandoc a comment right after text is part of the text, and Ω's
         // reader takes one after code in a list item for a paragraph where a
         // list came before the code.
-        let shown = matches!(&next.kind, Kind::Opaque { format, kind }
-            if omega_core::shown_in_views(format, kind, &self.tree.raw(id, self.source)));
-        if self.dollars && !self.gfm && comment(id) && !shown {
-            return comment(before);
+        let shown = |id: NodeId| {
+            matches!(&self.tree.node(id).kind, Kind::Opaque { format, kind }
+                if omega_core::shown_in_views(format, kind, &self.tree.raw(id, self.source)))
+        };
+        if self.dollars && !self.gfm && comment(id) && !shown(id) {
+            return comment(before) && !shown(before);
         }
         if comment(id) || (next.kind == Kind::Paragraph && comment(before)) {
             return true;

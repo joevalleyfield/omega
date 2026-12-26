@@ -901,7 +901,6 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
-- **[`261226-definition-lists`]** Acceptance criteria: The model has definition lists: items with one or more terms (inline content), rST's classifiers, and zero or more definitions (b...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -929,12 +928,11 @@ Markdown round trips).
   - `261205-rst-view-silent-meaning-changes`: Each cause below is either fixed (an escape hatch carries it), or reported with a loss code, or listed as a known mismatch with its reason, as the cor... (depends on `261012-cross-format-projection`; related `261204-spec-examples-as-oracle`, `261129-foreign-view-writes`, `261130-rst-code-text-lost`, `261126-lossy-markdown-parses`)
   - `261209-pandoc-list-boundaries-in-parser`: The parser's list boundaries and first markers agree with `pandoc` for fancy lists, or the difference is recorded as a deliberate one. (related `261208-pandoc-fancy-lists-read-as-bullets`)
   - `261214-save-whole-edited-view`: A command and a `Session` operation that take the document and the edited whole view text, align the view's blocks old against edited, and apply `put`... (related `261129-foreign-view-writes`)
-  - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261220-omega-adoc-sem`, `261221-adoc-inline-structure`, `261225-view-asciidoc`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
+  - `261218-asciidoc-third-format`: The README states AsciiDoc's place in Ω: mismatch-matrix rows against Markdown and rST, escape-hatch encodings, loss codes (`adoc/...`) and open quest... (related `261218-choose-asciidoc-parser`, `261220-omega-adoc-stage-0`, `261220-omega-adoc-sem`, `261221-adoc-inline-structure`, `261225-view-asciidoc`, `261226-definition-lists`, `261011-omega-rst-parser`, `261011-choose-rst-concrete-syntax-parser`)
   - `261221-egress-audit-gate`: No push happens without that examination. The user's words: "I don't want pushing to be more automatic than checking if what we're pushing is appropri... (depends on `261221-pin-parser-forks`)
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
-  - `261226-definition-lists`: Acceptance criteria: The model has definition lists: items with one or more terms (inline content), rST's classifiers, and zero or more definitions (b... (depends on `261225-view-asciidoc`; related `261218-asciidoc-third-format`, `261216-task-item-checkbox-state`, `261012-cross-format-projection`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -946,6 +944,7 @@ Markdown round trips).
 ## 3. Recent Closures
 
 <!-- WORKBOARD:CLOSED:START -->
+- **[`261226-definition-lists`]** Slice 1 (2026-12-26; rST, Pandoc, CommonMark and GFM; before is commit 2cc67acb, over the same files):
 - **[`261225-view-asciidoc`]** - Tests: `crates/omega-cli/tests/view_adoc.rs` (native constructs in both views; an opaque in a sentence, over lines and
 - **[`261224-views-drop-list-spacing-and-link-names`]** A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write.
 - **[`261224-three-way-merge`]** *Observed*, 2026-12-24, `merge3`, `save-view --base` and `merge-driver`:
@@ -955,5 +954,4 @@ Markdown round trips).
 - **[`261224-headings-through-views`]** *Observed*, 2026-12-24:
 - **[`261224-append-skips-merge-check`]** *Observed*, 2026-12-25:
 - **[`261222-residual-refused-shapes`]** `cargo run --release -p omega-cli --example residual_sweep -- DIR...`; `scripts/check.sh`.
-- **[`261222-md-text-missing-from-meaning`]** Every row of the first table is either held in the meaning and carried through rST and back, or reported with a stable loss code.
 <!-- WORKBOARD:CLOSED:END -->

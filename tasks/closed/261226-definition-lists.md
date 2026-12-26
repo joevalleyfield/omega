@@ -62,7 +62,38 @@ Slice 1 (2026-12-26; rST, Pandoc, CommonMark and GFM; before is commit 2cc67acb,
 - `merge3` of two edits to different entries of one list: refused before ("both sides changed this"), merged now.
 
 - Block view: a definition list shows its entries, terms, classifiers and definitions; a term's text is edited in place, checked as a block's is (`a_definition_list_shows_its_terms_and_takes_edits_inside` in `crates/omega-block-view/tests/wire.rs`; a screenshot of a small rST file read by the engineer).
-- `scripts/check.sh` (2026-12-26): every step passes; the page test (54 passed) ran by itself outside the command sandbox, where Chrome can't start.
+- `scripts/check.sh` (2026-12-26): every step passes, 1,471 tests; the page test (54 passed) ran by itself outside the command sandbox, where Chrome can't start.
+
+Slice 2 (2026-12-26; AsciiDoc). git's documentation is 2.56.1's 868 `.adoc` files, installed on this machine; earlier tasks measured 2.53.0's 852, no longer there, so "before" was measured again.
+- Tests: `a_description_list_is_a_definition_list` in `crates/omega-adoc/src/embed.rs`, `a_description_list_is_a_list_in_every_view` in `crates/omega-cli/tests/view_adoc.rs`, and description lists of five shapes among the generated documents there (2,000 a run, 40,000 once).
+- Opaque description lists: 475 before, 32 after (31 with a directive line between entries, 1 with an attribute line). 471 lists with 3,175 entries read, nested ones included. Opaque lists of every kind: 487 before, 71 after; the other 39 are callout and otherwise numbered lists, most of them inside description lists and so not counted before. Lines of the files that are inside opaque lists: 29,306 of 138,092 before, 5,868 after.
+- Views that mean what the document means: 868 of 868 in each Markdown flavor and 867 in rST, before and after; corpus 6 of 6. The one is still `RelNotes/2.3.0.adoc` (U+3000 at a line's end).
+- Asciidoctor 2.0.26's HTML, for the 222 pages that have it (throwaway script): 2,616 of 2,616 entries have the page's terms, grouped the same and with a text or none alike; 2,595 texts begin the same, and the other 21 begin with a `linkgit:` macro, which the page shows as a name.
+- `tools/adoc_inline_oracle.py`: 7,529 paragraphs compared before, 10,647 after; exact 6,218 and 8,642; not found for a reason other than `compat-mode` 40 and 45.
+- docutils reports nothing at warning level or above on any of the 868 rST views. `pandoc` finds the entries Ω reads in 207 of the 209 Pandoc views that hold a list; the other two have a list in the marked form.
+- Operator read: `git-mv`, `git-stash`, `git-push` and `technical/bitmap-format` as Markdown, `git-mv` as rST. An option list reads as one: from `git-mv.adoc`,
+
+  ```markdown
+  <!-- omega:definitions -->
+
+  - `-f`\
+    `--force`
+
+    Force renaming or moving of a file even if the \<destination> exists.
+  ```
+
+  in CommonMark, `` `-f`, <!-- omega:term -->`--force` `` over `:   Force renaming …` in Pandoc, and in rST
+
+  ```rst
+  ``-f``
+      .. omega:same-as-next
+
+  ``--force``
+      Force renaming or moving of a file even if the <destination> exists.
+  ```
+
+  In a browser the rST form has an empty definition between the two terms.
+- `scripts/check.sh` (2026-12-26): every step passes, 1,475 tests; the page test (54 passed) ran by itself outside the command sandbox.
 
 ## Decisions
 All **decided (cycle), 2026-12-26**; README "Definition lists"; tests in `crates/omega-cli/tests/definitions.rs` unless named.
@@ -73,11 +104,15 @@ All **decided (cycle), 2026-12-26**; README "Definition lists"; tests in `crates
 - **A definition list with an empty term stays opaque in rST.**
 - **Spacing isn't kept** through rST for a loose Pandoc list.
 - **The residual covers `.. math::` and three link and literal-block shapes** instead of refusing them, so files that were accepted stay accepted (`shapes_that_used_to_be_refused_come_back` in `crates/omega-rst/tests/residual.rs`). `RULES` stand: no earlier prediction changed.
+- **AsciiDoc**: entries with no text share the next one's, and the first paragraph under a marker is text however it is indented, both as Asciidoctor has them (test `a_description_list_is_a_definition_list`). README "AsciiDoc (proposed)", the semantic tree.
+- **An anchor line above a list is an opaque before it**, as above a section's title, for bullet and numbered lists too. It used to make the whole list opaque; 33 of git's description lists were.
 - **In a Pandoc view a comment after code in a tight list item has a blank line before it** (`generated_documents_keep_their_meaning` in `crates/omega-cli/tests/view_adoc.rs` found one read as text, with the previous version too).
 
 ## Open Fronts
-- None yet.
+- A description list with a directive line between its entries stays opaque: in `261218-asciidoc-third-format`, with the open question of directives inside blocks.
+
+## Acceptance (2026-12-26)
+Criteria 1 to 9 hold. Criterion 5 with one exception, the pseudo-XML file under Evidence, which isn't an rST document. Closed.
 
 ## Next Actions
-- Slice 1: done.
-- Slice 2: AsciiDoc.
+- None.
