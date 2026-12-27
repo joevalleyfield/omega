@@ -766,7 +766,7 @@ fn delete(args: &[String]) -> ExitCode {
         None => return usage_error(Some("delete needs a .md or .rst file")),
     };
     match result {
-        Ok(text) => finish(path, &text, &[]),
+        Ok((text, notes)) => finish(path, &text, &notes),
         Err(problem) => {
             note!("omega: {path}: {problem}");
             ExitCode::from(1)
@@ -980,8 +980,11 @@ fn insert_at<E: omega_core::Embed>(
 fn needed<E: omega_core::Embed>(session: &omega_core::Session<E>, id: omega_core::Id) -> String {
     match session.links_by(id) {
         0 => String::new(),
-        1 => " (a link in the document goes by a name it defines or a heading in it)".to_owned(),
-        n => format!(" ({n} links in the document go by a name it defines or a heading in it)"),
+        1 => " (a link in the document goes by a name it defines or leads to a heading in it)"
+            .to_owned(),
+        n => format!(
+            " ({n} links in the document go by a name it defines or lead to a heading in it)"
+        ),
     }
 }
 
@@ -1360,7 +1363,7 @@ fn delete_row<E: omega_core::Embed>(
     embedder: E,
     source: String,
     row: usize,
-) -> Result<String, String> {
+) -> Result<(String, Vec<String>), String> {
     let mut session = omega_core::Session::open(embedder, source);
     let Some(&node) = session.tree().preorder().get(row) else {
         return Err(format!("no row {row}"));
@@ -1378,7 +1381,8 @@ fn delete_row<E: omega_core::Embed>(
             refusal(&session, &ids, &e.into())
         )
     })?;
-    Ok(session.flush().to_owned())
+    let notes = style_notes(&mut session);
+    Ok((session.flush().to_owned(), notes))
 }
 
 fn view(args: &[String]) -> ExitCode {

@@ -18,6 +18,7 @@
 // omega-core); a single range in one is the common case.
 #![allow(clippy::single_range_in_vec_init)]
 
+mod addresses;
 mod base64;
 mod decode;
 mod embed;

@@ -13,7 +13,7 @@ use std::fmt;
 
 use super::put::{meaning_of, under_root};
 use super::{
-    Embed, Id, Renaming, Row, Session, Write, WriteError, ensure_newline, last_line_ending,
+    Astray, Embed, Id, Renaming, Row, Session, Write, WriteError, ensure_newline, last_line_ending,
     line_start, row_of, splice, subtree_len, with_line_ending,
 };
 use crate::lock;
@@ -49,6 +49,8 @@ pub enum ReplaceError {
     /// The text can be written, but no way of putting it in that place reads
     /// back as the intended document.
     Inexpressible(Id),
+    /// Links that lead to a heading couldn't lead there any more.
+    Links(Astray),
 }
 
 impl From<WriteError> for ReplaceError {
@@ -62,6 +64,9 @@ impl From<WriteError> for ReplaceError {
 
 impl fmt::Display for ReplaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Self::Links(astray) = self {
+            return astray.fmt(f);
+        }
         f.write_str(match self {
             Self::Write(WriteError::UnknownId(_)) => "no such node",
             Self::Write(WriteError::NotABlock(_)) => {
@@ -95,6 +100,7 @@ impl fmt::Display for ReplaceError {
             Self::Inexpressible(_) => {
                 "no way of writing that text there reads back as the intended document"
             }
+            Self::Links(_) => unreachable!("written above"),
         })
     }
 }
@@ -269,7 +275,7 @@ impl<E: Embed> Session<E> {
     /// its own. Unlike [`Session::replace`], this refuses a locked block
     /// rather than unlocking it.
     pub fn replace_block(&mut self, id: Id, source: &str) -> Result<Vec<Id>, ReplaceError> {
-        self.past_mark(|s| s.replace_block_in(id, source))
+        self.past_mark(|s| s.keeping_links(|s| s.replace_block_in(id, source), ReplaceError::Links))
     }
 
     fn replace_block_in(&mut self, id: Id, source: &str) -> Result<Vec<Id>, ReplaceError> {

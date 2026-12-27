@@ -253,6 +253,10 @@ struct Piece {
     /// What it says: its own meaning, after that of the list items and the
     /// section it opens (a checkbox, a level).
     says: Vec<Row>,
+    /// The addresses in it that lead to a place in the document, and the piece
+    /// with the heading each leads to (README, "Addresses of headings in
+    /// Markdown").
+    leads: Vec<(String, Option<usize>)>,
     /// From 1.
     line: usize,
 }
@@ -382,6 +386,32 @@ fn leaves(tree: &Tree) -> Vec<Leaf> {
     out
 }
 
+/// For each piece that has some, its addresses in this document and the piece
+/// each leads to. The pieces of `text`, whose tree is `tree`, start at `starts`.
+#[allow(clippy::type_complexity)]
+fn leads<E: Embed + ?Sized>(
+    reader: &E,
+    tree: &Tree,
+    text: &str,
+    starts: &[usize],
+) -> BTreeMap<usize, Vec<(String, Option<usize>)>> {
+    let mut out: BTreeMap<usize, Vec<_>> = BTreeMap::new();
+    let found = reader
+        .has_addresses(text)
+        .then(|| reader.addresses(tree, text));
+    let Some(found) = found.flatten() else {
+        return out;
+    };
+    let piece = |at: usize| starts.partition_point(|&start| start <= at).checked_sub(1);
+    for (link, to) in found.links.iter().zip(found.leads()) {
+        if let Some(from) = piece(link.at.start) {
+            let to = to.and_then(|heading| piece(found.headings[heading].0));
+            out.entry(from).or_default().push((link.place.clone(), to));
+        }
+    }
+    out
+}
+
 /// `text` cut into what stands before its first piece, and its pieces. Put
 /// together again they are the text.
 fn cut<E: Embed + ?Sized>(reader: &E, text: &str) -> (String, Vec<Piece>) {
@@ -402,6 +432,7 @@ fn cut<E: Embed + ?Sized>(reader: &E, text: &str) -> (String, Vec<Piece>) {
     let head = groups.first().map_or(text.len(), |g| g.0);
     let starts: Vec<usize> = groups.iter().map(|g| g.0).collect();
     let (mut line, mut counted) = (1, 0);
+    let mut leads = leads(reader, &tree, text, &starts);
     let pieces = groups
         .into_iter()
         .enumerate()
@@ -461,6 +492,7 @@ fn cut<E: Embed + ?Sized>(reader: &E, text: &str) -> (String, Vec<Piece>) {
                     .filter(|(_, k, _)| not_section(k))
                     .collect(),
                 says,
+                leads: leads.remove(&i).unwrap_or_default(),
                 line,
             }
         })
@@ -1254,9 +1286,25 @@ impl Merger<'_> {
                 (piece.means(got) || want.woven && piece.is_like(got))
                     && (!piece.opens_like(got) || piece.opens == got.opens)
             });
+            // A link has to lead where it did on a side that this is from.
+            let led = got.leads.iter().all(|(place, to)| {
+                let mut had = want.like.iter().flat_map(|&(side, at)| {
+                    let leads = self.sides[side][at].leads.iter();
+                    leads
+                        .filter(|(was, _)| was == place)
+                        .map(move |(_, to)| to.map(|to| (side, to)))
+                });
+                let there = |(side, heading): (usize, usize)| {
+                    let to = to.and_then(|to| placed.get(to));
+                    to.is_some_and(|to| {
+                        to.like.contains(&(side, heading)) || to.of[side] == Some(heading)
+                    })
+                };
+                had.clone().next().is_none() || had.any(|was| was.is_none_or(there))
+            });
             let mut together = self.neighbours(before, want).peekable();
             let joined = together.peek().is_none() || together.any(|p| p.opens_like(got));
-            if !said || !joined {
+            if !said || !joined || !led {
                 return Err(wrong(Some(got)));
             }
             before = Some(want);

@@ -16,6 +16,7 @@ use crate::spelling::Inventory;
 use crate::tree::{Kind, NodeId, Tree, link_key};
 
 mod add;
+mod follow;
 mod headings;
 mod merge;
 mod put;
@@ -25,6 +26,7 @@ mod show;
 mod task;
 
 pub use add::AddError;
+pub use follow::{Address, Addresses, Astray};
 pub use merge::{
     Added, Clash, Compared, Conflict, Markers, Meeting, Merged, Pick, Place, SettleError, Unmerged,
     append3, compare3, merge3, settle3,
@@ -88,6 +90,19 @@ pub trait Embed {
     /// by the heading `name`, where [`Embed::rename_links`] doesn't look.
     fn unread_links(&self, _tree: &Tree, _source: &str, _name: &str) -> usize {
         0
+    }
+
+    /// Whether `source` may hold an address that leads to a place in it, by a
+    /// quick look. A format without such addresses leaves the default.
+    fn has_addresses(&self, _source: &str) -> bool {
+        false
+    }
+
+    /// The addresses of the headings of `source`, whose tree is `tree`, and
+    /// the links by address (README, "Addresses of headings in Markdown").
+    /// `source` has no byte order mark. `None` for a format without them.
+    fn addresses(&self, _tree: &Tree, _source: &str) -> Option<Addresses> {
+        None
     }
 
     /// Whether an opaque node of this format named `kind` is such a place.
@@ -186,6 +201,14 @@ impl<E: Embed + ?Sized> Embed for Among<'_, E> {
 
     fn unread_links(&self, tree: &Tree, source: &str, name: &str) -> usize {
         self.embedder.unread_links(tree, source, name)
+    }
+
+    fn has_addresses(&self, source: &str) -> bool {
+        self.embedder.has_addresses(source)
+    }
+
+    fn addresses(&self, tree: &Tree, source: &str) -> Option<Addresses> {
+        self.embedder.addresses(tree, source)
     }
 
     fn reports_error(&self, kind: &str) -> bool {
@@ -370,6 +393,9 @@ pub struct Session<E: Embed> {
     /// them that a link was written for before the heading was there.
     coming_headings: Vec<String>,
     awaited: Vec<String>,
+    /// Whether a write under way looks after where links lead
+    /// ([`Session::keeping_links`]).
+    keeping: bool,
 }
 
 impl<E: Embed> Session<E> {
@@ -393,6 +419,7 @@ impl<E: Embed> Session<E> {
             coming: Vec::new(),
             coming_headings: Vec::new(),
             awaited: Vec::new(),
+            keeping: false,
         };
         for node in session.tree.preorder() {
             session.fresh(node);
@@ -656,7 +683,7 @@ impl<E: Embed> Session<E> {
     /// The deleted node and its descendants lose their IDs; every other node
     /// keeps its own.
     pub fn delete(&mut self, id: Id) -> Result<(), WriteError> {
-        self.past_mark(|s| s.delete_in(id))
+        self.checked(id, |s| s.delete_in(id))
     }
 
     fn delete_in(&mut self, id: Id) -> Result<(), WriteError> {
@@ -732,7 +759,7 @@ impl<E: Embed> Session<E> {
         index: usize,
         source: &str,
     ) -> Result<Vec<Id>, WriteError> {
-        self.past_mark(|s| s.insert_source_in(parent, index, source))
+        self.checked(parent, |s| s.insert_source_in(parent, index, source))
     }
 
     fn insert_source_in(
@@ -809,7 +836,7 @@ impl<E: Embed> Session<E> {
         spec: &Spec,
         projector: &impl Project,
     ) -> Result<Id, WriteError> {
-        self.past_mark(|s| s.insert_node_in(parent, index, spec, projector))
+        self.checked(parent, |s| s.insert_node_in(parent, index, spec, projector))
     }
 
     fn insert_node_in(
@@ -876,7 +903,7 @@ impl<E: Embed> Session<E> {
     /// rST lines written as the spaces docutils reads it as, so a move
     /// succeeds wherever the same move of the text written with spaces does.
     pub fn move_block(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
-        self.past_mark(|s| s.move_block_in(id, parent, index))
+        self.checked(id, |s| s.move_block_in(id, parent, index))
     }
 
     fn move_block_in(&mut self, id: Id, parent: Id, index: usize) -> Result<(), WriteError> {
@@ -1345,7 +1372,7 @@ impl<E: Embed> Session<E> {
     /// of a list has nothing to go into: [`WriteError::BadIndex`].
     /// [`Session::unnest_item`] undoes this.
     pub fn nest_item(&mut self, id: Id) -> Result<(), WriteError> {
-        self.past_mark(|s| s.nest_item_in(id))
+        self.checked(id, |s| s.nest_item_in(id))
     }
 
     fn nest_item_in(&mut self, id: Id) -> Result<(), WriteError> {
@@ -1465,7 +1492,7 @@ impl<E: Embed> Session<E> {
     /// comes out as a sibling after the item), then nest the item and each of
     /// them again, in order.
     pub fn unnest_item(&mut self, id: Id) -> Result<(), WriteError> {
-        self.past_mark(|s| s.unnest_item_in(id))
+        self.checked(id, |s| s.unnest_item_in(id))
     }
 
     fn unnest_item_in(&mut self, id: Id) -> Result<(), WriteError> {
@@ -1543,7 +1570,7 @@ impl<E: Embed> Session<E> {
     /// [`WriteError::Inexpressible`] otherwise). Other kinds of node:
     /// [`WriteError::NotABlock`].
     pub fn dissolve(&mut self, id: Id) -> Result<(), WriteError> {
-        self.past_mark(|s| s.dissolve_in(id))
+        self.checked(id, |s| s.dissolve_in(id))
     }
 
     fn dissolve_in(&mut self, id: Id) -> Result<(), WriteError> {
@@ -1693,7 +1720,10 @@ impl<E: Embed> Session<E> {
     /// item can't hold a heading's content), and neither can a list item
     /// (it is already in a list). The result is checked like a move.
     pub fn enclose(&mut self, ids: &[Id], with: Enclose) -> Result<Id, WriteError> {
-        self.past_mark(|s| s.enclose_in(ids, with))
+        match ids.first() {
+            Some(&first) => self.checked(first, |s| s.enclose_in(ids, with)),
+            None => self.past_mark(|s| s.enclose_in(ids, with)),
+        }
     }
 
     fn enclose_in(&mut self, ids: &[Id], with: Enclose) -> Result<Id, WriteError> {
@@ -1928,7 +1958,10 @@ impl<E: Embed> Session<E> {
     /// result is checked like a move; a title the format reads as anything but
     /// plain text is refused.
     pub fn enclose_section(&mut self, ids: &[Id], title: &str) -> Result<Id, WriteError> {
-        self.past_mark(|s| s.enclose_section_in(ids, title))
+        match ids.first() {
+            Some(&first) => self.checked(first, |s| s.enclose_section_in(ids, title)),
+            None => self.past_mark(|s| s.enclose_section_in(ids, title)),
+        }
     }
 
     fn enclose_section_in(&mut self, ids: &[Id], title: &str) -> Result<Id, WriteError> {
@@ -2009,7 +2042,7 @@ impl<E: Embed> Session<E> {
         index: usize,
         title: &str,
     ) -> Result<Id, WriteError> {
-        self.past_mark(|s| s.insert_section_in(parent, index, title))
+        self.checked(parent, |s| s.insert_section_in(parent, index, title))
     }
 
     fn insert_section_in(
@@ -2143,7 +2176,7 @@ impl<E: Embed> Session<E> {
     /// it can't be written (in rST, for a level whose underline style the
     /// document doesn't have).
     pub fn section_out(&mut self, id: Id) -> Result<(), WriteError> {
-        self.past_mark(|s| s.section_out_in(id))
+        self.checked(id, |s| s.section_out_in(id))
     }
 
     fn section_out_in(&mut self, id: Id) -> Result<(), WriteError> {
@@ -2157,7 +2190,7 @@ impl<E: Embed> Session<E> {
     /// changes only in that the section now follows the blocks of its new
     /// parent. Every node keeps its ID. See [`Session::section_out`].
     pub fn section_in(&mut self, id: Id) -> Result<(), WriteError> {
-        self.past_mark(|s| s.section_in_in(id))
+        self.checked(id, |s| s.section_in_in(id))
     }
 
     fn section_in_in(&mut self, id: Id) -> Result<(), WriteError> {
@@ -2504,7 +2537,7 @@ impl<E: Embed> Session<E> {
     /// document must equal the retyped tree, with the blocks a new heading
     /// takes moved into its section, else [`WriteError::Inexpressible`].
     pub fn retype(&mut self, id: Id, to: Retype) -> Result<Id, WriteError> {
-        self.past_mark(|s| s.retype_in(id, to))
+        self.checked(id, |s| s.retype_in(id, to))
     }
 
     fn retype_in(&mut self, id: Id, to: Retype) -> Result<Id, WriteError> {
@@ -2665,7 +2698,7 @@ impl<E: Embed> Session<E> {
     /// whitespace, with no emphasis, link or code span cut in two. Else
     /// [`WriteError::Inexpressible`].
     pub fn split(&mut self, id: Id, at: usize) -> Result<Id, WriteError> {
-        self.past_mark(|s| s.split_in(id, at))
+        self.checked(id, |s| s.split_in(id, at))
     }
 
     fn split_in(&mut self, id: Id, at: usize) -> Result<Id, WriteError> {
@@ -2747,7 +2780,7 @@ impl<E: Embed> Session<E> {
     /// what the two said: no emphasis, link or code span may form or break
     /// across the join. Else [`WriteError::Inexpressible`].
     pub fn merge(&mut self, first: Id, second: Id) -> Result<(), WriteError> {
-        self.past_mark(|s| s.merge_in(first, second))
+        self.checked(second, |s| s.merge_in(first, second))
     }
 
     fn merge_in(&mut self, first: Id, second: Id) -> Result<(), WriteError> {
@@ -3019,7 +3052,7 @@ impl<E: Embed> Session<E> {
     }
 
     /// How many links outside the block `id` go by a name that it defines, or
-    /// by a heading in it, and so would lead nowhere without it.
+    /// by a heading in it, or lead to one by its address, and so would lead nowhere without it.
     pub fn links_by(&self, id: Id) -> usize {
         let Some(node) = self.node(id) else {
             return 0;
@@ -3054,6 +3087,7 @@ impl<E: Embed> Session<E> {
             .filter(|n| !defined.is_empty() && !inside.contains(n))
             .filter(|&n| key(n, "reference").is_some_and(|name| defined.contains(&name)))
             .count()
+            + self.links_to(id)
     }
 
     /// The insertions of source a write adds: those that end its lines as
@@ -3890,6 +3924,29 @@ fn replaced_once(raw: &str, from: usize, old: &str, new: &str) -> Option<(String
     Some((text, start + new.len()))
 }
 
+/// `raw`, what a construct at `spans` of `source` says, with those of `edits`
+/// that are inside it made.
+fn edited_raw(
+    raw: &str,
+    spans: &[Range<usize>],
+    edits: &[(Range<usize>, String)],
+    source: &str,
+) -> String {
+    let mut inside: Vec<_> = edits
+        .iter()
+        .filter(|(at, _)| spans.iter().any(|s| s.start <= at.start && at.end <= s.end))
+        .collect();
+    inside.sort_by_key(|(at, _)| at.start);
+    let (mut text, mut from) = (raw.to_owned(), 0);
+    for (at, new) in inside {
+        let Some((edited, next)) = replaced_once(&text, from, &source[at.clone()], new) else {
+            break;
+        };
+        (text, from) = (edited, next);
+    }
+    text
+}
+
 impl Renaming {
     /// Have the links among `rows` that go by the old words go by the new, in
     /// the constructs that are kept whole too. `tree` and `source` are the
@@ -3903,21 +3960,7 @@ impl Renaming {
             let Some(raw) = row.2.get("raw") else {
                 continue;
             };
-            let spans = &tree.node(*node).spans;
-            let mut inside: Vec<_> = self
-                .edits
-                .iter()
-                .filter(|(at, _)| spans.iter().any(|s| s.start <= at.start && at.end <= s.end))
-                .collect();
-            inside.sort_by_key(|(at, _)| at.start);
-            let (mut text, mut from) = (raw.clone(), 0);
-            for (at, new) in inside {
-                let Some((edited, next)) = replaced_once(&text, from, &source[at.clone()], new)
-                else {
-                    break;
-                };
-                (text, from) = (edited, next);
-            }
+            let text = edited_raw(raw, &tree.node(*node).spans, &self.edits, source);
             row.2.insert("raw".to_owned(), text);
         }
         for at in 0..rows.len() {

@@ -260,7 +260,7 @@ impl<E: Embed> Session<E> {
         via: Via<'_>,
         native: &dyn Project,
     ) -> Result<Vec<Id>, PutError> {
-        self.past_mark(|s| s.put_in(id, content, via, native))
+        self.checked(id, |s| s.put_in(id, content, via, native))
     }
 
     fn put_in(
@@ -355,7 +355,9 @@ impl<E: Embed> Session<E> {
         via: Via<'_>,
         native: &dyn Project,
     ) -> Result<Vec<Id>, PutError> {
-        self.past_mark(|s| s.put_insert_in(parent, index, content, via, native))
+        self.checked(parent, |s| {
+            s.put_insert_in(parent, index, content, via, native)
+        })
     }
 
     fn put_insert_in(

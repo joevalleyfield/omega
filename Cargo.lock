@@ -399,6 +399,7 @@ dependencies = [
  "omega-style",
  "panache-parser",
  "proptest",
+ "unicode-general-category",
 ]
 
 [[package]]

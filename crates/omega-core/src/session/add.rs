@@ -106,7 +106,7 @@ impl<E: Embed> Session<E> {
     ///
     /// [`AddError`], changing nothing.
     pub fn insert_item(&mut self, list: Id, index: usize, source: &str) -> Result<Id, AddError> {
-        self.past_mark(|s| s.insert_item_in(list, index, source))
+        self.checked(list, |s| s.insert_item_in(list, index, source))
     }
 
     /// Add one item that says `source` under the list item `item`: at the end
@@ -116,7 +116,7 @@ impl<E: Embed> Session<E> {
     ///
     /// [`AddError`], changing nothing.
     pub fn insert_sub_item(&mut self, item: Id, source: &str) -> Result<Id, AddError> {
-        self.past_mark(|s| s.insert_sub_item_in(item, source))
+        self.checked(item, |s| s.insert_sub_item_in(item, source))
     }
 
     /// [`Session::insert_section`], with a title that may hold inline markup,
@@ -154,7 +154,7 @@ impl<E: Embed> Session<E> {
         {
             return Err(AddError::BlocksAfter(parent));
         }
-        self.atomically(|session| {
+        let add = |session: &mut Self| {
             let section = session.titled_section(parent, index, title)?;
             if let Some(body) = body {
                 let at = session
@@ -163,7 +163,8 @@ impl<E: Embed> Session<E> {
                 session.insert_source(section, at, body)?;
             }
             Ok(section)
-        })
+        };
+        self.checked(parent, |session| session.atomically(add))
     }
 
     /// A new section titled `title` as the file's format reads it. The plain

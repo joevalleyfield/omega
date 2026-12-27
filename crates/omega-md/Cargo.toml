@@ -16,6 +16,9 @@ omega-style.workspace = true
 # fork"). Exact version: the README says the API "is still early and
 # may change between releases". See docs/dependencies.md.
 panache-parser = { version = "=0.38.1", git = "https://github.com/joevalleyfield/panache", rev = "c11a856b913930630a03b54f47b6fc65d6e7c041" }
+# Unicode categories, for the marks in a heading's address (project.rs). It was
+# in the build already, through the AsciiDoc parser.
+unicode-general-category = "1.1"
 
 [features]
 # Makes the front end fail on request, for tests of locked blocks

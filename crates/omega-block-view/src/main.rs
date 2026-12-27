@@ -1915,7 +1915,10 @@ fn probe_drop<E: Embed + Clone>(embedder: &E, session: &Session<E>, query: &Form
 }
 
 fn apply<E: Embed>(session: &mut Session<E>, steps: &[Step]) -> Result<(), String> {
-    for step in steps {
+    let mut left: std::collections::VecDeque<&Step> = steps.iter().collect();
+    // How many deletions in a row waited for the ones after them.
+    let mut waited = 0;
+    while let Some(step) = left.pop_front() {
         let result = match step {
             Step::Move { id, parent, index } => session.move_block(*id, *parent, *index),
             Step::Shift { section, by } => session.shift_heading(*section, *by),
@@ -1925,11 +1928,32 @@ fn apply<E: Embed>(session: &mut Session<E>, steps: &[Step]) -> Result<(), Strin
             Step::Nest { id } => session.nest_item(*id),
             Step::Unnest { id } => session.unnest_item(*id),
         };
+        if result.is_ok() {
+            waited = 0;
+        }
         if let Err(e) = result {
+            // What needs this block may go in the same action.
+            if let (Step::Delete { id }, WriteError::Inexpressible(_)) = (step, &e)
+                && waited < left.len()
+                && session.links_by(*id) > 0
+            {
+                waited += 1;
+                left.push_back(step);
+                continue;
+            }
             let moving_section = matches!(step, Step::Move { id, .. }
                 if session.node(*id).is_some_and(|n| is_section(session, n)));
             return Err(match e {
                 WriteError::Inexpressible(_) if moving_section => "Refused: the headings in this section would need a level the format can't write there (rST fixes levels by the order its underline styles first appear), or the result doesn't read back as the move.".to_owned(),
+                WriteError::Inexpressible(id)
+                    if matches!(step, Step::Delete { .. }) && session.links_by(id) > 0 =>
+                {
+                    let (links, need) = match session.links_by(id) {
+                        1 => ("1 link".to_owned(), "needs"),
+                        n => (format!("{n} links"), "need"),
+                    };
+                    format!("Refused: {links} elsewhere in the document {need} a heading or a definition in this. Change or remove what needs it first. Nothing changed.")
+                }
                 other => why(&other),
             });
         }
@@ -2071,6 +2095,7 @@ fn why_replace(e: &ReplaceError) -> String {
             "Refused: written as a heading, that text would not read as just this title (it would be read as something else, or change the sections around it). Nothing changed."
                 .to_owned()
         }
+        ReplaceError::Links(astray) => format!("Refused: {astray}. Nothing changed."),
         ReplaceError::EmptyTitle => "A heading needs some text.".to_owned(),
         ReplaceError::TitleLines => "A heading's text is one line. Nothing changed.".to_owned(),
         ReplaceError::CellLines => {

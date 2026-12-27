@@ -1745,8 +1745,8 @@ where such links lead:
   and CommonMark GitHub's. CommonMark has no rule, and `cmark-gfm` makes no anchors.
 - A definition under the comment that leads elsewhere than to a `#place`, or has a
   title, is an ordinary one.
-- Markdown's own `[text](#getting-started)` is a link with an address, as before, and
-  renaming a heading of a Markdown file doesn't change it. A file that holds a list
+- Markdown's own `[text](#getting-started)` is a link with an address, and follows its
+  heading [another way](#addresses-of-headings-in-markdown). A file that holds a list
   is read as the view is, and a rename there rewrites the links and the list.
 
 **When a title is a name.** Only where nothing else has it, as in docutils: not
@@ -1778,6 +1778,57 @@ finds its heading through a write (a new one, or one of two alike renamed), beco
 a link. In a merge, a heading renamed on one side and a link to its old words added,
 or a paragraph with one changed, on the other are a conflict. A reference by the
 old words inside a construct that Ω keeps whole is not noticed there.
+
+### Addresses of headings in Markdown
+
+*Decided (cycle)*, 2026-12-27
+(`tasks/closed/261227-markdown-heading-links-follow-rename.md`; tests in
+`crates/omega-cli/tests/heading_addresses.rs`), after the decision that a rename takes
+the links along (user, 2026-12-27). In Markdown a link leads to a heading by an address
+made of the heading's words: `[setup](#getting-started)`, or `[ref]: #getting-started`.
+A write that changes a heading's address changes those that lead to it, in the same
+write:
+
+```markdown
+See [setup](#getting-started).        See [setup](#install).
+
+## Getting started                    ## Install
+```
+
+- **Where a link leads decides, not what it says.** Each address is followed to its
+  heading before the write and after it, and one that would no longer lead there is
+  given the heading's new address. Repeated titles are numbered (`#setup`, `#setup-1`),
+  so renaming, adding, moving or deleting one heading can change the address of
+  another, and its links change with it. The link's text stays as its author wrote it,
+  and so does everything else, the way the address is written included (`<…>`,
+  percent-encoding).
+- **The addresses** are those of the file's flavor: Pandoc's rule, or GitHub's for GFM
+  and CommonMark. Headings in quotes and list items count. An identifier that is
+  written out (Pandoc's `{#id}`) is the address, and a rename leaves it alone. Where an
+  HTML tag or another construct claims the name (`<a id="setup">`), the link is taken
+  to lead there, not to the heading.
+- **Which links.** Every inline link and definition with an address in this document, in
+  footnotes and other text that Ω keeps whole too. An address that leads to no heading
+  by the flavor's rule stays as it is.
+- **What Ω can't follow** is left alone, and the write says in how many places to look:
+  HTML (`<a href="#getting-started">`), locked text, an address that differs from the
+  heading's in case, and Pandoc's links by a heading's own text (`[Getting started]`).
+  Links from other files aren't looked for.
+- **Refused**, and nothing changes: a write after which a link can't lead where it did.
+  That is deleting a heading that links outside it lead to (as for a definition in use:
+  remove or change the links first), and a rename whose new address something else has
+  already or that is empty (`## !!!`).
+- **Every checked write** keeps this rule: `replace`, `insert-section`, `delete`,
+  `move`, the block view's actions, and so on. Editing the text of the file or a block
+  as such, as the block view's text pane does, doesn't.
+- **A saved view** may change the headings, the links, or both. A link in a paragraph
+  that was edited too is changed if its address leads nowhere now and led to a heading
+  before. If it leads to another heading now, and other addresses in the edited text
+  were changed by hand, it is left as it was written, and the save says so. A heading
+  that is taken out and put back elsewhere in the view is the same address again.
+- **In a merge**, a link that one side has and that would lead to another heading than
+  on that side, or to none, is a conflict (`merge/reads-differently`): one side renames
+  a heading, and the other adds a link to its old address.
 
 ### Adding items and sections
 

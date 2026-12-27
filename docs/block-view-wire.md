@@ -166,6 +166,14 @@ else, such as `- x` or `> x` in a setext Markdown heading, or one that would
 change the sections around it, is refused: `ok` false, a message in plain words
 that ends `Nothing changed.`, no undo step.
 
+Links that lead to the heading are changed in the same write and the same undo
+step ([links to a heading](../README.md#links-to-a-heading), [addresses of
+headings in Markdown](../README.md#addresses-of-headings-in-markdown)), and
+`message` ends with a `Note:` that says in how many places one may be left. The
+title is refused where they couldn't lead there any more. The other checked
+actions that change a heading's address, such as a move, keep such links too,
+and `delete` is refused while links elsewhere need a heading in the group.
+
 `replace` on a block is checked when the new text is the same kind of block
 (decided by the user, 2026-12-16; `Session::replace_typed`):
 

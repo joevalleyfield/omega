@@ -27,7 +27,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use omega_core::{
-    Among, Block, Embed, Inventory, Kind, NodeId, Reading, Tree, collapsed, link_key,
+    Addresses, Among, Block, Embed, Inventory, Kind, NodeId, Reading, Tree, collapsed, link_key,
 };
 use omega_core::{Canon, HeadingSpellings};
 use panache_parser::syntax::{SyntaxElement, SyntaxKind as Md};
@@ -254,6 +254,18 @@ impl Embed for Panache {
         crate::project::rename_links(self.flavor, tree, source, old, new)
     }
 
+    fn unread_links(&self, tree: &Tree, source: &str, name: &str) -> usize {
+        crate::addresses::unread_links(tree, source, name)
+    }
+
+    fn has_addresses(&self, source: &str) -> bool {
+        crate::addresses::may_have(source)
+    }
+
+    fn addresses(&self, tree: &Tree, source: &str) -> Option<Addresses> {
+        Some(crate::addresses::addresses(self, tree, source))
+    }
+
     fn spellings(&self, tree: &Tree, source: &str) -> Inventory {
         crate::spellings(tree, source)
     }
@@ -371,7 +383,7 @@ fn definition_text(node: &SyntaxNode) -> String {
     text
 }
 
-fn span(node: &SyntaxNode) -> Range<usize> {
+pub(crate) fn span(node: &SyntaxNode) -> Range<usize> {
     let range = node.text_range();
     usize::from(range.start())..usize::from(range.end())
 }

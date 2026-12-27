@@ -62,7 +62,7 @@
 //!   own markers (`c.`, `iv)`) where they read back as the same list.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use omega_core::{
@@ -1469,41 +1469,114 @@ impl<'t> Writer<'t> {
 /// Pandoc's own rule, or GitHub's, which renderers of the other flavors
 /// mostly follow.
 fn anchors(tree: &Tree, source: &str, pandoc: bool) -> Vec<(String, String)> {
-    let mut taken = HashSet::new();
+    let mut anchors = Anchors::new(pandoc);
     let titles = tree.preorder().into_iter();
     titles
         .filter(|&n| tree.node(n).kind == Kind::Title)
         .map(|title| {
-            let mut text = String::new();
-            let mut stack = vec![title];
-            while let Some(id) = stack.pop() {
-                let node = tree.node(id);
-                match (&node.kind, node.attrs.get("value")) {
-                    // Pandoc makes these one mark, which an anchor leaves out.
-                    (Kind::Text, Some(value)) if pandoc => {
-                        text.push_str(&value.replace("--", "").replace("...", ""));
-                    }
-                    (_, Some(value)) => text.push_str(value),
-                    (Kind::Opaque { .. }, _) => text.push_str(&tree.raw(id, source)),
-                    (Kind::HardBreak, _) => text.push(' '),
-                    _ => {}
-                }
-                stack.extend(node.children.iter().rev());
-            }
-            let base = anchor(&text, pandoc);
-            let mut own = base.clone();
-            let mut n = 0;
-            while !taken.insert(own.clone()) {
-                n += 1;
-                own = format!("{base}-{n}");
-            }
+            let own = anchors.next(&title_text(tree, source, title, pandoc));
             (tree.title_words(title).unwrap_or_default(), own)
         })
         .collect()
 }
 
+/// The text of the title `title` that its anchor is made of.
+pub(crate) fn title_text(tree: &Tree, source: &str, title: NodeId, pandoc: bool) -> String {
+    let mut text = String::new();
+    let mut stack = vec![title];
+    while let Some(id) = stack.pop() {
+        let node = tree.node(id);
+        match (&node.kind, node.attrs.get("value")) {
+            // Pandoc makes these one mark, which an anchor leaves out.
+            (Kind::Text, Some(value)) if pandoc => {
+                text.push_str(&value.replace("--", "").replace("...", ""));
+            }
+            (_, Some(value)) => text.push_str(value),
+            (Kind::Opaque { format: "md", kind }, _) => match kind.as_str() {
+                "INLINE_HTML" => {}
+                "IMAGE_LINK" if pandoc => text.push_str(image_text(&tree.raw(id, source))),
+                "IMAGE_LINK" | "FOOTNOTE_REFERENCE" if !pandoc => {}
+                _ => text.push_str(&tree.raw(id, source)),
+            },
+            (Kind::Opaque { .. }, _) => text.push_str(&tree.raw(id, source)),
+            (Kind::HardBreak, _) => text.push(' '),
+            _ => {}
+        }
+        stack.extend(node.children.iter().rev());
+    }
+    text
+}
+
+/// What the image `raw` says in place of itself, markup included.
+fn image_text(raw: &str) -> &str {
+    let text = raw.strip_prefix("![").unwrap_or(raw);
+    let mut depth = 1;
+    for (at, c) in text.char_indices() {
+        depth = match c {
+            '[' => depth + 1,
+            ']' => depth - 1,
+            _ => depth,
+        };
+        if depth == 0 {
+            return &text[..at];
+        }
+    }
+    text
+}
+
+/// The anchors of a document's headings, in order: a repeated one is numbered.
+pub(crate) struct Anchors {
+    pandoc: bool,
+    taken: HashSet<String>,
+    /// The number each repeated one has reached.
+    last: HashMap<String, usize>,
+}
+
+impl Anchors {
+    pub(crate) fn new(pandoc: bool) -> Self {
+        Self {
+            pandoc,
+            taken: HashSet::new(),
+            last: HashMap::new(),
+        }
+    }
+
+    /// The anchor of the next heading, which says `text`.
+    pub(crate) fn next(&mut self, text: &str) -> String {
+        let base = anchor(text, self.pandoc);
+        let mut own = base.clone();
+        while !self.taken.insert(own.clone()) {
+            let n = self.last.entry(base.clone()).or_default();
+            *n += 1;
+            own = format!("{base}-{n}");
+        }
+        own
+    }
+
+    /// The next heading says its own, `id`.
+    pub(crate) fn given(&mut self, id: &str) {
+        self.taken.insert(id.to_owned());
+    }
+}
+
+fn is_mark(c: char) -> bool {
+    use unicode_general_category::GeneralCategory as Category;
+    matches!(
+        unicode_general_category::get_general_category(c),
+        Category::NonspacingMark | Category::SpacingMark | Category::EnclosingMark
+    )
+}
+
 fn anchor(text: &str, pandoc: bool) -> String {
-    let kept = |c: &char| c.is_alphanumeric() || matches!(c, '_' | '-') || (pandoc && *c == '.');
+    let kept = |c: &char| {
+        let word = if c.is_ascii() {
+            c.is_ascii_alphanumeric()
+        } else {
+            // Pandoc leaves out the marks that Hindi's vowels, say, are.
+            c.is_alphanumeric() && !is_mark(*c) || !pandoc && is_mark(*c)
+        };
+        word || matches!(c, '_' | '-') || (pandoc && *c == '.')
+    };
     if pandoc {
         let text: String = text
             .chars()
@@ -1513,7 +1586,7 @@ fn anchor(text: &str, pandoc: bool) -> String {
         let text = text.trim_start_matches(|c: char| !c.is_alphabetic());
         return if text.is_empty() { "section" } else { text }.to_owned();
     }
-    let text = text.trim().to_lowercase();
+    let text = text.to_lowercase();
     text.chars()
         .filter(|c| c.is_whitespace() || kept(c))
         .map(|c| if c.is_whitespace() { '-' } else { c })

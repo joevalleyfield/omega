@@ -10,7 +10,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use super::headings::FindTitle;
-use super::{Among, Embed, Id, PutError, Row, Session, Via};
+use super::{Among, Astray, Embed, Id, PutError, Row, Session, Via};
 use super::{Project, WriteError};
 use crate::tree::{Kind, NodeId, Tree, link_key};
 
@@ -35,6 +35,8 @@ pub enum SaveError {
     /// The view has a link by the words of a heading, and the document has no
     /// one heading with them for it to lead to.
     NoHeading { name: String },
+    /// Links that lead to a heading couldn't lead there any more.
+    Links(Astray),
     /// A deletion was refused.
     Delete { number: usize, error: WriteError },
 }
@@ -61,6 +63,7 @@ impl fmt::Display for SaveError {
                 "a link goes by the heading {name:?}, and the document has no one heading, and \
                  nothing else, of that name"
             ),
+            Self::Links(astray) => astray.fmt(f),
             Self::Delete { number, error } => {
                 write!(f, "block {number} of the document was not deleted: ")?;
                 match error {
@@ -626,6 +629,15 @@ impl<E: Embed + Clone> Session<E> {
         via: Via<'_>,
         native: &dyn Project,
     ) -> Result<Saved, SaveError> {
+        self.keeping_links(|s| s.save_view_in(edited, via, native), SaveError::Links)
+    }
+
+    fn save_view_in(
+        &mut self,
+        edited: &str,
+        via: Via<'_>,
+        native: &dyn Project,
+    ) -> Result<Saved, SaveError> {
         self.formats(via, Some(native))
             .map_err(|_| SaveError::Formats)?;
         let body = |text: &str| via.writer.declarations(text).1.to_owned();
@@ -633,7 +645,7 @@ impl<E: Embed + Clone> Session<E> {
         // A renamed heading takes its links along, in the document and in the
         // edited text, before anything is compared.
         if let Some((mut renamed, edited, count)) = self.renamed_headings(&edited, via, native) {
-            let mut saved = renamed.save_view(&edited, via, native)?;
+            let mut saved = renamed.save_view_in(&edited, via, native)?;
             saved.headings += count;
             *self = renamed;
             return Ok(saved);

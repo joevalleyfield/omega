@@ -290,6 +290,40 @@ fn a_links_definition_is_a_block_that_can_be_edited() {
     assert_eq!(server.text(), "See [a].\n\n[a]: /new\n");
 }
 
+#[test]
+fn a_title_takes_the_links_to_its_address_along() {
+    let text = "See [a](#setup) <a href=\"#setup\">b</a>.\n\n# Setup\n\nx\n\n# End\n\ny\n";
+    let server = Server::start("addresses.md", text);
+    let section = id_of(&server.get("/state"), "section", 0);
+    let refused = server.op(&[("op", "delete"), ("ids", &section)]);
+    assert!(!ok(&refused), "{refused}");
+    assert!(refused.contains("1 link elsewhere"), "{refused}");
+    let done = server.op(&[("op", "title"), ("ids", &section), ("text", "Set it up")]);
+    assert!(ok(&done), "{done}");
+    let message = string_after(&done, "\"message\":");
+    assert!(message.contains("#set-it-up now, and 1 place"), "{message}");
+    let want = text
+        .replace("(#setup)", "(#set-it-up)")
+        .replace("# Setup", "# Set it up");
+    assert_eq!(server.text(), want);
+    // One step back undoes both.
+    server.undo();
+    assert_eq!(server.text(), text);
+}
+
+#[test]
+fn a_heading_goes_with_the_links_to_it_in_one_action() {
+    let text = "Top\n\n# A\n\n[b](#b)\n\n# B\n\nx\n\n# C\n\ny\n";
+    let server = Server::start("addresses-gone.md", text);
+    let state = server.get("/state");
+    let ids = [0, 1].map(|n| id_of(&state, "section", n));
+    let one = server.op(&[("op", "delete"), ("ids", &ids[1])]);
+    assert!(!ok(&one), "{one}");
+    let both = server.op(&[("op", "delete"), ("ids", &ids.join(","))]);
+    assert!(ok(&both), "{both}");
+    assert_eq!(server.text(), "Top\n\n# C\n\ny\n");
+}
+
 /// The `POST`s that change the document or the file, as a body that would
 /// replace the whole text.
 fn changing_posts(server: &Server) -> [(&'static str, String); 3] {
