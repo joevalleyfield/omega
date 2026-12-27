@@ -113,7 +113,9 @@ style](#printing-a-document-in-a-style).
   others);
 - `delete`, `insert`, `move`, `split`, `merge`, `retype`, `shift` and `replace`
   make one checked write and print the resulting document (with `--write`, they replace
-  the file with it instead: [writing the file](#writing-the-file));
+  the file with it instead: [writing the file](#writing-the-file)). A heading that is
+  renamed takes the links to it along, in [rST](#links-to-a-heading) and in
+  [Markdown](#addresses-of-headings-in-markdown);
 - `get`, `put` and `put-insert` read a block, replace one or add one through the
   file's view in the other format. They print the result, and change no file unless
   `--write` is given; the rules are proposed and have limits ([writes through a foreign

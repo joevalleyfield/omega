@@ -75,5 +75,5 @@ Built 2026-12-27. "Before" is a build of commit 4ed8b5fc; the reader that isn't 
 - Links from other files (`other.md#heading`), and `README.md#heading` in README.md itself, are not followed.
 - Pandoc's links by a heading's own text (`[Getting started]`) are counted in the write's note, not changed.
 - HTML links and locked text are counted, not changed.
-- The parser bug with CRLF above. Not patched here: the fork is outside this task.
+- The parser bug with CRLF above: moved to `261126-lossy-markdown-parses`, Open Fronts (decided (cycle)).
 - A table whose columns line up is a few characters out of line in a row whose address changed length.

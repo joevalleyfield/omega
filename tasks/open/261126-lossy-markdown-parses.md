@@ -548,6 +548,7 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
 - inferred: the lock changes the front-end contract, where `toas-omega` has unlanded work. Per AGENTS.md, an architecture or behaviour change starts in the README.
 
 ## Open Fronts
+- observed (2026-12-27, `261227-markdown-heading-links-follow-rename`): with CRLF line endings, a link whose address starts on the next line (`[a](`, line ending, `#b)`) is read as text; with LF it is a link. No text is lost, but a rename doesn't change such an address and doesn't count it either. Not fixed.
 - observed (2026-12-26, `261226-named-links-as-structure`): things about links by name that Panache reads otherwise than cmark-gfm or `pandoc`; none loses text, and Ω's views avoid each. Not fixed.
   - `[a]: <\<u\>>` is a paragraph (cmark-gfm: a definition), and so is a definition in a quote whose title has two lines, in Pandoc.
   - `[text][\[l\]]` is text (a link by the name `[l]`), and so are `[a]{.b}` and `[@k][a]` in CommonMark and GFM.

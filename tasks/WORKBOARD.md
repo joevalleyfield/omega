@@ -5,6 +5,18 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-27, thirtieth scheduled cycle (Markdown links to headings).*
+
+**Rename a heading in a Markdown file, and the links to it follow in the same write.** Before, `[setup](#getting-started)` kept the old address after the heading became "Install", and nobody was told. Now it says `#install`. This works with `omega replace`, in the block view, and when you save an edited view. Chosen because agents rename headings in long Markdown files all the time, and this README alone has 165 such links. It extends to Markdown what you decided for rST the same day.
+
+**How far it reaches:** Ω looks at where each link leads, not at its words. So two headings with the same title are told apart, also when a write changes their numbering. It was tried with about 2,000 renames in 198 real files, and `pandoc` read the results. The links that did not end up on the renamed heading were of two kinds: links to an HTML tag beside the heading, which still work, and Pandoc's `[Heading text]` links, which break but are counted in a note.
+
+**Choices you might overturn (decided (cycle)), README "Addresses of headings in Markdown":** deleting a heading that links still lead to is now refused, where before it went through and broke them; so a section listed in a table of contents cannot be deleted until its entry is gone. Every checked write follows links, so adding or moving a section can also change an address elsewhere in the file. A merge that would lead a link to the wrong heading is a conflict.
+
+**Left:** links from other files are not changed, and the write does not mention them. HTML links are counted but not changed. In a file with Windows line endings, a link broken across lines right before its address is missed without a note; this is a parser bug (`261126-lossy-markdown-parses`). GitHub's address rule was not checked on github.com. **Next in line (an idea of mine):** rST links without a name (`` `text`__ ``), because they are the largest group still dead in a Markdown view (`261226-names-that-lead-into-the-document`).
+
+Task `261227-markdown-heading-links-follow-rename`, closed. Parser fork did not move; nothing pushed. Maintenance count: 1.
+
 *2026-12-27, asked for by the user (links to headings, and renaming a heading).*
 
 **Rename a heading and the links that use its words follow, in the same write.** It works with `omega replace`, in the block view, and when you change only the heading in a Markdown view of an rST file. A link that said the old words says the new ones; a link with its own text keeps it. In 188 trial renames over real rST files, docutils found all 405 links still leading to the renamed section.
