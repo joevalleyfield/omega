@@ -926,6 +926,7 @@ Markdown round trips).
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
 - **[`261226-names-that-lead-into-the-document`]** In a Markdown view such a link is a working link with readable text, and the document comes back the same.
+- **[`261227-server-end-tests-hang`]** A server that doesn't end fails its test with a message that says so, within a bounded time, and leaves no process behind.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -959,6 +960,7 @@ Markdown round trips).
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
   - `261226-names-that-lead-into-the-document`: In a Markdown view such a link is a working link with readable text, and the document comes back the same. (depends on `261226-named-links-as-structure`; related `261218-asciidoc-third-format`)
+  - `261227-server-end-tests-hang`: A server that doesn't end fails its test with a message that says so, within a bounded time, and leaves no process behind. (related `261129-test-run-time`, `261018-block-view-skeleton`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
