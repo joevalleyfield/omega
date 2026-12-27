@@ -5,6 +5,16 @@
 
 ## Current Focus (manual triage)
 
+*PM, 2026-12-27, twenty-ninth scheduled cycle (parser fork maintenance).*
+
+**Nothing changes for an operator. Ω's Markdown parser is up to date with the original project again.** Ω builds on its own copy of the Panache parser with six fixes added. Upstream made four small changes since last time, none to the parser itself, so the fixes moved over unchanged. All six are still needed: without them, Ω's tests or the parser's own fail. Every check passes with the new version. Chosen because this upkeep was due and goes ahead of other work.
+
+**Found on the way:** two block view tests can wait forever instead of failing, and this cycle's first test run got stuck there. It passed when started another way. Two older test runs, about 14 and 4 hours old, were still stuck at the same place and were left alone, because this cycle did not start them. New task `261227-server-end-tests-hang`.
+
+**Next in line (an idea of mine, unchanged):** links to headings in rST files, because they are the largest group of links still dead in a Markdown view (`261226-names-that-lead-into-the-document`). **The question for you is still open:** when a heading is renamed, should Ω also update the links that use its words? Recommended: yes, in the same write, since refusing would make an ordinary edit fail.
+
+Task `261013-panache-local-fixes`, run record `tasks/recurring/runs/261227-panache-fork-maintenance.md`. Pushed to the parser fork: `omega` and `pin/c11a856b` at `c11a856b`, `main` at `3617dd9d`. Maintenance count: 0.
+
 *PM, 2026-12-26, twenty-eighth scheduled cycle (links by name).*
 
 **A link by name now works in the other format's view.** In rST you write `` `the guide`_ `` and give its address once, further down; Markdown has `[the guide]` for the same thing. Before, the other view showed a dead link with raw source as its text, and hid the address in a comment. Now both the link and its address line are ordinary Markdown or rST. Change the address once, in either format, and every link that uses it follows. Chosen because this was by far the most common thing Ω could not read in real rST: docutils' 60 documentation files hold about 3,400 unread links, against 29 notes and 3 code blocks. That is why it went ahead of last cycle's suggestion, code blocks and notes.
