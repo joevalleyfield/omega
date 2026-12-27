@@ -11,7 +11,7 @@
 
 **Found on the way:** two block view tests can wait forever instead of failing, and this cycle's first test run got stuck there. It passed when started another way. Two older test runs, about 14 and 4 hours old, were still stuck at the same place and were left alone, because this cycle did not start them. New task `261227-server-end-tests-hang`.
 
-**Next in line (an idea of mine, unchanged):** links to headings in rST files, because they are the largest group of links still dead in a Markdown view (`261226-names-that-lead-into-the-document`). **The question for you is still open:** when a heading is renamed, should Ω also update the links that use its words? Recommended: yes, in the same write, since refusing would make an ordinary edit fail.
+**Next in line (an idea of mine, unchanged):** links to headings in rST files, because they are the largest group of links still dead in a Markdown view (`261226-names-that-lead-into-the-document`). **Decided (user, 2026-12-27):** when a heading is renamed, Ω also updates the links that use its words, in the same write. Not built yet.
 
 Task `261013-panache-local-fixes`, run record `tasks/recurring/runs/261227-panache-fork-maintenance.md`. Pushed to the parser fork: `omega` and `pin/c11a856b` at `c11a856b`, `main` at `3617dd9d`. Maintenance count: 0.
 
