@@ -915,6 +915,7 @@ Markdown round trips).
 - **[`261221-replace-refuses-own-text`]** The text `show` prints can be edited and written back wherever the edit means what it says in place.
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
+- **[`261226-named-links-as-structure`]** Acceptance criteria for the first slice, the common core: The model has a link by name and a definition of a name. `omega sem` shows them for rST simp...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -947,6 +948,7 @@ Markdown round trips).
   - `261221-replace-refuses-own-text`: The text `show` prints can be edited and written back wherever the edit means what it says in place. (related `261221-cli-read-one-block`, `261215-cli-replace-own-format`)
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
+  - `261226-named-links-as-structure`: Acceptance criteria for the first slice, the common core: The model has a link by name and a definition of a name. `omega sem` shows them for rST simp... (related `261226-tables-as-structure`, `261224-views-drop-list-spacing-and-link-names`, `261221-replace-refuses-own-text`, `replace`, `261205-rst-view-silent-meaning-changes`, `261218-asciidoc-third-format`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
