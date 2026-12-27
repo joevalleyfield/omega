@@ -41,6 +41,8 @@ fail without them. The user decides what goes upstream, and when.
 
 **2026-12-25 (`tasks/recurring/runs/261225-panache-fork-maintenance.md`):** `omega` is upstream `d6e8eae2` (two commits on: npm bumps; nothing under `crates/`) plus drafts 22 to 27; the six remain needed. The saved patches were regenerated against it (only commit hashes changed). PR states: none of ours is open; the seven earlier ones are merged.
 
+**2026-12-27 (`tasks/recurring/runs/261227-panache-fork-maintenance.md`):** `omega` is upstream `3617dd9d` (four commits on: a Renovate setting, npm bumps and a documentation note; nothing under `crates/`) plus drafts 22 to 27; the six remain needed. The saved patches were regenerated against it (only commit hashes changed). PR states: none of ours is open; the seven earlier ones are merged.
+
 Earlier status: the branches were published on the public fork,
 [`joevalleyfield/panache`](https://github.com/joevalleyfield/panache).
 Issues and PRs follow the plan the user approved: issues first for the larger
