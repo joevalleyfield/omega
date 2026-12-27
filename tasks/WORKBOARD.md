@@ -1,9 +1,19 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists and simple tables are read and written across formats; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists, simple tables and links by name are read and written across formats; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
 > **Last Sync:** 2026-12-26
 
 ## Current Focus (manual triage)
+
+*PM, 2026-12-26, twenty-eighth scheduled cycle (links by name).*
+
+**A link by name now works in the other format's view.** In rST you write `` `the guide`_ `` and give its address once, further down; Markdown has `[the guide]` for the same thing. Before, the other view showed a dead link with raw source as its text, and hid the address in a comment. Now both the link and its address line are ordinary Markdown or rST. Change the address once, in either format, and every link that uses it follows. Chosen because this was by far the most common thing Ω could not read in real rST: docutils' 60 documentation files hold about 3,400 unread links, against 29 notes and 3 code blocks. That is why it went ahead of last cycle's suggestion, code blocks and notes.
+
+**How far it reaches:** over 260 rST files, about half of the unread links (1,981 of 4,040) now work, and every one leads where docutils says it should. The rest still show as dead links. Most of those lead to a heading in the same document. In docutils' `config.rst`, for example, 111 links to headings are still dead. No file's views lost meaning compared with before.
+
+**Choices you might overturn (decided (cycle)), README "Named links":** deleting or renaming an address line that links still use is refused, where before an rST file let it through and the links broke; a link's title goes in a comment in rST, which has no place for it; and a name that is undefined or claimed twice is left as source. **Left:** links to headings, unnamed links and links to a marked spot in the text (new task `261226-names-that-lead-into-the-document`). A link whose text is code or emphasis still doesn't look like a link in rST.
+
+**Next in line:** parser fork maintenance, which is due. After that (an idea of mine): links to headings, because they are the largest group still dead. **One question for you comes with it:** when a heading is renamed, should Ω also update the links that use its words? Today the rename goes through and those rST links break unseen. Recommended: update them in the same write, since refusing would make an ordinary edit fail. Task `261226-named-links-as-structure`, closed. Parser fork did not move; nothing pushed. Maintenance count: 4, so the next cycle is fork maintenance.
 
 *PM, 2026-12-26, twenty-seventh scheduled cycle (tables).*
 
