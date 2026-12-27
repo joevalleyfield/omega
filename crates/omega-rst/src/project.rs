@@ -55,14 +55,15 @@
 //! argument is dropped.
 
 use omega_core::{
-    Kind, NodeId, Project, Tree, forced_gap, loose_by_default, markdown_loose, rst_loose,
-    spacing_shows,
+    Among, Embed, Kind, NodeId, Project, Tree, collapsed, forced_gap, link_key, loose_by_default,
+    markdown_loose, rst_loose, spacing_shows,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::block::list::{describe_enumerator, enumerator_text};
 use crate::carrier;
 use crate::explicit::simplename_len;
+use crate::names;
 
 /// The rST projector.
 #[derive(Debug, Default, Clone, Copy)]
@@ -149,7 +150,16 @@ fn write(tree: &Tree, source: &str, from: Source) -> String {
         uses_math_role: false,
         uses_nest_role: false,
         carried: Vec::new(),
+        names: tree.link_names(),
+        commented: Vec::new(),
     };
+    projector.commented = tree
+        .preorder()
+        .into_iter()
+        .filter(|&id| tree.node(id).kind == Kind::LinkDefinition)
+        .filter(|&id| projector.target(id).is_none())
+        .filter_map(|id| projector.attr(id, "name").map(link_key))
+        .collect();
     let children = tree.node(tree.root()).children.clone();
     let mut lines = projector.blocks(
         &children,
@@ -290,6 +300,7 @@ enum Prev {
     Bullet,
     Ordered,
     Definitions,
+    LinkDefinition,
     Break,
     Other,
 }
@@ -318,6 +329,11 @@ struct Projector<'a> {
     /// carrier. The carrier escapes their line ends, so they are not line
     /// ends of the rST text, which the hard-breaks comment counts.
     carried: Vec<NodeId>,
+    /// The names the document defines for links.
+    names: Vec<String>,
+    /// The keys of those that only a comment can define, which docutils
+    /// doesn't read.
+    commented: Vec<String>,
 }
 
 /// Whether `:math:` can hold `source` so that it reads back as the same text:
@@ -595,7 +611,9 @@ impl Projector<'_> {
             if lines.is_empty() {
                 continue;
             }
-            if !out.is_empty() {
+            // Authors write targets as one block.
+            let run = class == Prev::LinkDefinition && prev == Some(class);
+            if !out.is_empty() && !run {
                 out.push(String::new());
                 let merges = match (prev, class) {
                     (Some(Prev::Paragraph(_) | Prev::Break), Prev::Quote) => false,
@@ -678,6 +696,7 @@ impl Projector<'_> {
                 };
                 (lines, Prev::Other)
             }
+            Kind::LinkDefinition => (self.link_definition(id), Prev::LinkDefinition),
             Kind::Math => (self.math_block(id), Prev::Other),
             // A list item or other container met outside its parent, or a
             // document: render its blocks.
@@ -1243,7 +1262,10 @@ impl Projector<'_> {
             return false;
         };
         let inner = match &frag {
-            carrier::Frag::Em(k) | carrier::Frag::Strong(k) | carrier::Frag::Link(_, _, _, k) => k,
+            carrier::Frag::Em(k)
+            | carrier::Frag::Strong(k)
+            | carrier::Frag::Link(_, _, _, k)
+            | carrier::Frag::Named(_, k) => k,
             _ => return false,
         };
         // A link with no destination (`[a]()`) has no rST spelling at all
@@ -1275,6 +1297,12 @@ impl Projector<'_> {
         {
             return false;
         }
+        self.carry(out, id, frag);
+        true
+    }
+
+    /// Write `id`, which is `frag`, as a `nest` carrier.
+    fn carry(&mut self, out: &mut Vec<Piece>, id: NodeId, frag: carrier::Frag) {
         self.uses_nest_role = true;
         let raw = carrier::encode_nest(&[frag]);
         self.carried.push(id);
@@ -1282,7 +1310,6 @@ impl Projector<'_> {
             carrier::encode_inline("nest", "INLINE", &raw),
             None,
         ));
-        true
     }
 
     fn fragment(&self, id: NodeId) -> Option<carrier::Frag> {
@@ -1297,6 +1324,9 @@ impl Projector<'_> {
             Kind::InlineCode => Frag::Code(self.attr(id, "value")?.to_owned()),
             Kind::Emphasis => Frag::Em(kids(self)?),
             Kind::Strong => Frag::Strong(kids(self)?),
+            Kind::Link if node.attrs.contains_key("reference") => {
+                Frag::Named(self.attr(id, "reference")?.to_owned(), kids(self)?)
+            }
             Kind::Link => {
                 let target = self.attr(id, "target")?.trim();
                 let title = self.attr(id, "title").map(str::to_owned);
@@ -1369,6 +1399,14 @@ impl Projector<'_> {
                         holds(&raw, &name, "`", "`_") || (simple && holds(&raw, &name, "", "_"));
                 }
                 Kind::Title if reference_name(&self.plain(id)) == name => return false,
+                Kind::LinkDefinition
+                    if self
+                        .attr(id, "name")
+                        .is_some_and(|n| reference_name(n) == name) =>
+                {
+                    return false;
+                }
+                Kind::Link if node.attrs.contains_key("reference") => {}
                 Kind::Link if reference_name(&normalize_lines(&self.plain(id))) == name => {
                     links.push(node.attrs.get("target"));
                 }
@@ -1379,8 +1417,109 @@ impl Projector<'_> {
         referenced && links.windows(2).all(|w| w[0] == w[1])
     }
 
+    /// A link by name whose text is only text: a reference, with the name
+    /// beside the text where they differ. A carrier where docutils wouldn't
+    /// resolve it, or Ω wouldn't read it back.
+    fn named_link(&mut self, out: &mut Vec<Piece>, id: NodeId, name: &str) {
+        let text = normalize_lines(&self.plain(id));
+        let text = text.trim_matches([' ', '\n']).to_owned();
+        let same = collapsed(&text) == name;
+        let link = if same {
+            format!("`{}`_", phrase(&text))
+        } else {
+            let gap = if text.is_empty() { "\\ " } else { " " };
+            let ends = if self.is_named(&text) { ">`_" } else { ">`__" };
+            format!(
+                "`{}{gap}<{}_{ends}",
+                phrase(&text),
+                phrase(name).replace('>', "\\>")
+            )
+        };
+        let names = if self.names.is_empty() {
+            vec![name.to_owned()]
+        } else {
+            self.names.clone()
+        };
+        let embedder = &crate::Rst;
+        let tree = Among { embedder, names }.embed(&link);
+        let reads = match tree.node(tree.root()).children[..] {
+            [only] => match tree.node(only).children[..] {
+                [read] => {
+                    tree.semantic_subtree(&link, read)
+                        == self.tree.semantic_subtree(self.source, id)
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if !reads || self.commented.contains(&link_key(name)) {
+            if let Some(frag) = self.fragment(id) {
+                self.carry(out, id, frag);
+            }
+            return;
+        }
+        if same && text == name && simplename_len(name) == Some(name.len()) {
+            out.push(Piece::Markup(format!("{name}_"), Some(link)));
+        } else {
+            out.push(Piece::Markup(link, None));
+        }
+    }
+
+    /// The hyperlink target that the definition `id` is, if one can say it.
+    fn target(&self, id: NodeId) -> Option<String> {
+        let (name, target) = (self.attr(id, "name")?, self.attr(id, "target")?);
+        let mut address = String::new();
+        for c in target.chars() {
+            match c {
+                '\\' => address.push_str("\\\\"),
+                c if c.is_whitespace() => address.push_str("\\ "),
+                c => address.push(c),
+            }
+        }
+        if let Some(rest) = address.strip_suffix('_') {
+            address = format!("{rest}\\_");
+        }
+        let wanted = names::Target {
+            name: Some(name.to_owned()),
+            leads: names::Leads::To(target.to_owned()),
+        };
+        [
+            format!(".. _{name}: {address}"),
+            format!(".. _`{}`: {address}", phrase(name)),
+        ]
+        .into_iter()
+        .find(|line| {
+            let blocks = crate::parse(line);
+            let mut kinds = blocks.children().map(|block| block.kind());
+            kinds.next() == Some(crate::SyntaxKind::TARGET)
+                && kinds.next().is_none()
+                && names::target(line).as_ref() == Some(&wanted)
+        })
+    }
+
+    /// A definition of a link's name: a target, under a comment for a title.
+    fn link_definition(&self, id: NodeId) -> Vec<String> {
+        let title = self.attr(id, "title");
+        match self.target(id) {
+            Some(line) => title
+                .map(carrier::link_title_comment)
+                .into_iter()
+                .chain([line])
+                .collect(),
+            None => {
+                let attr = |key| self.attr(id, key).unwrap_or_default();
+                let (name, target) = (attr("name"), attr("target"));
+                vec![carrier::link_definition_comment(name, target, title)]
+            }
+        }
+    }
+
     fn link(&mut self, out: &mut Vec<Piece>, id: NodeId) {
         if self.nested(out, id) {
+            return;
+        }
+        if let Some(name) = self.attr(id, "reference").map(str::to_owned) {
+            self.named_link(out, id, &name);
             return;
         }
         let target = self.attr(id, "target").unwrap_or("").trim().to_owned();
@@ -1396,12 +1535,7 @@ impl Projector<'_> {
             target.strip_prefix("mailto:").filter(|a| *a == text)
         };
         let mut link = String::from("`");
-        for c in text.chars() {
-            if matches!(c, '\\' | '`' | '<') {
-                link.push('\\');
-            }
-            link.push(c);
-        }
+        link.push_str(&phrase(&text));
         // `<uri>` alone shows the address; an escaped space before it is a
         // text that reads as empty.
         link.push_str(if text.is_empty() { "\\ " } else { " " });
@@ -1430,6 +1564,18 @@ impl Projector<'_> {
             _ => out.push(Piece::Markup(link, None)),
         }
     }
+}
+
+/// `text` as it stands between backquotes.
+fn phrase(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '`' | '<') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Lines of a literal block, indented.
@@ -1651,7 +1797,8 @@ fn assemble(pieces: &[Piece]) -> String {
                 }
                 out.push_str(markup);
                 after_markup = true;
-                after_bare = bare;
+                // A name with its `_` ends as other markup does.
+                after_bare = bare && !markup.ends_with('_');
             }
         }
     }

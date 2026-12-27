@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 
-use omega_core::{Embed, Kind, Tree};
+use omega_core::{Among, Embed, Kind, Tree};
 pub use omega_style::residual::{Uncovered, Value};
 use omega_style::{Config, Format, Value as Set};
 use unicode_width::UnicodeWidthStr;
@@ -27,6 +27,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::Rst;
 use crate::block::list::enumerator_text;
 use crate::carrier;
+use crate::embed::Written;
 use crate::project::QUOTE_INDENT;
 use crate::text::{is_blank_char, is_trailing_blank};
 
@@ -212,15 +213,16 @@ pub struct Reading {
 pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
     check_style(style)?;
     check_source(source)?;
-    let tree: Tree = Rst.embed(source);
+    let tree: Tree = Written.embed(source);
     let meaning = tree.semantic(source);
     let nodes = tree.preorder();
+    let names = tree.link_names();
     let spans: Vec<_> = nodes.iter().map(|&n| tree.node(n).spans.clone()).collect();
     let cells: Vec<(usize, CellSource)> = nodes
         .iter()
         .enumerate()
         .filter(|&(_, &id)| tree.node(id).kind == Kind::TableCell)
-        .map(|(n, _)| (n, CellSource::read(&spans[n], source)))
+        .map(|(n, _)| (n, CellSource::read(&spans[n], source, &names)))
         .collect();
     let mut walk = Walk::new(&meaning, style, Some(source), Vec::new());
     walk.entries.resize(meaning.len(), BTreeMap::new());
@@ -341,10 +343,14 @@ struct CellSource {
 }
 
 impl CellSource {
-    fn read(spans: &[Range<usize>], source: &str) -> Self {
+    fn read(spans: &[Range<usize>], source: &str, names: &[String]) -> Self {
         let lines: Vec<&str> = spans.iter().map(|span| &source[span.clone()]).collect();
         let text = lines.join("\n");
-        let tree = Rst.embed(&text);
+        let cell = Among {
+            embedder: &Written,
+            names: names.to_vec(),
+        };
+        let tree = cell.embed(&text);
         // The document and its one paragraph come first.
         let nodes = tree.preorder().into_iter().skip(2);
         let value = |n| tree.node(n).attrs.get("value").cloned();
@@ -1088,6 +1094,7 @@ impl<'a> Walk<'a> {
                     Kind::BlockQuote
                         | Kind::CodeBlock
                         | Kind::DefinitionList
+                        | Kind::LinkDefinition
                         | Kind::Opaque { .. }
                 )
             })
@@ -1233,7 +1240,7 @@ impl<'a> Walk<'a> {
             Kind::DefinitionList => self.definition_list(node),
             Kind::CodeBlock => self.code_block(node),
             Kind::ThematicBreak => self.transition(node),
-            Kind::Opaque { .. } => self.opaque_block(node),
+            Kind::Opaque { .. } | Kind::LinkDefinition => self.opaque_block(node),
             Kind::Table => self.table(node),
             Kind::Math => self.math_directive(node),
             Kind::Locked { .. } => Err(self.fail("a locked block")),
@@ -2048,6 +2055,7 @@ impl<'a> Walk<'a> {
         // Two texts side by side were two because something was between them.
         let split = *self.kind(before) == Kind::Text && *self.kind(after) == Kind::Text;
         let joins = matches!(self.kind(before), Kind::Link)
+            && self.verbatim(before).is_none()
             && !self.is_markup(before, false)
             && !first.is_whitespace();
         closes || opens || joins || split
@@ -2057,19 +2065,28 @@ impl<'a> Walk<'a> {
     /// is a word of its own.
     fn starts_a_word(&self, node: usize) -> bool {
         self.link_is_address(node)
-            || matches!(self.kind(node), Kind::Opaque { .. })
-                && self
-                    .attr(node, "raw")
-                    .is_some_and(|raw| raw.ends_with('_') && raw.starts_with(char::is_alphanumeric))
+            || self
+                .verbatim(node)
+                .is_some_and(|raw| raw.ends_with('_') && raw.starts_with(char::is_alphanumeric))
+    }
+
+    /// The text of `node`, if that is kept as it is written: opaque text, and a
+    /// link by name.
+    fn verbatim(&self, node: usize) -> Option<&'a str> {
+        matches!(self.kind(node), Kind::Opaque { .. } | Kind::Link)
+            .then(|| self.attr(node, "raw"))
+            .flatten()
     }
 
     /// Whether `node` is written with a start-string and an end-string.
     fn is_markup(&self, node: usize, start: bool) -> bool {
         match self.kind(node) {
             Kind::Emphasis | Kind::Strong | Kind::InlineCode | Kind::Math => true,
-            Kind::Link => self.attr(node, "target").is_some() && !self.link_is_address(node),
-            // A role, a substitution or a footnote reference, as written.
-            Kind::Opaque { .. } => self.attr(node, "raw").is_some_and(|raw| {
+            Kind::Link if self.verbatim(node).is_none() => {
+                self.attr(node, "target").is_some() && !self.link_is_address(node)
+            }
+            // A role, a substitution, or a reference of some kind, as written.
+            _ => self.verbatim(node).is_some_and(|raw| {
                 if start {
                     // A simple reference has no start-string, but begins a
                     // word all the same.
@@ -2078,7 +2095,6 @@ impl<'a> Walk<'a> {
                     raw.ends_with(['_', '`', '|'])
                 }
             }),
-            _ => false,
         }
     }
 
@@ -2112,8 +2128,8 @@ impl<'a> Walk<'a> {
                     .unwrap_or_default();
                 (text.chars().next(), text.chars().next_back())
             }
-            Kind::Link => (Some('`'), Some('_')),
-            Kind::Opaque { .. } => {
+            Kind::Link if self.verbatim(node).is_none() => (Some('`'), Some('_')),
+            Kind::Link | Kind::Opaque { .. } => {
                 let raw = self.attr(node, "raw").unwrap_or_default();
                 (raw.chars().next(), raw.chars().next_back())
             }
@@ -2146,8 +2162,8 @@ impl<'a> Walk<'a> {
                 }
                 self.emit("``")
             }
-            Kind::Link => self.link(node),
-            Kind::Opaque { .. } => {
+            Kind::Link if self.verbatim(node).is_none() => self.link(node),
+            Kind::Link | Kind::Opaque { .. } => {
                 let Some(raw) = self.attr(node, "raw") else {
                     return Err(self.fail("opaque text with no meaning of its own"));
                 };

@@ -7,7 +7,7 @@ use std::ops::Range;
 /// What a node is: the vocabulary.
 ///
 /// The constructs Markdown and rST both express natively, plus sections,
-/// definition lists and tables.
+/// definition lists, tables and the definitions of links' names.
 /// Everything else is [`Kind::Opaque`], carried exactly and never interpreted
 /// (law L8). Payloads live in [`Node::attrs`]; the contract per kind:
 ///
@@ -16,7 +16,8 @@ use std::ops::Range;
 /// | `Text` | `value`: the decoded text (escapes resolved, soft line breaks as `\n`) |
 /// | `InlineCode` | `value` |
 /// | `CodeBlock` | `value` (the content), `language` if given; `info` (the fence's whole info string, as written) where it says more than the language |
-/// | `Link` | `target` (only links whose target is written inline; reference-style links are opaque in v0); `title`; `attributes` (the `{…}` after it, as written, in Pandoc) |
+/// | `Link` | `target` for a link that says where it leads, with an optional `title`; or `reference` for a link by name: the name, as written, that a `LinkDefinition` of the document defines (README, "Named links"). `attributes` (the `{…}` after one with a target, as written, in Pandoc) |
+/// | `LinkDefinition` | `name`, as written; `target`; `title` |
 /// | `OrderedList` | `start` (decimal) |
 /// | `ListItem` | `task` (`"open"` or `"done"`) if it begins with a checkbox, `[ ]` or `[x]`, which its content doesn't hold (README, "Task items") |
 /// | `DefinitionList`, `DefinitionItem`, `Term`, `Classifier`, `Definition` | none; which children each has is on the kinds |
@@ -92,6 +93,11 @@ pub enum Kind {
     Strong,
     InlineCode,
     Link,
+    /// Where the links that name it lead: Markdown's `[name]: target`, rST's
+    /// `.. _name: target` (README, "Named links"). A block that shows nothing
+    /// itself. At most one of a document defines a name; a definition that has
+    /// no effect, or that formats would read differently, is opaque.
+    LinkDefinition,
     /// Math, inline or displayed: LaTeX held as text (the attributes above).
     /// Inline it is a child of a paragraph or title; displayed it may also
     /// be a block of its own. The node holds no expression tree: a view
@@ -313,6 +319,15 @@ impl Tree {
         out
     }
 
+    /// The names the document defines for links, as written.
+    pub fn link_names(&self) -> Vec<String> {
+        self.nodes
+            .iter()
+            .filter(|node| node.kind == Kind::LinkDefinition)
+            .filter_map(|node| node.attrs.get("name").cloned())
+            .collect()
+    }
+
     /// The node whose children include `id`, or `None` for the root.
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.preorder()
@@ -412,6 +427,22 @@ impl Tree {
         }
         Ok(())
     }
+}
+
+/// `name` with its runs of white space made one space each, and none at its
+/// ends: how a link's name is held.
+pub fn collapsed(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What two names of links have in common if every format takes them for one
+/// name: white space and case aside, and `ß` as `ss`, as CommonMark folds it.
+pub fn link_key(name: &str) -> String {
+    collapsed(name)
+        .chars()
+        .flat_map(char::to_lowercase)
+        .collect::<String>()
+        .replace('ß', "ss")
 }
 
 #[cfg(test)]

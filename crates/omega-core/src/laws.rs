@@ -11,7 +11,9 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::session::{Embed, Enclose, Id, Project, PutError, Retype, Session, Via, WriteError};
+use crate::session::{
+    Among, Embed, Enclose, Id, Project, PutError, Retype, Session, Via, WriteError,
+};
 use crate::tree::Kind;
 
 /// What a check needs to remember about a node before a write.
@@ -208,8 +210,13 @@ pub fn put_through<E: Embed>(
     let extent = session.tree().node(target).extent();
     let what = format!("PutThrough: {kind:?} at {extent:?} <- {content:?}");
 
-    // The meaning wanted, worked out here from the content alone.
-    let read = via.reader.read(content).tree;
+    // The meaning wanted, worked out here from the content alone and the names
+    // the document defines for links.
+    let reader = Among {
+        embedder: via.reader,
+        names: session.tree().link_names(),
+    };
+    let read = reader.read(content).tree;
     let mut wanted = Vec::new();
     let mut doomed = Vec::new();
     for (row, node) in session
@@ -340,7 +347,7 @@ pub fn put_through<E: Embed>(
     let together = session
         .view_blocks(&ids, via)
         .map_err(|e| format!("{what}: a written block can't be viewed: {e:?}"))?;
-    let back = via.reader.read(&together).tree.semantic(&together);
+    let back = reader.read(&together).tree.semantic(&together);
     if back[1..] != read.semantic(content)[1..] {
         return Err(format!(
             "{what}: PutGet: the view means something else: {together:?}"
@@ -349,9 +356,7 @@ pub fn put_through<E: Embed>(
     let exact = together.trim_end_matches('\n') == content.trim_end_matches('\n');
     // Byte-exact PutGet holds exactly when the content is the view's own
     // spelling of what it says.
-    let own = via
-        .writer
-        .project_own(&via.reader.read(content).tree, content);
+    let own = via.writer.project_own(&reader.read(content).tree, content);
     if exact != (own.trim_end_matches('\n') == content.trim_end_matches('\n')) {
         return Err(format!(
             "{what}: byte-exact PutGet is {exact}, which the content's own view doesn't predict: \

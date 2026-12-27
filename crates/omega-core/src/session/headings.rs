@@ -131,7 +131,7 @@ impl<E: Embed + Clone> Session<E> {
         self.node(id).is_some_and(|title| {
             let alone = alone(&self.tree, title);
             let shown = via.writer.project(&alone, &self.source);
-            lock::strict(via.reader, &shown)
+            lock::strict(&self.among(via.reader), &shown)
                 .is_some_and(|read| meaning_of(&read, &shown) == meaning_of(&alone, &self.source))
         })
     }
@@ -150,12 +150,12 @@ impl<E: Embed + Clone> Session<E> {
         let alone = alone(tree, title);
         // Its markup, wherever in the text it stood, read by itself.
         let shown = via.writer.project(&alone, edited);
-        let read = lock::strict(via.reader, &shown)?;
+        let read = lock::strict(&self.among(via.reader), &shown)?;
         self.no_new_unparsed(&read, &shown, via, Vec::new()).ok()?;
         let meaning = meaning_of(&alone, edited);
         let rows = meaning.get(1..)?.to_vec();
         let new = self.translate(&alone, edited, meaning, native).ok()?;
-        let body = lock::strict(&self.embedder, &new.body)?;
+        let body = lock::strict(&self.among(&self.embedder), &new.body)?;
         let inline = &body.node(first_title(&body)?).children;
         let from = body.node(*inline.first()?).extent().start;
         let to = body.node(*inline.last()?).extent().end;

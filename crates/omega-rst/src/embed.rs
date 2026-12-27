@@ -53,13 +53,14 @@
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use omega_core::{Block, Embed, Inventory, Kind, NodeId, Reading, Tree};
+use omega_core::{Among, Block, Embed, Inventory, Kind, NodeId, Reading, Tree, collapsed};
 use omega_core::{Canon, HeadingSpellings};
 use rowan::NodeOrToken;
 
 use crate::block::list::describe_enumerator;
 use crate::block::table;
 use crate::carrier;
+use crate::names::{Names, address};
 use crate::project::{DEFINITION_INDENT, QUOTE_INDENT, item_columns};
 use crate::text::{
     column_at, dedented, dedented_untabbed, expand, is_blank_char, tab_reaches_past, unescape,
@@ -130,24 +131,11 @@ impl Embed for Rst {
     }
 
     fn read(&self, source: &str) -> Reading {
-        let cst = crate::parse(source);
-        let mut embedder = Embedder {
-            source,
-            tree: Tree::new(source.len()),
-            hard: None,
-            title_hard: None,
-            tab_text: None,
-            checkbox: 0,
-        };
-        embedder.document(&cst);
-        embedder.respell_tabs();
-        // rST references resolve in Ω's semantic layer, not in the CST, so no
-        // block's syntax depends on a definition elsewhere.
-        Reading {
-            tree: embedder.tree,
-            blocks: cst.children_with_tokens().map(|e| block(&e)).collect(),
-            definitions: String::new(),
-        }
+        self.read_among(source, &[])
+    }
+
+    fn read_among(&self, source: &str, names: &[String]) -> Reading {
+        read(source, names, false)
     }
 
     /// rST fixes a section's level by the order its adornment style first
@@ -222,6 +210,50 @@ impl Embed for Rst {
     }
 }
 
+/// The front end as it reads for the residual: a link by name and the
+/// definition of one have the text they are written as, too, in `raw` (README,
+/// "Named links").
+pub(crate) struct Written;
+
+impl Embed for Written {
+    fn format(&self) -> &'static str {
+        "rst"
+    }
+
+    fn read(&self, source: &str) -> Reading {
+        self.read_among(source, &[])
+    }
+
+    fn read_among(&self, source: &str, names: &[String]) -> Reading {
+        read(source, names, true)
+    }
+}
+
+/// Read `source`, part of a document that also defines the link names `names`.
+/// `written`: see [`Written`].
+fn read(source: &str, names: &[String], written: bool) -> Reading {
+    let cst = crate::parse(source);
+    let mut embedder = Embedder {
+        source,
+        names: Names::of(&cst, source, names),
+        written,
+        tree: Tree::new(source.len()),
+        hard: None,
+        title_hard: None,
+        tab_text: None,
+        checkbox: 0,
+    };
+    embedder.document(&cst);
+    embedder.respell_tabs();
+    // A name is resolved in Ω's semantic layer, not in the CST, so no block's
+    // syntax depends on a definition elsewhere.
+    Reading {
+        tree: embedder.tree,
+        blocks: cst.children_with_tokens().map(|e| block(&e)).collect(),
+        definitions: String::new(),
+    }
+}
+
 /// A piece of an inline run: decoded text with the source it came from, or
 /// an inline construct.
 enum Seg {
@@ -231,6 +263,10 @@ enum Seg {
 
 struct Embedder<'a> {
     source: &'a str,
+    /// The names of links.
+    names: Names,
+    /// Whether each link by name and definition gets its text as well.
+    written: bool,
     tree: Tree,
     /// While a paragraph with a [`carrier::hard_breaks_comment`] is read:
     /// the line ends that were hard, and how many line ends of its text have
@@ -453,6 +489,10 @@ impl Embedder<'_> {
         }
         if carried.format == "nest"
             && let Some(frags) = carrier::decode_nest(&carried.raw)
+            && frags
+                .iter()
+                .flat_map(carrier::Frag::names)
+                .all(|name| self.names.knows_as(name))
         {
             for frag in &frags {
                 self.fragment(parent, frag, &at);
@@ -603,11 +643,14 @@ impl Embedder<'_> {
             }
             Frag::Em(k) => (Kind::Emphasis, None, k),
             Frag::Strong(k) => (Kind::Strong, None, k),
-            Frag::Link(.., k) => (Kind::Link, None, k),
+            Frag::Link(.., k) | Frag::Named(.., k) => (Kind::Link, None, k),
         };
         let id = self.tree.push(parent, kind, vec![at.clone()]);
         if let Some(value) = value {
             self.tree.set_attr(id, "value", value);
+        }
+        if let Frag::Named(name, _) = frag {
+            self.tree.set_attr(id, "reference", collapsed(name));
         }
         if let Frag::Link(target, title, attributes, _) = frag {
             self.tree.set_attr(id, "target", target.as_str());
@@ -952,6 +995,8 @@ impl Embedder<'_> {
             TRANSITION => {
                 self.tree.push(parent, Kind::ThematicBreak, vec![r]);
             }
+            TARGET | COMMENT if self.defines(node) => self.definition(parent, node),
+            COMMENT if self.titles_a_definition(node) => {}
             COMMENT => {
                 let text = self.raw_block(node);
                 if text.trim_matches(is_blank_char) == ".." {
@@ -1023,7 +1068,10 @@ impl Embedder<'_> {
         let cells = plain
             .rows
             .iter()
-            .map(|row| row.cells.iter().map(CellText::read).collect())
+            .map(|row| {
+                let read = |cell| CellText::read(cell, &self.names, self.written);
+                row.cells.iter().map(read).collect()
+            })
             .collect::<Option<Vec<Vec<_>>>>()?;
         Some((plain, cells))
     }
@@ -1482,11 +1530,16 @@ impl Embedder<'_> {
             let e = range(&embedded);
             let alias = &self.source[e.start + 1..e.end - 1];
             let named = alias.ends_with('_') && !alias.ends_with("\\_") && !has_scheme(alias);
-            if named {
+            let name = alias.strip_suffix('_').filter(|_| named);
+            let name = name.map(|name| collapsed(&unescape(name)));
+            // The name alone would be the text as well, as docutils compares
+            // names and not as it is written.
+            let texted = !self.range_text(r.start + 1..e.start).trim().is_empty();
+            if name.as_ref().is_some_and(|n| !texted || !self.knows(n)) {
                 self.opaque(parent, node, true);
                 return;
             }
-            let target = embedded_target(alias);
+            let target = address(alias);
             let id = self.tree.push(parent, Kind::Link, vec![r.clone()]);
             let before: Vec<Element> = elems
                 .iter()
@@ -1519,7 +1572,10 @@ impl Embedder<'_> {
                     }
                 }
             }
-            self.tree.set_attr(id, "target", target);
+            match name {
+                Some(name) => self.names_by(id, name),
+                None => self.tree.set_attr(id, "target", target),
+            }
             return;
         }
         let standalone = node
@@ -1538,7 +1594,82 @@ impl Embedder<'_> {
             self.tree.set_attr(id, "target", target);
             return;
         }
+        // `name_` or `` `a name`_ ``: the name is the text.
+        let anonymous = elems.last().is_none_or(|el| el.to_string() == "__");
+        if let ([Seg::Text(value, span)], false) =
+            (self.segments(&elems, true, false).as_slice(), anonymous)
+            && self.knows(value)
+        {
+            let id = self.tree.push(parent, Kind::Link, vec![r]);
+            let text = self.tree.push(id, Kind::Text, vec![span.clone()]);
+            self.tree.set_attr(text, "value", value.clone());
+            self.names_by(id, collapsed(value));
+            return;
+        }
         self.opaque(parent, node, true);
+    }
+
+    /// Make `id` a link by `name`.
+    fn names_by(&mut self, id: NodeId, name: String) {
+        self.tree.set_attr(id, "reference", name);
+        if self.written {
+            let at = self.tree.node(id).extent();
+            let raw = dedented(self.source, at.start, at.end, Some(usize::MAX));
+            self.tree.set_attr(id, "raw", raw);
+        }
+    }
+
+    /// Whether links are read by the name `name`.
+    fn knows(&self, name: &str) -> bool {
+        self.names.knows(name)
+    }
+
+    fn defines(&self, node: &SyntaxNode) -> bool {
+        self.named_by(node).is_some()
+    }
+
+    /// The name that `node` defines, and its address.
+    fn named_by(&self, node: &SyntaxNode) -> Option<&(String, String)> {
+        self.names.definition(range(node).start)
+    }
+
+    /// The definition of a link's name that `node`, a target or a comment,
+    /// is, with the title that a comment before it gives.
+    fn definition(&mut self, parent: NodeId, node: &SyntaxNode) {
+        let Some((name, address)) = self.named_by(node).cloned() else {
+            return;
+        };
+        let mut start = range(node).start;
+        let title = if node.kind() == SyntaxKind::COMMENT {
+            carrier::decode_link_definition(&self.raw_block(node)).and_then(|(_, _, title)| title)
+        } else {
+            Self::before(node)
+                .filter(|before| before.kind() == SyntaxKind::COMMENT)
+                .and_then(|comment| {
+                    let title = carrier::decode_link_title(&self.raw_block(&comment))?;
+                    start = range(&comment).start;
+                    Some(title)
+                })
+        };
+        let at = start..range(node).end;
+        let raw = dedented(self.source, at.start, at.end, None);
+        let id = self.tree.push(parent, Kind::LinkDefinition, vec![at]);
+        if self.written {
+            self.tree.set_attr(id, "raw", raw);
+        }
+        self.tree.set_attr(id, "name", name);
+        self.tree.set_attr(id, "target", address);
+        if let Some(title) = title {
+            self.tree.set_attr(id, "title", title);
+        }
+    }
+
+    /// Whether `comment` gives the title of the definition after it.
+    fn titles_a_definition(&self, comment: &SyntaxNode) -> bool {
+        carrier::decode_link_title(&self.raw_block(comment)).is_some()
+            && std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
+                .find(|n| n.kind() != SyntaxKind::BLANK_LINE)
+                .is_some_and(|n| n.kind() == SyntaxKind::TARGET && self.defines(&n))
     }
 
     /// Interpreted text is opaque (which element a role makes is semantic),
@@ -1595,7 +1726,7 @@ struct CellText {
 
 impl CellText {
     /// `None` if the cell holds anything but text for one paragraph.
-    fn read(cell: &table::PlainCell) -> Option<Self> {
+    fn read(cell: &table::PlainCell, names: &Names, written: bool) -> Option<Self> {
         let mut text = String::new();
         let mut lines = Vec::new();
         for (n, (line, at)) in cell.lines.iter().enumerate() {
@@ -1613,7 +1744,9 @@ impl CellText {
         if !matches!(blocks.as_slice(), [] | [SyntaxKind::PARAGRAPH]) {
             return None;
         }
-        let mut tree = Rst.embed(&text);
+        let embedder: &dyn Embed = if written { &Written } else { &Rst };
+        let names = names.given.clone();
+        let mut tree = Among { embedder, names }.embed(&text);
         for id in tree.preorder() {
             // The width of a column decides where a cell's lines break.
             let node = tree.node(id);
@@ -1797,49 +1930,6 @@ fn has_scheme(text: &str) -> bool {
         && scheme
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-}
-
-/// The target of an embedded URI as docutils computes it (`phrase_ref`):
-/// unescaped whitespace is removed, escaped whitespace becomes one space,
-/// then escapes are resolved, and a bare email address gets `mailto:`.
-fn embedded_target(alias: &str) -> String {
-    let mut parts = vec![String::new()];
-    let mut chars = alias.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            parts.last_mut().expect("one part").push(c);
-            continue;
-        }
-        match chars.next() {
-            Some(' ' | '\n') => parts.push(String::new()),
-            Some(other) => {
-                let part = parts.last_mut().expect("one part");
-                part.push('\\');
-                part.push(other);
-            }
-            None => {}
-        }
-    }
-    let joined: Vec<String> = parts
-        .iter()
-        .map(|p| p.chars().filter(|c| !c.is_whitespace()).collect())
-        .collect();
-    let target = unescape(&joined.join(" "));
-    if is_email(&target) {
-        format!("mailto:{target}")
-    } else {
-        target
-    }
-}
-
-/// docutils' bare-email test, approximately: `local@domain.tld` with no
-/// scheme or path.
-fn is_email(text: &str) -> bool {
-    let Some((local, domain)) = text.split_once('@') else {
-        return false;
-    };
-    let plain = |s: &str| !s.is_empty() && !s.contains([':', '@', '/', ' ']);
-    plain(local) && plain(domain) && domain.contains('.')
 }
 
 /// A literal block's content: lines expanded and right-stripped like

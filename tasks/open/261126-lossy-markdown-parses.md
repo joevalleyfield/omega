@@ -548,6 +548,11 @@ The task as a whole stays open while Desired Reality isn't met. Each further par
 - inferred: the lock changes the front-end contract, where `toas-omega` has unlanded work. Per AGENTS.md, an architecture or behaviour change starts in the README.
 
 ## Open Fronts
+- observed (2026-12-26, `261226-named-links-as-structure`): things about links by name that Panache reads otherwise than cmark-gfm or `pandoc`; none loses text, and Ω's views avoid each. Not fixed.
+  - `[a]: <\<u\>>` is a paragraph (cmark-gfm: a definition), and so is a definition in a quote whose title has two lines, in Pandoc.
+  - `[text][\[l\]]` is text (a link by the name `[l]`), and so are `[a]{.b}` and `[@k][a]` in CommonMark and GFM.
+  - In a label a no-break space counts as a space (CommonMark: only spaces, tabs and line ends do).
+  - Pandoc's attributes after a link by name, `[a][b]{.c}`, are text.
 - observed (2026-12-26, `261226-tables-as-structure`): four things about pipe tables that Panache reads otherwise than the reference; none loses text, and Ω avoids or refuses each. Not fixed.
   - Pandoc: a table right after a definition's `:   ` is a paragraph to it and a table to `pandoc`. Ω's Pandoc view then writes the marked bullet list.
   - Pandoc: `Table: t` in a quote after a quote that ends in a table is taken for that table's caption; `pandoc` reads a paragraph. Ω's Pandoc view writes `Table\:`.

@@ -189,7 +189,7 @@ impl<E: Embed> Session<E> {
     /// not empty, and with no heading. Returns whether it is only a list.
     fn item_content(&self, source: &str) -> Result<bool, AddError> {
         let src = self.in_document_endings(ensure_newline(source));
-        let alone = lock::strict(&self.embedder, &src).ok_or(AddError::Unreadable)?;
+        let alone = lock::strict(&self.among(&self.embedder), &src).ok_or(AddError::Unreadable)?;
         let kids = &alone.node(alone.root()).children;
         if kids.is_empty() {
             return Err(AddError::Empty);
@@ -212,7 +212,7 @@ impl<E: Embed> Session<E> {
     /// row first, placed at `depth`.
     fn list_alone(&self, text: &str, depth: usize) -> Result<Vec<Row>, AddError> {
         let text = self.in_document_endings(text.to_owned());
-        let alone = lock::strict(&self.embedder, &text).ok_or(AddError::Unreadable)?;
+        let alone = lock::strict(&self.among(&self.embedder), &text).ok_or(AddError::Unreadable)?;
         let kids = &alone.node(alone.root()).children;
         let [list] = kids.as_slice() else {
             return Err(AddError::Unreadable);

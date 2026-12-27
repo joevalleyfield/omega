@@ -63,7 +63,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use omega_core::{Embed, Kind, NodeId, Project, Tree, markdown_loose, rst_loose};
+use omega_core::{Among, Embed, Kind, NodeId, Project, Tree, markdown_loose, rst_loose};
 
 use crate::{Flavor, Panache, base64};
 use crate::{decode, math_layout};
@@ -237,6 +237,9 @@ struct Writer<'t> {
     in_cell: Cell<bool>,
     /// Whether the document has a table.
     tables: bool,
+    /// Whether the link just written is a name in brackets and nothing more,
+    /// which a bracket after it would change.
+    shortcut: Cell<bool>,
 }
 
 /// The choices of spelling that leave a document's meaning alone and are made
@@ -288,6 +291,7 @@ impl<'t> Writer<'t> {
             native: Cell::new(!gfm && dollars),
             nested: Cell::new(false),
             in_cell: Cell::new(false),
+            shortcut: Cell::new(false),
             tables: tree
                 .preorder()
                 .iter()
@@ -385,7 +389,9 @@ impl<'t> Writer<'t> {
                 && (previous == Some(kind)
                     || (*kind == Kind::BulletList && previous == Some(&Kind::DefinitionList)));
             alternate = same_list && !alternate;
-            if !out.is_empty() && !(tight && before.is_some_and(|b| self.joins(b, child))) {
+            // Authors write definitions as one block.
+            let run = *kind == Kind::LinkDefinition && previous == Some(kind);
+            if !out.is_empty() && !run && !(tight && before.is_some_and(|b| self.joins(b, child))) {
                 out.push(String::new());
             }
             if *kind == Kind::DefinitionList && previous == Some(kind) && self.pandoc() {
@@ -436,7 +442,7 @@ impl<'t> Writer<'t> {
     /// title block.
     fn reads_back(&self, id: NodeId, lines: &[String]) -> bool {
         let text = format!("x\n\n{}\n", lines.join("\n"));
-        let tree = Panache::new(Flavor::Pandoc).embed(&text);
+        let tree = self.read(Flavor::Pandoc, &text);
         matches!(tree.node(tree.root()).children[..], [_, only]
             if tree.semantic_subtree(&text, only) == self.tree.semantic_subtree(self.source, id))
     }
@@ -508,6 +514,7 @@ impl<'t> Writer<'t> {
             Kind::ListItem => self.blocks(&node.children),
             Kind::CodeBlock => self.code_block(id),
             Kind::ThematicBreak => vec!["---".to_owned()],
+            Kind::LinkDefinition => self.link_definition(id),
             Kind::Math => self.math_block(id),
             Kind::Opaque { format, kind } => self.opaque_block(id, format, kind),
             // Until a view has its own verbatim block for it, a locked
@@ -657,15 +664,20 @@ impl<'t> Writer<'t> {
         lines
     }
 
+    /// `text`, a part of the view, as Ω reads it there.
+    fn read(&self, flavor: Flavor, text: &str) -> Tree {
+        let mut names = self.tree.link_names();
+        for id in self.tree.preorder() {
+            names.extend(self.attr(id, "reference").map(str::to_owned));
+        }
+        let embedder = &Panache::new(flavor);
+        Among { embedder, names }.embed(text)
+    }
+
     /// How much of `want` the Markdown text `document` reads back as: how many
     /// rows agree from the start and from the end, both `want.len()` if all do.
     fn agreement(&self, want: &[Row], document: &str) -> (usize, usize) {
-        let flavor = match (self.dollars, self.gfm) {
-            (_, true) => Flavor::Gfm,
-            (true, false) => Flavor::Pandoc,
-            (false, false) => Flavor::CommonMark,
-        };
-        let tree = Panache::new(flavor).embed(document);
+        let tree = self.read(self.flavor(), document);
         // The block itself: a title is inside its section, and a cell in the
         // first row of its table.
         let mut at = tree.root();
@@ -1050,6 +1062,7 @@ impl<'t> Writer<'t> {
         // Where the latest node other than text started, if it is the latest
         // node written.
         let mut markup: Option<usize> = None;
+        let mut shortcut = false;
         for (i, &child) in children.iter().enumerate() {
             let at_line_start = out.is_empty() || out.ends_with('\n');
             if self.tree.node(child).kind == Kind::Text {
@@ -1076,7 +1089,10 @@ impl<'t> Writer<'t> {
                     text = escape_markers(&text, start);
                 }
                 if let Some(start) = markup.take()
-                    && self.would_join(&out, start, &text)
+                    // The parser takes `[a]{…}` for text where it has no
+                    // spans.
+                    && (self.would_join(&out, start, &text)
+                        || (shortcut && text.starts_with('{')))
                 {
                     out.push('\\');
                 }
@@ -1099,6 +1115,11 @@ impl<'t> Writer<'t> {
             } else {
                 self.inline(child)
             };
+            // A name in brackets before a bracket would be a link's text.
+            let after_shortcut = std::mem::replace(&mut shortcut, self.shortcut.take());
+            if after_shortcut && markup.is_some() && piece.starts_with('[') {
+                out.push_str("[]");
+            }
             // Text ending in `!` before a bracket would spell an image.
             if markup.is_none() && piece.starts_with('[') && out.ends_with('!') {
                 out.insert(out.len() - 1, '\\');
@@ -1265,8 +1286,117 @@ impl<'t> Writer<'t> {
         math_fence(source).unwrap_or_else(|| block_carrier("math", "DISPLAY", source))
     }
 
+    /// A link by name: the name in brackets where that is the link's text too,
+    /// else the text and the name.
+    fn named_link(&self, id: NodeId, name: &str) -> String {
+        let mut text = self.link_text(id);
+        let label = self.label(name);
+        // CommonMark collapses these in a label, and no other space.
+        let collapse = |text: &str| {
+            let words = text
+                .split([' ', '\t', '\n'])
+                .filter(|word| !word.is_empty());
+            words.collect::<Vec<_>>().join(" ")
+        };
+        let mut same = collapse(&text) == label;
+        // A label needs fewer escapes than text; without them the text may do
+        // for one.
+        if let ([only], false) = (&self.tree.node(id).children[..], same)
+            && self.tree.node(*only).kind == Kind::Text
+        {
+            let bare = self.label(self.attr(*only, "value").unwrap_or_default());
+            if collapse(&bare) == label && self.is_link(id, &format!("[{bare}]")) {
+                (text, same) = (bare, true);
+            }
+        }
+        // `[x]` at the start of an item is a checkbox.
+        let short = same && !matches!(name, "x" | "X");
+        self.shortcut.set(short);
+        match (short, same) {
+            (true, _) => format!("[{text}]"),
+            (_, true) => format!("[{text}][]"),
+            _ => format!("[{text}][{label}]"),
+        }
+    }
+
+    /// Whether `text` is read as the link `id`.
+    fn is_link(&self, id: NodeId, text: &str) -> bool {
+        let tree = self.read(self.flavor(), text);
+        let only = |n: NodeId| match tree.node(n).children[..] {
+            [child] => Some(child),
+            _ => None,
+        };
+        only(tree.root()).and_then(only).is_some_and(|link| {
+            tree.semantic_subtree(text, link) == self.tree.semantic_subtree(self.source, id)
+        })
+    }
+
+    fn flavor(&self) -> Flavor {
+        match (self.dollars, self.gfm) {
+            (_, true) => Flavor::Gfm,
+            (true, false) => Flavor::Pandoc,
+            (false, false) => Flavor::CommonMark,
+        }
+    }
+
+    /// A name as the label of a link or a definition. Labels are compared as
+    /// they are written, so this escapes only what has to be: the label then
+    /// agrees with the ones an author wrote, in text that Ω keeps as it is.
+    fn label(&self, name: &str) -> String {
+        let ticks = name.matches('`').count() % 2 == 1;
+        let mut label = String::with_capacity(name.len());
+        for (at, c) in name.char_indices() {
+            match c {
+                // The parser ends a link's label at an escaped bracket, and a
+                // pipe is another in a table's cell than in a definition.
+                '[' => label.push_str("&#91;"),
+                ']' => label.push_str("&#93;"),
+                '|' if self.tables => label.push_str("&#124;"),
+                _ => {
+                    let escaped = matches!(c, '\\' | '<')
+                        || (c == '`' && ticks)
+                        || (c == '$' && self.dollars)
+                        || (c == '&' && opens_reference("", &name[at + 1..]));
+                    if escaped {
+                        label.push('\\');
+                    }
+                    label.push(c);
+                }
+            }
+        }
+        no_note(&mut label);
+        label
+    }
+
+    /// What the link `id` shows, to stand in brackets.
+    fn link_text(&self, id: NodeId) -> String {
+        let linked = self.linked.replace(true);
+        let mut text = self.inlines(&self.tree.node(id).children);
+        self.linked.set(linked);
+        no_note(&mut text);
+        text
+    }
+
+    fn link_definition(&self, id: NodeId) -> Vec<String> {
+        let attr = |key| self.attr(id, key).unwrap_or_default();
+        // The parser ends a definition at an escaped `<` or `>`.
+        let target = destination(attr("target"))
+            .replace("\\<", "&lt;")
+            .replace("\\>", "&gt;");
+        let mut out = format!("[{}]: {target}", self.label(attr("name")));
+        if let Some(title) = self.attr(id, "title") {
+            // Not every flavor's reader takes a title of several lines.
+            out.push(' ');
+            out.push_str(&quoted_title(title).replace('\n', "&#10;"));
+        }
+        vec![out]
+    }
+
     fn link(&self, id: NodeId) -> String {
         let node = self.tree.node(id);
+        if let Some(name) = self.attr(id, "reference") {
+            return self.named_link(id, name);
+        }
         let target = self.attr(id, "target").unwrap_or("");
         let title = self.attr(id, "title");
         let text = match node.children.as_slice() {
@@ -1288,27 +1418,51 @@ impl<'t> Writer<'t> {
         if autolink {
             return format!("<{}>", text.unwrap_or(target));
         }
-        let linked = self.linked.replace(true);
-        let mut out = format!("[{}](", self.inlines(&node.children));
-        self.linked.set(linked);
+        let mut out = format!("[{}](", self.link_text(id));
         out.push_str(&self.pipes(destination(target)));
         if let Some(title) = title {
-            out.push_str(&self.pipes(format!(
-                " \"{}\"",
-                title.replace('\\', "\\\\").replace('"', "\\\"")
-            )));
+            out.push(' ');
+            out.push_str(&self.pipes(quoted_title(title)));
         }
         out.push(')');
-        // Pandoc alone has a syntax for them.
         if let Some(attributes) = attributes {
-            if self.dollars && !self.gfm {
+            // Pandoc alone has a syntax for them.
+            if self.pandoc() {
                 out.push_str(attributes);
             } else {
-                out.push_str(&crate::decode::encode_attribute_comment(attributes));
+                out.push_str(&decode::encode_attribute_comment(attributes));
             }
         }
         out
     }
+}
+
+/// The label a view in `flavor` writes for the link name `name`, in a document
+/// that has `tables` or not.
+pub(crate) fn label(name: &str, flavor: Flavor, tables: bool) -> String {
+    let tree = Tree::new(0);
+    let (dollars, gfm) = (flavor != Flavor::CommonMark, flavor == Flavor::Gfm);
+    let mut writer = Writer::new(&tree, "", Source::Markdown, dollars, gfm);
+    writer.tables = tables;
+    writer.label(name)
+}
+
+/// Escape the start of what is to stand in brackets, where `[^a]` would be a
+/// footnote and `[@a]` a citation (to the parser in any flavor).
+fn no_note(text: &mut String) {
+    if text.starts_with(['^', '@']) {
+        text.insert(0, '\\');
+    }
+}
+
+fn quoted_title(title: &str) -> String {
+    let title = title.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{}\"", escape_where(&title, '&', opens_reference))
+}
+
+/// Whether `&` before `after` could begin a character reference.
+fn opens_reference(_before: &str, after: &str) -> bool {
+    after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '#')
 }
 
 /// Whether `uri` starts with a scheme CommonMark accepts in an autolink:
@@ -1500,6 +1654,7 @@ fn destination(target: &str) -> String {
             escape.then_some('\\').into_iter().chain([c])
         })
         .collect();
+    let escaped = escape_where(&escaped, '&', opens_reference);
     if simple {
         escaped
     } else {

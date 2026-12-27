@@ -276,7 +276,7 @@ impl<E: Embed> Session<E> {
         if content.trim_end_matches(['\n', '\r']) == shown.trim_end_matches(['\n', '\r']) {
             return Ok(vec![id]);
         }
-        let alone = read_content(content, via)?;
+        let alone = read_content(content, &self.among(via.reader))?;
         let meaning = meaning_of(&alone, content);
         let held = under_root(self.tree.semantic_subtree(&self.source, target));
         if meaning == held {
@@ -284,8 +284,8 @@ impl<E: Embed> Session<E> {
         }
         // What the view says the block is. If that isn't what the block is,
         // the content was written without sight of the difference.
-        let Some(seen) =
-            lock::strict(via.reader, &shown).filter(|tree| meaning_of(tree, &shown) == held)
+        let Some(seen) = lock::strict(&self.among(via.reader), &shown)
+            .filter(|tree| meaning_of(tree, &shown) == held)
         else {
             return Err(PutError::Hidden(id));
         };
@@ -373,7 +373,7 @@ impl<E: Embed> Session<E> {
         if index < self.first_block(p) || index > kids.len() {
             return Err(WriteError::BadIndex(parent).into());
         }
-        let alone = read_content(content, via)?;
+        let alone = read_content(content, &self.among(via.reader))?;
         self.no_new_unparsed(&alone, content, via, Vec::new())?;
         let meaning = meaning_of(&alone, content);
         let new = self.translate(&alone, content, meaning, native)?;
@@ -393,11 +393,12 @@ impl<E: Embed> Session<E> {
         );
         let cont = self.continuation(&kids);
         let outer = self.bullet_lists_around(Some(p));
+        let run = self.runs_on(&kids, index, &alone);
         let (texts, notes): (Vec<String>, Vec<Option<String>>) = self
             .bodies(outer, &new.body, "", native)
             .iter()
             .flat_map(|(body, note)| {
-                self.added_insertions(&kids, index, &ensure_newline(body), &cont, false)
+                self.added_insertions(&kids, index, &ensure_newline(body), &cont, run)
                     .into_iter()
                     .map(move |edit| (edit, note))
             })
@@ -466,7 +467,8 @@ impl<E: Embed> Session<E> {
         native: &dyn Project,
     ) -> Result<Translated, PutError> {
         let text = ensure_newline(&native.project(alone, content));
-        let again = lock::strict(&self.embedder, &text).ok_or(PutError::Untranslatable)?;
+        let again =
+            lock::strict(&self.among(&self.embedder), &text).ok_or(PutError::Untranslatable)?;
         if meaning_of(&again, &text) != meaning {
             return Err(PutError::Untranslatable);
         }
@@ -564,7 +566,7 @@ impl<E: Embed> Session<E> {
     /// then as the projector spelled it, then with another bullet, for a
     /// list that would join its neighbour.
     fn remarked(&self, outer: usize, body: &str) -> Vec<(String, Option<String>)> {
-        let Some(tree) = lock::strict(&self.embedder, body) else {
+        let Some(tree) = lock::strict(&self.among(&self.embedder), body) else {
             return vec![(body.to_owned(), None)];
         };
         let marks = list_marks(&tree, body, outer);
@@ -653,7 +655,7 @@ impl<E: Embed> Session<E> {
         if bullets.is_empty() && delimiters.is_empty() {
             return None;
         }
-        let tree = lock::strict(&self.embedder, body)?;
+        let tree = lock::strict(&self.among(&self.embedder), body)?;
         let departing = list_marks(&tree, body, outer)
             .into_iter()
             .find_map(|mark| {
@@ -686,7 +688,7 @@ impl<E: Embed> Session<E> {
         if self.canon == Canon::default() {
             return;
         }
-        let Some(tree) = lock::strict(&self.embedder, body) else {
+        let Some(tree) = lock::strict(&self.among(&self.embedder), body) else {
             return;
         };
         let inventory = self.embedder.spellings(&tree, body);
@@ -826,8 +828,8 @@ impl<E: Embed> Session<E> {
 
 /// The view front end's reading of `content`, if it is blocks a write can
 /// place.
-fn read_content(content: &str, via: Via<'_>) -> Result<Tree, PutError> {
-    let tree = lock::strict(via.reader, content).ok_or(PutError::Unreadable)?;
+fn read_content(content: &str, reader: &impl Embed) -> Result<Tree, PutError> {
+    let tree = lock::strict(reader, content).ok_or(PutError::Unreadable)?;
     let kids = &tree.node(tree.root()).children;
     if kids.is_empty() {
         return Err(PutError::Empty);

@@ -974,6 +974,16 @@ fn insert_at<E: omega_core::Embed>(
     Ok(())
 }
 
+/// What to add to a refusal to change or remove the block `id`, where links
+/// elsewhere need it.
+fn needed<E: omega_core::Embed>(session: &omega_core::Session<E>, id: omega_core::Id) -> String {
+    match session.links_by(id) {
+        0 => String::new(),
+        1 => " (a link in the document goes by a name it defines)".to_owned(),
+        n => format!(" ({n} links in the document go by a name it defines)"),
+    }
+}
+
 /// Why a write was refused, in words, naming rows as the caller numbered them
 /// (`ids` are the rows of the document as it was read).
 fn refusal<E: omega_core::Embed>(
@@ -1032,6 +1042,7 @@ fn refusal<E: omega_core::Embed>(
                          section's row)",
                     );
                 }
+                said.push_str(&needed(session, *id));
                 said
             }
             WriteError::NotAContainer(id) => format!(
@@ -1200,9 +1211,13 @@ fn replace_row<E: omega_core::Embed>(
     let boxed = session.tree().node(node).kind != omega_core::Kind::Title
         && session.task_item(id).is_some()
         && ["[ ]", "[x]", "[X]"].iter().any(|b| text.starts_with(b));
-    session
-        .replace_block(id, text)
-        .map_err(|e| format!("row {row} not replaced: {e}"))?;
+    session.replace_block(id, text).map_err(|e| {
+        let hint = match e {
+            omega_core::ReplaceError::Inexpressible(_) => needed(&session, id),
+            _ => String::new(),
+        };
+        format!("row {row} not replaced: {e}{hint}")
+    })?;
     let notes = boxed.then(|| {
         "note: the item keeps its own checkbox, so the box in the new text is plain text \
          after it; `omega task` ticks or clears the checkbox"
@@ -1766,7 +1781,13 @@ fn view_write<E: omega_core::Embed>(
         None => session.put(id, content, via, native),
         Some(index) => session.put_insert(id, index, content, via, native),
     }
-    .map_err(|e| format!("not written: {e}"))?;
+    .map_err(|e| {
+        let hint = match (&e, at.index) {
+            (omega_core::PutError::Inexpressible(_), None) => needed(&session, id),
+            _ => String::new(),
+        };
+        format!("not written: {e}{hint}")
+    })?;
     let text = session.flush().to_owned();
     if text == before {
         let note = "nothing changed: the content says what the block already says";

@@ -35,7 +35,7 @@ const RST: &[(&str, &str)] = &[
         "footnote",
         ".. [1] A footnote\n   continued\n\n      deeper",
     ),
-    ("target", ".. _here:\n   http://example.com/\n   more"),
+    ("target", ".. _here:\n   `the\n   other`_"),
     ("grid-table", "+---+---+\n| a | b |\n|   | c |\n+---+---+"),
     (
         "simple-table",

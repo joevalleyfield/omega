@@ -353,7 +353,7 @@ fn writing_rst_through_a_view_of_markdown_documents() {
     tally.print("rST written into Markdown documents");
     assert_eq!(
         refusals(&tally, "2"),
-        pinned(&[("Inexpressible", 1), ("Untranslatable", 6)])
+        pinned(&[("Inexpressible", 1), ("Untranslatable", 5)])
     );
     assert_eq!(refusals(&tally, "3"), pinned(&[("Unparsed", 1)]));
     assert_eq!(refusals(&tally, "4"), pinned(&[("Unparsed", 1)]));

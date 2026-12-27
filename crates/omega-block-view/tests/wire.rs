@@ -271,6 +271,25 @@ fn a_table_shows_its_cells_and_takes_edits_in_them() {
     assert!(!ok(&reply), "{reply}");
 }
 
+#[test]
+fn a_links_definition_is_a_block_that_can_be_edited() {
+    let source = "See [a].\n\n[a]: /1\n[b]: /2\n";
+    let server = Server::start("links.md", source);
+    let definition = |n: usize| id_of(&server.get("/state"), "link definition", n);
+    let write = |n: usize, text: &str| {
+        server.op(&[("op", "replace"), ("ids", &definition(n)), ("text", text)])
+    };
+    assert!(ok(&write(0, "[a]: /new")));
+    let written = source.replace("/1", "/new");
+    assert_eq!(server.text(), written);
+    // The link goes by this name.
+    assert!(!ok(&write(0, "[c]: /new")));
+    assert!(!ok(&server.op(&[("op", "delete"), ("ids", &definition(0))])));
+    assert_eq!(server.text(), written);
+    assert!(ok(&server.op(&[("op", "delete"), ("ids", &definition(1))])));
+    assert_eq!(server.text(), "See [a].\n\n[a]: /new\n");
+}
+
 /// The `POST`s that change the document or the file, as a body that would
 /// replace the whole text.
 fn changing_posts(server: &Server) -> [(&'static str, String); 3] {

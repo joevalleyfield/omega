@@ -22,23 +22,136 @@
 //! it a depth past six. Headings anywhere else (in a block quote or a list
 //! item) can't open sections and are opaque.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use omega_core::{Block, Embed, Inventory, Kind, NodeId, Reading, Tree};
+use omega_core::{
+    Among, Block, Embed, Inventory, Kind, NodeId, Reading, Tree, collapsed, link_key,
+};
 use omega_core::{Canon, HeadingSpellings};
 use panache_parser::syntax::{SyntaxElement, SyntaxKind as Md};
 
 use crate::decode::{self, Piece};
-use crate::{Panache, SyntaxNode, parse};
+use crate::{Panache, SyntaxNode, parse, parse_among};
+
+/// The names a document defines for links (README, "Named links").
+#[derive(Default)]
+struct Names {
+    /// The keys ([`link_key`]) of the names that links are read by.
+    known: HashSet<String>,
+    /// Those names, to read a part of the document by.
+    given: Vec<String>,
+    /// Where each definition that is read as one starts.
+    definitions: HashSet<usize>,
+}
+
+impl Names {
+    /// The names `cst` defines, the text being part of a document that also
+    /// defines `given`. The first definition of a label counts, and a later
+    /// one has no effect. Labels that differ in their source and not in what
+    /// they say are two to Markdown and one to Ω, so neither is read.
+    fn of(cst: &SyntaxNode, given: &[String]) -> Self {
+        let mut first: HashMap<String, (String, Option<usize>)> = HashMap::new();
+        let mut unclear = HashSet::new();
+        let mut cst_names = Vec::new();
+        for node in cst.descendants() {
+            if node.kind() != Md::REFERENCE_DEFINITION {
+                continue;
+            }
+            let Some(label) = definition_label(&node) else {
+                continue;
+            };
+            let written = panache_parser::normalize_reference_label(&label);
+            let key = link_key(&decode::unescape(&label));
+            let read = node.ancestors().skip(1).all(|n| {
+                matches!(
+                    n.kind(),
+                    Md::DOCUMENT
+                        | Md::BLOCK_QUOTE
+                        | Md::LIST
+                        | Md::LIST_ITEM
+                        | Md::DEFINITION_LIST
+                        | Md::DEFINITION_ITEM
+                        | Md::DEFINITION
+                )
+            });
+            cst_names.push(collapsed(&decode::unescape(&label)));
+            let at = (read && definition(&node).is_some()).then(|| span(&node).start);
+            let (seen, _) = first
+                .entry(key.clone())
+                .or_insert_with(|| (written.clone(), at));
+            if *seen != written || key.is_empty() {
+                unclear.insert(key);
+            }
+        }
+        let mut names = Self::default();
+        names.known.extend(given.iter().map(|name| link_key(name)));
+        names.given = [given, &cst_names].concat();
+        for (key, (_, at)) in first {
+            match at.filter(|_| !unclear.contains(&key)) {
+                Some(at) => {
+                    names.definitions.insert(at);
+                    names.known.insert(key);
+                }
+                None => {
+                    names.known.remove(&key);
+                }
+            }
+        }
+        names
+    }
+
+    /// The name the link `node` goes by, as written, if it is a link by a
+    /// name that is defined.
+    fn of_link(&self, node: &SyntaxNode) -> Option<String> {
+        if node.kind() != Md::LINK || decode::link_target(node).is_some() {
+            return None;
+        }
+        let part = |kind| node.children().find(|c| c.kind() == kind);
+        let label = part(Md::LINK_REF)
+            .map(|label| decode::unprefixed_text(&label))
+            .filter(|label| !label.trim().is_empty())
+            .or_else(|| part(Md::LINK_TEXT).map(|text| decode::unprefixed_text(&text)))?;
+        let name = collapsed(&decode::unescape(&label));
+        self.known.contains(&link_key(&name)).then_some(name)
+    }
+}
+
+/// The label of the definition `node`, as written.
+fn definition_label(node: &SyntaxNode) -> Option<String> {
+    let link = node.children().find(|c| c.kind() == Md::LINK)?;
+    let text = link.children().find(|c| c.kind() == Md::LINK_TEXT)?;
+    Some(decode::unprefixed_text(&text))
+}
+
+/// What the definition `node` says: a name, where it leads, and a title.
+/// `None` for one with more to it (Pandoc's attributes).
+fn definition(node: &SyntaxNode) -> Option<(String, String, Option<String>)> {
+    let known = node.children().all(|c| {
+        matches!(c.kind(), Md::LINK | Md::REFERENCE_URL | Md::REFERENCE_TITLE)
+            || decode::is_prefix(c.kind())
+    });
+    let part = |kind| node.children().find(|c| c.kind() == kind);
+    let url = part(Md::REFERENCE_URL).filter(|_| known)?;
+    let title = part(Md::REFERENCE_TITLE).map(|title| decode::definition_part(&title, true));
+    Some((
+        collapsed(&decode::unescape(&definition_label(node)?)),
+        decode::definition_part(&url, false),
+        title,
+    ))
+}
 
 /// What of a reader's flavor and of Ω's own marks matters below the CST.
 #[derive(Clone, Copy)]
-struct Reads {
+struct Reads<'n> {
+    names: &'n Names,
     /// `{…}` after a link is text, as to CommonMark and GFM.
     literal: bool,
     /// A paragraph under an `omega:table` comment is a table.
     marked_tables: bool,
+    /// A link by name and a definition get the text they are written as.
+    written_names: bool,
 }
 
 impl Embed for Panache {
@@ -47,11 +160,27 @@ impl Embed for Panache {
     }
 
     fn read(&self, source: &str) -> Reading {
-        let cst = parse(source, self.flavor);
+        self.read_among(source, &[])
+    }
+
+    fn read_among(&self, source: &str, names: &[String]) -> Reading {
+        let cst = if names.is_empty() {
+            parse(source, self.flavor)
+        } else {
+            // A name as it reads, and as a view writes it.
+            let written = names.iter().flat_map(|name| {
+                [false, true].map(|tables| crate::project::label(name, self.flavor, tables))
+            });
+            let labels: Vec<String> = names.iter().cloned().chain(written).collect();
+            parse_among(source, self.flavor, &labels)
+        };
+        let names = Names::of(&cst, names);
         let mut tree = Tree::new(source.len());
         let reads = Reads {
+            names: &names,
             literal: self.flavor != crate::Flavor::Pandoc,
             marked_tables: self.marked_tables,
+            written_names: self.written_names,
         };
         sections(&cst, &mut tree, source.len(), reads);
         #[allow(unused_mut)]
@@ -199,7 +328,7 @@ enum Role {
     Opaque,
 }
 
-fn role(node: &SyntaxNode) -> Role {
+fn role(node: &SyntaxNode, reads: Reads<'_>) -> Role {
     match node.kind() {
         // A paragraph with no content (a list marker alone on its line) is
         // syntax, not meaning.
@@ -215,8 +344,12 @@ fn role(node: &SyntaxNode) -> Role {
         Md::STRONG => Role::Map(Kind::Strong),
         Md::INLINE_CODE => Role::Map(Kind::InlineCode),
         Md::INLINE_MATH | Md::DISPLAY_MATH => Role::Map(Kind::Math),
-        // Reference-style links need document-wide resolution: opaque in v0.
-        Md::LINK if decode::link_target(node).is_some() => Role::Map(Kind::Link),
+        Md::LINK if decode::link_target(node).is_some() || reads.names.of_link(node).is_some() => {
+            Role::Map(Kind::Link)
+        }
+        Md::REFERENCE_DEFINITION if reads.names.definitions.contains(&span(node).start) => {
+            Role::Map(Kind::LinkDefinition)
+        }
         Md::AUTO_LINK => Role::Map(Kind::Link),
         Md::HEADING_CONTENT | Md::LINK_TEXT => Role::Wrapper,
         Md::BLANK_LINE
@@ -244,7 +377,7 @@ fn first_marker(list: &SyntaxNode) -> Option<String> {
 }
 
 /// Map `node`'s block children under `parent`.
-fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads) {
+fn walk(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads<'_>) {
     walk_blocks(node.children(), parent, tree, reads);
 }
 
@@ -254,7 +387,7 @@ fn walk_blocks(
     blocks: impl IntoIterator<Item = SyntaxNode>,
     parent: NodeId,
     tree: &mut Tree,
-    reads: Reads,
+    reads: Reads<'_>,
 ) {
     let mut enumtype = None;
     for child in blocks {
@@ -337,7 +470,13 @@ fn first_block(item: &SyntaxNode) -> Option<SyntaxNode> {
 
 /// A definition list: Pandoc's own, or a marked bullet list (README,
 /// "Definition lists"). `start` is where it begins with its annotation.
-fn definition_list(node: &SyntaxNode, start: usize, parent: NodeId, tree: &mut Tree, reads: Reads) {
+fn definition_list(
+    node: &SyntaxNode,
+    start: usize,
+    parent: NodeId,
+    tree: &mut Tree,
+    reads: Reads<'_>,
+) {
     let list = tree.push(parent, Kind::DefinitionList, vec![start..span(node).end]);
     let is_mark = |n: &SyntaxNode, mark: &str| {
         matches!(n.kind(), Md::HTML_BLOCK | Md::HTML_BLOCK_RAW)
@@ -400,7 +539,7 @@ fn definition_list(node: &SyntaxNode, start: usize, parent: NodeId, tree: &mut T
 /// The terms and classifiers in `line`, a Pandoc term or the first paragraph
 /// of an item in a marked bullet list, as children of `item`. A hard break, or
 /// a comma and the `omega:term` comment, stands between terms.
-fn terms(line: &SyntaxNode, item: NodeId, tree: &mut Tree, reads: Reads) {
+fn terms(line: &SyntaxNode, item: NodeId, tree: &mut Tree, reads: Reads<'_>) {
     let at = span(line);
     let mut parts: Vec<(Kind, Vec<Piece>)> = vec![(Kind::Term, Vec::new())];
     for piece in inline_pieces(line, reads) {
@@ -478,12 +617,12 @@ fn previous_block(node: &SyntaxNode) -> Option<SyntaxNode> {
 
 /// The table that `comment`, an `omega:table` annotation, belongs to: the next
 /// block, if it is one Ω reads or a paragraph that GFM reads as one.
-fn marked_table(comment: &SyntaxNode, reads: Reads) -> Option<SyntaxNode> {
+fn marked_table(comment: &SyntaxNode, reads: Reads<'_>) -> Option<SyntaxNode> {
     std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
         .find(|n| n.kind() != Md::BLANK_LINE)
         .filter(|n| match n.kind() {
             Md::PIPE_TABLE => alignment(n, reads).is_some(),
-            Md::PARAGRAPH | Md::PLAIN => reads.marked_tables && paragraph_table(n).is_some(),
+            Md::PARAGRAPH | Md::PLAIN => reads.marked_tables && paragraph_table(n, reads).is_some(),
             _ => false,
         })
 }
@@ -492,7 +631,7 @@ fn marked_table(comment: &SyntaxNode, reads: Reads) -> Option<SyntaxNode> {
 /// the model (README, "Tables"): a header, at least one row, no row with more
 /// cells than the header, no caption, and rows that the parser divides as GFM
 /// and `pandoc` do.
-fn alignment(node: &SyntaxNode, reads: Reads) -> Option<Vec<&'static str>> {
+fn alignment(node: &SyntaxNode, reads: Reads<'_>) -> Option<Vec<&'static str>> {
     if node.kind() != Md::PIPE_TABLE {
         return None;
     }
@@ -557,7 +696,7 @@ fn table(
     start: usize,
     parent: NodeId,
     tree: &mut Tree,
-    reads: Reads,
+    reads: Reads<'_>,
 ) {
     let id = tree.push(parent, Kind::Table, vec![start..span(node).end]);
     if align.iter().any(|&column| column != "none") {
@@ -626,7 +765,7 @@ type Pieces = Vec<(Range<usize>, usize)>;
 
 /// `paragraph` read as GFM, if that is a table and nothing else, with where
 /// each piece of the text read is in the source.
-fn paragraph_table(paragraph: &SyntaxNode) -> Option<(Tree, NodeId, Pieces)> {
+fn paragraph_table(paragraph: &SyntaxNode, reads: Reads<'_>) -> Option<(Tree, NodeId, Pieces)> {
     let mut text = String::new();
     let mut pieces = Vec::new();
     let tokens = paragraph
@@ -651,7 +790,11 @@ fn paragraph_table(paragraph: &SyntaxNode) -> Option<(Tree, NodeId, Pieces)> {
     if !text.contains('|') {
         return None;
     }
-    let tree = Panache::new(crate::Flavor::Gfm).embed(&text);
+    let gfm = Among {
+        embedder: &Panache::new(crate::Flavor::Gfm),
+        names: reads.names.given.clone(),
+    };
+    let tree = gfm.embed(&text);
     let only = match tree.node(tree.root()).children[..] {
         [only] if tree.node(only).kind == Kind::Table => only,
         _ => return None,
@@ -661,8 +804,14 @@ fn paragraph_table(paragraph: &SyntaxNode) -> Option<(Tree, NodeId, Pieces)> {
 
 /// The paragraph after an `omega:table` annotation, which starts at `start`,
 /// as the table it is, if it is one.
-fn marked_paragraph(node: &SyntaxNode, start: usize, parent: NodeId, tree: &mut Tree) -> bool {
-    let Some((read, table, pieces)) = paragraph_table(node) else {
+fn marked_paragraph(
+    node: &SyntaxNode,
+    start: usize,
+    parent: NodeId,
+    tree: &mut Tree,
+    reads: Reads<'_>,
+) -> bool {
+    let Some((read, table, pieces)) = paragraph_table(node, reads) else {
         return false;
     };
     // Every node but the table is on one line, whose bytes are all in the
@@ -697,7 +846,7 @@ fn marked_paragraph(node: &SyntaxNode, start: usize, parent: NodeId, tree: &mut 
 }
 
 /// Map one CST node under `parent`, by its [`Role`].
-fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads) {
+fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads<'_>) {
     if matches!(node.kind(), Md::DEFINITION_LIST | Md::LIST) {
         let mark = mark_before(node).filter(|mark| marked_list(mark).is_some());
         if mark.is_some() || node.kind() == Md::DEFINITION_LIST {
@@ -715,7 +864,10 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads) {
             table(node, &align, start, parent, tree, reads);
             return;
         }
-        if reads.marked_tables && mark.is_some() && marked_paragraph(node, start, parent, tree) {
+        if reads.marked_tables
+            && mark.is_some()
+            && marked_paragraph(node, start, parent, tree, reads)
+        {
             return;
         }
     }
@@ -741,7 +893,7 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads) {
         set_math(tree, id, &math);
         return;
     }
-    match role(node) {
+    match role(node, reads) {
         Role::Map(kind) => {
             let mut at = span(node);
             if let Some(attributes) = decode::link_attributes(node).filter(|_| reads.literal) {
@@ -766,7 +918,7 @@ fn task_state(item: &SyntaxNode) -> Option<&'static str> {
 }
 
 /// A mapped node's attributes and content.
-fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, reads: Reads) {
+fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, reads: Reads<'_>) {
     match kind {
         Kind::Paragraph => inline(node, id, tree, true, reads),
         Kind::Emphasis | Kind::Strong => inline(node, id, tree, false, reads),
@@ -819,7 +971,10 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, reads: Read
             tree.set_attr(t, "value", text);
         }
         Kind::Link => {
-            if let Some((target, title)) = decode::link_target(node) {
+            if let Some(name) = reads.names.of_link(node) {
+                write_name(node, id, tree, reads);
+                tree.set_attr(id, "reference", name);
+            } else if let Some((target, title)) = decode::link_target(node) {
                 tree.set_attr(id, "target", target);
                 if let Some(title) = title {
                     tree.set_attr(id, "title", title);
@@ -838,19 +993,45 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, reads: Read
             }
             walk(node, id, tree, reads);
         }
+        Kind::LinkDefinition => {
+            write_name(node, id, tree, reads);
+            if let Some((name, target, title)) = definition(node) {
+                tree.set_attr(id, "name", name);
+                tree.set_attr(id, "target", target);
+                if let Some(title) = title {
+                    tree.set_attr(id, "title", title);
+                }
+            }
+        }
         Kind::ThematicBreak => {}
         _ => walk(node, id, tree, reads),
     }
 }
 
+/// Give `id`, a link by name or a definition, the text of `node`, if the
+/// reader is asked for it.
+fn write_name(node: &SyntaxNode, id: NodeId, tree: &mut Tree, reads: Reads<'_>) {
+    if !reads.written_names {
+        return;
+    }
+    let raw = decode::raw_text(node, node.kind() == Md::LINK);
+    // Attributes are text of their own to CommonMark.
+    let after = decode::link_attributes(node).filter(|_| reads.literal);
+    let after = after.map(|attributes| attributes.text().to_string());
+    let raw = raw
+        .strip_suffix(after.as_deref().unwrap_or(""))
+        .unwrap_or(&raw);
+    tree.set_attr(id, "raw", raw);
+}
+
 /// An inline container's content as `Text` runs, hard breaks and inline
 /// nodes. `edges`: trim the content's start and end (a paragraph or title).
-fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool, reads: Reads) {
+fn inline(container: &SyntaxNode, parent: NodeId, tree: &mut Tree, edges: bool, reads: Reads<'_>) {
     let pieces = inline_pieces(container, reads);
     inline_nodes(pieces, parent, tree, edges, reads);
 }
 
-fn inline_pieces(container: &SyntaxNode, reads: Reads) -> Vec<Piece> {
+fn inline_pieces(container: &SyntaxNode, reads: Reads<'_>) -> Vec<Piece> {
     let transparent = |kind: Md| matches!(kind, Md::HEADING_CONTENT | Md::LINK_TEXT);
     if reads.literal {
         decode::pieces_with_literal_attributes(container, &transparent)
@@ -860,7 +1041,13 @@ fn inline_pieces(container: &SyntaxNode, reads: Reads) -> Vec<Piece> {
 }
 
 /// [`inline`], for the pieces of a container's content.
-fn inline_nodes(pieces: Vec<Piece>, parent: NodeId, tree: &mut Tree, edges: bool, reads: Reads) {
+fn inline_nodes(
+    pieces: Vec<Piece>,
+    parent: NodeId,
+    tree: &mut Tree,
+    edges: bool,
+    reads: Reads<'_>,
+) {
     let n = pieces.len();
     let mut after_break = false;
     for (i, piece) in pieces.into_iter().enumerate() {
@@ -913,6 +1100,8 @@ fn attribute_comment(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) -> bool
     let link = tree.node(last);
     let adjoins = link.kind == Kind::Link
         && !link.attrs.contains_key("attributes")
+        // The parser reads no attributes after a link by name.
+        && !link.attrs.contains_key("reference")
         && link.extent().end == span(node).start;
     if !adjoins {
         return false;
@@ -1086,7 +1275,7 @@ fn heading_level(heading: &SyntaxNode) -> usize {
 }
 
 /// The document's top level, with sections built from its headings.
-fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize, reads: Reads) {
+fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize, reads: Reads<'_>) {
     let blocks: Vec<SyntaxNode> = document.children().collect();
     // Each heading's level, honoring a depth annotation just before it.
     let mut levels = vec![None; blocks.len()];

@@ -54,10 +54,14 @@ impl fmt::Display for SaveError {
                 write!(f, "block {number} of the document was not written: {error}")
             }
             Self::Delete { number, error } => {
-                write!(
-                    f,
-                    "block {number} of the document was not deleted: {error:?}"
-                )
+                write!(f, "block {number} of the document was not deleted: ")?;
+                match error {
+                    WriteError::Inexpressible(_) => f.write_str(
+                        "the rest would read differently without it (a link may go by a name it \
+                         defines)",
+                    ),
+                    error => write!(f, "{error:?}"),
+                }
             }
         }
     }
@@ -364,6 +368,20 @@ enum Step {
     },
 }
 
+impl Step {
+    fn place(&self) -> Option<Id> {
+        match self {
+            Self::Put { id, .. } | Self::Delete { id, .. } => Some(*id),
+            Self::Insert { after, .. } => after.map(|(id, _)| id),
+        }
+    }
+
+    /// Whether the two write at the same place, so that their order counts.
+    fn beside(&self, other: &Self) -> bool {
+        self.place() == other.place()
+    }
+}
+
 /// What a save is to do, worked out hunk by hunk before any write.
 struct Plan<'a> {
     old: &'a [Item],
@@ -632,34 +650,27 @@ impl<E: Embed + Clone> Session<E> {
             ..
         } = plan;
         // Later places first, so the earlier ones keep their positions; the
-        // work is done on a copy and kept only if every step is accepted.
+        // work is done on a copy and kept only if every step is accepted. A
+        // link can only be written where its name is defined, and a
+        // definition only go when no link needs it, so a step that is refused
+        // is tried again after the others, with what it has to come before.
         let mut trial = self.clone();
-        for step in steps.into_iter().rev() {
-            match step {
-                Step::Put {
-                    id,
-                    number,
-                    content,
-                } => {
-                    trial
-                        .put(id, &content, via, native)
-                        .map_err(|error| SaveError::Block { number, error })?;
+        trial.coming = tree.link_names();
+        let mut left: Vec<Step> = steps.into_iter().rev().collect();
+        while !left.is_empty() {
+            let steps = std::mem::take(&mut left);
+            let tried = steps.len();
+            let mut refused = None;
+            for step in steps {
+                if left.iter().any(|earlier| earlier.beside(&step)) {
+                    left.push(step);
+                } else if let Err(error) = trial.step(&step, via, native) {
+                    refused.get_or_insert(error);
+                    left.push(step);
                 }
-                Step::Insert {
-                    after,
-                    number,
-                    content,
-                } => {
-                    let (parent, index) = trial.place_after(after);
-                    trial
-                        .put_insert(parent, index, &content, via, native)
-                        .map_err(|error| SaveError::Block { number, error })?;
-                }
-                Step::Delete { id, number } => {
-                    trial
-                        .delete(id)
-                        .map_err(|error| SaveError::Delete { number, error })?;
-                }
+            }
+            if let Some(error) = refused.filter(|_| left.len() == tried) {
+                return Err(error);
             }
         }
         if saved.headings > 0 {
@@ -668,8 +679,44 @@ impl<E: Embed + Clone> Session<E> {
             let shown = body(&self.view(via.writer));
             saved.shifted = shifted(&via.reader.embed(&shown), &shown, &tree, &edited);
         }
+        trial.coming.clear();
         *self = trial;
         Ok(saved)
+    }
+
+    fn step(&mut self, step: &Step, via: Via<'_>, native: &dyn Project) -> Result<(), SaveError> {
+        match step {
+            Step::Put {
+                id,
+                number,
+                content,
+            } => {
+                let written = self.put(*id, content, via, native);
+                written.map_err(|error| SaveError::Block {
+                    number: *number,
+                    error,
+                })?;
+            }
+            Step::Insert {
+                after,
+                number,
+                content,
+            } => {
+                let (parent, index) = self.place_after(*after);
+                let written = self.put_insert(parent, index, content, via, native);
+                written.map_err(|error| SaveError::Block {
+                    number: *number,
+                    error,
+                })?;
+            }
+            Step::Delete { id, number } => {
+                self.delete(*id).map_err(|error| SaveError::Delete {
+                    number: *number,
+                    error,
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// The container and child position just after the item `after` names:

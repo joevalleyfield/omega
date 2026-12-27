@@ -128,8 +128,10 @@ fn kept(reading: &Reading, keep_escapes: bool) -> Residual {
 /// For each node, whether it is a reference or footnote definition straight
 /// after another, which authors write as one block.
 fn follows_a_definition(meaning: &[(usize, Kind, BTreeMap<String, String>)]) -> Vec<bool> {
-    let definition =
-        |kind: &Kind| matches!(kind, Kind::Opaque { kind, .. } if kind.ends_with("DEFINITION"));
+    let definition = |kind: &Kind| {
+        matches!(kind, Kind::LinkDefinition)
+            || matches!(kind, Kind::Opaque { kind, .. } if kind.ends_with("DEFINITION"))
+    };
     let mut before = false;
     meaning
         .iter()

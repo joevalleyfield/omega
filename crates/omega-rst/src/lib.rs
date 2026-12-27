@@ -24,6 +24,7 @@ mod embed;
 mod explicit;
 mod inline;
 mod losses;
+mod names;
 pub mod print;
 mod project;
 pub mod residual;

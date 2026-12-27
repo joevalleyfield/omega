@@ -25,14 +25,15 @@ mod tree;
 pub use canon::{Canon, HeadingSpellings};
 pub use lock::{Block, Cause, Diagnosis, Reading, starts_common_list_item};
 pub use session::{
-    AddError, Added, Change, Clash, Compared, Conflict, Embed, Enclose, Id, Markers, Meeting,
-    Merged, Pick, Place, Project, PutError, ReplaceError, Retype, SaveError, Saved, Session,
-    SettleError, Shifted, TaskError, Unmerged, Via, WriteError, append3, compare3, merge3, settle3,
+    AddError, Added, Among, Change, Clash, Compared, Conflict, Embed, Enclose, Id, Markers,
+    Meeting, Merged, Pick, Place, Project, PutError, ReplaceError, Retype, SaveError, Saved,
+    Session, SettleError, Shifted, TaskError, Unmerged, Via, WriteError, append3, compare3, merge3,
+    settle3,
 };
 pub use spacing::{forced_gap, loose_by_default, markdown_loose, rst_loose, spacing_shows};
 pub use spec::Spec;
 pub use spelling::{Choice, Inventory, Site, Spelling, inventory, item_marker, ordered_delimiter};
-pub use tree::{Kind, Node, NodeId, Tree};
+pub use tree::{Kind, Node, NodeId, Tree, collapsed, link_key};
 
 /// Whether a code block's `info` attribute (its fence's info string) names the
 /// block's `language`: its first word, or in braces a class of that name. A

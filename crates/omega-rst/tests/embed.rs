@@ -175,7 +175,7 @@ fn common_constructs_map_to_the_vocabulary() {
 #[test]
 fn everything_else_is_an_opaque_leaf() {
     shape(
-        ".. note:: hi\n\n.. _t: x\n\n.. [1] f\n\n:a: b\n\nterm\n  def\n\n>>> 1\n\n| l\n\n.. comment\n\nsee [1]_ and |s| and :r:`x` and y_\n",
+        ".. note:: hi\n\n.. _t:\n\n.. [1] f\n\n:a: b\n\nterm\n  def\n\n>>> 1\n\n| l\n\n.. comment\n\nsee [1]_ and |s| and :r:`x` and y_\n",
         &[
             (0, "Document"),
             (1, "Opaque:DIRECTIVE"),

@@ -241,7 +241,7 @@ impl<E: Embed> Session<E> {
             body.push_str(line);
         }
         let body = ensure_newline(&body);
-        let tree = lock::strict(&self.embedder, &body)?;
+        let tree = lock::strict(&self.among(&self.embedder), &body)?;
         Some(
             tree.node(tree.root())
                 .children
@@ -307,7 +307,8 @@ impl<E: Embed> Session<E> {
         let extent = self.tree.node(target).extent();
         let ending = last_line_ending(&self.source, extent.end);
         let body = with_line_ending(&ensure_newline(source), ending);
-        let alone = lock::strict(&self.embedder, &body).ok_or(ReplaceError::Unreadable)?;
+        let alone =
+            lock::strict(&self.among(&self.embedder), &body).ok_or(ReplaceError::Unreadable)?;
         if alone.node(alone.root()).children.is_empty() {
             return Err(ReplaceError::Empty);
         }
@@ -563,7 +564,8 @@ impl<E: Embed> Session<E> {
 
         // What the new heading means, read on its own: the section holds
         // nothing but that title.
-        let alone = lock::strict(&self.embedder, &heading).ok_or(ReplaceError::Unreadable)?;
+        let alone =
+            lock::strict(&self.among(&self.embedder), &heading).ok_or(ReplaceError::Unreadable)?;
         let top = alone.node(alone.root()).children.clone();
         let [section] = top.as_slice() else {
             return Err(ReplaceError::Heading);

@@ -81,6 +81,18 @@ pub fn parse(source: &str, flavor: Flavor) -> SyntaxNode {
     panache_parser::parse(source, Some(ParserOptions::for_flavor(flavor.panache())))
 }
 
+/// [`parse`] for a text of a document that also defines the link labels
+/// `labels`, as they are written.
+fn parse_among(source: &str, flavor: Flavor, labels: &[String]) -> SyntaxNode {
+    let options = ParserOptions::for_flavor(flavor.panache());
+    let own = panache_parser::collect_refdef_labels_with_options(source, &options);
+    let given = labels
+        .iter()
+        .map(|label| panache_parser::normalize_reference_label(label));
+    let all = own.iter().cloned().chain(given).collect();
+    panache_parser::parse_with_refdefs(source, Some(options), std::sync::Arc::new(all))
+}
+
 /// The Markdown front end as a round-trip harness adapter.
 #[derive(Debug, Clone)]
 pub struct Panache {
@@ -88,6 +100,9 @@ pub struct Panache {
     name: String,
     /// Whether a paragraph under an `omega:table` comment is a table.
     marked_tables: bool,
+    /// Whether links by name and their definitions get the text they are
+    /// written as, too.
+    written_names: bool,
     #[cfg(feature = "test-failures")]
     failures: Vec<failures::Failure>,
 }
@@ -98,6 +113,7 @@ impl Panache {
             flavor,
             name: format!("panache:{}", flavor.name()),
             marked_tables: true,
+            written_names: false,
             #[cfg(feature = "test-failures")]
             failures: failures::from_environment(),
         }
@@ -107,6 +123,13 @@ impl Panache {
     /// comment and the paragraph it is to CommonMark.
     pub(crate) fn without_marked_tables(mut self) -> Self {
         self.marked_tables = false;
+        self
+    }
+
+    /// This reader, giving a link by name and the definition of one the text it
+    /// is written as, in `raw` (README, "Named links": the residual keeps it).
+    pub(crate) fn with_written_names(mut self) -> Self {
+        self.written_names = true;
         self
     }
 }

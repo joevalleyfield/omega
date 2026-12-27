@@ -13,7 +13,7 @@ use crate::canon::{Canon, HeadingSpellings};
 use crate::lock::{self, Diagnosis, Reading, starts_common_list_item};
 use crate::spec::Spec;
 use crate::spelling::Inventory;
-use crate::tree::{Kind, NodeId, Tree};
+use crate::tree::{Kind, NodeId, Tree, link_key};
 
 mod add;
 mod headings;
@@ -44,6 +44,14 @@ pub trait Embed {
     /// about positions and this call may panic. Everything else goes through
     /// [`Embed::embed`].
     fn read(&self, source: &str) -> Reading;
+
+    /// [`Embed::read`] for a text that is part of a document which also
+    /// defines the link names `names` (as [`Tree::link_names`] gives them), so
+    /// that a link by one of them is read as the link it is there. A format
+    /// without named links leaves the default.
+    fn read_among(&self, source: &str, _names: &[String]) -> Reading {
+        self.read(source)
+    }
 
     /// Whether the unindented line `line` (without its line ending) begins a
     /// list item in this format. It limits where a lock may begin or end.
@@ -112,6 +120,61 @@ pub trait Embed {
     /// counting when items come and go.
     fn enumerator_spelling(&self, enumtype: Option<&str>, ordinal: u64) -> Option<String> {
         enumtype.is_none().then(|| ordinal.to_string())
+    }
+}
+
+/// A front end that reads each text as part of a document defining the link
+/// names `names` ([`Embed::read_among`]).
+#[derive(Debug, Clone)]
+pub struct Among<'a, E: ?Sized> {
+    pub embedder: &'a E,
+    pub names: Vec<String>,
+}
+
+impl<E: Embed + ?Sized> Embed for Among<'_, E> {
+    fn format(&self) -> &'static str {
+        self.embedder.format()
+    }
+
+    fn read(&self, source: &str) -> Reading {
+        self.embedder.read_among(source, &self.names)
+    }
+
+    fn read_among(&self, source: &str, names: &[String]) -> Reading {
+        let names = [&self.names, names].concat();
+        self.embedder.read_among(source, &names)
+    }
+
+    fn starts_list_item(&self, line: &str) -> bool {
+        self.embedder.starts_list_item(line)
+    }
+
+    fn unparsed(&self, source: &str) -> Vec<String> {
+        self.embedder.unparsed(source)
+    }
+
+    fn reports_error(&self, kind: &str) -> bool {
+        self.embedder.reports_error(kind)
+    }
+
+    fn spellings(&self, tree: &Tree, source: &str) -> Inventory {
+        self.embedder.spellings(tree, source)
+    }
+
+    fn heading_spellings(
+        &self,
+        tree: &Tree,
+        source: &str,
+        level: usize,
+        title: &str,
+        canon: &Canon,
+    ) -> HeadingSpellings {
+        self.embedder
+            .heading_spellings(tree, source, level, title, canon)
+    }
+
+    fn enumerator_spelling(&self, enumtype: Option<&str>, ordinal: u64) -> Option<String> {
+        self.embedder.enumerator_spelling(enumtype, ordinal)
     }
 }
 
@@ -266,6 +329,8 @@ pub struct Session<E: Embed> {
     style_notes: Vec<String>,
     /// Which candidate the last [`Session::realize`] that accepted one took.
     accepted: usize,
+    /// Link names that a save in progress is going to define.
+    coming: Vec<String>,
 }
 
 impl<E: Embed> Session<E> {
@@ -286,11 +351,23 @@ impl<E: Embed> Session<E> {
             canon: Canon::default(),
             style_notes: Vec::new(),
             accepted: 0,
+            coming: Vec::new(),
         };
         for node in session.tree.preorder() {
             session.fresh(node);
         }
         session
+    }
+
+    /// `reader`, reading a text as part of this document: a link in it may
+    /// name what the document defines (README, "Named links").
+    fn among<'a, R: Embed + ?Sized>(&self, reader: &'a R) -> Among<'a, R> {
+        let mut names = self.tree.link_names();
+        names.extend(self.coming.iter().cloned());
+        Among {
+            embedder: reader,
+            names,
+        }
     }
 
     /// Have writes from here on spell by `canon`, the style chosen for this
@@ -521,7 +598,7 @@ impl<E: Embed> Session<E> {
     }
 
     fn delete_in(&mut self, id: Id) -> Result<(), WriteError> {
-        let extent = self.single_span(id)?;
+        self.single_span(id)?;
         let target = self.nodes[&id];
         if !self.is_block(target) {
             return Err(WriteError::NotABlock(id));
@@ -567,7 +644,7 @@ impl<E: Embed> Session<E> {
             Vec::new()
         };
         let texts = self.relocated(
-            &self.removals(&extent, last_of_several),
+            &self.removals_of(target, last_of_several),
             &[(0, String::new())],
             &marks,
         );
@@ -609,7 +686,8 @@ impl<E: Embed> Session<E> {
             return Err(WriteError::BadIndex(parent));
         }
         let src = self.in_document_endings(ensure_newline(source));
-        let alone = lock::strict(&self.embedder, &src).ok_or(WriteError::Inexpressible(parent))?;
+        let alone = lock::strict(&self.among(&self.embedder), &src)
+            .ok_or(WriteError::Inexpressible(parent))?;
         let alone_rows = alone.semantic(&src);
         if alone.node(alone.root()).children.is_empty()
             || alone
@@ -635,7 +713,13 @@ impl<E: Embed> Session<E> {
         expected.splice(at..at, added);
         let cont = self.continuation(&kids);
         let texts = self
-            .added_insertions(&kids, index, &src, &cont, false)
+            .added_insertions(
+                &kids,
+                index,
+                &src,
+                &cont,
+                self.runs_on(&kids, index, &alone),
+            )
             .into_iter()
             .map(|(pos, text)| splice(&self.source, &(pos..pos), &text))
             .collect();
@@ -679,7 +763,8 @@ impl<E: Embed> Session<E> {
         }
         let wanted = spec.to_tree();
         let text = projector.project(&wanted, "");
-        let alone = lock::strict(&self.embedder, &text).ok_or(WriteError::Inexpressible(parent))?;
+        let alone = lock::strict(&self.among(&self.embedder), &text)
+            .ok_or(WriteError::Inexpressible(parent))?;
         let spelled = alone.node(alone.root()).children.clone();
         let [only] = spelled.as_slice() else {
             return Err(WriteError::Inexpressible(parent));
@@ -940,7 +1025,7 @@ impl<E: Embed> Session<E> {
         let last_of_several = lone_in_list
             || (self.tree.node(old_parent).children.len() > 1
                 && self.tree.node(old_parent).children.last() == Some(&target));
-        let mut gone = self.removals(&extent, last_of_several);
+        let mut gone = self.removals_of(target, last_of_several);
         if is_section {
             gone.insert(0, extent.clone());
         }
@@ -2671,7 +2756,7 @@ impl<E: Embed> Session<E> {
     /// The rows of `src` parsed on its own, with its one top-level block
     /// placed at `depth`, if it is exactly one paragraph.
     fn paragraph_alone(&self, src: &str, depth: usize) -> Option<Vec<Row>> {
-        let alone = lock::strict(&self.embedder, src)?;
+        let alone = lock::strict(&self.among(&self.embedder), src)?;
         let kids = &alone.node(alone.root()).children;
         if kids.len() != 1 || alone.node(kids[0]).kind != Kind::Paragraph {
             return None;
@@ -2855,6 +2940,46 @@ impl<E: Embed> Session<E> {
         tight: bool,
     ) -> Vec<(usize, String)> {
         self.insertions_as(kids, index, src, cont, tight, false, None)
+    }
+
+    /// Whether the blocks of `new` are definitions of links' names that go
+    /// among others, which stand on consecutive lines.
+    fn runs_on(&self, kids: &[NodeId], index: usize, new: &Tree) -> bool {
+        let defines = |tree: &Tree, id: NodeId| tree.node(id).kind == Kind::LinkDefinition;
+        let after = index.checked_sub(1).and_then(|at| kids.get(at));
+        after.is_some_and(|&k| defines(&self.tree, k))
+            && kids.get(index).is_none_or(|&k| defines(&self.tree, k))
+            && new
+                .node(new.root())
+                .children
+                .iter()
+                .all(|&k| defines(new, k))
+    }
+
+    /// How many links outside the block `id` go by a name that it defines, and
+    /// so would lead nowhere without it.
+    pub fn links_by(&self, id: Id) -> usize {
+        let Some(node) = self.node(id) else {
+            return 0;
+        };
+        let mut inside = vec![node];
+        let mut at = 0;
+        while let Some(&n) = inside.get(at) {
+            inside.extend(&self.tree.node(n).children);
+            at += 1;
+        }
+        let key = |n: NodeId, attr: &str| self.tree.node(n).attrs.get(attr).map(|a| link_key(a));
+        let defined: Vec<String> = inside
+            .iter()
+            .filter(|&&n| self.tree.node(n).kind == Kind::LinkDefinition)
+            .filter_map(|&n| key(n, "name"))
+            .collect();
+        self.tree
+            .preorder()
+            .into_iter()
+            .filter(|n| !defined.is_empty() && !inside.contains(n))
+            .filter(|&n| key(n, "reference").is_some_and(|name| defined.contains(&name)))
+            .count()
     }
 
     /// The insertions of source a write adds: those that end its lines as
@@ -3176,6 +3301,7 @@ impl<E: Embed> Session<E> {
                 | Kind::TableRow
                 | Kind::CodeBlock
                 | Kind::ThematicBreak
+                | Kind::LinkDefinition
                 | Kind::Locked { .. }
                 | Kind::Opaque { .. }
         ) && matches!(
@@ -3190,6 +3316,25 @@ impl<E: Embed> Session<E> {
                 | Kind::Definition
                 | Kind::Table
         )
+    }
+
+    /// [`Session::removals`] of the block `node`. The last of several
+    /// definitions on consecutive lines leaves the blank line after them, which
+    /// sets the rest apart from what follows.
+    fn removals_of(&self, node: NodeId, last_of_several: bool) -> Vec<Range<usize>> {
+        let extent = self.tree.node(node).extent();
+        let mut out = self.removals(&extent, last_of_several);
+        let bytes = self.source.as_bytes();
+        let line = line_start(bytes, extent.start);
+        let above = bytes[..line].strip_suffix(b"\n").unwrap_or_default();
+        let above = &above[line_start(above, above.len())..];
+        if self.tree.node(node).kind == Kind::LinkDefinition
+            && !above.iter().all(|b| b.is_ascii_whitespace() || *b == b'>')
+        {
+            out.insert(0, line..extent.end);
+            out.dedup();
+        }
+        out
     }
 
     /// Candidate source ranges that remove a block of `extent`, best first:

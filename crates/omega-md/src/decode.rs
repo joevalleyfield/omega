@@ -617,15 +617,23 @@ pub(crate) fn math_fence(block: &SyntaxNode) -> Option<String> {
 /// link destinations and titles.
 pub(crate) fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' && chars.peek().is_some_and(char::is_ascii_punctuation) {
-            out.push(chars.next().unwrap_or('\\'));
-        } else {
+    // Where the text after the last escape starts: an escaped `&` begins no
+    // reference.
+    let mut from = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let escaped = |&&(_, next): &&(usize, char)| next.is_ascii_punctuation();
+        if c == '\\'
+            && let Some(&(next, c)) = chars.peek().filter(escaped)
+        {
+            out.push_str(&decode_entities(&text[from..at]));
             out.push(c);
+            chars.next();
+            from = next + c.len_utf8();
         }
     }
-    decode_entities(&out)
+    out.push_str(&decode_entities(&text[from..]));
+    out
 }
 
 /// An inline link's target and title, or `None` for a reference-style link
@@ -648,17 +656,37 @@ pub(crate) fn link_target(link: &SyntaxNode) -> Option<(String, Option<String>)>
 /// container prefixes and the continuation lines' indentation are layout, as
 /// they are in text.
 fn link_part(node: &SyntaxNode, marker: Md) -> String {
+    unescape(&link_text(node, &|kind| kind == marker))
+}
+
+fn link_text(node: &SyntaxNode, delimits: &dyn Fn(Md) -> bool) -> String {
     let text: String = node
         .descendants_with_tokens()
         .filter_map(|e| e.into_token())
-        .filter(|t| t.kind() != marker && !is_prefix(t.kind()))
+        .filter(|t| !delimits(t.kind()) && !is_prefix(t.kind()))
         .map(|t| t.text().to_owned())
         .collect();
     let mut lines = text.split('\n');
     let first = lines.next().unwrap_or_default().to_owned();
-    unescape(&lines.fold(first, |all, line| {
+    lines.fold(first, |all, line| {
         format!("{all}\n{}", line.trim_start_matches([' ', '\t']))
-    }))
+    })
+}
+
+/// The address of a link's definition, or its title (`quoted`), without the
+/// delimiters it may have.
+pub(crate) fn definition_part(node: &SyntaxNode, quoted: bool) -> String {
+    let text = link_text(node, &|_| false);
+    let text = text.trim();
+    let inner = |open: char, close: char| text.strip_prefix(open)?.strip_suffix(close);
+    let bare = if quoted {
+        inner('"', '"')
+            .or_else(|| inner('\'', '\''))
+            .or_else(|| inner('(', ')'))
+    } else {
+        inner('<', '>')
+    };
+    unescape(bare.unwrap_or(text))
 }
 
 /// The column `node` starts at on its first line, in bytes.

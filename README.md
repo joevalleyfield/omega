@@ -171,7 +171,7 @@ when the server ends is stopped (proposed;
 | Piece | State |
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.38.1, upstream `d6e8eae2` plus six local fixes) | Byte-exact on 22/22 corpus Markdown files, and 136/136 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Observed 2026-12-09: every example of the CommonMark 0.31.2 and GFM 0.29 specs (1,324) prints back in all three flavors, and so does every one of 13,974 distinct real documents in CommonMark and GFM; Pandoc panics on 3 of those (inline punctuation, `inlines/core.rs`), and its inputs of that kind open as [locked blocks](#locked-blocks) (a panic locks the whole file). Against the references over the same documents CommonMark differs in block structure from cmark-gfm in 18: 16 where markdown-it agrees with Ω (a closing tag right after a list item's text) and 2 with lone CR line endings, which Ω does not read as line ends. GFM differs in the same 18, one alert quote, and 17 with front matter or math. Pandoc differs from `pandoc` in 15: raw HTML and rare shapes. Misreadings that print back are known and nothing contains them; among them, lone CR line endings, noted above. Text that fails the checks opens as locked blocks, which doesn't repair the parser. The tests of locked blocks fail the front end by a mark (`omega-md`'s `test-failures` feature) and don't rest on a parser bug; `crates/omega-md/tests/canary.rs` lists the real failures. Measure with `tools/md_parse_check.py` and `tools/spec_examples.py`. See `tasks/open/261126-lossy-markdown-parses.md` and `tasks/open/261013-panache-local-fixes.md`. |
-| rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Over 243 rST files (these and docutils' own documents, 2026-12-26) the 1,911 definition list items have docutils' terms, classifiers and paragraphs. Directives and roles are opaque. The [tables](#tables) that Ω reads (14 of 78 in 260 rST files, 2026-12-26) have docutils' text in every cell. |
+| rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Over 243 rST files (these and docutils' own documents, 2026-12-26) the 1,911 definition list items have docutils' terms, classifiers and paragraphs. Directives and roles are opaque. The [tables](#tables) that Ω reads (14 of 78 in 260 rST files, 2026-12-26) have docutils' text in every cell. Of the [links by name](#named-links) in those files Ω reads 1,981, and 1,775 definitions, each with the address docutils gives it (2026-12-26). |
 | AsciiDoc front end (`omega-adoc`, stage 0, on Ω's fork of `asciidoc-parser` 0.32.0) | Print-back, `omega tree`, `omega sem` and `omega view` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Two-line (man-page-style) headings read as sections through Ω's fork of the parser, which adds that one rule (`tasks/closed/261220-asciidoc-parser-fork.md`): over git's 852 files `omega sem` finds 3,988 section titles, where Asciidoctor counts 3,987 sections, and leaves no file unread. The semantic tree is conservative: most block kinds are opaque; inline markup is read into strong, emphasis, code, links and hard breaks, with attribute references, macros, cross references and the rest opaque piece by piece (`tasks/closed/261221-adoc-inline-structure.md`; measured against Asciidoctor's HTML for git's documentation). No structural oracle yet. `omega view` shows an AsciiDoc file [as Markdown or rST](#asciidoc-in-a-view), read only: over git's 852 files every Markdown view and 851 rST views mean what the document means, with what Ω doesn't read shown as AsciiDoc text (`tasks/closed/261225-view-asciidoc.md`). Description lists read as [definition lists](#definition-lists) (2026-12-26; all 2,616 entries that Asciidoctor's HTML for git 2.56.1 can check have its terms). Every other command refuses an `.adoc` file. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (45 files) and the project's own documents (195 files in all, 2026-12-20). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
@@ -1000,6 +1000,9 @@ differences written, or a refusal that changes nothing.
    the hunk, and the other old blocks are deleted. Only the first old block
    keeps its ID then, if the edited text is one block of its kind; the rest
    of the run's blocks are new.
+   The blocks are written from the last to the first. One that is refused is
+   tried again after the others, since a link needs its [definition](#named-links)
+   there first (`decided (cycle)`, 2026-12-26).
 4. Headings are written after the blocks (asked for by the user, 2026-12-24;
    the rules are `decided (cycle)`, `tasks/closed/261224-headings-through-views.md`).
    In a hunk that holds headings, old and edited headings are paired in order
@@ -1390,8 +1393,9 @@ is about to replace. `omega show [--flavor F] FILE ROW` prints what row ROW of
   corpus and project files; none is a fault in what is shown, and no file was
   changed by feeding a row straight back). `replace` refuses its own shown text
   on 40 rows: an rST literal block introduced by `::`, which on its own reads as
-  a quote; a heading inside a list item; a paragraph using a reference defined
-  elsewhere; a few others. Writing something else and then the shown text again
+  a quote; a heading inside a list item; a few others. (A paragraph using a reference
+  defined elsewhere is read with the document's [names](#named-links) since
+  2026-12-26.) Writing something else and then the shown text again
   does not restore 50 rows, those included: a lazy continuation line comes back
   with its container's prefix. An indented code block in a quote can be shown
   but not changed. `tasks/open/261221-replace-refuses-own-text.md` has them.
@@ -1617,6 +1621,99 @@ where it doesn't, the write is refused, and replacing the table, or putting it
 through a Markdown view, lays it out again. A row can be deleted, unless it is
 the header or the only row under it. A write through a view respells the whole
 table.
+
+### Named links
+
+*Decided (cycle)*, 2026-12-26 (`tasks/closed/261226-named-links-as-structure.md`;
+tests in `crates/omega-cli/tests/links.rs`). A link that goes by a name, and the
+place that says where the name leads, are structure in Ω: rST's `` `the guide`_ ``
+and `.. _the guide: guide.html`, Markdown's `[the guide]` and
+`[the guide]: guide.html`. Until then both were opaque, so the other format's
+view had a dead link and hid the address in a comment.
+
+**The model.** A `Link` has either a `target`, its address, or a `reference`, the
+name it goes by. A `LinkDefinition` is a block with a `name`, a `target` and
+perhaps a `title`; it stands where the document has it, in a quote or a list item
+too. Nothing is inlined: the link says only the name, so an edit to the
+definition reaches every link that uses it. Names are held as they are written,
+with runs of white space made one space. Two names are one if they agree
+after folding case (`ß` as `ss`).
+
+**What each format writes.**
+
+| | Markdown | rST |
+|---|---|---|
+| a link whose text is the name | `[the guide]`, or `[x][]` where a bracket follows, or for `x`, which would be a checkbox | `Docs_`, `` `the guide`_ `` |
+| with another text | `[text][the guide]` | `` `text <the guide_>`__ `` |
+| a definition | `[the guide]: guide.html "Title"` | `.. _the guide: guide.html`, after `.. omega:link-title Title` |
+
+- **Which spelling of a reference** (full, collapsed or shortcut; one or two
+  underscores) is trivia. Definitions side by side are written on consecutive
+  lines, as authors write them, and one added among others goes on the next line.
+- **A title in rST** is a comment before the target, the nearest inert place:
+  docutils has no title for a link, and the links work without it. That is
+  milder than what a [title on a link of its own](#carriers-implemented-v0)
+  needs.
+- **A definition that no target can say** (no address, or an address that
+  docutils would give a `mailto:`) is the comment
+  `.. omega:link-definition name="a" href=""`, and its links are `omega-nest`
+  carriers, `<a name="a">text</a>`, since docutils finds no name in a comment. So
+  is a link whose text holds more than text.
+- **A label in Markdown** is compared as it is written, so the view escapes in it
+  only what it must (a bracket is `&#91;`). A label then still agrees with the
+  same label in text that Ω keeps as it is, an image by reference for one.
+
+**A name is read only where it is certain.** A link by a name that isn't
+defined stays what it was: text in Markdown, an opaque reference in rST. So
+every write's comparison of the whole document sees a link that has lost its
+definition, and refuses. A definition is read, and the links by its name with it,
+if
+
+- it is the one that counts. In Markdown that is the first of a label; in rST
+  docutils reports two targets of one name as an error unless their addresses are
+  the same. A definition with no effect is opaque.
+- nothing else claims the name. In rST that is an internal or inline target, a
+  footnote or citation label, a directive's `:name:`, and a target inside a
+  directive or a table, whose text Ω searches for them. A section title or
+  an embedded link of the same name gives way to a target, as in docutils.
+- Ω reads the place it is in. A definition inside a footnote or a field list
+  is part of an opaque block.
+- every format takes its name for the same one. Labels that differ only in how
+  they are escaped are two to Markdown and would be one in Ω.
+
+A target with no address right before one that has one (docutils calls them
+*chained*) is a definition with that address.
+
+**A part of a document** (a block's view, the text a write is given) is read
+knowing the names the document defines. Without that `[the guide]` on its own is
+text. `Embed::read_among` is that reading.
+
+**Writes.** The definition is a block: it can be shown, replaced, deleted, moved,
+put through a view and merged.
+
+- Deleting a definition that a link uses, renaming it, or adding a second one
+  of a name is refused, and the refusal says how many links go by the name.
+- A definition can move anywhere. A write that would turn text elsewhere into a
+  link (`[b]` where a definition of `b` arrives) is refused.
+- A saved view can add a link and its definition, or remove both, in whatever
+  order they stand: a step that is refused is tried again after the others.
+- In a merge, a link on one side and a changed address on the other are both
+  kept. A link on one side whose definition the other side removed is a
+  conflict.
+
+**What stays opaque**, by what docutils' 60 documentation files and the other
+`.rst` files at hand hold (260 files; 4,040 references and 2,491 targets were
+opaque before, 2,059 and 716 are now): references to a section's title (1,153),
+anonymous references (376) and targets (418), references to an embedded link's
+name or an inline target (337), references to internal targets (172) and
+those targets (288), indirect targets (9), names that are undefined or in
+conflict (13), and references with an image or substitution for a text (7). In Markdown: images by reference, footnotes,
+Pandoc's links to a heading's own text. AsciiDoc's cross references are opaque
+too.
+
+**In the residual and in styles** a link by name and a definition are kept as they
+are written, since no style names their form, and `omega format` leaves them as
+they were.
 
 ### Adding items and sections
 
@@ -2808,6 +2905,10 @@ lists](#definition-lists).
 before a pipe table in CommonMark, are under [tables](#tables). An inline
 carrier in a cell is one line, so a text with a line break in it is encoded.
 
+**Named links**: `.. omega:link-title` and `.. omega:link-definition` in rST,
+and the `<a name="…">` of an `omega-nest` role, are under [named
+links](#named-links).
+
 **CommonMark+Ω** (`omega-md`, `project.rs`). All valid CommonMark.
 - **Block carrier:** an HTML comment. The first line names the format and
   kind; the body is the raw text; then `-->` on its own line. The line break
@@ -3611,7 +3712,8 @@ the link alone. Markdown has one form. The name matters where something uses it
 (`text_` elsewhere), so:
 
 - the rST view writes `_` for a link whose text a reference in the document
-  names, unless something else is a target of that name; and `__` for the rest;
+  names, unless something else is a target of that name (a
+  [definition](#named-links), say); and `__` for the rest;
 - a write into an rST file keeps `_` on a link that the replaced block had with
   `_`.
 
@@ -3658,10 +3760,10 @@ mismatches.
 | Comment | HTML comment | `..` comment | native both ways |
 | Directive | none (MyST: ```` ```{name} ````) | native (opaque in v0) | → MD: a fenced block in MyST syntax, readable as code to CommonMark readers |
 | Substitution definition / reference | none | native (opaque) | → MD: open; candidate: expand plus a marker, or keep as text in an HTML comment |
-| Hyperlink target | link reference definition | `.. _name: url`, anonymous `__`, internal targets | native for named external targets; internal and anonymous targets → MD: inline HTML anchor (`<a id>`) |
+| Hyperlink target | link reference definition | `.. _name: url`, anonymous `__`, internal targets | *Built (2026-12-26) for external targets with a name:* native both ways, with a comment in rST for a title ([named links](#named-links)). Internal and anonymous targets are opaque; candidate → MD: inline HTML anchor (`<a id>`) |
 | Raw HTML | native | `raw` directive and role (role must be declared) | → rST: `.. raw:: html`; inline needs a declared `raw-html` role, a common rST idiom |
 | Emphasis, strong, code span | native, **nestable** | native, **not nestable** | → rST: nested inline markup has no syntax (a classic rST limit; docutils and Sphinx both read `**`x`**` as a strong holding the backquotes). The nested span travels as an `omega-nest` role holding it in a small HTML-like notation (built 2026-11-08) |
-| Link | inline, reference, autolink, with an optional title | phrase reference, embedded URI, standalone URI (no title) | native; a titled link, or one with no destination, takes the `omega-nest` carrier ("Link title in rST") |
+| Link | inline, reference, autolink, with an optional title | phrase reference, embedded URI, standalone URI (no title) | native, a link by name included ([named links](#named-links)); a titled link, or one with no destination, takes the `omega-nest` carrier ("Link title in rST") |
 | Image | inline | only via `image` directive or a substitution | → rST: a substitution definition (`\|x\| image:: url`) plus a reference, the rST idiom |
 | Hard line break | backslash or two spaces | none inside a paragraph | → rST: built (2026-12-10) as a comment before the paragraph that numbers its hard line ends ("Hard line breaks in rST"); candidate still open for rendering the break: a `\|br\|` substitution defined as raw HTML `<br />`, a common rST idiom |
 | Interpreted text / role | none (MyST: `` {role}`text` ``) | native (roles are semantic; opaque in v0) | → MD: MyST role syntax, readable as text plus a code span to CommonMark readers |
@@ -3855,8 +3957,8 @@ opaque (`Opaque:adoc:KIND`, by the CST's kind name) rather than guess:
   inline macro that the parser left as text, such as `kbd:[…]` or an
   extension's `linkgit:git-config[1]` (`MACRO`: an extension can define
   any name); passthroughs outside a code span (`PASSTHROUGH`); cross
-  references `<<id>>` and `xref:` (`XREF`, as Markdown's reference links are
-  opaque); marks, superscripts, subscripts, smart-quote spans, code spans
+  references `<<id>>` and `xref:` (`XREF`; a name that leads to a place in
+  the document is opaque in rST too); marks, superscripts, subscripts, smart-quote spans, code spans
   with markup inside and anything with a role, id or attribute (`SPAN`); a
   named entity other than the XML five (`CHARACTER_REFERENCE`); images,
   footnotes, anchors, index terms, UI macros and `stem:` (`IMAGE`,

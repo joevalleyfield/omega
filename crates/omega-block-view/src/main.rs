@@ -1071,6 +1071,7 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
         Kind::TableCell => ("cell".to_owned(), 0, false),
         Kind::CodeBlock => ("code".to_owned(), 0, false),
         Kind::ThematicBreak => ("rule".to_owned(), 0, false),
+        Kind::LinkDefinition => ("link definition".to_owned(), 0, false),
         // Another format's locked text, as an rST file shows it. It is an
         // ordinary opaque block here, so it isn't called locked.
         Kind::Opaque { format: "md", kind } if kind == "LOCKED" => {
@@ -2056,6 +2057,7 @@ fn noun(kind: &Kind) -> (&'static str, &'static str) {
         Kind::TableCell => ("a", "table cell"),
         Kind::CodeBlock => ("a", "code block"),
         Kind::ThematicBreak => ("a", "rule"),
+        Kind::LinkDefinition => ("a", "link definition"),
         Kind::Math => ("an", "equation"),
         _ => ("a", "block"),
     }

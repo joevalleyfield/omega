@@ -98,24 +98,27 @@ fn release(source: &str, style: &Config) -> Result<Option<String>, (String, Stri
     }
     let text = write(&reading.meaning, style, &reading.free)
         .map_err(|why| (why.to_string(), String::new()))?;
+    // The residual's own reading also has a link by name and a definition as
+    // they are written, which may change.
+    let mut was = reading.meaning.clone();
+    for (_, kind, attrs) in &mut was {
+        if matches!(kind, Kind::Link | Kind::LinkDefinition) {
+            attrs.remove("raw");
+        }
+    }
     let again = Panache::new(Flavor::CommonMark)
         .embed(&text)
         .semantic(&text);
-    if plain(&again) == plain(&reading.meaning) {
+    if plain(&again) == plain(&was) {
         return Ok(Some(text));
     }
-    let at = reading
-        .meaning
+    let at = was
         .iter()
         .zip(&again)
         .position(|(a, b)| a != b)
         .unwrap_or(0);
     Err((
-        format!(
-            "node {at}: {:?} became {:?}",
-            reading.meaning.get(at),
-            again.get(at)
-        ),
+        format!("node {at}: {:?} became {:?}", was.get(at), again.get(at)),
         text,
     ))
 }

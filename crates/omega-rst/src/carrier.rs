@@ -736,6 +736,78 @@ pub(crate) fn decode_align(text: &str) -> Option<&str> {
     (align.split(' ').all(known) && align.split(' ').any(|word| word != "none")).then_some(align)
 }
 
+/// The comment before a hyperlink target that gives the links by its name a
+/// title, which docutils has no place for (README, "Named links").
+const LINK_TITLE: &str = ".. omega:link-title ";
+
+/// The comment that is a definition no target can be: one with no address, say.
+const LINK_DEFINITION: &str = ".. omega:link-definition ";
+
+fn comment_value(text: &str) -> String {
+    let last = text.chars().count().saturating_sub(1);
+    let mut out = String::new();
+    for (n, c) in text.chars().enumerate() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            // docutils would expand a tab, end the line, or drop the space.
+            c if matches!(c, '\t' | '\n')
+                || is_line_special(c)
+                || (is_blank_char(c) && (n == 0 || n == last)) =>
+            {
+                out.push_str(&hex_escape(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+pub(crate) fn link_title_comment(title: &str) -> String {
+    format!("{LINK_TITLE}{}", comment_value(title))
+        .trim_end()
+        .to_owned()
+}
+
+pub(crate) fn decode_link_title(text: &str) -> Option<String> {
+    let text = text.trim_end();
+    if text == LINK_TITLE.trim_end() {
+        return Some(String::new());
+    }
+    unescape(text.strip_prefix(LINK_TITLE)?, false)
+}
+
+pub(crate) fn link_definition_comment(name: &str, target: &str, title: Option<&str>) -> String {
+    let mut out = String::from(LINK_DEFINITION);
+    for (key, value) in [
+        ("name", Some(name)),
+        ("href", Some(target)),
+        ("title", title),
+    ] {
+        if let Some(value) = value {
+            let gap = if key == "name" { "" } else { " " };
+            out.push_str(&format!(
+                "{gap}{key}=\"{}\"",
+                comment_value(&escape_markup(value))
+            ));
+        }
+    }
+    out
+}
+
+/// The name, address and title of a [`link_definition_comment`].
+pub(crate) fn decode_link_definition(text: &str) -> Option<(String, String, Option<String>)> {
+    let mut rest = text.trim_end().strip_prefix(LINK_DEFINITION)?;
+    let mut value = |key: &str| -> Option<String> {
+        let inner = rest.trim_start().strip_prefix(key)?.strip_prefix("=\"")?;
+        let (value, after) = inner.split_once('"')?;
+        rest = after;
+        unescape_markup(&unescape(value, false)?)
+    };
+    let (name, target) = (value("name")?, value("href")?);
+    let title = value("title");
+    (rest.is_empty() && !name.trim().is_empty()).then_some((name, target, title))
+}
+
 /// The comments in the body of a definition list's item that say what rST's
 /// one term and one definition can't (README, "Definition lists"): the term
 /// shares the next item's definition, the terms have none, and a further
@@ -905,6 +977,8 @@ pub(crate) enum Frag {
     /// A link: its destination, its title and attributes if it has them,
     /// what it shows.
     Link(String, Option<String>, Option<String>, Vec<Frag>),
+    /// A link by name: the name, and what it shows.
+    Named(String, Vec<Frag>),
     Math {
         source: String,
         display: bool,
@@ -915,6 +989,19 @@ pub(crate) enum Frag {
         kind: String,
         raw: String,
     },
+}
+
+impl Frag {
+    /// The names of the links by name in it.
+    pub(crate) fn names(&self) -> Vec<&str> {
+        let (mut out, kids): (Vec<&str>, &[Self]) = match self {
+            Self::Named(name, kids) => (vec![name], kids),
+            Self::Em(kids) | Self::Strong(kids) | Self::Link(.., kids) => (Vec::new(), kids),
+            _ => return Vec::new(),
+        };
+        out.extend(kids.iter().flat_map(Self::names));
+        out
+    }
 }
 
 /// The formats whose opaque nodes the `nest` notation holds.
@@ -976,6 +1063,11 @@ pub(crate) fn encode_nest(frags: &[Frag]) -> String {
                 }
                 out.push_str(&format!(">{}</a>", encode_nest(k)));
             }
+            Frag::Named(name, k) => out.push_str(&format!(
+                "<a name=\"{}\">{}</a>",
+                escape_markup(name),
+                encode_nest(k)
+            )),
             Frag::Math { source, display } => out.push_str(&format!(
                 "<math{}>{}</math>",
                 if *display { " display" } else { "" },
@@ -1024,6 +1116,7 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
         Em,
         Strong,
         Link(String, Option<String>, Option<String>),
+        Named(String),
     }
     let mut stack: Vec<(Option<Open>, Vec<Frag>)> = vec![(None, Vec::new())];
     let mut rest = raw;
@@ -1062,6 +1155,10 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
         } else if let Some(after) = rest.strip_prefix("<strong>") {
             stack.push((Some(Open::Strong), Vec::new()));
             rest = after;
+        } else if let Some(after) = rest.strip_prefix("<a name=\"") {
+            let (name, after) = after.split_once("\">")?;
+            stack.push((Some(Open::Named(unescape_markup(name)?)), Vec::new()));
+            rest = after;
         } else if let Some(after) = rest.strip_prefix("<a href=\"") {
             let end = after.find('"')?;
             let target = unescape_markup(&after[..end])?;
@@ -1083,7 +1180,7 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
             let (closer, is): (&str, fn(&Open) -> bool) = [
                 ("</em>", (|o| matches!(o, Open::Em)) as fn(&Open) -> bool),
                 ("</strong>", |o| matches!(o, Open::Strong)),
-                ("</a>", |o| matches!(o, Open::Link(..))),
+                ("</a>", |o| matches!(o, Open::Link(..) | Open::Named(..))),
             ]
             .into_iter()
             .find(|(c, _)| rest.starts_with(c))?;
@@ -1095,6 +1192,7 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
                 Open::Link(target, title, attributes) => {
                     Frag::Link(target, title, attributes, kids)
                 }
+                Open::Named(name) => Frag::Named(name, kids),
             };
             stack.last_mut()?.1.push(frag);
             rest = &rest[closer.len()..];

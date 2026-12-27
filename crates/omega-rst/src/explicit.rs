@@ -242,7 +242,7 @@ fn target(rows: &[Row<'_>], i: usize, after: usize) -> Option<Explicit> {
 /// anonymous `_`, a backquoted name, or a plain name (shortest match), then
 /// an optional space, `:`, and whitespace or end. Returns the offset just
 /// past the `:`.
-fn target_name_end(text: &str) -> Option<usize> {
+pub(crate) fn target_name_end(text: &str) -> Option<usize> {
     let colon_end = |at: usize| -> Option<usize> {
         let at = if text[at..].starts_with(" :") {
             at + 1

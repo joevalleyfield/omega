@@ -213,6 +213,7 @@ pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
     check_style(style)?;
     let tree: Tree = Panache::new(Flavor::CommonMark)
         .without_marked_tables()
+        .with_written_names()
         .embed(source);
     let meaning = tree.semantic(source);
     let mut walk = Walk::new(&meaning, style, Some(source), Vec::new());
@@ -1103,7 +1104,7 @@ impl<'a> Walk<'a> {
                 self.emit(&rule)?;
                 self.end_line(node)
             }
-            Kind::Opaque { .. } => self.opaque_block(node),
+            Kind::Opaque { .. } | Kind::LinkDefinition => self.opaque_block(node),
             Kind::Locked { .. } => Err(self.fail("a locked block")),
             other => Err(self.fail(format!("{other:?} as a block"))),
         }
@@ -1207,7 +1208,10 @@ impl<'a> Walk<'a> {
                 Kind::Text | Kind::InlineCode => {
                     self.attr(at, "value").is_some_and(|v| v.contains('\n'))
                 }
-                Kind::Opaque { .. } => self.attr(at, "raw").is_some_and(|r| r.contains('\n')),
+                // A link by name is kept as it is written.
+                Kind::Opaque { .. } | Kind::Link => {
+                    self.attr(at, "raw").is_some_and(|r| r.contains('\n'))
+                }
                 _ => false,
             };
             if broken {
@@ -1621,8 +1625,8 @@ impl<'a> Walk<'a> {
                 }
                 self.code_span(node, value)
             }
-            Kind::Link => self.link(block, node),
-            Kind::Opaque { .. } => {
+            Kind::Link if self.attr(node, "raw").is_none() => self.link(block, node),
+            Kind::Link | Kind::Opaque { .. } => {
                 let Some(raw) = self.attr(node, "raw") else {
                     return Err(self.fail("opaque text with no meaning of its own"));
                 };
