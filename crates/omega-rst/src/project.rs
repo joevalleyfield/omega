@@ -1435,11 +1435,11 @@ impl Projector<'_> {
                 phrase(name).replace('>', "\\>")
             )
         };
-        let names = if self.names.is_empty() {
-            vec![name.to_owned()]
-        } else {
-            self.names.clone()
-        };
+        // In a view of a part, what the name leads to can be elsewhere.
+        let mut names = self.names.clone();
+        if names.iter().all(|n| link_key(n) != link_key(name)) {
+            names.push(name.to_owned());
+        }
         let embedder = &crate::Rst;
         let tree = Among { embedder, names }.embed(&link);
         let reads = match tree.node(tree.root()).children[..] {
@@ -1568,14 +1568,7 @@ impl Projector<'_> {
 
 /// `text` as it stands between backquotes.
 fn phrase(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '\\' | '`' | '<') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
+    names::quote(text)
 }
 
 /// Lines of a literal block, indented.

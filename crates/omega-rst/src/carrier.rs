@@ -33,6 +33,8 @@
 //! comment's first line is `omega:...` with single colons (not a directive),
 //! and the role is declared once at the top of the document.
 
+use omega_core::link_key;
+
 use crate::text::{is_blank_char, is_line_special};
 
 /// Formats whose opaque constructs have carriers, as the name Ω uses.
@@ -1081,6 +1083,34 @@ pub(crate) fn encode_nest(frags: &[Frag]) -> String {
         }
     }
     out
+}
+
+/// `raw`, a `nest` carrier, with its links by the name `old` going by `new`
+/// (and saying it, where the name was all they said).
+pub(crate) fn rename_nested(raw: &str, old: &str, new: &str) -> Option<String> {
+    fn rename(frags: &mut [Frag], old: &str, new: &str) {
+        for frag in frags {
+            match frag {
+                Frag::Named(name, kids) if link_key(name) == link_key(old) => {
+                    new.clone_into(name);
+                    if let [Frag::Text(text)] = kids.as_mut_slice()
+                        && link_key(text) == link_key(old)
+                    {
+                        new.clone_into(text);
+                    }
+                }
+                Frag::Em(kids) | Frag::Strong(kids) | Frag::Link(.., kids) => {
+                    rename(kids, old, new);
+                }
+                _ => {}
+            }
+        }
+    }
+    let content = raw.strip_prefix(":omega-nest:`")?.strip_suffix('`')?;
+    let carried = decode_inline("omega-nest", content)?;
+    let mut frags = decode_nest(&carried.raw)?;
+    rename(&mut frags, old, new);
+    Some(encode_inline("nest", &carried.kind, &encode_nest(&frags)))
 }
 
 /// A leading `<math>` element, and what follows it.

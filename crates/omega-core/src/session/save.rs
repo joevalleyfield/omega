@@ -10,9 +10,9 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use super::headings::FindTitle;
-use super::{Embed, Id, PutError, Row, Session, Via};
+use super::{Among, Embed, Id, PutError, Row, Session, Via};
 use super::{Project, WriteError};
-use crate::tree::{Kind, NodeId, Tree};
+use crate::tree::{Kind, NodeId, Tree, link_key};
 
 /// Why a whole edited view was not saved. A refused save changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,9 @@ pub enum SaveError {
     /// document's blocks (headings not counted) from 1, or 0 for an
     /// insertion before any.
     Block { number: usize, error: PutError },
+    /// The view has a link by the words of a heading, and the document has no
+    /// one heading with them for it to lead to.
+    NoHeading { name: String },
     /// A deletion was refused.
     Delete { number: usize, error: WriteError },
 }
@@ -53,12 +56,17 @@ impl fmt::Display for SaveError {
             Self::Block { number, error } => {
                 write!(f, "block {number} of the document was not written: {error}")
             }
+            Self::NoHeading { name } => write!(
+                f,
+                "a link goes by the heading {name:?}, and the document has no one heading, and \
+                 nothing else, of that name"
+            ),
             Self::Delete { number, error } => {
                 write!(f, "block {number} of the document was not deleted: ")?;
                 match error {
                     WriteError::Inexpressible(_) => f.write_str(
                         "the rest would read differently without it (a link may go by a name it \
-                         defines)",
+                         defines, or by a heading)",
                     ),
                     error => write!(f, "{error:?}"),
                 }
@@ -621,14 +629,22 @@ impl<E: Embed + Clone> Session<E> {
         self.formats(via, Some(native))
             .map_err(|_| SaveError::Formats)?;
         let body = |text: &str| via.writer.declarations(text).1.to_owned();
+        let edited = body(edited);
+        // A renamed heading takes its links along, in the document and in the
+        // edited text, before anything is compared.
+        if let Some((mut renamed, edited, count)) = self.renamed_headings(&edited, via, native) {
+            let mut saved = renamed.save_view(&edited, via, native)?;
+            saved.headings += count;
+            *self = renamed;
+            return Ok(saved);
+        }
         // The old items, each as the view shows it alone.
         let old = flatten(&self.tree, &self.source, |node| {
             let shown = via.writer.project(&self.tree.forest(&[node]), &self.source);
             body(&shown).trim_end_matches(['\n', '\r']).to_owned()
         });
         let ids: Vec<Id> = old.iter().map(|item| self.id(item.node)).collect();
-        let edited = body(edited);
-        let tree = via.reader.embed(&edited);
+        let tree = self.reads_view(via, &edited);
         let new = flatten(&tree, &edited, |node| {
             let extent = tree.node(node).extent();
             edited[extent].trim_end_matches(['\n', '\r']).to_owned()
@@ -655,7 +671,8 @@ impl<E: Embed + Clone> Session<E> {
         // definition only go when no link needs it, so a step that is refused
         // is tried again after the others, with what it has to come before.
         let mut trial = self.clone();
-        trial.coming = tree.link_names();
+        trial.coming = tree.defined_names().collect();
+        trial.coming_headings = tree.linked_headings();
         let mut left: Vec<Step> = steps.into_iter().rev().collect();
         while !left.is_empty() {
             let steps = std::mem::take(&mut left);
@@ -680,8 +697,136 @@ impl<E: Embed + Clone> Session<E> {
             saved.shifted = shifted(&via.reader.embed(&shown), &shown, &tree, &edited);
         }
         trial.coming.clear();
+        trial.coming_headings.clear();
+        // A link written ahead of its heading leads there by now.
+        let led = trial.tree.heading_names().iter();
+        let led: Vec<String> = led.map(|name| link_key(name)).collect();
+        if let Some(name) = trial.awaited.iter().find(|name| !led.contains(name)) {
+            return Err(SaveError::NoHeading { name: name.clone() });
+        }
+        trial.awaited.clear();
         *self = trial;
         Ok(saved)
+    }
+
+    /// The view `edited` as its reader reads it, knowing the headings that the
+    /// document's links go by.
+    fn reads_view(&self, via: Via<'_>, edited: &str) -> Tree {
+        let names = self.tree.linked_headings();
+        let embedder = via.reader;
+        Among { embedder, names }.embed(edited)
+    }
+
+    /// The document with each heading that `edited` only renames renamed, if
+    /// links go by its words, and `edited` with its links by the old words
+    /// going by the new, and how many such headings there are. `None` if there
+    /// are none.
+    fn renamed_headings(
+        &self,
+        edited: &str,
+        via: Via<'_>,
+        native: &dyn Project,
+    ) -> Option<(Self, String, usize)> {
+        let tree = self.reads_view(via, edited);
+        // The words of the headings that the edited view has.
+        let nodes = tree.preorder().into_iter();
+        let kept: Vec<String> = nodes
+            .filter(|&n| tree.node(n).kind == Kind::Title)
+            .filter_map(|n| tree.title_words(n))
+            .map(|words| link_key(&words))
+            .collect();
+        let mut names = self.tree.heading_names().iter();
+        if names.all(|name| kept.contains(&link_key(name))) {
+            return None;
+        }
+        let shown = |node| {
+            let shown = via.writer.project(&self.tree.forest(&[node]), &self.source);
+            let shown = via.writer.declarations(&shown).1;
+            shown.trim_end_matches(['\n', '\r']).to_owned()
+        };
+        let old = flatten(&self.tree, &self.source, shown);
+        let ids: Vec<Id> = old.iter().map(|item| self.id(item.node)).collect();
+        let new = flatten(&tree, edited, |node| {
+            let text = &edited[tree.node(node).extent()];
+            text.trim_end_matches(['\n', '\r']).to_owned()
+        });
+        let mut plan = Plan::new(&old, &new, &ids, edited);
+        // The blocks the edit left alone, old and edited.
+        let mut alone: Vec<(usize, usize)> = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        for hunk in &hunks(&old, &new, Item::same) {
+            alone.extend((i..hunk.old.0).zip(j..));
+            plan.hunk(hunk);
+            (i, j) = (hunk.old.1, hunk.new.1);
+        }
+        alone.extend((i..old.len()).zip(j..));
+        let titles: Vec<Option<String>> = new
+            .iter()
+            .map(|item| item.level.and_then(|_| tree.title_words(item.node)))
+            .collect();
+        let mut trial = self.clone();
+        let mut renames: Vec<(String, String)> = Vec::new();
+        for ((item, was), words) in new.iter().zip(&plan.headings).zip(&titles) {
+            let (Some((id, true)), Some(to), Some(level)) = (was, words, item.level) else {
+                continue;
+            };
+            let Some(from) = trial.node(*id).and_then(|n| trial.tree.title_words(n)) else {
+                continue;
+            };
+            let key = link_key(&from);
+            let named = trial.tree.heading_names();
+            let still = |title: &Option<String>| title.as_ref().is_some_and(|t| link_key(t) == key);
+            if key == link_key(to)
+                || trial.level_of_title(*id) != Some(level)
+                || named.iter().all(|name| link_key(name) != key)
+                || titles.iter().any(still)
+                || !trial.heading_shows(*id, via)
+            {
+                continue;
+            }
+            let heading = trial.heading_across(&tree, edited, item.node, level, via, native);
+            let written = heading.is_some_and(|heading| {
+                heading.declarations.is_empty() && trial.replace_block(*id, &heading.words).is_ok()
+            });
+            if !written {
+                continue;
+            }
+            renames.push((from, to.clone()));
+        }
+        if renames.is_empty() {
+            return None;
+        }
+        // A block the edit left alone is as the renamed document shows it. That
+        // reaches the constructs that are kept whole, too.
+        let mut text = edited.to_owned();
+        for (i, j) in alone.into_iter().rev() {
+            let Some(node) = trial.node(ids[i]).filter(|_| old[i].level.is_none()) else {
+                continue;
+            };
+            let shown = via
+                .writer
+                .project(&trial.tree.forest(&[node]), &trial.source);
+            let shown = via.writer.declarations(&shown).1;
+            let shown = shown.trim_end_matches(['\n', '\r']);
+            if shown != old[i].text {
+                let was = &edited[new[j].span.clone()];
+                let end = new[j].span.start + was.trim_end_matches(['\n', '\r']).len();
+                text.replace_range(new[j].span.start..end, shown);
+            }
+        }
+        for (from, to) in &renames {
+            // The new words are a heading's to the reader now.
+            let embedder = via.reader;
+            let mut names = trial.tree.linked_headings();
+            names.push(from.clone());
+            let reading = Among { embedder, names }.embed(&text);
+            let mut edits = embedder.rename_links(&reading, &text, from, to);
+            edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+            for (range, new) in edits {
+                text.replace_range(range, &new);
+            }
+        }
+        Some((trial, text, renames.len()))
     }
 
     fn step(&mut self, step: &Step, via: Via<'_>, native: &dyn Project) -> Result<(), SaveError> {

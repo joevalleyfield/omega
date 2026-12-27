@@ -913,16 +913,22 @@ pub(crate) fn decode_link_carrier(target: &str, text: &str) -> Option<Carried> {
 /// `<!-- omega:enumtype KIND -->` gives an ordered list alphabetic or Roman
 /// numbering; `<!-- omega:definitions -->` makes a bullet list a definition
 /// list (README, "Definition lists"); `<!-- omega:table -->` makes a paragraph
-/// that GFM reads as a table one (README, "Tables").
+/// that GFM reads as a table one (README, "Tables"); `<!-- omega:headings -->`
+/// stands before the definitions that lead to headings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Annotation {
     Level(usize),
     Enumtype(&'static str),
     Definitions,
     Table,
+    Headings,
 }
 
 pub(crate) const TABLE: &str = "<!-- omega:table -->";
+
+/// What stands before the definitions a view adds for links that go by a
+/// heading's words (README, "Links to a heading").
+pub(crate) const HEADINGS: &str = "<!-- omega:headings -->";
 
 /// The comments inside a definition list: what starts another definition in a
 /// marked bullet list, what says in Pandoc's syntax that there is none, and
@@ -940,6 +946,9 @@ pub(crate) fn decode_annotation(comment: &str) -> Option<Annotation> {
     }
     if comment.trim() == TABLE {
         return Some(Annotation::Table);
+    }
+    if comment.trim() == HEADINGS {
+        return Some(Annotation::Headings);
     }
     let body = comment
         .trim()

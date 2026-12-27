@@ -62,8 +62,12 @@
 //!   own markers (`c.`, `iv)`) where they read back as the same list.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::ops::Range;
 
-use omega_core::{Among, Embed, Kind, NodeId, Project, Tree, markdown_loose, rst_loose};
+use omega_core::{
+    Among, Embed, Kind, NodeId, Project, Tree, collapsed, link_key, markdown_loose, rst_loose,
+};
 
 use crate::{Flavor, Panache, base64};
 use crate::{decode, math_layout};
@@ -114,7 +118,13 @@ enum Source {
 
 fn write(tree: &Tree, source: &str, from: Source, dollars: bool, gfm: bool) -> String {
     let writer = Writer::new(tree, source, from, dollars, gfm);
-    let lines = writer.blocks(&tree.node(tree.root()).children);
+    let mut lines = writer.blocks(&tree.node(tree.root()).children);
+    let headings = writer.headings();
+    if !headings.is_empty() {
+        lines.extend([String::new(), decode::HEADINGS.to_owned(), String::new()]);
+        lines.extend(headings);
+        return lines.join("\n") + "\n";
+    }
     let mut out = lines.join("\n");
     if !out.is_empty() && !ends_in_unterminated_text(tree, source) {
         out.push('\n');
@@ -1377,6 +1387,24 @@ impl<'t> Writer<'t> {
         text
     }
 
+    /// The definitions, one a line, that lead the links by a heading's words
+    /// to it. A flavor's readers make a heading's anchor of its text.
+    fn headings(&self) -> Vec<String> {
+        let linked = self.tree.linked_headings();
+        if linked.is_empty() {
+            return Vec::new();
+        }
+        let anchors = anchors(self.tree, self.source, self.pandoc());
+        linked
+            .iter()
+            .filter_map(|name| {
+                let key = link_key(name);
+                let (_, anchor) = anchors.iter().find(|(words, _)| link_key(words) == key)?;
+                Some(format!("[{}]: #{anchor}", self.label(name)))
+            })
+            .collect()
+    }
+
     fn link_definition(&self, id: NodeId) -> Vec<String> {
         let attr = |key| self.attr(id, key).unwrap_or_default();
         // The parser ends a definition at an escaped `<` or `>`.
@@ -1435,6 +1463,125 @@ impl<'t> Writer<'t> {
         }
         out
     }
+}
+
+/// The words of each heading of `tree`, and the anchor its reader gives it:
+/// Pandoc's own rule, or GitHub's, which renderers of the other flavors
+/// mostly follow.
+fn anchors(tree: &Tree, source: &str, pandoc: bool) -> Vec<(String, String)> {
+    let mut taken = HashSet::new();
+    let titles = tree.preorder().into_iter();
+    titles
+        .filter(|&n| tree.node(n).kind == Kind::Title)
+        .map(|title| {
+            let mut text = String::new();
+            let mut stack = vec![title];
+            while let Some(id) = stack.pop() {
+                let node = tree.node(id);
+                match (&node.kind, node.attrs.get("value")) {
+                    // Pandoc makes these one mark, which an anchor leaves out.
+                    (Kind::Text, Some(value)) if pandoc => {
+                        text.push_str(&value.replace("--", "").replace("...", ""));
+                    }
+                    (_, Some(value)) => text.push_str(value),
+                    (Kind::Opaque { .. }, _) => text.push_str(&tree.raw(id, source)),
+                    (Kind::HardBreak, _) => text.push(' '),
+                    _ => {}
+                }
+                stack.extend(node.children.iter().rev());
+            }
+            let base = anchor(&text, pandoc);
+            let mut own = base.clone();
+            let mut n = 0;
+            while !taken.insert(own.clone()) {
+                n += 1;
+                own = format!("{base}-{n}");
+            }
+            (tree.title_words(title).unwrap_or_default(), own)
+        })
+        .collect()
+}
+
+fn anchor(text: &str, pandoc: bool) -> String {
+    let kept = |c: &char| c.is_alphanumeric() || matches!(c, '_' | '-') || (pandoc && *c == '.');
+    if pandoc {
+        let text: String = text
+            .chars()
+            .filter(|c| c.is_whitespace() || kept(c))
+            .collect();
+        let text = collapsed(&text).to_lowercase().replace(' ', "-");
+        let text = text.trim_start_matches(|c: char| !c.is_alphabetic());
+        return if text.is_empty() { "section" } else { text }.to_owned();
+    }
+    let text = text.trim().to_lowercase();
+    text.chars()
+        .filter(|c| c.is_whitespace() || kept(c))
+        .map(|c| if c.is_whitespace() { '-' } else { c })
+        .collect()
+}
+
+/// [`Embed::rename_links`]: the links, and the heading's line in the list that
+/// says where they lead.
+pub(crate) fn rename_links(
+    flavor: Flavor,
+    tree: &Tree,
+    source: &str,
+    old: &str,
+    new: &str,
+) -> Vec<(Range<usize>, String)> {
+    let old = link_key(old);
+    let (dollars, gfm) = (flavor != Flavor::CommonMark, flavor == Flavor::Gfm);
+    let mut edits = Vec::new();
+    // The links, each written as a view writes it.
+    let mut renamed = tree.clone();
+    for id in tree.preorder() {
+        let node = tree.node(id);
+        let by = node.attrs.get("reference");
+        if node.kind != Kind::Link || by.is_none_or(|name| link_key(name) != old) {
+            continue;
+        }
+        renamed.set_attr(id, "reference", new);
+        if let [only] = node.children[..]
+            && tree.node(only).kind == Kind::Text
+            && tree
+                .node(only)
+                .attrs
+                .get("value")
+                .is_some_and(|v| link_key(v) == old)
+        {
+            renamed.set_attr(only, "value", new);
+        }
+        edits.push((id, node.extent()));
+    }
+    let writer = Writer::new(&renamed, source, Source::Markdown, dollars, gfm);
+    let in_cell = |id: NodeId| {
+        std::iter::successors(tree.parent(id), |&p| tree.parent(p))
+            .any(|p| tree.node(p).kind == Kind::TableCell)
+    };
+    let mut edits: Vec<(Range<usize>, String)> = edits
+        .into_iter()
+        .map(|(id, at)| {
+            writer.in_cell.set(in_cell(id));
+            let mut text = writer.link(id);
+            // A bracket after a name alone would join it.
+            if writer.shortcut.get() && source[at.end..].starts_with(['[', '(', ':', '{']) {
+                text.push_str("[]");
+            }
+            (at, text)
+        })
+        .collect();
+    let cst = crate::parse(source, flavor);
+    edits.extend(
+        crate::embed::listed_headings(&cst)
+            .into_iter()
+            .filter_map(|(name, at)| {
+                (link_key(&name) == old).then(|| {
+                    let anchor = anchor(new, writer.pandoc());
+                    (at, format!("[{}]: #{anchor}", writer.label(new)))
+                })
+            }),
+    );
+    edits
 }
 
 /// The label a view in `flavor` writes for the link name `name`, in a document

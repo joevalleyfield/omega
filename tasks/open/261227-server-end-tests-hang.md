@@ -18,6 +18,7 @@ Two tests of the block view server send it SIGINT and wait for it to end, with n
 ## Current Reality
 - observed 2026-12-27: a `cargo test &` run hung at `ending_the_server_stops_the_run_with_sigterm` and `a_run_that_ignores_sigterm_is_killed_ten_seconds_after_the_server_ends` (`crates/omega-block-view/tests/wire.rs`). Run again without `&`, the whole suite passed.
 - observed the same day: two runs from earlier sessions, about 14 and 4 hours old, were still alive, each with the servers of these two tests under it.
+- observed later the same day: another `cargo test &` run hung in the same binary, after ten minutes with nothing printed.
 - inferred, not confirmed: a non-interactive shell starts `&` jobs with SIGINT ignored, and the server inherits that.
 
 ## Desired Reality

@@ -19,12 +19,12 @@ type Splice = (Range<usize>, String);
 
 /// A heading as the document's format is to have it.
 #[derive(Clone)]
-struct Heading {
+pub(super) struct Heading {
     level: usize,
     /// Its inline text in the document's format, on one line.
-    words: String,
+    pub(super) words: String,
     /// Declarations `words` relies on.
-    declarations: Vec<String>,
+    pub(super) declarations: Vec<String>,
     /// The title's rows, the title at depth 1.
     title: Vec<Row>,
 }
@@ -127,7 +127,7 @@ impl<E: Embed + Clone> Session<E> {
 
     /// Whether the view shows all that the title `id` names means, as
     /// [`Session::put`] asks of a block it writes over.
-    fn heading_shows(&self, id: Id, via: Via<'_>) -> bool {
+    pub(super) fn heading_shows(&self, id: Id, via: Via<'_>) -> bool {
         self.node(id).is_some_and(|title| {
             let alone = alone(&self.tree, title);
             let shown = via.writer.project(&alone, &self.source);
@@ -138,7 +138,7 @@ impl<E: Embed + Clone> Session<E> {
 
     /// The heading with the title `title` of the view's `tree`, in the
     /// document's format.
-    fn heading_across(
+    pub(super) fn heading_across(
         &self,
         tree: &Tree,
         edited: &str,
@@ -291,7 +291,7 @@ impl<E: Embed + Clone> Session<E> {
         }
     }
 
-    fn level_of_title(&self, id: Id) -> Option<usize> {
+    pub(super) fn level_of_title(&self, id: Id) -> Option<usize> {
         let node = self.node(id)?;
         match self.tree.node(self.tree.parent(node)?).kind {
             Kind::Section { level } => Some(level),
@@ -320,6 +320,7 @@ impl<E: Embed + Clone> Session<E> {
         // Text to write over a range, by candidate.
         let mut edits: Vec<(Vec<Splice>, Option<HeadingSpellings>)> = Vec::new();
         let mut declarations: Vec<String> = Vec::new();
+        let mut renamings = Vec::new();
         for (at, target) in targets.iter().enumerate() {
             let node = target.is.map(|id| self.node(id)).unwrap_or_default();
             let was = node.and_then(|n| old.remove(&n));
@@ -344,6 +345,7 @@ impl<E: Embed + Clone> Session<E> {
             let mut rows = vec![((0, kind, BTreeMap::new()), kept[0])];
             rows.extend(heading.title.iter().cloned().map(|row| (row, None)));
             rows[1].1 = kept[1];
+            renamings.extend(kept[1].and_then(|title| self.renaming(title, &rows[1..])));
             items.push(Item::Heading(heading.level, rows));
             let places: Vec<Splice> = if let Some(node) = node {
                 let extent = self.tree.node(node).extent();
@@ -398,6 +400,11 @@ impl<E: Embed + Clone> Session<E> {
             let gone = gone.into_iter().map(|range| (range, String::new()));
             edits.push((gone.collect(), None));
         }
+        // Each link edit is a write of its own, the same in every candidate.
+        for renaming in &renamings {
+            let links = renaming.edits.iter().cloned();
+            edits.extend(links.map(|edit| (vec![edit], None)));
+        }
         let choices = edits.iter().map(|(places, _)| places.len()).max()?;
         let mut texts = Vec::new();
         for choice in 0..choices {
@@ -421,10 +428,16 @@ impl<E: Embed + Clone> Session<E> {
             let first = chosen.first().map_or(0, |(range, _)| range.start);
             texts.push(self.declared(text, &declarations, first));
         }
-        let expected = renest(&rows[0], items);
+        let mut expected = renest(&rows[0], items);
+        for renaming in &renamings {
+            renaming.apply(&mut expected, &self.tree, &self.source);
+        }
         let root = self.id(self.tree.root());
         self.realize(root, texts, expected).ok()?;
         let accepted = self.accepted;
+        for renaming in &renamings {
+            self.note_unread_links(&renaming.old);
+        }
         for (places, ways) in &edits {
             if let Some(ways) = ways {
                 // A new heading has several places for each spelling.

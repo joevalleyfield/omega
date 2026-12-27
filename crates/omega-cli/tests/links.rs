@@ -159,8 +159,13 @@ fn what_formats_would_read_differently_stays_opaque() {
         // To somewhere that isn't an address, or not yet.
         ".. _a:\n\nx\n",
         ".. _a: b_\n.. _b: /1\n",
-        "a\n=\n",
         "`a <b>`_\n",
+        // To the words of a heading that something else has too.
+        "a\n=\n\nA\n=\n",
+        "a\n=\n\n`a <b>`_\n",
+        "a\n=\n\n.. _a:\n\nx\n",
+        "a\n=\n\n.. contents:: A\n",
+        "a |s|\n=====\n",
     ] {
         assert_eq!(reference(rest), "REFERENCE", "{rest}");
     }
@@ -171,6 +176,7 @@ fn what_formats_would_read_differently_stays_opaque() {
         ".. _a: /1\n\n`a <b>`_\n",
         // Chained: `a` leads where the target after it does.
         ".. _a:\n\n.. _b:\n.. _c: /1\n",
+        "*A*\n===\n",
     ] {
         assert_eq!(reference(rest), ">a", "{rest}");
     }

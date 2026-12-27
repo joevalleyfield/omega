@@ -136,6 +136,9 @@ pub(crate) struct Names {
     definitions: HashMap<usize, (String, String)>,
     /// The names, as written, to read a part of the document by.
     pub(crate) given: Vec<String>,
+    /// The keys of the names that something in the document claims, its
+    /// section titles left out.
+    claimed: HashSet<String>,
 }
 
 /// What claims a name.
@@ -232,7 +235,11 @@ impl Names {
         for key in chained_names {
             claims.entry(key).or_default().chained = true;
         }
-        let mut names = Self::default();
+        let mut names = Self {
+            claimed: claims.keys().cloned().collect(),
+            ..Self::default()
+        };
+        names.claimed.extend(weak_claims(cst, source));
         names
             .known
             .extend(given.iter().map(|name| normalized(name)));
@@ -254,6 +261,31 @@ impl Names {
         names
     }
 
+    /// Take in the section titles of the document, each the words of one.
+    /// Returns those that links go by: docutils lets a title be a target only
+    /// where nothing else has its name, another title included.
+    pub(crate) fn add_titles(&mut self, titles: &[String]) -> Vec<String> {
+        let mut times: HashMap<String, usize> = HashMap::new();
+        for title in titles {
+            *times.entry(link_key(title)).or_default() += 1;
+        }
+        let mut named = Vec::new();
+        for title in titles {
+            let key = link_key(title);
+            if self.claimed.contains(&key) {
+                continue;
+            }
+            if times[&key] > 1 {
+                self.known.retain(|known| link_key(known) != key);
+                continue;
+            }
+            self.known.insert(normalized(title));
+            self.given.push(title.clone());
+            named.push(title.clone());
+        }
+        named
+    }
+
     /// Whether a link can be read by `name`.
     pub(crate) fn knows(&self, name: &str) -> bool {
         self.known.contains(&normalized(name))
@@ -271,6 +303,213 @@ impl Names {
     pub(crate) fn definition(&self, at: usize) -> Option<&(String, String)> {
         self.definitions.get(&at)
     }
+}
+
+/// The keys of the names that docutils gives implicitly to things other than
+/// section titles: the text of a link that says its address and is no
+/// anonymous one (`` `text <uri>`_ ``), and the title of a table of contents.
+/// A section title that shares one leads nowhere.
+fn weak_claims(cst: &SyntaxNode, source: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for node in cst.descendants() {
+        match node.kind() {
+            SyntaxKind::EMBEDDED_TARGET => {
+                let Some(link) = node.parent() else { continue };
+                let whole = &source[range(&link)];
+                if whole.ends_with("`_") {
+                    let text = &source[range(&link).start + 1..range(&node).start];
+                    out.insert(link_key(&unescape(text)));
+                }
+            }
+            SyntaxKind::DIRECTIVE => {
+                for line in source[range(&node)].lines() {
+                    if let Some((_, title)) = line.split_once("contents::") {
+                        let title = title.trim();
+                        let title = if title.is_empty() { "contents" } else { title };
+                        out.insert(link_key(&unescape(title)));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The link `raw`, a reference by the words `old`, as one by `new`: its text
+/// too where that was the words. `None` for a link that a carrier holds.
+pub(crate) fn renamed(raw: &str, old: &str, new: &str) -> Option<String> {
+    let body = raw.strip_suffix('_')?;
+    let quoted = body
+        .strip_prefix('`')
+        .and_then(|b| b.trim_end_matches('_').strip_suffix('`'));
+    let Some(quoted) = quoted else {
+        let simple = simplename_len(new) == Some(new.len());
+        return (simplename_len(body) == Some(body.len())).then(|| {
+            if simple {
+                format!("{new}_")
+            } else {
+                format!("`{}`_", quote(new))
+            }
+        });
+    };
+    if !quoted.ends_with("_>") {
+        return Some(format!("`{}`_", quote(new)));
+    }
+    let (text, _) = quoted.rsplit_once('<')?;
+    let end = &raw[raw.rfind('`')?..];
+    if link_key(&unescape(text)) == link_key(old) {
+        return Some(format!("`{}`_", quote(new)));
+    }
+    let name = quote(new).replace('>', "\\>");
+    Some(format!("`{text}<{name}_>{end}"))
+}
+
+/// The directives whose content docutils reads as ordinary text and blocks.
+const TEXTUAL: &[&str] = &[
+    "admonition",
+    "attention",
+    "caution",
+    "compound",
+    "container",
+    "danger",
+    "epigraph",
+    "error",
+    "figure",
+    "footer",
+    "header",
+    "highlights",
+    "hint",
+    "important",
+    "list-table",
+    "note",
+    "pull-quote",
+    "sidebar",
+    "tip",
+    "topic",
+    "warning",
+];
+
+/// The directives whose content is no markup.
+const LITERAL: &[&str] = &[
+    "code",
+    "code-block",
+    "sourcecode",
+    "raw",
+    "math",
+    "highlight",
+];
+
+/// The name of the directive `raw`, in lower case, and where the text after
+/// its `::` begins.
+fn directive(raw: &str) -> Option<(String, usize)> {
+    let at = raw.find("::")?;
+    let name = raw[..at].trim_start().strip_prefix("..")?.trim();
+    Some((name.to_lowercase(), at + 2))
+}
+
+/// The edits that let every reference in `source` by the words `old` go by
+/// `new`, wherever docutils reads one: in the constructs that Ω keeps whole
+/// too, and in the targets that lead where the words do.
+pub(crate) fn renamed_references(
+    source: &str,
+    old: &str,
+    new: &str,
+) -> Vec<(Range<usize>, String)> {
+    let mut edits = Vec::new();
+    // Parts of the source to read, with where each begins.
+    let mut parts = vec![(0, source)];
+    while let Some((from, part)) = parts.pop() {
+        for node in crate::parse(part).descendants() {
+            let at = range(&node);
+            let raw = &part[at.clone()];
+            let at = from + at.start..from + at.end;
+            match node.kind() {
+                SyntaxKind::REFERENCE if refers(raw).is_some_and(|name| same(&name, old)) => {
+                    edits.extend(renamed(raw, old, new).map(|text| (at, text)));
+                }
+                SyntaxKind::TARGET => {
+                    let words = |leads| matches!(leads, Leads::As(name) if same(&name, old));
+                    let plain = dedented(part, at.start - from, at.end - from, None);
+                    if !target(&plain).is_some_and(|t| words(t.leads)) {
+                        continue;
+                    }
+                    let body = raw.trim_end();
+                    let Some(start) = (match body.strip_suffix("`_") {
+                        Some(quoted) => quoted.rfind('`'),
+                        None => body.rfind(|c: char| c.is_whitespace()).map(|at| at + 1),
+                    }) else {
+                        continue;
+                    };
+                    let place = at.start + start..at.start + body.len();
+                    edits.extend(renamed(&body[start..], old, new).map(|text| (place, text)));
+                }
+                SyntaxKind::DIRECTIVE => {
+                    let Some((_, head)) =
+                        directive(raw).filter(|(name, _)| TEXTUAL.contains(&name.as_str()))
+                    else {
+                        continue;
+                    };
+                    // The indented lines read as a quote, in their places.
+                    let line = raw[head..].find('\n').map_or(raw.len(), |at| head + at + 1);
+                    for (start, text) in [(head, &raw[head..line]), (line, &raw[line..])] {
+                        parts.push((at.start + start, text));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    edits
+}
+
+fn same(a: &str, b: &str) -> bool {
+    link_key(a) == link_key(b)
+}
+
+/// The name that the reference `raw` goes by, if it goes by one.
+fn refers(raw: &str) -> Option<String> {
+    let Some(quoted) = raw.strip_prefix('`') else {
+        return raw.strip_suffix('_').map(str::to_owned);
+    };
+    let (body, named) = match quoted.strip_suffix("`__") {
+        Some(body) => (body, false),
+        None => (quoted.strip_suffix("`_")?, true),
+    };
+    if let Some(alias) = body.strip_suffix("_>").filter(|b| !b.ends_with('\\')) {
+        return Some(unescape(alias.rsplit_once('<')?.1));
+    }
+    named.then(|| unescape(body))
+}
+
+/// Whether `raw`, a construct Ω keeps whole, may hold a reference by `name`:
+/// it has the text of one, and isn't code.
+pub(crate) fn may_refer(raw: &str, name: &str) -> bool {
+    if directive(raw).is_some_and(|(kind, _)| LITERAL.contains(&kind.as_str())) {
+        return false;
+    }
+    let (raw, name) = (link_key(raw), link_key(&quote(name)));
+    let quoted = [format!("`{name}`_"), format!("<{name}_>")];
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '`');
+    quoted.iter().any(|text| {
+        let mut found = raw.match_indices(text.as_str());
+        found.any(|(at, _)| text.ends_with('>') || !raw[at + text.len()..].starts_with('_'))
+    }) || (simplename_len(&name) == Some(name.len())
+        && raw.match_indices(&format!("{name}_")).any(|(at, text)| {
+            !raw[..at].ends_with(word) && !raw[at + text.len()..].starts_with(word)
+        }))
+}
+
+/// Text between backquotes.
+pub(crate) fn quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '`' | '<') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn range(node: &SyntaxNode) -> Range<usize> {

@@ -371,7 +371,8 @@ fn canon_for(path: &str, format: Format) -> Result<Canon, ExitCode> {
     }
 }
 
-/// What the session's writes had to say about the chosen style.
+/// What the session's writes had to say about the chosen style, and about
+/// links that a renamed heading may have left behind.
 fn style_notes<E: omega_core::Embed>(session: &mut omega_core::Session<E>) -> Vec<String> {
     let notes = session.take_style_notes();
     notes.into_iter().map(|n| format!("note: {n}")).collect()
@@ -979,8 +980,8 @@ fn insert_at<E: omega_core::Embed>(
 fn needed<E: omega_core::Embed>(session: &omega_core::Session<E>, id: omega_core::Id) -> String {
     match session.links_by(id) {
         0 => String::new(),
-        1 => " (a link in the document goes by a name it defines)".to_owned(),
-        n => format!(" ({n} links in the document go by a name it defines)"),
+        1 => " (a link in the document goes by a name it defines or a heading in it)".to_owned(),
+        n => format!(" ({n} links in the document go by a name it defines or a heading in it)"),
     }
 }
 
@@ -1223,7 +1224,9 @@ fn replace_row<E: omega_core::Embed>(
          after it; `omega task` ticks or clears the checkbox"
             .to_owned()
     });
-    Ok((session.flush().to_owned(), notes.into_iter().collect()))
+    let mut notes: Vec<String> = notes.into_iter().collect();
+    notes.extend(style_notes(&mut session));
+    Ok((session.flush().to_owned(), notes))
 }
 
 /// `task`: tick or clear a list item's checkbox.

@@ -14,7 +14,7 @@ use std::ops::Range;
 use crate::session::{
     Among, Embed, Enclose, Id, Project, PutError, Retype, Session, Via, WriteError,
 };
-use crate::tree::Kind;
+use crate::tree::{Kind, link_key};
 
 /// What a check needs to remember about a node before a write.
 struct Seen {
@@ -1939,6 +1939,22 @@ pub fn nest_item<E: Embed>(session: &mut Session<E>, id: Id, out: bool) -> Resul
     Ok(true)
 }
 
+/// The links that go by a heading's words, and what they hold.
+fn led_to_headings<E: Embed>(session: &Session<E>) -> std::collections::HashSet<Id> {
+    let tree = session.tree();
+    let headings: Vec<String> = tree.heading_names().iter().map(|h| link_key(h)).collect();
+    let mut out = std::collections::HashSet::new();
+    for id in tree.preorder() {
+        let node = tree.node(id);
+        let by = node.attrs.get("reference");
+        if by.is_some_and(|name| headings.contains(&link_key(name))) {
+            out.insert(session.id(id));
+            out.extend(node.children.iter().map(|&child| session.id(child)));
+        }
+    }
+    out
+}
+
 /// **Dissolve**: unwrapping the quote, list or section `id` names either is
 /// refused (`Ok(false)`, nothing changes) or succeeds (`Ok(true)`) and then
 ///
@@ -2004,12 +2020,19 @@ pub fn dissolve<E: Embed>(session: &mut Session<E>, id: Id) -> Result<bool, Stri
     }
     let now = named(session);
     let had = ids_of(&old);
-    if let Some((_, k)) = now.iter().find(|(i, _)| !had.contains(i)) {
+    let led = led_to_headings(session);
+    if let Some((_, k)) = now
+        .iter()
+        .find(|(i, _)| !had.contains(i) && !led.contains(i))
+    {
         return Err(format!("{what}: a {k:?} was created"));
     }
     for (i, k) in &old {
         match session.node(*i) {
             None if goes.contains(i) => {}
+            // A reference that led nowhere is a link once the heading that had
+            // its words too is gone.
+            None if !led.is_empty() && matches!(k, Kind::Opaque { .. }) => {}
             None => return Err(format!("{what}: {k:?} was destroyed")),
             Some(n) if goes.contains(i) => {
                 return Err(format!(
@@ -2026,12 +2049,12 @@ pub fn dissolve<E: Embed>(session: &mut Session<E>, id: Id) -> Result<bool, Stri
     let survivors: Vec<Id> = now
         .iter()
         .map(|(i, _)| *i)
-        .filter(|i| !goes.contains(i))
+        .filter(|i| !goes.contains(i) && had.contains(i))
         .collect();
     let expected_order: Vec<Id> = old
         .iter()
         .map(|(i, _)| *i)
-        .filter(|i| !goes.contains(i))
+        .filter(|i| !goes.contains(i) && session.node(*i).is_some())
         .collect();
     if survivors != expected_order {
         return Err(format!("{what}: the reading order changed"));

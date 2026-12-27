@@ -13,11 +13,11 @@ use std::fmt;
 
 use super::put::{meaning_of, under_root};
 use super::{
-    Embed, Id, Row, Session, Write, WriteError, ensure_newline, last_line_ending, line_start,
-    row_of, splice, subtree_len, with_line_ending,
+    Embed, Id, Renaming, Row, Session, Write, WriteError, ensure_newline, last_line_ending,
+    line_start, row_of, splice, subtree_len, with_line_ending,
 };
 use crate::lock;
-use crate::tree::{Kind, NodeId, Tree};
+use crate::tree::{Kind, NodeId, Tree, link_key, words};
 
 /// Why a checked replacement in the document's own format was refused. A
 /// refused write changes nothing.
@@ -602,9 +602,52 @@ impl<E: Embed> Session<E> {
                 .iter()
                 .map(|(row, node)| (row.clone(), Some(*node))),
         );
-        let written = splice(&self.source, &whole, &heading);
+        let mut edits = vec![(whole, heading)];
+        let mut renamed = None;
+        if let Some(renaming) = self.renaming(target, &expected[at..]) {
+            renaming.apply(&mut expected, &self.tree, &self.source);
+            edits.extend(renaming.edits);
+            renamed = Some(renaming.old);
+        }
+        edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+        let mut written = self.source.clone();
+        for (range, text) in edits {
+            written.replace_range(range, &text);
+        }
         self.realize(id, vec![written], expected)?;
+        if let Some(old) = renamed {
+            self.note_unread_links(&old);
+        }
         Ok(vec![id])
+    }
+
+    /// What it does to the links in the document that the title `title`
+    /// becomes the one `rows` begin with, if there are links by its words
+    /// (README, "Links to a heading").
+    pub(super) fn renaming(
+        &self,
+        title: NodeId,
+        rows: &[(Row, Option<NodeId>)],
+    ) -> Option<Renaming> {
+        let old = self.tree.title_words(title)?;
+        let depth = rows.first()?.0.0;
+        let inline = rows[1..].iter().take_while(|(row, _)| row.0 > depth);
+        let new = words(inline.map(|(row, _)| (&row.1, &row.2)))?;
+        let key = link_key(&old);
+        let named = self.tree.heading_names();
+        if key == link_key(&new) || !named.iter().any(|name| link_key(name) == key) {
+            return None;
+        }
+        // A name that leads to an address keeps leading there. The links are
+        // left as they are then, and the write is refused.
+        let mut defined = self.tree.defined_names();
+        if defined.any(|name| link_key(&name) == link_key(&new)) {
+            return None;
+        }
+        let edits = self
+            .embedder
+            .rename_links(&self.tree, &self.source, &old, &new);
+        Some(Renaming { old, new, edits })
     }
 }
 

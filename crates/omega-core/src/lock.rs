@@ -635,6 +635,7 @@ impl<'a, E: Embed + ?Sized> Search<'a, E> {
         let from = &reading.tree;
         let len = self.source.len();
         let mut tree = Tree::new(len);
+        tree.set_heading_names(from.heading_names().to_vec());
         let mut placed = 0;
         let root = tree.root();
         copy(

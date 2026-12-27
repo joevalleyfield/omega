@@ -44,6 +44,23 @@ struct Names {
     given: Vec<String>,
     /// Where each definition that is read as one starts.
     definitions: HashSet<usize>,
+    /// The headings that a view's list says links go by, as written, and
+    /// where the definitions in the list start.
+    headings: Vec<String>,
+    listed: HashSet<usize>,
+}
+
+/// The definitions of the list that `comment`, an `omega:headings` annotation,
+/// begins: those right after it that lead to a place in the document.
+fn listed(comment: &SyntaxNode) -> Vec<SyntaxNode> {
+    std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
+        .filter(|n| n.kind() != Md::BLANK_LINE)
+        .take_while(|n| {
+            n.kind() == Md::REFERENCE_DEFINITION
+                && definition(n)
+                    .is_some_and(|(_, target, title)| target.starts_with('#') && title.is_none())
+        })
+        .collect()
 }
 
 impl Names {
@@ -51,10 +68,15 @@ impl Names {
     /// defines `given`. The first definition of a label counts, and a later
     /// one has no effect. Labels that differ in their source and not in what
     /// they say are two to Markdown and one to Ω, so neither is read.
-    fn of(cst: &SyntaxNode, given: &[String]) -> Self {
+    fn of(cst: &SyntaxNode, given: &[String], marks: bool) -> Self {
         let mut first: HashMap<String, (String, Option<usize>)> = HashMap::new();
         let mut unclear = HashSet::new();
         let mut cst_names = Vec::new();
+        let lists = cst.children().filter(|n| marks && is_list_of_headings(n));
+        let listed: HashSet<usize> = lists
+            .flat_map(|comment| listed(&comment))
+            .map(|n| span(&n).start)
+            .collect();
         for node in cst.descendants() {
             if node.kind() != Md::REFERENCE_DEFINITION {
                 continue;
@@ -90,6 +112,10 @@ impl Names {
         names.given = [given, &cst_names].concat();
         for (key, (_, at)) in first {
             match at.filter(|_| !unclear.contains(&key)) {
+                Some(at) if listed.contains(&at) => {
+                    names.listed.insert(at);
+                    names.known.insert(key);
+                }
                 Some(at) => {
                     names.definitions.insert(at);
                     names.known.insert(key);
@@ -99,6 +125,11 @@ impl Names {
                 }
             }
         }
+        // In the order of the list.
+        let entries = cst
+            .children()
+            .filter(|n| names.listed.contains(&span(n).start));
+        names.headings = entries.filter_map(|n| Some(definition(&n)?.0)).collect();
         names
     }
 
@@ -116,6 +147,20 @@ impl Names {
         let name = collapsed(&decode::unescape(&label));
         self.known.contains(&link_key(&name)).then_some(name)
     }
+}
+
+/// The headings that the lists of `cst` give, and where each line of them is,
+/// its line ending left out.
+pub(crate) fn listed_headings(cst: &SyntaxNode) -> Vec<(String, Range<usize>)> {
+    cst.children()
+        .filter(is_list_of_headings)
+        .flat_map(|comment| listed(&comment))
+        .filter_map(|n| {
+            let start = span(&n).start;
+            let line = n.text().to_string();
+            Some((definition(&n)?.0, start..start + line.trim_end().len()))
+        })
+        .collect()
 }
 
 /// The label of the definition `node`, as written.
@@ -174,8 +219,9 @@ impl Embed for Panache {
             let labels: Vec<String> = names.iter().cloned().chain(written).collect();
             parse_among(source, self.flavor, &labels)
         };
-        let names = Names::of(&cst, names);
+        let names = Names::of(&cst, names, self.marked_tables);
         let mut tree = Tree::new(source.len());
+        tree.set_heading_names(names.headings.clone());
         let reads = Reads {
             names: &names,
             literal: self.flavor != crate::Flavor::Pandoc,
@@ -196,6 +242,16 @@ impl Embed for Panache {
                 .map(|n| definition_text(&n))
                 .collect(),
         }
+    }
+
+    fn rename_links(
+        &self,
+        tree: &Tree,
+        source: &str,
+        old: &str,
+        new: &str,
+    ) -> Vec<(Range<usize>, String)> {
+        crate::project::rename_links(self.flavor, tree, source, old, new)
     }
 
     fn spellings(&self, tree: &Tree, source: &str) -> Inventory {
@@ -350,6 +406,7 @@ fn role(node: &SyntaxNode, reads: Reads<'_>) -> Role {
         Md::REFERENCE_DEFINITION if reads.names.definitions.contains(&span(node).start) => {
             Role::Map(Kind::LinkDefinition)
         }
+        Md::REFERENCE_DEFINITION if reads.names.listed.contains(&span(node).start) => Role::Syntax,
         Md::AUTO_LINK => Role::Map(Kind::Link),
         Md::HEADING_CONTENT | Md::LINK_TEXT => Role::Wrapper,
         Md::BLANK_LINE
@@ -420,6 +477,10 @@ fn annotation(node: &SyntaxNode) -> Option<decode::Annotation> {
         }
         _ => None,
     }
+}
+
+fn is_list_of_headings(node: &SyntaxNode) -> bool {
+    annotation(node) == Some(decode::Annotation::Headings)
 }
 
 /// The definition list that `comment`, an `omega:definitions` annotation,
@@ -1297,6 +1358,10 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize, reads: Reads<'_>
             }
             Some(decode::Annotation::Table) => {
                 annotations[k] = marked_table(block, reads).is_some();
+            }
+            Some(decode::Annotation::Headings) => {
+                let first = listed(block).first().map(|n| span(n).start);
+                annotations[k] = first.is_some_and(|at| reads.names.listed.contains(&at));
             }
             None => {}
         }

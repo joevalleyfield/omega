@@ -53,7 +53,9 @@
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use omega_core::{Among, Block, Embed, Inventory, Kind, NodeId, Reading, Tree, collapsed};
+use omega_core::{
+    Among, Block, Embed, Inventory, Kind, NodeId, Reading, Tree, collapsed, link_key,
+};
 use omega_core::{Canon, HeadingSpellings};
 use rowan::NodeOrToken;
 
@@ -136,6 +138,67 @@ impl Embed for Rst {
 
     fn read_among(&self, source: &str, names: &[String]) -> Reading {
         read(source, names, false)
+    }
+
+    fn rename_links(
+        &self,
+        tree: &Tree,
+        source: &str,
+        old: &str,
+        new: &str,
+    ) -> Vec<(Range<usize>, String)> {
+        let mut edits = crate::names::renamed_references(source, old, new);
+        // The lines of the table cells passed so far, with how much longer the
+        // text of each gets.
+        let mut lines: Vec<(Range<usize>, isize)> = Vec::new();
+        for id in tree.preorder() {
+            let node = tree.node(id);
+            if node.kind == Kind::TableCell {
+                lines.extend(node.spans.iter().map(|span| (span.clone(), 0)));
+            }
+            let by = node.attrs.get("reference");
+            if node.kind != Kind::Link || by.is_none_or(|name| link_key(name) != link_key(old)) {
+                continue;
+            }
+            let at = node.extent();
+            let raw = &source[at.clone()];
+            // Links in one carrier share its place.
+            if edits.iter().any(|(seen, _)| *seen == at) {
+                continue;
+            }
+            let spelled = crate::names::renamed(raw, old, new)
+                .or_else(|| carrier::rename_nested(raw, old, new));
+            if let Some(text) = spelled {
+                let inside = |(line, _): &&mut (Range<usize>, isize)| {
+                    line.start <= at.start && at.end <= line.end
+                };
+                if let Some((_, longer)) = lines.iter_mut().find(inside) {
+                    *longer += text.chars().count() as isize - raw.chars().count() as isize;
+                }
+                edits.push((at, text));
+            }
+        }
+        // What follows a cell on its line stays in its column, if the blanks
+        // between allow it.
+        for (line, longer) in lines {
+            let rest = source[line.end..].lines().next().unwrap_or_default();
+            let blanks = rest.len() - rest.trim_start_matches(' ').len();
+            if rest.trim().is_empty() || longer == 0 {
+                continue;
+            }
+            let room = blanks.min(longer.max(0).unsigned_abs());
+            let pad = " ".repeat(longer.min(0).unsigned_abs());
+            edits.push((line.end..line.end + room, pad));
+        }
+        edits
+    }
+
+    fn unread_links(&self, tree: &Tree, source: &str, name: &str) -> usize {
+        let unread = tree.preorder().into_iter().filter(|&id| {
+            matches!(&tree.node(id).kind, Kind::Opaque { format: "rst", .. })
+                && crate::names::may_refer(&tree.raw(id, source), name)
+        });
+        unread.count()
     }
 
     /// rST fixes a section's level by the order its adornment style first
@@ -233,17 +296,29 @@ impl Embed for Written {
 /// `written`: see [`Written`].
 fn read(source: &str, names: &[String], written: bool) -> Reading {
     let cst = crate::parse(source);
-    let mut embedder = Embedder {
-        source,
-        names: Names::of(&cst, source, names),
-        written,
-        tree: Tree::new(source.len()),
-        hard: None,
-        title_hard: None,
-        tab_text: None,
-        checkbox: 0,
-    };
+    let mut embedder = Embedder::new(source, Names::of(&cst, source, names), written);
     embedder.document(&cst);
+    // The titles are read first, then the links that go by their words.
+    let titles: Vec<String> = embedder
+        .tree
+        .preorder()
+        .into_iter()
+        .filter(|&n| embedder.tree.node(n).kind == Kind::Title)
+        .filter_map(|n| embedder.tree.title_words(n))
+        .collect();
+    if !titles.is_empty() {
+        let mut names = Names::of(&cst, source, names);
+        let headings = names.add_titles(&titles);
+        let refers = |n: SyntaxNode| {
+            matches!(n.kind(), SyntaxKind::REFERENCE | SyntaxKind::TABLE)
+                || n.kind() == SyntaxKind::INTERPRETED_TEXT
+        };
+        if cst.descendants().any(refers) {
+            embedder = Embedder::new(source, names, written);
+            embedder.document(&cst);
+        }
+        embedder.tree.set_heading_names(headings);
+    }
     embedder.respell_tabs();
     // A name is resolved in Ω's semantic layer, not in the CST, so no block's
     // syntax depends on a definition elsewhere.
@@ -284,7 +359,20 @@ struct Embedder<'a> {
     checkbox: usize,
 }
 
-impl Embedder<'_> {
+impl<'a> Embedder<'a> {
+    fn new(source: &'a str, names: Names, written: bool) -> Self {
+        Self {
+            source,
+            names,
+            written,
+            tree: Tree::new(source.len()),
+            hard: None,
+            title_hard: None,
+            tab_text: None,
+            checkbox: 0,
+        }
+    }
+
     fn document(&mut self, cst: &SyntaxNode) {
         let root = self.tree.root();
         let blocks: Vec<SyntaxNode> = cst.children().collect();

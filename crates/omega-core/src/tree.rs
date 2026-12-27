@@ -16,7 +16,7 @@ use std::ops::Range;
 /// | `Text` | `value`: the decoded text (escapes resolved, soft line breaks as `\n`) |
 /// | `InlineCode` | `value` |
 /// | `CodeBlock` | `value` (the content), `language` if given; `info` (the fence's whole info string, as written) where it says more than the language |
-/// | `Link` | `target` for a link that says where it leads, with an optional `title`; or `reference` for a link by name: the name, as written, that a `LinkDefinition` of the document defines (README, "Named links"). `attributes` (the `{…}` after one with a target, as written, in Pandoc) |
+/// | `Link` | `target` for a link that says where it leads, with an optional `title`; or `reference` for a link by name: the name, as written, that a `LinkDefinition` of the document defines (README, "Named links"), or the words of a heading ("Links to a heading"). `attributes` (the `{…}` after one with a target, as written, in Pandoc) |
 /// | `LinkDefinition` | `name`, as written; `target`; `title` |
 /// | `OrderedList` | `start` (decimal) |
 /// | `ListItem` | `task` (`"open"` or `"done"`) if it begins with a checkbox, `[ ]` or `[x]`, which its content doesn't hold (README, "Task items") |
@@ -163,6 +163,8 @@ fn alternate(a: &Node, b: &Node) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tree {
     nodes: Vec<Node>,
+    /// The words of the headings that links go by ([`Tree::heading_names`]).
+    heading_names: Vec<String>,
 }
 
 impl Tree {
@@ -175,6 +177,7 @@ impl Tree {
                 children: Vec::new(),
                 attrs: BTreeMap::new(),
             }],
+            heading_names: Vec::new(),
         }
     }
 
@@ -319,13 +322,64 @@ impl Tree {
         out
     }
 
-    /// The names the document defines for links, as written.
+    /// The names links can go by, as written: what the document defines, and
+    /// the words of its headings where they name one.
     pub fn link_names(&self) -> Vec<String> {
+        let defined = self.defined_names();
+        defined.chain(self.heading_names.iter().cloned()).collect()
+    }
+
+    /// The names of the document's [`Kind::LinkDefinition`]s, as written.
+    pub(crate) fn defined_names(&self) -> impl Iterator<Item = String> + '_ {
         self.nodes
             .iter()
             .filter(|node| node.kind == Kind::LinkDefinition)
             .filter_map(|node| node.attrs.get("name").cloned())
-            .collect()
+    }
+
+    /// The headings that a link can go by the words of (README, "Links to a
+    /// heading"): in rST every one that nothing else shares its words with, in
+    /// Markdown the ones a view lists. The reader says which; they are not
+    /// part of what the tree means.
+    pub fn heading_names(&self) -> &[String] {
+        &self.heading_names
+    }
+
+    pub fn set_heading_names(&mut self, names: Vec<String>) {
+        self.heading_names = names;
+    }
+
+    /// Those of [`Tree::heading_names`] that links do go by.
+    pub fn linked_headings(&self) -> Vec<String> {
+        let used: std::collections::HashSet<String> = self
+            .nodes
+            .iter()
+            .filter_map(|node| node.attrs.get("reference"))
+            .map(|name| link_key(name))
+            .collect();
+        let linked = |name: &&String| used.contains(&link_key(name));
+        self.heading_names.iter().filter(linked).cloned().collect()
+    }
+
+    /// The words of the title `title` that a link can go by: its text without
+    /// markup, on one line. `None` if it has none, or holds what formats
+    /// could take for other words.
+    pub fn title_words(&self, title: NodeId) -> Option<String> {
+        words(self.subtree(title).iter().skip(1).map(|&n| {
+            let node = self.node(n);
+            (&node.kind, &node.attrs)
+        }))
+    }
+
+    /// `id` and every node below it, in preorder.
+    fn subtree(&self, id: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut stack = vec![id];
+        while let Some(id) = stack.pop() {
+            out.push(id);
+            stack.extend(self.node(id).children.iter().rev());
+        }
+        out
     }
 
     /// The node whose children include `id`, or `None` for the root.
@@ -427,6 +481,24 @@ impl Tree {
         }
         Ok(())
     }
+}
+
+/// The text of a run of inline nodes in preorder, on one line; see
+/// [`Tree::title_words`].
+pub(crate) fn words<'a>(
+    nodes: impl Iterator<Item = (&'a Kind, &'a BTreeMap<String, String>)>,
+) -> Option<String> {
+    let mut text = String::new();
+    for (kind, attrs) in nodes {
+        match kind {
+            Kind::Text | Kind::InlineCode => text.push_str(attrs.get("value")?),
+            Kind::Emphasis | Kind::Strong => {}
+            Kind::Link if attrs.contains_key("target") => {}
+            _ => return None,
+        }
+    }
+    let text = collapsed(&text);
+    (!text.is_empty()).then_some(text)
 }
 
 /// `name` with its runs of white space made one space each, and none at its

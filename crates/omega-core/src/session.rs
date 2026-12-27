@@ -69,6 +69,27 @@ pub trait Embed {
         Vec::new()
     }
 
+    /// The edits that let the links of the document `tree`, with spans into
+    /// `source`, that go by the heading `old` go by `new` (README, "Links to a
+    /// heading"), the heading itself left alone. A link that says the
+    /// heading's words says the new ones. A format whose links don't go by a
+    /// heading's words leaves the default.
+    fn rename_links(
+        &self,
+        _tree: &Tree,
+        _source: &str,
+        _old: &str,
+        _new: &str,
+    ) -> Vec<(Range<usize>, String)> {
+        Vec::new()
+    }
+
+    /// How many constructs that the front end keeps whole may still hold a link
+    /// by the heading `name`, where [`Embed::rename_links`] doesn't look.
+    fn unread_links(&self, _tree: &Tree, _source: &str, _name: &str) -> usize {
+        0
+    }
+
     /// Whether an opaque node of this format named `kind` is such a place.
     /// It is asked about constructs that arrive in a carrier.
     fn reports_error(&self, _kind: &str) -> bool {
@@ -151,6 +172,20 @@ impl<E: Embed + ?Sized> Embed for Among<'_, E> {
 
     fn unparsed(&self, source: &str) -> Vec<String> {
         self.embedder.unparsed(source)
+    }
+
+    fn rename_links(
+        &self,
+        tree: &Tree,
+        source: &str,
+        old: &str,
+        new: &str,
+    ) -> Vec<(Range<usize>, String)> {
+        self.embedder.rename_links(tree, source, old, new)
+    }
+
+    fn unread_links(&self, tree: &Tree, source: &str, name: &str) -> usize {
+        self.embedder.unread_links(tree, source, name)
     }
 
     fn reports_error(&self, kind: &str) -> bool {
@@ -331,6 +366,10 @@ pub struct Session<E: Embed> {
     accepted: usize,
     /// Link names that a save in progress is going to define.
     coming: Vec<String>,
+    /// The headings links go by in the text that save is to give, and those of
+    /// them that a link was written for before the heading was there.
+    coming_headings: Vec<String>,
+    awaited: Vec<String>,
 }
 
 impl<E: Embed> Session<E> {
@@ -352,6 +391,8 @@ impl<E: Embed> Session<E> {
             style_notes: Vec::new(),
             accepted: 0,
             coming: Vec::new(),
+            coming_headings: Vec::new(),
+            awaited: Vec::new(),
         };
         for node in session.tree.preorder() {
             session.fresh(node);
@@ -362,8 +403,16 @@ impl<E: Embed> Session<E> {
     /// `reader`, reading a text as part of this document: a link in it may
     /// name what the document defines (README, "Named links").
     fn among<'a, R: Embed + ?Sized>(&self, reader: &'a R) -> Among<'a, R> {
-        let mut names = self.tree.link_names();
+        let mut names: Vec<String> = self.tree.defined_names().collect();
+        // Another format's view lists the headings that links go by, and
+        // brackets around another heading's words are text there.
+        names.extend(if reader.format() == self.embedder.format() {
+            self.tree.heading_names().to_vec()
+        } else {
+            self.tree.linked_headings()
+        });
         names.extend(self.coming.iter().cloned());
+        names.extend(self.coming_headings.iter().cloned());
         Among {
             embedder: reader,
             names,
@@ -386,6 +435,19 @@ impl<E: Embed> Session<E> {
     /// than the chosen style says, in words.
     pub fn take_style_notes(&mut self) -> Vec<String> {
         std::mem::take(&mut self.style_notes)
+    }
+
+    /// Say so if text that is kept whole may still have links by the heading
+    /// `old`, which was renamed.
+    fn note_unread_links(&mut self, old: &str) {
+        let left = self.embedder.unread_links(&self.tree, &self.source, old);
+        if left > 0 {
+            let places = if left == 1 { "place" } else { "places" };
+            self.style_note(format!(
+                "links by the heading {old:?} were given its new words, except perhaps in {left} \
+                 {places} that Ω keeps as written (a directive, say): look for the old words there"
+            ));
+        }
     }
 
     fn style_note(&mut self, note: String) {
@@ -2956,8 +3018,8 @@ impl<E: Embed> Session<E> {
                 .all(|&k| defines(new, k))
     }
 
-    /// How many links outside the block `id` go by a name that it defines, and
-    /// so would lead nowhere without it.
+    /// How many links outside the block `id` go by a name that it defines, or
+    /// by a heading in it, and so would lead nowhere without it.
     pub fn links_by(&self, id: Id) -> usize {
         let Some(node) = self.node(id) else {
             return 0;
@@ -2969,10 +3031,22 @@ impl<E: Embed> Session<E> {
             at += 1;
         }
         let key = |n: NodeId, attr: &str| self.tree.node(n).attrs.get(attr).map(|a| link_key(a));
+        let headings: Vec<String> = self
+            .tree
+            .heading_names()
+            .iter()
+            .map(|h| link_key(h))
+            .collect();
         let defined: Vec<String> = inside
             .iter()
-            .filter(|&&n| self.tree.node(n).kind == Kind::LinkDefinition)
-            .filter_map(|&n| key(n, "name"))
+            .filter_map(|&n| match self.tree.node(n).kind {
+                Kind::LinkDefinition => key(n, "name"),
+                Kind::Title => {
+                    let words = link_key(&self.tree.title_words(n)?);
+                    headings.contains(&words).then_some(words)
+                }
+                _ => None,
+            })
             .collect();
         self.tree
             .preorder()
@@ -3188,27 +3262,105 @@ impl<E: Embed> Session<E> {
             let Some(tree) = tree else {
                 continue;
             };
-            let got = tree.semantic(&text);
-            if got.len() != expected.len()
-                || !got.iter().zip(&expected).all(|(g, (e, _))| g == e)
-                    && !self.same_with_tabs_read_in_place(&tree, &text, &got, &expected)
-            {
+            if self.leads_elsewhere(&tree) {
                 continue;
             }
-            let aligned: Vec<Option<NodeId>> = expected.iter().map(|(_, o)| *o).collect();
-            self.commit(text, tree, Write::Aligned(aligned.clone()));
+            let got = tree.semantic(&text);
+            let same = got.len() == expected.len()
+                && (got.iter().zip(&expected).all(|(g, (e, _))| g == e)
+                    || self.same_with_tabs_read_in_place(&tree, &text, &got, &expected));
+            // For each node, the old one it is, and whether the write made it.
+            let aligned: Vec<(Option<NodeId>, bool)> = if same {
+                let old = expected.iter().map(|(_, old)| *old);
+                old.map(|old| (old, old.is_none())).collect()
+            } else {
+                let Some((aligned, awaited)) = self.led_elsewhere(&tree, &got, &expected) else {
+                    continue;
+                };
+                self.awaited.extend(awaited);
+                aligned
+            };
+            let depths: Vec<usize> = got.iter().map(|row| row.0).collect();
+            let old = aligned.iter().map(|(old, _)| *old).collect();
+            self.commit(text, tree, Write::Aligned(old));
             self.accepted = choice;
             return Ok(self
                 .tree
                 .preorder()
                 .into_iter()
                 .zip(&aligned)
-                .zip(&expected)
-                .filter(|((_, old), _)| old.is_none())
-                .map(|((new, _), (row, _))| (row.0, self.ids[&new]))
+                .zip(depths)
+                .filter(|((_, (_, made)), _)| *made)
+                .map(|((new, _), depth)| (depth, self.ids[&new]))
                 .collect());
         }
         Err(WriteError::Inexpressible(id))
+    }
+
+    /// Whether a name that links go by leads to a heading here and to an
+    /// address in `tree`, or the other way about. The links say the same name,
+    /// so the comparison of meanings doesn't see it.
+    fn leads_elsewhere(&self, tree: &Tree) -> bool {
+        let keys = |names: Vec<String>| -> Vec<String> {
+            names.iter().map(|name| link_key(name)).collect()
+        };
+        if self.tree.heading_names().is_empty() && tree.heading_names().is_empty() {
+            return false;
+        }
+        let defined = keys(tree.defined_names().collect());
+        let headings = keys(tree.linked_headings());
+        let had_headings = keys(self.tree.linked_headings());
+        let had_defined = keys(self.tree.defined_names().collect());
+        let to_address = had_headings.iter().any(|name| defined.contains(name));
+        to_address || headings.iter().any(|name| had_defined.contains(name))
+    }
+
+    /// Whether `got`, the rows of `tree`, differ from `expected` only in what
+    /// a heading's words lead to: a reference that led nowhere is a link now
+    /// that a heading has its words, or, while a view is saved, a link still
+    /// waits for the heading the view gives it. Then for each row, the old
+    /// node it is and whether the write made it, and the headings waited for.
+    /// A link that lost its heading is a difference.
+    #[allow(clippy::type_complexity)]
+    fn led_elsewhere(
+        &self,
+        tree: &Tree,
+        got: &[Row],
+        expected: &[(Row, Option<NodeId>)],
+    ) -> Option<(Vec<(Option<NodeId>, bool)>, Vec<String>)> {
+        let own = self.embedder.format();
+        let unread = |row: &Row| matches!(row.1, Kind::Opaque { format, .. } if format == own);
+        let by = |row: &Row, names: &[String]| {
+            let name = row.2.get("reference").filter(|_| row.1 == Kind::Link)?;
+            let key = link_key(name);
+            names.iter().any(|n| link_key(n) == key).then_some(key)
+        };
+        let len = |rows: &mut dyn Iterator<Item = usize>, depth: usize| {
+            1 + rows.take_while(|&d| d > depth).count()
+        };
+        let (mut out, mut awaited) = (Vec::new(), Vec::new());
+        let (mut i, mut j) = (0, 0);
+        while let (Some(g), Some((e, old))) = (got.get(i), expected.get(j)) {
+            if g == e {
+                out.push((*old, old.is_none()));
+                (i, j) = (i + 1, j + 1);
+            } else if g.0 == e.0 && unread(e) && by(g, tree.heading_names()).is_some() {
+                let kids = len(&mut got[i + 1..].iter().map(|r| r.0), g.0);
+                out.extend(std::iter::repeat_n((None, false), kids));
+                (i, j) = (i + kids, j + 1);
+            } else if g.0 == e.0
+                && unread(g)
+                && let Some(name) = by(e, &self.coming_headings)
+            {
+                awaited.push(name);
+                out.push((None, old.is_none()));
+                j += len(&mut expected[j + 1..].iter().map(|(r, _)| r.0), e.0);
+                i += 1;
+            } else {
+                return None;
+            }
+        }
+        (i == got.len() && j == expected.len()).then_some((out, awaited))
     }
 
     /// [`Session::realize`] for candidates that each come with what to say
@@ -3704,6 +3856,93 @@ impl Dedent {
 
 /// A node's meaning: depth, kind and attributes ([`Tree::semantic`]).
 type Row = (usize, Kind, BTreeMap<String, String>);
+
+/// What a new title does to the links that go by the old one's words.
+struct Renaming {
+    old: String,
+    new: String,
+    edits: Vec<(Range<usize>, String)>,
+}
+
+/// `raw` with the first `old` at or after `from` made `new`, where white space
+/// in the two can differ (a construct's own text has no container prefix), and
+/// where the new text ends.
+fn replaced_once(raw: &str, from: usize, old: &str, new: &str) -> Option<(String, usize)> {
+    let ends_at = |start: usize| {
+        let mut rest = raw[start..].char_indices().peekable();
+        let mut want = old.chars().peekable();
+        while let Some(c) = want.next() {
+            let (_, found) = rest.next()?;
+            if c.is_whitespace() && found.is_whitespace() {
+                while want.next_if(|c| c.is_whitespace()).is_some() {}
+                while rest.next_if(|(_, c)| c.is_whitespace()).is_some() {}
+            } else if c != found {
+                return None;
+            }
+        }
+        Some(rest.peek().map_or(raw.len(), |(at, _)| start + at))
+    };
+    let starts = raw[from..].char_indices().map(|(at, _)| from + at);
+    let (start, end) = starts
+        .into_iter()
+        .find_map(|start| Some((start, ends_at(start)?)))?;
+    let text = format!("{}{new}{}", &raw[..start], &raw[end..]);
+    Some((text, start + new.len()))
+}
+
+impl Renaming {
+    /// Have the links among `rows` that go by the old words go by the new, in
+    /// the constructs that are kept whole too. `tree` and `source` are the
+    /// document's.
+    fn apply(&self, rows: &mut [(Row, Option<NodeId>)], tree: &Tree, source: &str) {
+        let old = link_key(&self.old);
+        for (row, node) in rows.iter_mut() {
+            let (Kind::Opaque { .. }, Some(node)) = (&row.1, node) else {
+                continue;
+            };
+            let Some(raw) = row.2.get("raw") else {
+                continue;
+            };
+            let spans = &tree.node(*node).spans;
+            let mut inside: Vec<_> = self
+                .edits
+                .iter()
+                .filter(|(at, _)| spans.iter().any(|s| s.start <= at.start && at.end <= s.end))
+                .collect();
+            inside.sort_by_key(|(at, _)| at.start);
+            let (mut text, mut from) = (raw.clone(), 0);
+            for (at, new) in inside {
+                let Some((edited, next)) = replaced_once(&text, from, &source[at.clone()], new)
+                else {
+                    break;
+                };
+                (text, from) = (edited, next);
+            }
+            row.2.insert("raw".to_owned(), text);
+        }
+        for at in 0..rows.len() {
+            let row = &mut rows[at].0;
+            let depth = row.0;
+            let by = row.2.get("reference").filter(|_| row.1 == Kind::Link);
+            if by.is_none_or(|name| link_key(name) != old) {
+                continue;
+            }
+            row.2.insert("reference".to_owned(), self.new.clone());
+            // A link of nothing but the heading's words says the new ones.
+            let only = rows.get(at + 2).is_none_or(|(next, _)| next.0 <= depth);
+            if let Some((text, _)) = rows.get_mut(at + 1).filter(|_| only)
+                && text.0 == depth + 1
+                && text.1 == Kind::Text
+                && text
+                    .2
+                    .get("value")
+                    .is_some_and(|value| link_key(value) == old)
+            {
+                text.2.insert("value".to_owned(), self.new.clone());
+            }
+        }
+    }
+}
 
 /// Where the node is among `rows`.
 fn row_of(rows: &[(Row, NodeId)], node: NodeId) -> usize {

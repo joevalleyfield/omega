@@ -1,9 +1,19 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists, simple tables and links by name are read and written across formats; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists, simple tables and links by name or to a heading are read and written across formats, and a renamed heading takes its links along; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
 > **Last Sync:** 2026-12-27
 
 ## Current Focus (manual triage)
+
+*2026-12-27, asked for by the user (links to headings, and renaming a heading).*
+
+**Rename a heading and the links that use its words follow, in the same write.** It works with `omega replace`, in the block view, and when you change only the heading in a Markdown view of an rST file. A link that said the old words says the new ones; a link with its own text keeps it. In 188 trial renames over real rST files, docutils found all 405 links still leading to the renamed section.
+
+**Links to headings now work in a Markdown view of an rST file.** Before, `` `Getting started`_ `` was a dead link that showed raw source. Now it is `[Getting started]`, and the view ends with a short list, under `<!-- omega:headings -->`, that says where such links lead. That gives 1,029 more working links over 260 rST files. No file's views lost meaning.
+
+**Choices you might overturn (decided (cycle)), README "Links to a heading":** a rename is refused when links use the heading and the new words already name something else, since the links would lead to the wrong place; deleting a heading that links use is refused too, where before it went through and broke them; and Markdown files are not touched, so `[text](#heading)` there does not follow a rename. **Left:** where Ω cannot read part of a file, such as an unknown directive, the write says how many places to check. If one person renames a heading while another edits a paragraph that links to it, the merge is a conflict.
+
+**Next in line (an idea of mine):** the same rename for Markdown's own `[text](#heading)` links, because agents write many of them and a rename still breaks them silently. Task `261226-names-that-lead-into-the-document`, still open for unnamed links and marked spots. Parser fork did not move; nothing pushed. Maintenance count: unchanged.
 
 *PM, 2026-12-27, twenty-ninth scheduled cycle (parser fork maintenance).*
 

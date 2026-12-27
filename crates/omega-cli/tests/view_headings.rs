@@ -310,10 +310,45 @@ fn sweep<E: Embed + Clone>(
                     Ok(saved) => {
                         assert!(saved.headings > 0, "{path} heading {k} {name}");
                         let got = session.flush();
-                        assert!(
-                            faithful(got, &edited),
-                            "{path}, heading {k} {name}: says something else"
-                        );
+                        // Links by the old words go by the new ones (README,
+                        // "Links to a heading").
+                        let read = via.reader.embed(&view);
+                        let mut nodes = read.preorder().into_iter();
+                        let title = nodes.find(|&n| {
+                            read.node(n).kind == Kind::Title && read.node(n).extent() == *at
+                        });
+                        let was = title.and_then(|n| read.title_words(n));
+                        let now = format!("Zq {}", if name == "deeper" { name } else { "title" });
+                        let mut edited = edited;
+                        let mut linked = false;
+                        if let Some(was) = was.filter(|_| matches!(name, "retitle" | "deeper")) {
+                            let read = via.reader.embed(&edited);
+                            let mut links = via.reader.rename_links(&read, &edited, &was, &now);
+                            linked = !links.is_empty();
+                            links.sort_by_key(|(at, _)| std::cmp::Reverse(at.start));
+                            for (at, link) in links {
+                                edited.replace_range(at, &link);
+                            }
+                        }
+                        // What Ω keeps whole says the new words too, where the
+                        // edited text still has the old.
+                        let same = if linked {
+                            let again = Session::open(front.clone(), got.to_owned());
+                            let again = again.view(via.writer);
+                            let means = |text: &str| {
+                                let mut rows = via.reader.embed(text).semantic(text);
+                                for row in &mut rows {
+                                    if matches!(row.1, Kind::Opaque { .. }) {
+                                        row.2.remove("raw");
+                                    }
+                                }
+                                rows
+                            };
+                            means(&again) == means(&edited)
+                        } else {
+                            faithful(got, &edited)
+                        };
+                        assert!(same, "{path}, heading {k} {name}: says something else");
                         // Lines away from the heading are as they were.
                         let (a, b): (Vec<&str>, Vec<&str>) =
                             (text.lines().collect(), got.lines().collect());
@@ -327,7 +362,8 @@ fn sweep<E: Embed + Clone>(
                         // Unless it moved others too, as a title taken out
                         // of an rST view moves up those under it, or joined
                         // the lists on its two sides.
-                        let alone = saved.headings == 1 && saved.replaced + saved.deleted == 0;
+                        let alone =
+                            saved.headings == 1 && saved.replaced + saved.deleted == 0 && !linked;
                         assert!(
                             !alone || a.len() - head - tail <= 4,
                             "{path}, heading {k} {name}: {} lines changed",
