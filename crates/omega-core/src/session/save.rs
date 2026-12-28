@@ -215,15 +215,15 @@ fn shifted(old: &Tree, old_text: &str, new: &Tree, new_text: &str) -> Vec<Shifte
 }
 
 /// A matched pair of positions, or a gap between two matches.
-struct Hunk {
+pub(super) struct Hunk {
     /// Old items `old.0..old.1` became edited items `new.0..new.1`.
-    old: (usize, usize),
-    new: (usize, usize),
+    pub(super) old: (usize, usize),
+    pub(super) new: (usize, usize),
 }
 
 /// The hunks between the longest common run of items, each side's items
 /// compared with `same`.
-fn hunks<T>(old: &[T], new: &[T], same: impl Fn(&T, &T) -> bool) -> Vec<Hunk> {
+pub(super) fn hunks<T>(old: &[T], new: &[T], same: impl Fn(&T, &T) -> bool) -> Vec<Hunk> {
     let mut head = 0;
     while head < old.len() && head < new.len() && same(&old[head], &new[head]) {
         head += 1;

@@ -802,6 +802,8 @@ list item or quote can.
 4. `F`'s projector spells what it read, carriers included, and that text read
    on its own must mean the same. List markers then take the
    [chosen style](#writes-follow-a-chosen-style), where there is one.
+   A block that is, holds or is in an [admonition](#admonitions) is first written
+   inside, block by block, so that the lines around an edit keep their spelling.
 5. The text is put in the block's place. It is kept only if the checked re-read
    of the document means exactly the old tree with this block's subtree
    replaced.
@@ -858,7 +860,10 @@ new block takes `F`'s projector's default spelling. **The old block's trivia is
 not kept, even in parts the edit didn't touch**: a fenced or literal block's
 indentation and fence, emphasis markers, escapes, link forms. (L4 is read as:
 a write edits the whole block it names. To keep more, name a smaller block, such
-as one paragraph in a list item.) Three things are taken from the old text or
+as one paragraph in a list item.) A block that is, holds or is in an
+[admonition](#admonitions) is the exception (`decided (cycle)`, 2026-12-27): its
+opening has a spelling that no view shows, so the write goes inside, and only
+the blocks in it that differ are respelled. For any other block, three things are taken from the old text or
 the document, each only if the re-read still passes:
 - the document's bullet ([Writes copy the document](#writes-copy-the-document));
 - the `_` of an rST link that names a target ([below](#carriers-implemented-v0),
@@ -879,6 +884,8 @@ inside it are retired, changed or not. Every node outside it keeps its ID.
   caller spelled new content: trivia never travels through the view, and the
   file holds `F` text. So after writing `_b_` through a Markdown view, the view
   shows `*b*`.
+  (Around an [admonition](#admonitions) it can hold for other `g` too: a list
+  spaced unevenly in the file, and in `g`, stays so where the edit left it.)
 
 A write that changes nothing leaves the view showing what it showed before,
 which is `g` only if `g` was that.
@@ -1679,7 +1686,8 @@ note) is what every reader shows anyway, so it is no title.
 - **Spelling.** In rST the directive's letter case, and whether the text begins on
   its line or below it, are trivia, and so is `.. admonition:: Note` with
   `:class: note` for `.. note::`. The rST view writes the text below, after a
-  blank line.
+  blank line. What the file has is kept by a write through a view (**Writes**,
+  below).
 
 **What stays opaque.** In rST, a directive with nothing in it, `admonition` with no
 title or a title that says nothing (docutils reports an error for the first two),
@@ -1703,8 +1711,19 @@ all the same.
 **Writes.** The admonition is a block: it can be shown, replaced, deleted, moved,
 put through a view and merged. It is a container, as a quote is, so blocks can be
 replaced, inserted, deleted and moved in it. Its title is not written on its own
-by a command: replace the admonition. A write through a view respells the
-whole admonition.
+by a command: replace the admonition.
+
+A write through a view (`put`, `save-view`) keeps the spelling the view doesn't
+show (`decided (cycle)`, 2026-12-27, test
+`an_edit_through_a_view_keeps_an_admonitions_own_lines`). Where the kind and the
+title are as they were, only the blocks inside that differ are written, so the
+opening keeps its letter case, its text on its line or below it and its option,
+and the blocks left alone keep their bytes. The same goes for lists, quotes and
+definition lists that hold an admonition or are in one, and for a Markdown file
+edited through its rST view. A first block that can't stand on the directive's
+line, such as a quote, goes below it. The admonition is respelled whole where its
+kind or title changed, a list around or in it where its number of items or its
+spacing did, and either where writing inside it is refused.
 
 ### Named links
 

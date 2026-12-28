@@ -2,7 +2,7 @@
 //! read, what each view writes, and that one keeps its meaning across every
 //! pair of formats and under writes.
 
-use omega_core::{ADMONITIONS, Embed, Id, Kind, Project, Session, Spec, WriteError};
+use omega_core::{ADMONITIONS, Embed, Id, Kind, Project, Session, Spec, Tree, Via, WriteError};
 use omega_md::{CommonMark, Flavor, Gfm, Panache, Pandoc};
 use omega_rst::{Rst, RstProjector};
 use proptest::prelude::*;
@@ -682,4 +682,240 @@ fn edits_inside_an_admonition_merge() {
     if let Ok(merged) = merged {
         assert_eq!(merged.text, ours.replace("note", "warning"));
     }
+}
+
+// Writes through a view keep the spelling it doesn't show.
+
+/// Save the document's view `shown` after `edit` into it.
+fn saved(
+    text: &str,
+    reader: impl Embed + Clone,
+    via: Via<'_>,
+    native: &dyn Project,
+    edit: impl Fn(&str) -> String,
+) -> String {
+    let mut session = Session::open(reader, text.to_owned());
+    let edited = edit(&session.view(via.writer));
+    session
+        .save_view(&edited, via, native)
+        .unwrap_or_else(|why| panic!("{why}: {text}\n{edited}"));
+    session.flush().to_owned()
+}
+
+/// `text`, an rST document, with `from` made `to` in each of its Markdown
+/// views, which has to save the same way through all three.
+fn saved_rst(text: &str, from: &str, to: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for (_, writer, reader) in formats().into_iter().skip(1) {
+        let via = Via {
+            reader: &*reader,
+            writer,
+        };
+        out.push(saved(text, Rst, via, &RstProjector, |view| {
+            assert!(view.contains(from), "{view}");
+            view.replacen(from, to, 1)
+        }));
+    }
+    assert!(out.iter().all(|text| *text == out[0]), "{out:#?}");
+    out.remove(0)
+}
+
+#[test]
+fn an_edit_through_a_view_keeps_an_admonitions_own_lines() {
+    let text = "Intro.\n\n.. Danger:: Old text that\n   wraps here.\n\n   Second   para.\n\nEnd.\n";
+    for (from, to) in [("Old", "New"), ("wraps", "folds"), ("Second", "Next")] {
+        assert_eq!(saved_rst(text, from, to), text.replace(from, to));
+    }
+    for text in [
+        // Below the opening with no blank line, and with two.
+        ".. NOTE::\n   Old text.\n",
+        ".. note::\n\n\n     Old text.\n",
+        // A title, and one that is only the kind's name.
+        ".. Admonition::  Mind  *it*\n   :Class: tip\n\n   Old text.\n",
+        ".. admonition:: Note\n   :class: note\n\n   Old text.\n",
+        // One in another, in a list and in a quote, and what is beside it.
+        ".. note:: a\n\n   * b\n   * c\n\n   .. Tip:: Old text.\n",
+        "+ a\n+ b\n\n  .. Tip:: Old text.\n\n+ c\n",
+        "a\n\n  .. Tip::\n    Old text.\n\n  +  b\n",
+        "a\n  .. Tip:: Old text.\n\nb\n  c\n",
+        // Inside a list that is in one.
+        ".. Tip:: a\n\n     +  Old text.\n     +  c\n",
+    ] {
+        assert_eq!(saved_rst(text, "Old", "New"), text.replace("Old", "New"));
+    }
+}
+
+#[test]
+fn blocks_added_and_removed_through_a_view_leave_the_opening_alone() {
+    let text = ".. Tip:: One.\n\n   Two.\n\n   * a\n\nEnd.\n";
+    let via = Via {
+        reader: &md(Flavor::Gfm),
+        writer: &Gfm,
+    };
+    let edit = |from: &str, to: &str| {
+        let made = |view: &str| {
+            assert!(view.contains(from), "{view}");
+            view.replacen(from, to, 1)
+        };
+        saved(text, Rst, via, &RstProjector, made)
+    };
+    assert_eq!(
+        edit("> Two.\n", "> Two.\n>\n> More.\n"),
+        text.replace("   Two.\n", "   Two.\n\n   More.\n")
+    );
+    assert_eq!(edit("> Two.\n>\n", ""), text.replace("   Two.\n\n", ""));
+    // A list can begin on the line; a quote can't, and goes below it.
+    let list = edit("> One.\n", ">\n> - x\n> - y\n");
+    assert!(
+        list.starts_with(".. Tip:: * x\n   * y\n\n   Two.\n"),
+        "{list}"
+    );
+    let quote = edit("> One.\n", "> > One.\n");
+    assert!(
+        quote.starts_with(".. Tip::\n\n       One.\n\n   Two.\n"),
+        "{quote}"
+    );
+    // Text that looks like an option is escaped.
+    let option = edit("One.", "\\:class: x");
+    assert!(
+        option.starts_with(".. Tip:: \\:class: x\n\n   Two.\n"),
+        "{option}"
+    );
+    // Another kind is another opening.
+    let kind = edit("[!TIP]", "[!NOTE]");
+    assert!(kind.starts_with(".. note::\n\n   One.\n"), "{kind}");
+}
+
+#[test]
+fn an_edit_through_an_rst_view_keeps_a_markdown_opening() {
+    for (flavor, native, text) in [
+        (
+            Flavor::Gfm,
+            &Gfm as &dyn Project,
+            "* a\n\n  > [!TIP]\n  > Old text.\n  >\n  > + b\n",
+        ),
+        (
+            Flavor::Gfm,
+            &Gfm,
+            "> [!NOTE]  \n>\n> Old text.\n>\n> __b__\n",
+        ),
+        (
+            Flavor::Gfm,
+            &Gfm,
+            "<!-- omega:admonition danger -->\n> [!CAUTION]\n> __Mind *it*__\n>\n> Old text.\n",
+        ),
+        (
+            Flavor::Pandoc,
+            &Pandoc,
+            "::::: {.tip} :::\nOld text.\n\n::: warning\n_b_\n:::\n:::\n",
+        ),
+        (
+            Flavor::Pandoc,
+            &Pandoc,
+            "::: note\n::: {.title}\nMind _it_\n:::\nOld text.\n:::\n",
+        ),
+    ] {
+        let via = Via {
+            reader: &Rst,
+            writer: &RstProjector,
+        };
+        let made = |view: &str| view.replacen("Old", "New", 1);
+        assert_eq!(
+            saved(text, md(flavor), via, native, made),
+            text.replace("Old", "New")
+        );
+    }
+}
+
+/// `tree` with a word put before the first text in the paragraph `at`, and
+/// where in the source that paragraph is. `None` if it holds no text.
+fn with_a_word(tree: &Tree, at: usize) -> Option<(Tree, std::ops::Range<usize>)> {
+    let order = tree.preorder();
+    let paragraph = tree.node(order[at]);
+    let is_text = |n: &&omega_core::NodeId| tree.node(**n).kind == Kind::Text;
+    let &text = paragraph.children.iter().find(is_text)?;
+    let value = &tree.node(text).attrs["value"];
+    let edited = if value.starts_with(' ') {
+        format!(" changed{value}")
+    } else {
+        format!("changed {value}")
+    };
+    let mut out = tree.clone();
+    out.set_attr(text, "value", edited);
+    Some((out, paragraph.extent()))
+}
+
+/// Every paragraph in an admonition of the corpus, one at a time and through
+/// each Markdown flavor: an edit of it changes no byte outside it.
+#[test]
+fn an_edited_paragraph_is_all_that_changes_in_the_corpus() {
+    edits_change_only_their_paragraph("corpus/rst");
+}
+
+/// The same over docutils' own documents, which takes minutes
+/// (`scripts/fetch-third-party.sh docutils`, then `cargo test --release -p
+/// omega-cli --test admonitions -- --ignored --nocapture`).
+#[test]
+#[ignore = "takes minutes, and needs docutils fetched"]
+fn an_edited_paragraph_is_all_that_changes_in_docutils_documents() {
+    edits_change_only_their_paragraph("third_party/docutils");
+}
+
+fn edits_change_only_their_paragraph(directory: &str) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut stack = vec![root.join(directory)];
+    let (mut edits, mut openings, mut others) = (0, std::collections::BTreeSet::new(), Vec::new());
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        if path.extension().is_none_or(|e| e != "rst" && e != "txt") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let tree = Rst.embed(&text);
+        let order = tree.preorder();
+        let mut around = Vec::new();
+        for (at, &node) in order.iter().enumerate() {
+            let extent = tree.node(node).extent();
+            around.retain(|e: &std::ops::Range<usize>| extent.start < e.end);
+            if tree.node(node).kind == Kind::Admonition {
+                around.push(extent.clone());
+            }
+            if around.is_empty() || tree.node(node).kind != Kind::Paragraph {
+                continue;
+            }
+            let Some((edited, extent)) = with_a_word(&tree, at) else {
+                continue;
+            };
+            openings.insert((path.clone(), around[0].start));
+            for (name, writer, reader) in formats().into_iter().skip(1) {
+                edits += 1;
+                let via = Via {
+                    reader: &*reader,
+                    writer,
+                };
+                let view = writer.project(&edited, &text);
+                let mut session = Session::open(Rst, text.clone());
+                let result = session.save_view(&view, via, &RstProjector);
+                let now = session.flush();
+                let same = now.starts_with(&text[..extent.start])
+                    && now.ends_with(&text[extent.end..])
+                    && now != text;
+                if result.is_err() || !same {
+                    let line = 1 + text[..extent.start].matches('\n').count();
+                    others.push(format!("{name} {}:{line} {result:?}", path.display()));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "{edits} edits in {} admonitions, exceptions: {others:#?}",
+        openings.len()
+    );
+    assert!(edits >= 60, "{edits}");
+    assert!(others.is_empty(), "{others:#?}");
 }

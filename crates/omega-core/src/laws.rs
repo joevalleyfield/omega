@@ -14,7 +14,7 @@ use std::ops::Range;
 use crate::session::{
     Among, Embed, Enclose, Id, Project, PutError, Retype, Session, Via, WriteError,
 };
-use crate::tree::{Kind, link_key};
+use crate::tree::{Kind, NodeId, link_key};
 
 /// What a check needs to remember about a node before a write.
 struct Seen {
@@ -210,6 +210,15 @@ pub fn put_through<E: Embed>(
     let extent = session.tree().node(target).extent();
     let what = format!("PutThrough: {kind:?} at {extent:?} <- {content:?}");
 
+    // Only such a block keeps spelling of its own that its view shows.
+    let is = |n: NodeId| session.tree().node(n).kind == Kind::Admonition;
+    let mut stack = vec![target];
+    let mut admonition = std::iter::successors(Some(target), |&n| session.tree().parent(n)).any(is);
+    while let Some(n) = stack.pop() {
+        admonition |= is(n);
+        stack.extend(&session.tree().node(n).children);
+    }
+
     // The meaning wanted, worked out here from the content alone and the names
     // the document defines for links.
     let reader = Among {
@@ -355,9 +364,11 @@ pub fn put_through<E: Embed>(
     }
     let exact = together.trim_end_matches('\n') == content.trim_end_matches('\n');
     // Byte-exact PutGet holds exactly when the content is the view's own
-    // spelling of what it says.
+    // spelling of what it says. Around an admonition it can hold for other
+    // content too, since what the edit left alone is left as it was.
     let own = via.writer.project_own(&reader.read(content).tree, content);
-    if exact != (own.trim_end_matches('\n') == content.trim_end_matches('\n')) {
+    let predicted = own.trim_end_matches('\n') == content.trim_end_matches('\n');
+    if exact != predicted && !(exact && admonition) {
         return Err(format!(
             "{what}: byte-exact PutGet is {exact}, which the content's own view doesn't predict: \
              {together:?}"

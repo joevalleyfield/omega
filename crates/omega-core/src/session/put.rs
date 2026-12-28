@@ -6,8 +6,10 @@
 //! content means, `F`'s projector spells it, and a candidate splice is kept
 //! only if the checked re-read means exactly the intended document.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
+use super::save::{Op, hunks, overlap, pairing};
 use super::{
     Embed, Id, Project, Row, Session, WriteError, ensure_newline, indent, indent_after_first,
     is_blank, line_start, row_of, splice, subtree_len,
@@ -219,6 +221,29 @@ pub(super) struct Translated {
     pub(super) declarations: Vec<String>,
 }
 
+/// What a view's front end read in the content of a write, and the projector
+/// for the document's own format.
+struct Read<'a> {
+    tree: &'a Tree,
+    content: &'a str,
+    native: &'a dyn Project,
+}
+
+/// How similar two blocks are by their words, 0 if they are of two kinds
+/// ([`overlap`]).
+fn alike(a: &[Row], b: &[Row]) -> u32 {
+    let words = |rows: &[Row]| -> BTreeSet<String> {
+        let said = rows.iter().flat_map(|row| row.2.values());
+        said.flat_map(|value| value.split_whitespace().map(str::to_owned))
+            .collect()
+    };
+    if a[0].1 == b[0].1 {
+        overlap(&words(a), &words(b))
+    } else {
+        0
+    }
+}
+
 impl<E: Embed> Session<E> {
     /// The blocks `ids` name, as `via` shows them: the view's projection of
     /// those blocks alone, with any declaration it relies on. This is the
@@ -245,6 +270,11 @@ impl<E: Embed> Session<E> {
     ///   view's front end reads in `content`, with no byte outside the block
     ///   changed. Blank lines may be added beside it, and a declaration the
     ///   new text relies on at the document's start.
+    /// - A block that is, holds or is in an admonition keeps its spelling
+    ///   where it says what it did: of an admonition whose kind and title are
+    ///   the same, and of the lists and quotes around it, only the blocks
+    ///   inside that differ are written. Where that can't be done it is written
+    ///   whole, as other blocks are. IDs are as they are for any block, below.
     /// - The new blocks are spelled by `native`. The old block's spelling is
     ///   not kept, apart from the document's bullet and what
     ///   [`Project::in_place`] takes from the old text. So reading them
@@ -292,8 +322,194 @@ impl<E: Embed> Session<E> {
         // The block may go on holding what couldn't be parsed in it before,
         // as its view shows it; nothing more of it may arrive.
         self.no_new_unparsed(&alone, content, via, self.unparsed_in(&seen, &shown, via))?;
-        let new = self.translate(&alone, content, meaning, native)?;
+        if let [only] = alone.node(alone.root()).children[..]
+            && self.keeps_what_surrounds(target)
+        {
+            let read = Read {
+                tree: &alone,
+                content,
+                native,
+            };
+            // The view must then say, in its own spelling, what the content
+            // does: how a list is spaced isn't in the meaning.
+            let wanted = via.writer.project_own(&alone, content);
+            let kept = self.atomically(|s| {
+                s.write_inside(id, &read, only)?;
+                let view = s.view_blocks(&[id], via)?;
+                let read = s.among(via.reader).embed(&view);
+                let shows = view == wanted || via.writer.project_own(&read, &view) == wanted;
+                let means = s.semantic_of(id) == Some(meaning.clone());
+                (shows && means)
+                    .then_some(())
+                    .ok_or(PutError::Inexpressible(id))
+            });
+            if kept.is_ok() {
+                self.retire_inside(id);
+                return Ok(vec![id]);
+            }
+        }
+        self.write_over(id, &alone, content, meaning, native)
+    }
 
+    /// Give every node inside the block `id` a new ID, as a write over the
+    /// whole block does.
+    fn retire_inside(&mut self, id: Id) {
+        let mut stack = self.node(id).map_or_else(Vec::new, |node| vec![node]);
+        while let Some(node) = stack.pop() {
+            for child in self.tree.node(node).children.clone() {
+                self.nodes.remove(&self.id(child));
+                self.fresh(child);
+                stack.push(child);
+            }
+        }
+    }
+
+    fn semantic_of(&self, id: Id) -> Option<Vec<Row>> {
+        let rows = self.tree.semantic_subtree(&self.source, self.node(id)?);
+        Some(under_root(rows))
+    }
+
+    /// Whether a write over the block `node` first tries to change only the
+    /// blocks inside it that differ: where it is, holds or is in an
+    /// admonition, whose own lines have a spelling of the author's that a view
+    /// doesn't show (README, "Admonitions").
+    fn keeps_what_surrounds(&self, node: NodeId) -> bool {
+        let is = |n: NodeId| self.tree.node(n).kind == Kind::Admonition;
+        let mut stack = vec![node];
+        let holds = std::iter::from_fn(|| {
+            let n = stack.pop()?;
+            stack.extend(&self.tree.node(n).children);
+            Some(n)
+        })
+        .any(is);
+        holds || std::iter::successors(Some(node), |&n| self.tree.parent(n)).any(is)
+    }
+
+    /// Make the container `id` say what `new` of `read` says by writing only
+    /// the blocks inside it that differ. Refused where the two differ in more
+    /// than such blocks: in their kind, a title, or how many items they have.
+    fn write_inside(&mut self, id: Id, read: &Read<'_>, new: NodeId) -> Result<(), PutError> {
+        let refused = PutError::Inexpressible(id);
+        let old = self.node(id).ok_or(WriteError::UnknownId(id))?;
+        let (was, now) = (self.tree.node(old), read.tree.node(new));
+        if was.kind != now.kind || was.attrs != now.attrs {
+            return Err(refused);
+        }
+        let ids = |kids: &[NodeId]| -> Vec<Id> { kids.iter().map(|&k| self.id(k)).collect() };
+        let (olds, news) = (was.children.clone(), now.children.clone());
+        let rows = |tree: &Tree, source: &str, nodes: &[NodeId]| -> Vec<Vec<Row>> {
+            let each = nodes.iter().map(|&n| tree.semantic_subtree(source, n));
+            each.collect()
+        };
+        let old_rows = rows(&self.tree, &self.source, &olds);
+        let new_rows = rows(read.tree, read.content, &news);
+        if matches!(
+            was.kind,
+            Kind::BulletList | Kind::OrderedList | Kind::DefinitionList | Kind::DefinitionItem
+        ) {
+            if olds.len() != news.len() {
+                return Err(refused);
+            }
+            let ids = ids(&olds);
+            for at in (0..olds.len()).rev() {
+                if old_rows[at] != new_rows[at] {
+                    self.write_inside(ids[at], read, news[at])?;
+                }
+            }
+            return Ok(());
+        }
+        if !matches!(
+            was.kind,
+            Kind::Admonition | Kind::BlockQuote | Kind::ListItem | Kind::Definition
+        ) {
+            return Err(refused);
+        }
+        let titled = |rows: &[Vec<Row>]| {
+            let title = rows.first().filter(|r| r[0].1 == Kind::AdmonitionTitle);
+            title.cloned()
+        };
+        if titled(&old_rows) != titled(&new_rows) || olds.is_empty() || news.is_empty() {
+            return Err(refused);
+        }
+        let ids = ids(&olds);
+        // Later places first, so the earlier ones keep their positions.
+        for hunk in hunks(&old_rows, &new_rows, |a, b| a == b).iter().rev() {
+            let (m, n) = (hunk.old.1 - hunk.old.0, hunk.new.1 - hunk.new.0);
+            let ops = if m == n {
+                (0..m).map(|k| Op::Pair(k, k)).collect()
+            } else {
+                let sim: Vec<Vec<u32>> = old_rows[hunk.old.0..hunk.old.1]
+                    .iter()
+                    .map(|a| {
+                        let news = &new_rows[hunk.new.0..hunk.new.1];
+                        news.iter().map(|b| alike(a, b)).collect()
+                    })
+                    .collect();
+                // Where nothing says which block became which, the first ones
+                // are written over in order.
+                pairing(&sim, n).unwrap_or_else(|| {
+                    let mut ops: Vec<Op> = (0..m.min(n)).map(|k| Op::Pair(k, k)).collect();
+                    ops.extend((n..m).map(Op::Delete));
+                    if n > m {
+                        ops.push(Op::Insert(m, n));
+                    }
+                    ops
+                })
+            };
+            // Where each insertion goes, counted in the blocks as they were.
+            let mut place = hunk.old.0;
+            let mut placed = Vec::new();
+            for op in ops {
+                if let Op::Pair(i, _) | Op::Delete(i) = op {
+                    place = hunk.old.0 + i + 1;
+                }
+                placed.push((op, place));
+            }
+            for (op, place) in placed.into_iter().rev() {
+                match op {
+                    Op::Pair(i, j) => {
+                        let (i, j) = (hunk.old.0 + i, hunk.new.0 + j);
+                        self.write_one(ids[i], read, news[j])?;
+                    }
+                    Op::Delete(i) => self.delete(ids[hunk.old.0 + i])?,
+                    Op::Insert(from, to) => {
+                        let nodes = &news[hunk.new.0 + from..hunk.new.0 + to];
+                        let blocks = read.tree.forest(nodes);
+                        let meaning = meaning_of(&blocks, read.content);
+                        let new = self.translate(&blocks, read.content, meaning, read.native)?;
+                        self.insert_read(id, place, &blocks, &new, read.native)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Write the block `new` of `read` over the block `id`: inside it where
+    /// that will do, else whole.
+    fn write_one(&mut self, id: Id, read: &Read<'_>, new: NodeId) -> Result<(), PutError> {
+        if self.atomically(|s| s.write_inside(id, read, new)).is_ok() {
+            return Ok(());
+        }
+        self.writable(id)?;
+        let block = read.tree.forest(&[new]);
+        let meaning = meaning_of(&block, read.content);
+        self.write_over(id, &block, read.content, meaning, read.native)?;
+        Ok(())
+    }
+
+    /// Write `alone`, read from `content` and meaning `meaning`, over the whole
+    /// block `id`.
+    fn write_over(
+        &mut self,
+        id: Id,
+        alone: &Tree,
+        content: &str,
+        meaning: Vec<Row>,
+        native: &dyn Project,
+    ) -> Result<Vec<Id>, PutError> {
+        let target = self.node(id).ok_or(WriteError::UnknownId(id))?;
+        let new = self.translate(alone, content, meaning, native)?;
         let rows = self.rows();
         let at = row_of(&rows, target);
         let len = subtree_len(&rows, at);
@@ -379,6 +595,21 @@ impl<E: Embed> Session<E> {
         self.no_new_unparsed(&alone, content, via, Vec::new())?;
         let meaning = meaning_of(&alone, content);
         let new = self.translate(&alone, content, meaning, native)?;
+        self.insert_read(parent, index, &alone, &new, native)
+    }
+
+    /// Insert `new`, the spelling of the blocks `alone`, as children of
+    /// `parent` from position `index` on.
+    fn insert_read(
+        &mut self,
+        parent: Id,
+        index: usize,
+        alone: &Tree,
+        new: &Translated,
+        native: &dyn Project,
+    ) -> Result<Vec<Id>, PutError> {
+        let p = self.node(parent).ok_or(WriteError::UnknownId(parent))?;
+        let kids = self.container_children(parent, p)?;
         let rows = self.rows();
         let pr = row_of(&rows, p);
         let depth = rows[pr].0.0;
@@ -395,7 +626,7 @@ impl<E: Embed> Session<E> {
         );
         let cont = self.continuation(&kids);
         let outer = self.bullet_lists_around(Some(p));
-        let run = self.runs_on(&kids, index, &alone);
+        let run = self.runs_on(&kids, index, alone);
         let (texts, notes): (Vec<String>, Vec<Option<String>>) = self
             .bodies(outer, &new.body, "", native)
             .iter()
@@ -807,6 +1038,16 @@ impl<E: Embed> Session<E> {
                     out.push((*start..end, format!("{gap}{ending}{text}{trail}")));
                 }
             }
+        }
+        // What can't stand on the line of an rST admonition's `::` goes below.
+        let first_line = self.tree.parent(target).is_some_and(|p| {
+            let held = self.tree.node(p);
+            held.kind == Kind::Admonition && at <= held.extent().start
+        });
+        if first_line && self.embedder.format() == "rst" {
+            let blanks = before.len() - before.trim_end_matches([' ', '\t']).len();
+            let below = format!("{ending}{ending}{}", indent(body, &cont));
+            out.push((visible - blanks..end, below));
         }
         out
     }
