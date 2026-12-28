@@ -11,7 +11,9 @@
 
 **How far it reaches:** every image Ω reads in 260 rST files has the address, text and link that docutils gives it. It reads 99 of docutils' 180; most of the others are in figures, tables and other blocks Ω does not read. In 513 Markdown files, 363 of the 395 images read show as pictures in the rST view; the other 32 are inside emphasis or beside text in a link and show as notation. No file's views lost meaning compared with before.
 
-**Choices you might overturn (decided (cycle)), README "Images":** a badge now uses rST's own form instead of the `omega-nest` role you chose on 2026-12-07, because it now shows as a picture; images inside a sentence are defined in a list at the very top of the rST file, above its title; a size goes into a comment in Markdown, so the picture shows there at full size; and the block view's preview shows an image's text and never fetches the picture.
+**Choices you might overturn (decided (cycle)), README "Images":** images inside a sentence are defined in a list at the very top of the rST file, above its title; a size goes into a comment in Markdown, so the picture shows there at full size; and the block view's preview shows an image's text and never fetches the picture.
+
+**Decided (user, 2026-12-28):** a badge uses rST's own image form, so that it shows as a picture. This replaces the `omega-nest` role chosen for badges on 2026-12-07.
 
 **Cost:** deleting an rST definition that an image uses is now refused. Two people who each add an image inside a sentence of an rST file get a merge conflict in the list at its top. **Left:** figures with a caption of their own, images with a `:name:`, and AsciiDoc images with attributes stay as source or in a comment. The AsciiDoc reading was not compared with Asciidoctor, which is not installed here, and git's documentation has no images to try it on.
 

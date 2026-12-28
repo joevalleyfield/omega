@@ -3331,7 +3331,7 @@ literal block, so that a reader sees it.
   notation as plain text. Math, images and opaque nodes inside such markup (a
   footnote reference in bold) are held too (**decided**, user
   2026-12-07; spec examples 517 and 533; a badge, an image that is all of a link,
-  has rST's own form since 2026-12-28): `<math>LaTeX</math>`, with
+  has rST's own form instead, **decided**, user 2026-12-28): `<math>LaTeX</math>`, with
   `<math display>` for a displayed equation, and `<md kind="KIND">source</md>`
   (`<rst …>` likewise) for an opaque node's exact source, so a bold footnote
   reference is

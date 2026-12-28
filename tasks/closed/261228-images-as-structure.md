@@ -68,12 +68,12 @@ All 2026-12-28; "before" is commit 7d060e6c over the same files. The comparisons
 - `scripts/check.sh`: every step passes, 1,580 tests; its last step, the page test (57 passed), ran by itself outside the command sandbox, where Chrome can't start.
 
 ## Decisions
-All **decided (cycle), 2026-12-28**; README "Images"; tests in `crates/omega-cli/tests/images.rs`.
+All **decided (cycle), 2026-12-28**, except where the user's word is noted; README "Images"; tests in `crates/omega-cli/tests/images.rs`.
 - **One node, inline.** An rST `image` directive is a paragraph that is only an image, as `pandoc` reads it, so a Markdown image alone in a paragraph and an rST block image are the same thing and neither needs a mark. Rejected: a block and an inline kind, which would need one in Markdown for every rST image.
 - **A list of definitions at the start of the file**, under `.. omega:images`, with the role declarations. Rejected: beside the paragraph, where a move or a deletion would have to take them along, and at the end, where a write in one place would change another far from it. It costs an rST reader a block of definitions above the title.
 - **An author's own definitions stay opaque blocks**, and only the references to them are images. A Markdown view so still holds them, in a comment. Rejected: reading them as nothing, which would drop unused ones from a view without a word.
 - **An edited definition changes its images**, in a write and in a merge.
-- **A badge is `:target:`** and no longer an `omega-nest` role: the user decided on the role on 2026-12-07 so that a badge survives at all; this is the form rST has for it.
+- **A badge is `:target:`** and no longer an `omega-nest` role: the user decided on the role on 2026-12-07 so that a badge survives at all; this is the form rST has for it. **Confirmed (user, 2026-12-28):** "Keep native badges".
 - **Options, titles and markup in the text ride in a comment next to the image.** The picture shows without them. Rejected for now: `{width=50%}` in Pandoc.
 - **Pandoc's figures of one image** are images whose text is the caption, and rST's `figure` with that same caption is one too. An image that is none gets Pandoc's own `\ ` after it.
 - **An empty text and none are the same.**
