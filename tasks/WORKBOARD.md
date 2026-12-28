@@ -1,7 +1,7 @@
 # Ω Workboard
 
 > **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists, simple tables, notes and warnings, and links by name or to a heading are read and written across formats, and a renamed heading takes its links along; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
-> **Last Sync:** 2026-12-27
+> **Last Sync:** 2026-12-28
 
 ## Current Focus (manual triage)
 
@@ -973,6 +973,7 @@ Markdown round trips).
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
 - **[`261226-names-that-lead-into-the-document`]** In a Markdown view such a link is a working link with readable text, and the document comes back the same.
 - **[`261227-server-end-tests-hang`]** A server that doesn't end fails its test with a message that says so, within a bounded time, and leaves no process behind.
+- **[`261228-images-as-structure`]** Acceptance criteria: The model has images: an address, alternative text, an optional title. `omega sem` shows them for every Markdown flavor and for r...
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -1007,6 +1008,7 @@ Markdown round trips).
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
   - `261226-names-that-lead-into-the-document`: In a Markdown view such a link is a working link with readable text, and the document comes back the same. (depends on `261226-named-links-as-structure`; related `261218-asciidoc-third-format`)
   - `261227-server-end-tests-hang`: A server that doesn't end fails its test with a message that says so, within a bounded time, and leaves no process behind. (related `261129-test-run-time`, `261018-block-view-skeleton`)
+  - `261228-images-as-structure`: Acceptance criteria: The model has images: an address, alternative text, an optional title. `omega sem` shows them for every Markdown flavor and for r... (related `261218-asciidoc-third-format`, `261227-admonitions-as-structure`, `261226-named-links-as-structure`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
