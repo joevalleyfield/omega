@@ -1,9 +1,23 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists, simple tables and links by name or to a heading are read and written across formats, and a renamed heading takes its links along; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists, simple tables, notes and warnings, and links by name or to a heading are read and written across formats, and a renamed heading takes its links along; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
 > **Last Sync:** 2026-12-27
 
 ## Current Focus (manual triage)
+
+*PM, 2026-12-27, thirty-first scheduled cycle (notes and warnings).*
+
+**A warning in one format now shows as a warning in the others, and you can edit the text in it.** Before, a `.. warning::` in an rST file was hidden in a comment when viewed as Markdown, so a reader never learned that it was there. The text of a GitHub alert (`> [!WARNING]`) vanished from a rendered rST view in the same way. Now notes, tips, warnings and the like are read in rST, in every kind of Markdown and in AsciiDoc, and each view writes its own usual form. AsciiDoc files are still never changed. Chosen because these blocks hold the sentences a reader most needs, and because the one-pager lists rST directives as a hard problem: this is the first kind with text in it that Ω understands.
+
+**How far it reaches:** Ω reads 143 of the 147 that docutils finds in 295 rST files; the other four are inside footnotes and field lists. It reads all 97 it used to show as source in git's documentation. When you change a word in one through a view, only that paragraph changes in the file. The first version also rewrote the opening line; that was corrected in the same cycle.
+
+**Choices you might overturn (decided (cycle)), README "Admonitions":** GitHub has five kinds and rST nine, so "danger" and "error" become a caution alert, "attention" a warning and "hint" a tip, with the exact name in bold. Plain Markdown gets a quote that begins with **Warning**. A Pandoc block written by hand as `::: note` counts as a note, as it does for `pandoc`.
+
+**Cost:** six test and documentation files no longer keep their full meaning through a view, because text that used to be hidden is now read. Five hold a dividing line inside a note, which rST can't have, and one has emphasis that plain Markdown can't close. Each is reported when it happens. **Left:** a note with a `:name:` or a class of its own stays hidden in a comment, and `> [!note]` in small letters is read as a quote, though GitHub shows an alert.
+
+**Next in line (an idea of mine):** `.. code-block::` in rST, because a Markdown view still hides that code in a comment, while the same block written `.. code::` shows. After that, unnamed rST links (`261226-names-that-lead-into-the-document`).
+
+Task `261227-admonitions-as-structure`, closed. Parser fork did not move; nothing pushed. Maintenance count: 2.
 
 *PM, 2026-12-27, thirtieth scheduled cycle (Markdown links to headings).*
 

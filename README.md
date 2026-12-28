@@ -68,7 +68,7 @@ when Node and Chrome are installed.
 
 ## Status
 
-*Observed, 2026-12-26.*
+*Observed, 2026-12-27.*
 
 Both front ends produce lossless concrete syntax trees, and both embed into
 Ω's stage 0 semantic tree (`omega-core`), with sessions and checked structured
