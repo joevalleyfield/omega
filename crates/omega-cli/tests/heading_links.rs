@@ -371,3 +371,49 @@ fn a_merge_does_not_leave_a_link_to_the_old_words() {
     assert!(merge(&renamed, &link).is_err());
     assert!(merge(&link, &renamed).is_err());
 }
+
+#[test]
+fn a_saved_view_refuses_a_rename_to_words_that_are_taken() {
+    // The heading alone, and with its links and the list.
+    for (to, anchor) in [("Guide", "#guide-1"), ("First steps", "#first-steps-1")] {
+        let heading = |v: &str| v.replace("## Setup", &format!("## {to}"));
+        assert!(save(RST, heading).is_err(), "{to}");
+        let all = |v: &str| {
+            heading(v)
+                .replace("[Setup]", &format!("[{to}]"))
+                .replace("[setup]", &format!("[{to}]"))
+                .replace("#setup", anchor)
+        };
+        assert!(save(RST, all).is_err(), "{to}");
+    }
+    let taken = format!("{RST}\n.. _taken: /x\n");
+    let heading = |v: &str| v.replace("## Setup", "## Taken");
+    assert!(save(&taken, heading).is_err());
+}
+
+#[test]
+fn a_saved_view_can_rename_a_heading_and_write_its_links() {
+    // Headings are written after the blocks, so the links here say the new
+    // words before the heading does.
+    let all = |v: &str| {
+        v.replace("## Setup", "## Install")
+            .replace("[Setup]", "[Install]")
+            .replace("[setup]", "[Install]")
+            .replace("#setup", "#install")
+            .replace("Back to", "Now back to")
+    };
+    let want = RST
+        .replace("Setup_", "Install_")
+        .replace("setup_", "Install_")
+        .replace("Setup\n-----", "Install\n-------")
+        .replace("Back to", "Now back to");
+    assert_eq!(save(RST, all), Ok(want));
+}
+
+#[test]
+fn a_saved_view_renames_one_of_two_alike() {
+    let twice = "A\n=\n\nB_\n\nB\n-\n\nx\n\nB\n-\n\ny\n";
+    // No link leads to either, so there is nothing to take along.
+    let got = save(twice, |v| v.replacen("## B", "## C", 1));
+    assert_eq!(got, Ok(twice.replacen("B\n-\n\nx", "C\n-\n\nx", 1)));
+}

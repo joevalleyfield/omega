@@ -47,6 +47,7 @@ In a Markdown view such a link is a working link with readable text, and the doc
 ## Progress
 2026-12-27, links to section titles and the rename (asked for by the user). "Before" is commit dfaf8510; 260 `.rst` files under `corpus/` and `third_party/`, and this repository's 200 Markdown files.
 - Tests: `crates/omega-cli/tests/heading_links.rs`; the corpus sweep in `view_headings.rs` renames linked headings too.
+- Added 2026-12-28, for a saved view: a rename to words that are taken is refused, a heading can be renamed together with its links and the list, and one of two alike can be renamed. Only `replace` was tested for the first and the last before. No code had to change.
 - Opaque references 2,059 before, 1,030 after. docutils resolves all 1,029 new links to the section Ω does.
 - Anchors: `pandoc` has the anchor of all 431 listed headings in the Pandoc view and of 430 in the GFM view. The other is a title with two spaces in a row, where GitHub's published rule gives two hyphens and `pandoc -f gfm` one. assumed: GitHub itself follows its published rule; not checked on github.com.
 - Meaning kept, files before and after: the same in every flavor and both directions, no file worse. The Markdown files' views are the same byte for byte, and so is `omega format` of the `.rst` files.
