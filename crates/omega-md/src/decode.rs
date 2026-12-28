@@ -93,19 +93,28 @@ pub(crate) enum Piece {
 /// through (their tokens join the runs).
 pub(crate) fn pieces(container: &SyntaxNode, transparent: &dyn Fn(Md) -> bool) -> Vec<Piece> {
     let mut out = Vec::new();
-    collect(container, transparent, false, &mut out);
+    collect(container, transparent, &|_| None, &mut out);
     out
 }
 
 /// [`pieces`] as CommonMark and GFM read it: `{…}` after a link is text to
 /// them, though the parser takes it for the link's attributes in any flavor.
+/// The same goes for an image.
 pub(crate) fn pieces_with_literal_attributes(
     container: &SyntaxNode,
     transparent: &dyn Fn(Md) -> bool,
 ) -> Vec<Piece> {
     let mut out = Vec::new();
-    collect(container, transparent, true, &mut out);
+    let literal = |node: &SyntaxNode| link_attributes(node).or(image_attributes(node));
+    collect(container, transparent, &literal, &mut out);
     out
+}
+
+/// The `{…}` the parser took for an image's attributes.
+pub(crate) fn image_attributes(node: &SyntaxNode) -> Option<SyntaxNode> {
+    (node.kind() == Md::IMAGE_LINK)
+        .then(|| node.children().find(|c| c.kind() == Md::ATTRIBUTE))
+        .flatten()
 }
 
 /// The `{…}` the parser took for a link's attributes.
@@ -159,7 +168,7 @@ fn decode_keeping(text: &str) -> (String, Vec<usize>) {
 fn collect(
     node: &SyntaxNode,
     transparent: &dyn Fn(Md) -> bool,
-    literal_attributes: bool,
+    literal_attributes: &dyn Fn(&SyntaxNode) -> Option<SyntaxNode>,
     out: &mut Vec<Piece>,
 ) {
     for element in node.children_with_tokens() {
@@ -168,7 +177,7 @@ fn collect(
                 collect(child, transparent, literal_attributes, out);
             } else {
                 out.push(Piece::Node(child.clone()));
-                if let Some(attributes) = link_attributes(child).filter(|_| literal_attributes) {
+                if let Some(attributes) = literal_attributes(child) {
                     let range = attributes.text_range();
                     push_run(
                         out,
@@ -596,6 +605,38 @@ pub(crate) fn decode_attribute_comment(text: &str) -> Option<String> {
         .strip_suffix(ATTRIBUTES_CLOSE)?;
     let attributes = inner.replace("&gt;", ">").replace("&amp;", "&");
     (attributes.starts_with('{') && attributes.ends_with('}')).then_some(attributes)
+}
+
+/// What the comment right after an image says that the flavor has no syntax for
+/// (README, "Images").
+const IMAGE: &str = "<!-- omega:image ";
+
+pub(crate) fn image_comment(said: &[(&str, &str)]) -> String {
+    let mut out = String::from(IMAGE);
+    for (key, value) in said {
+        let value = value.replace('&', "&amp;").replace('>', "&gt;");
+        let value = value.replace('"', "&quot;").replace("--", "-&#45;");
+        out.push_str(&format!("{key}=\"{value}\" "));
+    }
+    out + "-->"
+}
+
+/// What an [`image_comment`] says: some of [`omega_core::IMAGE_DETAILS`], or a
+/// title, each once.
+pub(crate) fn decode_image_comment(text: &str) -> Option<Vec<(String, String)>> {
+    let mut rest = text.strip_prefix(IMAGE)?.strip_suffix("-->")?;
+    let mut out: Vec<(String, String)> = Vec::new();
+    while !rest.is_empty() {
+        let (key, after) = rest.split_once("=\"")?;
+        let (value, after) = after.split_once('"')?;
+        let known = key == "title" || omega_core::IMAGE_DETAILS.contains(&key);
+        if !known || out.iter().any(|(k, _)| k == key) {
+            return None;
+        }
+        out.push((key.to_owned(), decode_entities(value)));
+        rest = after.strip_prefix(' ')?;
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// The LaTeX source of a fenced code block whose info string is exactly

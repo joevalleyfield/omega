@@ -46,6 +46,7 @@ fn said(reader: &dyn Embed, text: &str) -> Vec<String> {
                 let title = attr("title").map_or(String::new(), |t| format!(" {t:?}"));
                 Some(format!("{}={}{title}", attrs["name"], attrs["target"]))
             }
+            Kind::Image => Some(format!("image {}", attrs["reference"])),
             Kind::Opaque { kind, .. } => Some(kind),
             _ => None,
         }
@@ -114,7 +115,7 @@ fn markdown_reads_every_form_of_a_reference() {
                 ">A B",
                 ">a b",
                 ">ẞ",
-                "IMAGE_LINK",
+                "image a b",
                 ">`c`",
                 "Straße=/u v \"two\\nlines\"",
                 "ss= \"t\"",

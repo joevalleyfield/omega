@@ -810,6 +810,42 @@ pub(crate) fn decode_link_definition(text: &str) -> Option<(String, String, Opti
     (rest.is_empty() && !name.trim().is_empty()).then_some((name, target, title))
 }
 
+/// The comment before an image's directive, or its definition in a list of
+/// them, that says what the directive has no option for (README, "Images").
+const IMAGE: &str = ".. omega:image ";
+
+pub(crate) fn image_comment(said: &[(&str, &str)]) -> String {
+    let said: Vec<String> = said
+        .iter()
+        .map(|(key, value)| format!("{key}=\"{}\"", comment_value(&escape_markup(value))))
+        .collect();
+    format!("{IMAGE}{}", said.join(" "))
+}
+
+/// What an [`image_comment`] says.
+pub(crate) fn decode_image(text: &str) -> Option<Vec<(String, String)>> {
+    let mut rest = text.trim_end().strip_prefix(IMAGE)?;
+    let mut out = Vec::new();
+    while !rest.is_empty() {
+        let (key, after) = rest.split_once("=\"")?;
+        let (value, after) = after.split_once('"')?;
+        const KEYS: [&str; 6] = [
+            "title",
+            "description",
+            "attributes",
+            "caption",
+            "reference",
+            "address",
+        ];
+        if !KEYS.contains(&key) {
+            return None;
+        }
+        out.push((key.to_owned(), unescape_markup(&unescape(value, false)?)?));
+        rest = after.strip_prefix(' ').unwrap_or(after);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// The comments in the body of a definition list's item that say what rST's
 /// one term and one definition can't (README, "Definition lists"): the term
 /// shares the next item's definition, the terms have none, and a further
@@ -985,6 +1021,8 @@ pub(crate) enum Frag {
         source: String,
         display: bool,
     },
+    /// An image: the attributes of its node.
+    Image(Vec<(String, String)>),
     /// An opaque node: its format, its front end's name for it, its source.
     Opaque {
         format: &'static str,
@@ -999,6 +1037,10 @@ impl Frag {
         let (mut out, kids): (Vec<&str>, &[Self]) = match self {
             Self::Named(name, kids) => (vec![name], kids),
             Self::Em(kids) | Self::Strong(kids) | Self::Link(.., kids) => (Vec::new(), kids),
+            Self::Image(attrs) => {
+                let by = attrs.iter().filter(|(key, _)| key == "reference");
+                return by.map(|(_, name)| name.as_str()).collect();
+            }
             _ => return Vec::new(),
         };
         out.extend(kids.iter().flat_map(Self::names));
@@ -1075,6 +1117,14 @@ pub(crate) fn encode_nest(frags: &[Frag]) -> String {
                 if *display { " display" } else { "" },
                 escape_markup(source)
             )),
+            Frag::Image(attrs) => {
+                out.push_str("<img");
+                for (key, value) in attrs {
+                    let key = if key == "target" { "src" } else { key };
+                    out.push_str(&format!(" {key}=\"{}\"", escape_markup(value)));
+                }
+                out.push_str("/>");
+            }
             Frag::Opaque { format, kind, raw } => out.push_str(&format!(
                 "<{format} kind=\"{}\">{}</{format}>",
                 escape_markup(kind),
@@ -1139,6 +1189,27 @@ fn decode_opaque(rest: &str) -> Option<(Frag, &str)> {
     })
 }
 
+/// A leading `<img …/>`, and what follows it.
+fn decode_img(rest: &str) -> Option<(Frag, &str)> {
+    let mut rest = rest.strip_prefix("<img")?;
+    let mut attrs = Vec::new();
+    while let Some(after) = rest.strip_prefix(' ') {
+        let (key, after) = after.split_once("=\"")?;
+        let (value, after) = after.split_once('"')?;
+        let key = if key == "src" { "target" } else { key };
+        let known = ["target", "reference", "alt", "title"].contains(&key)
+            || omega_core::IMAGE_DETAILS.contains(&key);
+        if !known {
+            return None;
+        }
+        attrs.push((key.to_owned(), unescape_markup(value)?));
+        rest = after;
+    }
+    let leads = |(key, _): &&(String, String)| key == "target" || key == "reference";
+    (attrs.iter().filter(leads).count() == 1)
+        .then_some((Frag::Image(attrs), rest.strip_prefix("/>")?))
+}
+
 /// The inline markup in the raw text of a `nest` carrier; `None` if it is
 /// not well formed.
 pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
@@ -1176,7 +1247,10 @@ pub(crate) fn decode_nest(raw: &str) -> Option<Vec<Frag>> {
         } else if let Some(after) = rest.strip_prefix("<sp/>") {
             stack.last_mut()?.1.push(Frag::Space);
             rest = after;
-        } else if let Some((frag, after)) = decode_math(rest).or_else(|| decode_opaque(rest)) {
+        } else if let Some((frag, after)) = decode_math(rest)
+            .or_else(|| decode_opaque(rest))
+            .or_else(|| decode_img(rest))
+        {
             stack.last_mut()?.1.push(frag);
             rest = after;
         } else if let Some(after) = rest.strip_prefix("<em>") {

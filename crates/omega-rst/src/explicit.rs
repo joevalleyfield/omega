@@ -370,7 +370,7 @@ fn substitution(rows: &[Row<'_>], i: usize, after: usize) -> Option<Explicit> {
 /// docutils' substitution pattern on the text after the opening `|`: a name
 /// not starting with a space and not ending with whitespace or `\`, then
 /// `|`, then whitespace or end. Returns the offset just past the closing `|`.
-fn substitution_name_end(text: &str) -> Option<usize> {
+pub(crate) fn substitution_name_end(text: &str) -> Option<usize> {
     if text.starts_with(BLANKS) {
         return None;
     }

@@ -77,7 +77,11 @@ impl<E: Embed + Clone> Session<E> {
         via: Via<'_>,
         native: &dyn Project,
     ) -> Result<Vec<Target>, SaveError> {
-        let tree = via.reader.embed(edited);
+        let tree = super::Among {
+            embedder: via.reader,
+            names: self.coming_substitutions.clone(),
+        }
+        .embed(edited);
         let mut blocks = self
             .outline_nodes()
             .into_iter()

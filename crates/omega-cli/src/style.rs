@@ -59,10 +59,19 @@ impl Digest {
 type Meaning = [(usize, Kind, BTreeMap<String, String>)];
 
 fn opaque_bytes(meaning: &Meaning) -> usize {
+    let after = meaning.iter().skip(1).map(|(_, kind, _)| Some(kind));
     meaning
         .iter()
-        .filter(|(_, kind, _)| matches!(kind, Kind::Opaque { .. }))
-        .map(|(_, _, attrs)| attrs.get("raw").map_or(0, String::len))
+        .zip(after.chain([None]))
+        .filter(|((_, kind, _), next)| match kind {
+            Kind::Opaque { .. } | Kind::Image => true,
+            // An image's directive, and one in a link by its name (README,
+            // "Images").
+            Kind::Paragraph => true,
+            Kind::Link => *next == Some(&Kind::Image),
+            _ => false,
+        })
+        .map(|((_, _, attrs), _)| attrs.get("raw").map_or(0, String::len))
         .sum()
 }
 

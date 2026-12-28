@@ -257,6 +257,9 @@ struct Piece {
     /// with the heading each leads to (README, "Addresses of headings in
     /// Markdown").
     leads: Vec<(String, Option<usize>)>,
+    /// The images in it that go by the name of a definition elsewhere, and what
+    /// each is; what it says has only their names (README, "Images").
+    images: Vec<(String, Vec<Row>)>,
     /// From 1.
     line: usize,
 }
@@ -303,6 +306,36 @@ impl Piece {
         }
         out
     }
+}
+
+/// What the leaf `node` means, with what goes by the name of a substitution, as
+/// `|name|` in the text, said by that name alone and added to `images`.
+fn says(tree: &Tree, text: &str, node: NodeId, images: &mut Vec<(String, Vec<Row>)>) -> Vec<Row> {
+    let mut out = Vec::new();
+    let mut stack = vec![(node, 0)];
+    while let Some((id, depth)) = stack.pop() {
+        let at = tree.node(id);
+        let image = |n: NodeId| tree.node(n).kind == Kind::Image;
+        let shows =
+            image(id) || at.kind == Kind::Link && matches!(at.children[..], [only] if image(only));
+        let shows = shows || matches!(at.kind, Kind::Opaque { .. });
+        let written = &text[at.extent()];
+        let name = written.strip_prefix('|').and_then(|n| n.strip_suffix('|'));
+        if shows && name.is_some_and(|name| !name.contains('|')) {
+            let name = [("name".to_owned(), written.to_owned())];
+            out.push((depth, Kind::Image, name.into_iter().collect()));
+            images.push((written.to_owned(), tree.semantic_subtree(text, id)));
+            continue;
+        }
+        let mut rows = tree.semantic_subtree(text, id);
+        rows.truncate(1);
+        out.extend(
+            rows.into_iter()
+                .map(|(_, kind, attrs)| (depth, kind, attrs)),
+        );
+        stack.extend(at.children.iter().rev().map(|&c| (c, depth + 1)));
+    }
+    out
 }
 
 fn is_container(kind: &Kind) -> bool {
@@ -464,6 +497,7 @@ fn cut<E: Embed + ?Sized>(reader: &E, text: &str) -> (String, Vec<Piece>) {
                 end = end.max(held.strip_suffix('\r').unwrap_or(held).len());
             }
             let mut says = Vec::new();
+            let mut images = Vec::new();
             for leaf in &group {
                 says.extend(
                     leaf.opens
@@ -473,7 +507,7 @@ fn cut<E: Embed + ?Sized>(reader: &E, text: &str) -> (String, Vec<Piece>) {
                         })
                         .cloned(),
                 );
-                says.extend(tree.semantic_subtree(text, leaf.node));
+                says.extend(self::says(&tree, text, leaf.node, &mut images));
             }
             // Text no node claims is held as it is, so that a change to it
             // is never taken for a respelling.
@@ -495,6 +529,7 @@ fn cut<E: Embed + ?Sized>(reader: &E, text: &str) -> (String, Vec<Piece>) {
                     .filter(|(_, k, _)| not_section(k))
                     .collect(),
                 says,
+                images,
                 leads: leads.remove(&i).unwrap_or_default(),
                 line,
             }
@@ -1263,6 +1298,12 @@ impl Merger<'_> {
         (parts, conflicts)
     }
 
+    /// What the image by the name `name` is in the text of `pieces`.
+    fn drawn<'s>(&self, pieces: &'s [Piece], name: &str) -> Option<&'s Vec<Row>> {
+        let mut images = pieces.iter().flat_map(|piece| &piece.images);
+        images.find(|(n, _)| n == name).map(|(_, is)| is)
+    }
+
     /// Whether the pieces of the text, read again, say what the pieces placed
     /// said; else where they first don't.
     fn check(&self, read: &[Piece]) -> Result<(), Conflict> {
@@ -1305,9 +1346,24 @@ impl Merger<'_> {
                 };
                 had.clone().next().is_none() || had.any(|was| was.is_none_or(there))
             });
+            // An image by name is what it was on a side that this is from, or
+            // what the other side's edit of the definition makes it.
+            let drawn = got.images.iter().all(|(name, is)| {
+                let on = |side: usize| self.drawn(self.sides[side], name);
+                let was = self.drawn(self.base, name);
+                let mut from = want.like.iter().filter_map(|&(side, _)| {
+                    let had = on(side)?;
+                    Some(if Some(had) == was {
+                        on(1 - side).unwrap_or(had)
+                    } else {
+                        had
+                    })
+                });
+                from.all(|wanted| wanted == is)
+            });
             let mut together = self.neighbours(before, want).peekable();
             let joined = together.peek().is_none() || together.any(|p| p.opens_like(got));
-            if !said || !joined || !led {
+            if !said || !joined || !led || !drawn {
                 return Err(wrong(Some(got)));
             }
             before = Some(want);

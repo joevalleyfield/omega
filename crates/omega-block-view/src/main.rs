@@ -1058,6 +1058,8 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
     let (name, level, container) = match &node.kind {
         Kind::Document => ("document".to_owned(), 0, true),
         Kind::Section { level } => ("section".to_owned(), *level, true),
+        // One that is only an image, in rST a directive.
+        Kind::Paragraph if tree.sole_image(n).is_some() => ("image".to_owned(), 0, false),
         Kind::Paragraph => ("paragraph".to_owned(), 0, false),
         Kind::BlockQuote => ("quote".to_owned(), 0, true),
         Kind::BulletList => ("bullet list".to_owned(), 0, true),

@@ -792,7 +792,7 @@ Opaque:SPAN «https://v[w^]»
 Text value=\" \" « »
 Opaque:CHARACTER_REFERENCE «&hellip;»
 Text value=\" \" « »
-Opaque:IMAGE «image:i.png[]»
+Image target=\"i.png\" «image:i.png[]»
 Text value=\" \" « »
 Opaque:FOOTNOTE «footnote:[n]»
 Text value=\" \" « »

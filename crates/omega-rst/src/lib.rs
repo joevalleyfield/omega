@@ -22,6 +22,7 @@ mod block;
 mod carrier;
 mod embed;
 mod explicit;
+mod image;
 mod inline;
 mod losses;
 mod names;

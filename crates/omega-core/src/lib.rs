@@ -33,7 +33,10 @@ pub use session::{
 pub use spacing::{forced_gap, loose_by_default, markdown_loose, rst_loose, spacing_shows};
 pub use spec::Spec;
 pub use spelling::{Choice, Inventory, Site, Spelling, inventory, item_marker, ordered_delimiter};
-pub use tree::{ADMONITIONS, Kind, Node, NodeId, Tree, admonition_name, collapsed, link_key};
+pub use tree::{
+    ADMONITIONS, IMAGE_DETAILS, Kind, Node, NodeId, Tree, admonition_name, collapsed, link_key,
+    may_say,
+};
 
 /// Whether a code block's `info` attribute (its fence's info string) names the
 /// block's `language`: its first word, or in braces a class of that name. A

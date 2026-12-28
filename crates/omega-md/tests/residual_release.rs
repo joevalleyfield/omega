@@ -102,7 +102,10 @@ fn release(source: &str, style: &Config) -> Result<Option<String>, (String, Stri
     // they are written, which may change.
     let mut was = reading.meaning.clone();
     for (_, kind, attrs) in &mut was {
-        if matches!(kind, Kind::Link | Kind::LinkDefinition) {
+        if matches!(
+            kind,
+            Kind::Link | Kind::LinkDefinition | Kind::Image | Kind::Paragraph
+        ) {
             attrs.remove("raw");
         }
     }

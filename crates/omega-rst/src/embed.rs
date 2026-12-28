@@ -37,6 +37,9 @@
 //!   the declaration of the Ω carrier role aren't content and don't appear.
 //!   Carriers (comments and roles naming another format) decode to that
 //!   format's opaque nodes, with a `raw` attribute.
+//! - An `image` directive is a paragraph that holds only an `Image`, and a
+//!   substitution reference to a definition that is one is the `Image` (see
+//!   [`crate::image`]).
 //! - Every opaque rST node gets a `raw` attribute holding its text
 //!   independent of position: dedented, with `\n` line endings and no final
 //!   line ending. The same construct then has the same meaning wherever it
@@ -50,6 +53,7 @@
 // Span lists (`vec![start..end]`) are lists of ranges by design.
 #![allow(clippy::single_range_in_vec_init)]
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::ops::Range;
 
@@ -62,6 +66,7 @@ use rowan::NodeOrToken;
 use crate::block::list::describe_enumerator;
 use crate::block::{admonition, table};
 use crate::carrier;
+use crate::image::{self, Picture};
 use crate::names::{Names, address, holds_blocks};
 use crate::project::{ADMONITION_INDENT, DEFINITION_INDENT, QUOTE_INDENT, item_columns};
 use crate::text::{
@@ -313,6 +318,9 @@ fn read(source: &str, names: &[String], written: bool) -> Reading {
         let refers = |n: SyntaxNode| {
             matches!(n.kind(), SyntaxKind::REFERENCE | SyntaxKind::TABLE)
                 || n.kind() == SyntaxKind::INTERPRETED_TEXT
+                // An image's link can go by a title.
+                || n.kind() == SyntaxKind::SUBSTITUTION_REFERENCE
+                || n.kind() == SyntaxKind::DIRECTIVE
         };
         if cst.descendants().any(refers) {
             embedder = Embedder::new(source, names, written);
@@ -321,6 +329,8 @@ fn read(source: &str, names: &[String], written: bool) -> Reading {
         embedder.tree.set_heading_names(headings);
     }
     embedder.respell_tabs();
+    let substitutions = std::mem::take(&mut embedder.names.substitution_texts);
+    embedder.tree.set_substitutions(substitutions);
     // A name is resolved in Ω's semantic layer, not in the CST, so no block's
     // syntax depends on a definition elsewhere.
     Reading {
@@ -358,6 +368,9 @@ struct Embedder<'a> {
     /// While the first paragraph of a task item is read: the bytes its
     /// checkbox takes, which are not its text.
     checkbox: usize,
+    /// Where the parts of the lists of images' definitions start
+    /// ([`image::listed`]).
+    listed: HashSet<usize>,
 }
 
 impl<'a> Embedder<'a> {
@@ -371,10 +384,12 @@ impl<'a> Embedder<'a> {
             title_hard: None,
             tab_text: None,
             checkbox: 0,
+            listed: HashSet::new(),
         }
     }
 
     fn document(&mut self, cst: &SyntaxNode) {
+        self.find_lists(cst);
         let root = self.tree.root();
         let blocks: Vec<SyntaxNode> = cst.children().collect();
         let mut levels = title_levels(&blocks);
@@ -704,6 +719,13 @@ impl<'a> Embedder<'a> {
                 }
                 let text = if matches!(frag, Frag::Tab) { "\t" } else { " " };
                 self.add_text(parent, text, at.clone(), true);
+                return;
+            }
+            Frag::Image(attrs) => {
+                let id = self.tree.push(parent, Kind::Image, vec![at.clone()]);
+                for (key, value) in attrs {
+                    self.tree.set_attr(id, key, value.as_str());
+                }
                 return;
             }
             Frag::Math { source, display } => {
@@ -1111,6 +1133,9 @@ impl<'a> Embedder<'a> {
                     // An annotation on the code block after it.
                     return;
                 }
+                if self.annotates_an_image(node) || self.listed(node) {
+                    return;
+                }
                 if let Some((carried, end)) = self.verbatim(node) {
                     self.carried(parent, carried, r.start..end);
                 } else if !self.tab_past_column(&r)
@@ -1124,6 +1149,8 @@ impl<'a> Embedder<'a> {
                     self.opaque(parent, node, false);
                 }
             }
+            SUBSTITUTION_DEFINITION if self.listed(node) => {}
+            DIRECTIVE if self.image(parent, node) => {}
             DIRECTIVE if holds_blocks(node) => self.admonition(parent, node),
             DIRECTIVE => {
                 let raw = self.raw_block(node);
@@ -1153,6 +1180,67 @@ impl<'a> Embedder<'a> {
                 self.opaque(parent, node, false);
             }
         }
+    }
+
+    /// Whether `node` is of a list of images' definitions that Ω wrote
+    /// (README, "Images"): the comment that begins it, or one in it.
+    fn listed(&self, node: &SyntaxNode) -> bool {
+        self.listed.contains(&range(node).start)
+    }
+
+    fn find_lists(&mut self, cst: &SyntaxNode) {
+        if self.written || !self.source.contains(image::LIST) {
+            return;
+        }
+        for comment in cst.descendants() {
+            let listed = image::listed(&comment, &|node: &SyntaxNode| self.raw_block(node));
+            if !listed.is_empty() {
+                self.listed.insert(range(&comment).start);
+                self.listed.extend(listed.iter().map(|n| range(n).start));
+            }
+        }
+    }
+
+    /// The image that the directive `node` is.
+    fn picture(&self, node: &SyntaxNode) -> Option<Picture> {
+        if node.kind() != SyntaxKind::DIRECTIVE {
+            return None;
+        }
+        image::block(&self.raw_block(node)).filter(|picture| self.names.reads(picture))
+    }
+
+    /// The comment before `node` that says more of the image it is.
+    fn annotates_an_image(&self, comment: &SyntaxNode) -> bool {
+        carrier::decode_image(&self.raw_block(comment)).is_some()
+            && std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
+                .find(|n| n.kind() != SyntaxKind::BLANK_LINE)
+                .is_some_and(|n| self.picture(&n).is_some())
+    }
+
+    /// An image that stands as a block is a paragraph that is only the image
+    /// (README, "Images"). Returns whether the directive `node` is one.
+    fn image(&mut self, parent: NodeId, node: &SyntaxNode) -> bool {
+        let Some(mut picture) = self.picture(node) else {
+            return false;
+        };
+        let mut at = range(node);
+        if let Some(comment) = Self::before(node).filter(|n| n.kind() == SyntaxKind::COMMENT)
+            && let Some(said) = carrier::decode_image(&self.raw_block(&comment))
+        {
+            let plain = picture.clone();
+            picture.annotate(&said);
+            if !self.names.reads(&picture) {
+                picture = plain;
+            }
+            at.start = range(&comment).start;
+        }
+        let id = self.tree.push(parent, Kind::Paragraph, vec![at.clone()]);
+        picture.place(&mut self.tree, id, &at);
+        if self.written {
+            let raw = dedented(self.source, at.start, at.end, None);
+            self.tree.set_attr(id, "raw", raw);
+        }
+        true
     }
 
     /// An admonition whose content the parser read (README, "Admonitions").
@@ -1646,6 +1734,24 @@ impl<'a> Embedder<'a> {
                 self.tree.set_attr(id, "value", value);
             }
             REFERENCE => self.reference(parent, node),
+            SUBSTITUTION_REFERENCE => {
+                let text = node.text().to_string();
+                let name = text.strip_prefix('|').and_then(|t| t.strip_suffix('|'));
+                let name = name.map(unescape);
+                match name.and_then(|name| self.names.picture(&name).cloned()) {
+                    Some(picture) => {
+                        picture.place(&mut self.tree, parent, &r);
+                        let placed = self.tree.node(parent).children.last().copied();
+                        if let Some(id) = placed.filter(|_| self.written) {
+                            let raw = dedented(self.source, r.start, r.end, Some(usize::MAX));
+                            self.tree.set_attr(id, "raw", raw);
+                        }
+                    }
+                    None => {
+                        self.opaque(parent, node, true);
+                    }
+                }
+            }
             INTERPRETED_TEXT => self.interpreted(parent, node),
             _ => {
                 self.opaque(parent, node, true);

@@ -280,6 +280,29 @@ fn an_admonition_shows_its_kind_and_title_and_takes_edits_inside() {
 }
 
 #[test]
+fn an_image_is_a_block_and_follows_its_definition() {
+    let text = ".. image:: a.png\n   :alt: A\n\nSee |i|.\n\n.. |i| image:: i.png\n";
+    let server = Server::start("images.rst", text);
+    let image = || id_of(&server.get("/state"), "image", 0);
+    let definition = || id_of(&server.get("/state"), "substitution_definition", 0);
+    let write = |id: &str, text: &str| server.op(&[("op", "replace"), ("ids", id), ("text", text)]);
+    let reply = write(&image(), ".. image:: b.png\n   :alt: B");
+    assert!(ok(&reply), "{reply}");
+    let reply = write(&definition(), ".. |i| image:: j.png");
+    assert!(ok(&reply), "{reply}");
+    let written = text
+        .replace("a.png\n   :alt: A", "b.png\n   :alt: B")
+        .replace("i.png", "j.png");
+    assert_eq!(server.text(), written);
+    // One that is used can't go.
+    let reply = server.op(&[("op", "delete"), ("ids", &definition())]);
+    assert!(!ok(&reply), "{reply}");
+    let reply = server.op(&[("op", "delete"), ("ids", &image())]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), "See |i|.\n\n.. |i| image:: j.png\n");
+}
+
+#[test]
 fn a_table_shows_its_cells_and_takes_edits_in_them() {
     let grid =
         "+-----+----+\n| a   | b  |\n+=====+====+\n| one | 2  |\n| two |    |\n+-----+----+\n";

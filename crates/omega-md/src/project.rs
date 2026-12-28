@@ -252,6 +252,11 @@ struct Writer<'t> {
     /// Whether the link just written is a name in brackets and nothing more,
     /// which a bracket after it would change.
     shortcut: Cell<bool>,
+    /// Whether what is being written is an image that is a whole paragraph, in
+    /// Pandoc's Markdown.
+    alone: Cell<bool>,
+    /// The paragraph that a checkbox will stand before.
+    boxed: Cell<Option<NodeId>>,
 }
 
 /// The choices of spelling that leave a document's meaning alone and are made
@@ -304,6 +309,8 @@ impl<'t> Writer<'t> {
             nested: Cell::new(false),
             in_cell: Cell::new(false),
             shortcut: Cell::new(false),
+            alone: Cell::new(false),
+            boxed: Cell::new(None),
             tables: tree
                 .preorder()
                 .iter()
@@ -592,7 +599,21 @@ impl<'t> Writer<'t> {
 
     fn paragraph_lines(&self, id: NodeId) -> Vec<String> {
         let was = self.paragraph.replace(true);
-        let text = self.inlines(&self.tree.node(id).children);
+        let children = &self.tree.node(id).children;
+        // To Pandoc an image alone is a figure, which shows its text, unless
+        // something follows it: a space that doesn't break, as its manual says.
+        let alone = matches!(children[..], [only] if self.tree.node(only).kind == Kind::Image)
+            && self.pandoc()
+            && self.boxed.get() != Some(id);
+        self.alone.set(alone);
+        let mut text = self.inlines(children);
+        if self.alone.replace(false)
+            && text.ends_with([')', ']', '}'])
+            && self.attr(children[0], "alt").is_some()
+            && self.attr(children[0], "caption").is_none()
+        {
+            text.push_str("\\ ");
+        }
         self.paragraph.set(was);
         let indent = self.spelling.borrow().indent;
         text.lines()
@@ -792,6 +813,9 @@ impl<'t> Writer<'t> {
             // carrier included (CommonMark starts an HTML block there).
             self.items.set(self.items.get() + 1);
             self.opener.set(children.first().copied());
+            if self.attr(item, "task").is_some() {
+                self.boxed.set(children.first().copied());
+            }
             let mut lines = self.blocks_spaced(children, tight);
             self.items.set(self.items.get() - 1);
             if let Some(state) = self.attr(item, "task") {
@@ -1330,6 +1354,7 @@ impl<'t> Writer<'t> {
             }
             Kind::HardBreak => "\\\n".to_owned(),
             Kind::Link => self.link(id),
+            Kind::Image => self.image(id),
             Kind::Opaque { format, kind } => {
                 let raw = self.tree.raw(id, self.source);
                 if *format == "md" {
@@ -1525,6 +1550,101 @@ impl<'t> Writer<'t> {
         vec![out]
     }
 
+    /// An image: its text, and its address or the name of a definition. A comment
+    /// right after it says what the flavor has no syntax for.
+    fn image(&self, id: NodeId) -> String {
+        let alone = self.alone.get();
+        let attr = |key| self.attr(id, key);
+        let linked = self.linked.replace(true);
+        let mut text = self.text(attr("alt").unwrap_or_default(), false);
+        self.linked.set(linked);
+        no_note(&mut text);
+        let mut short = false;
+        let leads = match attr("reference") {
+            Some(name) => {
+                let label = self.label(name);
+                // The name alone, where that is the text too.
+                short = attr("alt") == Some(name) && self.is_image(id, &format!("![{label}]"));
+                if short {
+                    text.clone_from(&label);
+                    String::new()
+                } else {
+                    format!("[{label}]")
+                }
+            }
+            None => {
+                let mut leads = self.pipes(destination(attr("target").unwrap_or_default()));
+                if let Some(title) = attr("title") {
+                    leads.push(' ');
+                    leads.push_str(&self.pipes(quoted_title(title)));
+                }
+                format!("({leads})")
+            }
+        };
+        let mut said: Vec<(&str, &str)> = Vec::new();
+        if attr("reference").is_some() {
+            said.extend(attr("title").map(|title| ("title", title)));
+        }
+        for key in omega_core::IMAGE_DETAILS {
+            let Some(value) = attr(key) else {
+                continue;
+            };
+            match key {
+                // Its text with the markup it was written with, if that is
+                // still what the text says.
+                "description" => {
+                    let marked = self.pipes(value.to_owned());
+                    if self.is_image(id, &format!("![{marked}]{leads}")) {
+                        text = marked;
+                    } else {
+                        said.push((key, value));
+                    }
+                }
+                "attributes" if self.pandoc() && attr("reference").is_none() => {}
+                "caption" if alone && said.is_empty() => {}
+                _ => said.push((key, value)),
+            }
+        }
+        let mut out = format!("![{text}]{leads}");
+        if let Some(attributes) = attr("attributes")
+            && said.iter().all(|(key, _)| *key != "attributes")
+        {
+            out.push_str(attributes);
+        }
+        if said.is_empty() {
+            self.shortcut.set(short);
+        } else {
+            out.push_str(&self.pipes(decode::image_comment(&said)));
+        }
+        out
+    }
+
+    /// Whether `text` is read as an image with the text that the image `id` has.
+    fn is_image(&self, id: NodeId, text: &str) -> bool {
+        let tree = self.read(self.flavor(), text);
+        let image = tree
+            .preorder()
+            .into_iter()
+            .nth(2)
+            .map(|n| tree.node(n))
+            .filter(|node| node.kind == Kind::Image);
+        // Pandoc's reader takes one with markup for a figure if it is alone.
+        let image = match image {
+            Some(node) => node.attrs.clone(),
+            None if self.pandoc() => {
+                let tree = self.read(self.flavor(), &format!("x {text}"));
+                let mut nodes = tree.preorder().into_iter().map(|n| tree.node(n));
+                match nodes.find(|node| node.kind == Kind::Image) {
+                    Some(node) => node.attrs.clone(),
+                    None => return false,
+                }
+            }
+            None => return false,
+        };
+        let same = |key: &str| image.get(key).map(String::as_str) == self.attr(id, key);
+        ["alt", "description", "reference"].into_iter().all(same)
+    }
+
     fn link(&self, id: NodeId) -> String {
         let node = self.tree.node(id);
         if let Some(name) = self.attr(id, "reference") {
@@ -1604,6 +1724,10 @@ pub(crate) fn title_text(tree: &Tree, source: &str, title: NodeId, pandoc: bool)
                 _ => text.push_str(&tree.raw(id, source)),
             },
             (Kind::Opaque { .. }, _) => text.push_str(&tree.raw(id, source)),
+            (Kind::Image, _) if pandoc => {
+                let said = node.attrs.get("description").or(node.attrs.get("alt"));
+                text.push_str(said.map_or("", String::as_str));
+            }
             (Kind::HardBreak, _) => text.push(' '),
             _ => {}
         }

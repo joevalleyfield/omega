@@ -120,8 +120,16 @@ pub(super) struct Item {
 
 impl Item {
     fn same(&self, other: &Self) -> bool {
+        // The same text can go by the name of an image defined elsewhere.
+        let images = |item: &Self| -> Vec<Row> {
+            let shown = |row: &&Row| matches!(row.1, Kind::Image | Kind::Link);
+            match item.rows.iter().any(|row| row.1 == Kind::Image) {
+                true => item.rows.iter().filter(shown).cloned().collect(),
+                false => Vec::new(),
+            }
+        };
         self.level == other.level
-            && (self.level.is_none() && self.text == other.text
+            && (self.level.is_none() && self.text == other.text && images(self) == images(other)
                 || self.digest == other.digest && self.rows == other.rows)
     }
 }
@@ -629,7 +637,9 @@ impl<E: Embed + Clone> Session<E> {
         via: Via<'_>,
         native: &dyn Project,
     ) -> Result<Saved, SaveError> {
-        self.keeping_links(|s| s.save_view_in(edited, via, native), SaveError::Links)
+        let saved = self.keeping_links(|s| s.save_view_in(edited, via, native), SaveError::Links);
+        self.coming_substitutions.clear();
+        saved
     }
 
     fn save_view_in(
@@ -641,6 +651,11 @@ impl<E: Embed + Clone> Session<E> {
         self.formats(via, Some(native))
             .map_err(|_| SaveError::Formats)?;
         let body = |text: &str| via.writer.declarations(text).1.to_owned();
+        // What the edited view declares its images by goes with them.
+        let substitutions = via.reader.embed(edited).substitutions().to_vec();
+        if !substitutions.is_empty() {
+            self.coming_substitutions = substitutions;
+        }
         let edited = body(edited);
         // A renamed heading takes its links along, in the document and in the
         // edited text, before anything is compared.
@@ -717,6 +732,7 @@ impl<E: Embed + Clone> Session<E> {
             return Err(SaveError::NoHeading { name: name.clone() });
         }
         trial.awaited.clear();
+        trial.coming_substitutions.clear();
         *self = trial;
         Ok(saved)
     }
@@ -724,7 +740,8 @@ impl<E: Embed + Clone> Session<E> {
     /// The view `edited` as its reader reads it, knowing the headings that the
     /// document's links go by.
     fn reads_view(&self, via: Via<'_>, edited: &str) -> Tree {
-        let names = self.tree.linked_headings();
+        let mut names = self.tree.linked_headings();
+        names.extend(self.coming_substitutions.iter().cloned());
         let embedder = via.reader;
         Among { embedder, names }.embed(edited)
     }
@@ -815,9 +832,11 @@ impl<E: Embed + Clone> Session<E> {
             let Some(node) = trial.node(ids[i]).filter(|_| old[i].level.is_none()) else {
                 continue;
             };
-            let shown = via
-                .writer
-                .project(&trial.tree.forest(&[node]), &trial.source);
+            let shown = via.writer.project_into(
+                &trial.tree.forest(&[node]),
+                &trial.source,
+                &self.coming_substitutions,
+            );
             let shown = via.writer.declarations(&shown).1;
             let shown = shown.trim_end_matches(['\n', '\r']);
             if shown != old[i].text {

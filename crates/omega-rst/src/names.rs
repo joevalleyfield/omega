@@ -12,6 +12,7 @@ use omega_core::{collapsed, link_key};
 
 use crate::carrier;
 use crate::explicit::{simplename_len, target_name_end};
+use crate::image::{self, Picture};
 use crate::text::{dedented, unescape};
 use crate::{BLANKS, SyntaxKind, SyntaxNode};
 
@@ -82,6 +83,16 @@ fn named(text: &str) -> Option<String> {
 /// escaped white space becomes one space, then escapes are resolved, and a
 /// bare email address gets `mailto:`.
 pub(crate) fn address(text: &str) -> String {
+    let target = plain_address(text);
+    if is_email(&target) {
+        format!("mailto:{target}")
+    } else {
+        target
+    }
+}
+
+/// [`address`] as a directive has it, an email address left as it is.
+pub(crate) fn plain_address(text: &str) -> String {
     let mut parts = vec![String::new()];
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -103,12 +114,7 @@ pub(crate) fn address(text: &str) -> String {
         .iter()
         .map(|p| p.chars().filter(|c| !c.is_whitespace()).collect())
         .collect();
-    let target = unescape(&joined.join(" "));
-    if is_email(&target) {
-        format!("mailto:{target}")
-    } else {
-        target
-    }
+    unescape(&joined.join(" "))
 }
 
 /// docutils' bare-email test, approximately: a local part, `@` and a domain with a dot, with no
@@ -139,6 +145,11 @@ pub(crate) struct Names {
     /// The keys of the names that something in the document claims, its
     /// section titles left out.
     claimed: HashSet<String>,
+    /// The definitions of substitutions, by name: the image each is, if Ω reads
+    /// it as one and nothing else has the name.
+    substitutions: HashMap<String, Option<Picture>>,
+    /// The definitions as [`Tree::substitutions`] has them.
+    pub(crate) substitution_texts: Vec<String>,
 }
 
 /// What claims a name.
@@ -237,15 +248,21 @@ impl Names {
         for key in chained_names {
             claims.entry(key).or_default().chained = true;
         }
+        let (images, given): (Vec<String>, Vec<String>) = given
+            .iter()
+            .cloned()
+            .partition(|name| name.starts_with(".. "));
+        let given = &given[..];
         let mut names = Self {
             claimed: claims.keys().cloned().collect(),
             ..Self::default()
         };
+        names.add_substitutions(cst, &raw, images);
         names.claimed.extend(weak_claims(cst, source));
         names
             .known
             .extend(given.iter().map(|name| normalized(name)));
-        names.given = given.to_vec();
+        names.given.extend(given.iter().cloned());
         for claims in claims.into_values() {
             let agree = !claims.chained || claims.times == 1;
             let one =
@@ -261,6 +278,98 @@ impl Names {
             }
         }
         names
+    }
+
+    /// Take in the substitutions that `cst` defines, those of the document it is
+    /// part of being `given`.
+    fn add_substitutions(
+        &mut self,
+        cst: &SyntaxNode,
+        raw: &impl Fn(&SyntaxNode) -> String,
+        given: Vec<String>,
+    ) {
+        let mut own: Vec<(String, String)> = Vec::new();
+        for node in cst.descendants() {
+            match node.kind() {
+                SyntaxKind::SUBSTITUTION_DEFINITION => {
+                    let mut text = raw(&node);
+                    if let Some((name, _)) = image::defined(&text) {
+                        if let Some(comment) = image::comment_before(&node, raw) {
+                            text = format!("{comment}\n{text}");
+                        }
+                        own.push((name, text));
+                    }
+                }
+                SyntaxKind::DIRECTIVE if holds_blocks(&node) => {}
+                // One in what Ω doesn't look into has the name, too.
+                SyntaxKind::DIRECTIVE | SyntaxKind::TABLE => {
+                    for (at, _) in raw(&node).match_indices(".. |") {
+                        let text = &raw(&node)[at..];
+                        if let Some((name, _)) = image::defined(text) {
+                            own.push((name.clone(), format!(".. |{name}|")));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // A part of a document can hold one of the document's again.
+        let news = given.into_iter().filter_map(|text| {
+            let bare = text
+                .rsplit_once("\n.. |")
+                .map_or(&*text, |(_, t)| &text[text.len() - t.len() - 4..]);
+            let (name, _) = image::defined(bare)?;
+            own.iter().all(|(n, _)| *n != name).then_some((name, text))
+        });
+        let all: Vec<(String, String)> = news
+            .collect::<Vec<_>>()
+            .into_iter()
+            .chain(own.clone())
+            .collect();
+        for (name, text) in all {
+            let read = image::definition(&text).map(|(_, picture)| picture);
+            self.substitutions
+                .entry(name)
+                .and_modify(|one| *one = None)
+                .or_insert(read);
+            self.substitution_texts.push(text);
+        }
+        self.given.extend(self.substitution_texts.iter().cloned());
+    }
+
+    /// The image that the substitution reference to `name` is. docutils looks
+    /// for the name as it is, then whatever its letter case.
+    pub(crate) fn picture(&self, name: &str) -> Option<&Picture> {
+        let name = collapsed(name);
+        let picture = match self.substitutions.get(&name) {
+            Some(picture) => picture.as_ref()?,
+            None => {
+                let key = name.to_lowercase();
+                let mut alike = self
+                    .substitutions
+                    .iter()
+                    .filter(|(name, _)| name.to_lowercase() == key);
+                let found = alike.next()?.1.as_ref()?;
+                if alike.next().is_some() {
+                    return None;
+                }
+                found
+            }
+        };
+        self.reads(picture).then_some(picture)
+    }
+
+    /// Whether every name that `picture` goes by, or that its link does, is one
+    /// the document defines.
+    pub(crate) fn reads(&self, picture: &Picture) -> bool {
+        let link = match &picture.link {
+            Some(Leads::As(name)) => self.knows(name),
+            _ => true,
+        };
+        link && picture
+            .attrs
+            .get("reference")
+            .is_none_or(|name| self.knows_as(name))
     }
 
     /// Take in the section titles of the document, each the words of one.

@@ -15,6 +15,7 @@
 //! text outside the meaning.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use omega_core::{Embed, Kind, Tree};
 pub use omega_style::residual::{Uncovered, Value};
@@ -374,6 +375,11 @@ fn prefix_of(line: &str, quotes: usize) -> &str {
     })
 }
 
+static IMAGE: LazyLock<Kind> = LazyLock::new(|| Kind::Opaque {
+    format: "md",
+    kind: "IMAGE_LINK".to_owned(),
+});
+
 impl<'a> Walk<'a> {
     fn new(
         meaning: &'a Meaning,
@@ -407,7 +413,11 @@ impl<'a> Walk<'a> {
     }
 
     fn kind(&self, node: usize) -> &'a Kind {
-        &self.meaning[node].1
+        // An image is written as the text it is (README, "Images").
+        match &self.meaning[node].1 {
+            Kind::Image => &IMAGE,
+            kind => kind,
+        }
     }
 
     fn attr(&self, node: usize, key: &str) -> Option<&'a str> {

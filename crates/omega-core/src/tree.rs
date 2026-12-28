@@ -26,6 +26,7 @@ use std::ops::Range;
 /// | `TableCell` | none |
 /// | `Admonition` | `kind`: one of [`ADMONITIONS`]; absent for rST's general `admonition`, which its title says all of |
 /// | `AdmonitionTitle` | none |
+/// | `Image` | `target`, its address, or `reference`: the name a `LinkDefinition` gives it; `alt` where it has a text; `title`; and what only some format can say of it ([`IMAGE_DETAILS`]) (README, "Images") |
 /// | `Math` | `source`: the LaTeX as the author wrote it, without delimiters, after the format's own unescaping; `display` (`"true"`) for a displayed equation, absent for inline math |
 /// | `Opaque` | `raw`, when the opaque's exact text differs from its source spans: it arrived in a carrier, or its spans include container prefixes (a Markdown block quote's `> `) that aren't its own |
 ///
@@ -48,6 +49,8 @@ use std::ops::Range;
 /// 6. A `Term` or `Classifier` is one line: a line break in its text is a
 ///    space. So is a `TableCell`, in inline code too, and an
 ///    `AdmonitionTitle`.
+/// 7. An `Image`'s `alt` is text without markup, on one line, each run of
+///    white space in it one space; none and an empty one are the same.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Kind {
     Document,
@@ -103,6 +106,9 @@ pub enum Kind {
     Strong,
     InlineCode,
     Link,
+    /// A picture (README, "Images"). An inline node with no children; one that
+    /// stands alone is the only child of its paragraph, or of the link that is.
+    Image,
     /// Where the links that name it lead: Markdown's `[name]: target`, rST's
     /// `.. _name: target` (README, "Named links"). A block that shows nothing
     /// itself. At most one of a document defines a name; a definition that has
@@ -140,6 +146,30 @@ pub const ADMONITIONS: [&str; 9] = [
     "danger",
     "error",
 ];
+
+/// What an [`Kind::Image`] may have that not every format can say: a size and
+/// the like, as rST's options of these names; what Markdown's text for it says
+/// as markup; Pandoc's attributes; and that its text is shown as its caption.
+pub const IMAGE_DETAILS: [&str; 9] = [
+    "width",
+    "height",
+    "scale",
+    "align",
+    "loading",
+    "class",
+    "description",
+    "attributes",
+    "caption",
+];
+
+/// Whether the marked-up `description` of an image may be what its text `alt`
+/// is without the markup, by a quick look: its letters and digits are there in
+/// order. One that can't be is out of date (README, "Images").
+pub fn may_say(description: &str, alt: &str) -> bool {
+    let mut said = description.chars();
+    let mut words = alt.chars().filter(|c| c.is_alphanumeric());
+    description.contains('&') || words.all(|c| said.any(|d| d == c))
+}
 
 /// What readers show for an admonition of the kind `kind` that has no title:
 /// `Note` for `note`. A title that is only this is none.
@@ -195,6 +225,11 @@ pub struct Tree {
     nodes: Vec<Node>,
     /// The words of the headings that links go by ([`Tree::heading_names`]).
     heading_names: Vec<String>,
+    /// See [`Tree::substitutions`].
+    substitutions: Vec<String>,
+    /// The name and address of each definition of the document that this is
+    /// a part of ([`Tree::forest`]).
+    addresses: Vec<(String, String)>,
 }
 
 impl Tree {
@@ -208,6 +243,8 @@ impl Tree {
                 attrs: BTreeMap::new(),
             }],
             heading_names: Vec::new(),
+            substitutions: Vec::new(),
+            addresses: Vec::new(),
         }
     }
 
@@ -339,6 +376,7 @@ impl Tree {
     pub fn forest(&self, ids: &[NodeId]) -> Tree {
         let len = self.node(self.root()).extent().end;
         let mut out = Tree::new(len);
+        out.substitutions.clone_from(&self.substitutions);
         let root = out.root();
         let mut stack: Vec<_> = ids.iter().rev().map(|&id| (id, root)).collect();
         while let Some((from, parent)) = stack.pop() {
@@ -348,6 +386,11 @@ impl Tree {
                 out.set_attr(new, key, value.clone());
             }
             stack.extend(node.children.iter().rev().map(|&c| (c, new)));
+        }
+        // Only an image by name is written with its address too.
+        let named = |node: &Node| node.kind == Kind::Image && node.attrs.contains_key("reference");
+        if out.nodes.iter().any(named) {
+            out.addresses = self.definitions();
         }
         out
     }
@@ -390,6 +433,60 @@ impl Tree {
 
     pub fn set_heading_names(&mut self, names: Vec<String>) {
         self.heading_names = names;
+    }
+
+    /// The substitutions that the document defines, each as its front end
+    /// writes the definition: rST's images by name are read by them, in a part
+    /// of the document too ([`crate::Among`]). Not part of what the tree means.
+    pub fn substitutions(&self) -> &[String] {
+        &self.substitutions
+    }
+
+    pub fn set_substitutions(&mut self, definitions: Vec<String>) {
+        self.substitutions = definitions;
+    }
+
+    /// The name and address of each definition of links' names here, and of
+    /// the document that this is a part of.
+    fn definitions(&self) -> Vec<(String, String)> {
+        let defined = self.nodes.iter().filter_map(|node| {
+            (node.kind == Kind::LinkDefinition)
+                .then(|| {
+                    Some((
+                        node.attrs.get("name")?.clone(),
+                        node.attrs.get("target")?.clone(),
+                    ))
+                })
+                .flatten()
+        });
+        defined.chain(self.addresses.iter().cloned()).collect()
+    }
+
+    /// Let the definitions of `document` give the addresses of names used here.
+    pub(crate) fn know_definitions(&mut self, document: &Tree) {
+        self.addresses.extend(document.definitions());
+    }
+
+    /// The address that the name `name` leads to, where a definition says.
+    pub fn address_of(&self, name: &str) -> Option<String> {
+        let key = link_key(name);
+        let mut defined = self.definitions().into_iter();
+        defined.find(|(n, _)| link_key(n) == key).map(|(_, to)| to)
+    }
+
+    /// The image that `paragraph` is, if it is nothing else: the image, alone
+    /// or as all that a link shows.
+    pub fn sole_image(&self, paragraph: NodeId) -> Option<NodeId> {
+        let node = self.node(paragraph);
+        let only_child = |id: NodeId| match self.node(id).children[..] {
+            [only] => Some(only),
+            _ => None,
+        };
+        let mut only = only_child(paragraph)?;
+        if self.node(only).kind == Kind::Link {
+            only = only_child(only)?;
+        }
+        (node.kind == Kind::Paragraph && self.node(only).kind == Kind::Image).then_some(only)
     }
 
     /// Those of [`Tree::heading_names`] that links do go by.

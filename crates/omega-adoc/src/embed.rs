@@ -611,6 +611,10 @@ impl Embedder<'_> {
                     self.tree.push(parent, Kind::HardBreak, vec![span]);
                     continue;
                 }
+                Piece::Opaque("IMAGE", _) if let Some(image) = self.image("image:", &span) => {
+                    self.push_image(parent, image, span);
+                    continue;
+                }
                 Piece::Opaque(kind, _) => {
                     self.tree.push(
                         parent,
@@ -634,8 +638,45 @@ impl Embedder<'_> {
         }
     }
 
+    /// The address and text of the image macro at `at`, which begins with
+    /// `name`, if they are what Asciidoctor shows: one with attributes, with
+    /// something Asciidoctor replaces or marks up, or in a document that says
+    /// where its images are, isn't read (README, "AsciiDoc (proposed)").
+    fn image(&self, name: &str, at: &Range<usize>) -> Option<(String, String)> {
+        let text = self.source[at.clone()].trim_end();
+        let (target, text) = text.strip_prefix(name)?.split_once('[')?;
+        let text = text.strip_suffix(']')?;
+        let address = |c: char| c.is_ascii_alphanumeric() || "/:.-_?=%&~#@".contains(c);
+        let plain = |c: char| c.is_alphanumeric() || " .:;!?/-_".contains(c);
+        let marks = ["--", "..", "__", " _", "_ ", "://"];
+        (!target.is_empty()
+            && !target.starts_with(':')
+            && target.chars().all(address)
+            && text.chars().all(plain)
+            && !text.starts_with('_')
+            && !text.ends_with('_')
+            && !marks.iter().any(|mark| text.contains(mark))
+            && !self.source.contains("imagesdir"))
+        .then(|| (target.to_owned(), omega_core::collapsed(text)))
+    }
+
+    fn push_image(&mut self, parent: NodeId, (target, text): (String, String), at: Range<usize>) {
+        let id = self.tree.push(parent, Kind::Image, vec![at]);
+        self.tree.set_attr(id, "target", target);
+        if !text.is_empty() {
+            self.tree.set_attr(id, "alt", text);
+        }
+    }
+
     fn block(&mut self, parent: NodeId, node: &SyntaxNode) {
         match node.kind() {
+            SyntaxKind::MEDIA_BLOCK
+                if let Some(image) = self.image("image::", &node_range(node)) =>
+            {
+                let at = node_range(node);
+                let id = self.tree.push(parent, Kind::Paragraph, vec![at.clone()]);
+                self.push_image(id, image, at);
+            }
             SyntaxKind::PARAGRAPH => self.paragraph(parent, node, false),
             SyntaxKind::SECTION => self.section(parent, node),
             SyntaxKind::LIST => self.list(parent, node),
@@ -1491,6 +1532,33 @@ Opaque:LIST
 Opaque:DIRECTIVE
 "
         );
+    }
+
+    #[test]
+    fn images() {
+        let one = |attrs: &str| format!("Paragraph\n  Image {attrs}\n");
+        assert_eq!(
+            sem("image::a/b.png[A pic]\n"),
+            one("alt=\"A pic\" target=\"a/b.png\"")
+        );
+        assert_eq!(sem("image::b.png[]\n"), one("target=\"b.png\""));
+        assert_eq!(
+            sem("see image:i.png[gear] x\n"),
+            "Paragraph\n  Text value=\"see \"\n  Image alt=\"gear\" target=\"i.png\"\n  Text value=\" x\"\n"
+        );
+        for source in [
+            "image::a.png[A pic,100,200]\n",
+            "image::a.png[link=x]\n",
+            "image::a.png[it's]\n",
+            "image::{dir}/a.png[A]\n",
+            ".Title\nimage::a.png[A]\n",
+            "[#id]\nimage::a.png[A]\n",
+            ":imagesdir: x\n\nimage::a.png[A]\n",
+            "see image:i.png[a *b*]\n",
+            "video::a.mp4[A]\n",
+        ] {
+            assert!(!sem(source).contains("Image "), "{source:?}");
+        }
     }
 
     #[test]

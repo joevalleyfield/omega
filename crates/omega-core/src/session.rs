@@ -258,13 +258,22 @@ pub trait Project {
         self.project(tree, source)
     }
 
-    /// Split `projected`, this projector's output, into the declaration
-    /// lines it opens with and the blocks that rely on them. A declaration
+    /// [`Project::project`] for blocks that go into a document that defines
+    /// `substitutions` ([`Tree::substitutions`]): one that says what the blocks
+    /// need is used, and no other takes its name. The default needs none.
+    fn project_into(&self, tree: &Tree, source: &str, _substitutions: &[String]) -> String {
+        self.project(tree, source)
+    }
+
+    /// Split `projected`, this projector's output, into the declarations it
+    /// opens with and the blocks that rely on them. A declaration
     /// says nothing in the semantic tree and has to precede its uses (rST
     /// declares the roles its inline carriers use). A write through a foreign
     /// view puts the blocks in one place and any missing declaration at the
-    /// document's start. The default has none.
-    fn declarations<'t>(&self, projected: &'t str) -> (Vec<&'t str>, &'t str) {
+    /// document's start. One that belongs in a list (the images that rST text
+    /// holds) is the list's first line, a blank line and its own text; it goes
+    /// into the list the document has. The default has none.
+    fn declarations<'t>(&self, projected: &'t str) -> (Vec<String>, &'t str) {
         (Vec::new(), projected)
     }
 
@@ -272,7 +281,8 @@ pub trait Project {
     /// that fit better where they replace the text `replaced`, best first:
     /// for what the old text says in its own format and a view doesn't show.
     /// rST's `::` introducing a literal block stands in the paragraph before
-    /// it, and a link written `_` names a target. A write
+    /// it, a link written `_` names a target, and an image's directive has its
+    /// options in an order. A write
     /// through a foreign view tries these before `blocks` itself, and checks
     /// each the same way. The default has none.
     fn in_place(&self, _blocks: &str, _replaced: &str) -> Vec<String> {
@@ -393,6 +403,8 @@ pub struct Session<E: Embed> {
     /// them that a link was written for before the heading was there.
     coming_headings: Vec<String>,
     awaited: Vec<String>,
+    /// The substitutions of the edited view that a save in progress reads.
+    coming_substitutions: Vec<String>,
     /// Whether a write under way looks after where links lead
     /// ([`Session::keeping_links`]).
     keeping: bool,
@@ -418,6 +430,7 @@ impl<E: Embed> Session<E> {
             accepted: 0,
             coming: Vec::new(),
             coming_headings: Vec::new(),
+            coming_substitutions: Vec::new(),
             awaited: Vec::new(),
             keeping: false,
         };
@@ -440,6 +453,12 @@ impl<E: Embed> Session<E> {
         });
         names.extend(self.coming.iter().cloned());
         names.extend(self.coming_headings.iter().cloned());
+        // Only the format that has substitutions reads by them.
+        names.extend(if reader.format() == self.embedder.format() {
+            self.tree.substitutions().to_vec()
+        } else {
+            self.coming_substitutions.clone()
+        });
         Among {
             embedder: reader,
             names,
@@ -3344,6 +3363,12 @@ impl<E: Embed> Session<E> {
             let aligned: Vec<(Option<NodeId>, bool)> = if same {
                 let old = expected.iter().map(|(_, old)| *old);
                 old.map(|old| (old, old.is_none())).collect()
+            } else if let Some(aligned) = {
+                let rows: Vec<_> = got.iter().cloned().zip(tree.preorder()).collect();
+                self.with_images_defined_anew(&tree, &text, &rows, &expected)
+                    .filter(|(read, _)| *read == got.len())
+            } {
+                aligned.1
             } else {
                 let Some((aligned, awaited)) = self.led_elsewhere(&tree, &got, &expected) else {
                     continue;
@@ -3448,6 +3473,75 @@ impl<E: Embed> Session<E> {
             self.style_note(note);
         }
         Ok(())
+    }
+
+    /// How many of `got`, rows of `tree` as read from `text`, mean what all of
+    /// `expected` says, where what goes by the name of a substitution
+    /// (`|name|`) is what an edit of its definition makes it (README, "Images"):
+    /// an image, one in a link, or a reference Ω keeps whole. For each of those
+    /// rows, the old node it is and whether the write made it. A name that has
+    /// lost its definition, or has two now, is a difference.
+    #[allow(clippy::type_complexity)]
+    fn with_images_defined_anew(
+        &self,
+        tree: &Tree,
+        text: &str,
+        got: &[(Row, NodeId)],
+        expected: &[(Row, Option<NodeId>)],
+    ) -> Option<(usize, Vec<(Option<NodeId>, bool)>)> {
+        if tree.substitutions() == self.tree.substitutions() {
+            return None;
+        }
+        let name = |tree: &Tree, source: &str, node: NodeId| -> Option<String> {
+            let kind = &tree.node(node).kind;
+            let shows = matches!(kind, Kind::Image | Kind::Link | Kind::Opaque { .. });
+            let said = source.get(tree.node(node).extent()).filter(|_| shows)?;
+            let name = said.strip_prefix('|')?.strip_suffix('|')?;
+            (!name.contains('|')).then(|| crate::collapsed(name))
+        };
+        // Two definitions of one name are an error, and it is no image then.
+        let defined_once = |name: &str| {
+            let wanted = format!(".. |{}|", name.to_lowercase());
+            let of_it = |text: &&String| {
+                let text = text.to_lowercase();
+                text.starts_with(&wanted) || text.contains(&format!("\n{wanted}"))
+            };
+            tree.substitutions().iter().filter(of_it).count() == 1
+        };
+        let len = |depths: &mut dyn Iterator<Item = usize>, depth: usize| {
+            1 + depths.take_while(|&d| d > depth).count()
+        };
+        let mut out = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while let Some((e, old)) = expected.get(j) {
+            let (g, new) = got.get(i)?;
+            if g == e {
+                out.push((*old, old.is_none()));
+                (i, j) = (i + 1, j + 1);
+                continue;
+            }
+            let old = (*old)?;
+            let said = name(&self.tree, &self.source, old)?;
+            let was_image = !matches!(e.1, Kind::Opaque { .. });
+            if g.0 != e.0
+                || name(tree, text, *new).as_ref() != Some(&said)
+                || (was_image && !defined_once(&said))
+            {
+                return None;
+            }
+            let now = len(&mut got[i + 1..].iter().map(|(r, _)| r.0), g.0);
+            let was = len(&mut expected[j + 1..].iter().map(|(r, _)| r.0), e.0);
+            for k in 0..now {
+                // The image stays the image if a link comes around it.
+                let same = expected[j..j + was]
+                    .iter()
+                    .find(|(row, _)| row.1 == got[i + k].0.1)
+                    .and_then(|(_, old)| *old);
+                out.push((same, false));
+            }
+            (i, j) = (i + now, j + was);
+        }
+        Some((i, out))
     }
 
     /// Whether `got` (the rows of `tree`, read from `text`) means what
@@ -4056,15 +4150,20 @@ fn insertion_row(rows: &[(Row, NodeId)], pr: usize, index: usize) -> usize {
 }
 
 /// What rows say, as text with all whitespace removed: the content of text
-/// runs, code and opaque nodes. Two paragraphs with the same `flat` hold the
+/// runs, code, images and opaque nodes. Two paragraphs with the same `flat` hold the
 /// same words in the same order; a cut through emphasis, a link or a code
 /// span changes it (the markers become literal text).
 fn flat<'a>(rows: impl Iterator<Item = &'a Row>) -> String {
-    rows.filter_map(|(_, kind, attrs)| match kind {
-        Kind::Text | Kind::InlineCode => attrs.get("value"),
-        Kind::Math => attrs.get("source"),
-        Kind::Opaque { .. } | Kind::Locked { .. } => attrs.get("raw"),
-        _ => None,
+    rows.flat_map(|(_, kind, attrs)| {
+        let key = match kind {
+            Kind::Text | Kind::InlineCode => "value",
+            Kind::Math => "source",
+            Kind::Opaque { .. } | Kind::Locked { .. } => "raw",
+            Kind::Image => "",
+            _ => return Vec::new(),
+        };
+        let said = attrs.iter().filter(|(k, _)| key.is_empty() || *k == key);
+        said.map(|(_, value)| value).collect::<Vec<_>>()
     })
     .flat_map(|v| v.chars().filter(|c| !c.is_whitespace()))
     .collect()

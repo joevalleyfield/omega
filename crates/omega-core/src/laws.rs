@@ -297,29 +297,17 @@ pub fn put_through<E: Embed>(
         last -= 1;
     }
     let tail = &before[last..];
-    let head = &before[..line];
-    let declarations = |text: &str| {
-        text.lines()
-            .take_while(|l| l.is_empty() || l.starts_with(".. role:: omega-"))
-            .filter(|l| !l.is_empty())
-            .count()
-    };
-    let declared = declarations(&after) > declarations(&before);
-    let body = if declared {
-        // The declarations are whole lines, then a blank one.
-        let (_, rest) = after
-            .split_once("\n\n")
-            .ok_or_else(|| format!("{what}: bytes before the block changed\n{after}"))?;
-        let added = &after[..after.len() - rest.len()];
-        if !added
-            .lines()
-            .all(|l| l.is_empty() || l.starts_with(".. role:: omega-"))
-        {
-            return Err(format!("{what}: bytes before the block changed\n{after}"));
-        }
-        rest
+    // The declarations are the format's own to tell, and only ever more.
+    let (had, rest) = native.declarations(&before);
+    let (has, body) = native.declarations(&after);
+    let declared = had != has;
+    if !had.iter().all(|one| has.contains(one)) {
+        return Err(format!("{what}: a declaration is gone\n{after}"));
+    }
+    let (head, body) = if declared {
+        (&before[(before.len() - rest.len()).min(line)..line], body)
     } else {
-        after.as_str()
+        (&before[..line], after.as_str())
     };
     if !body.starts_with(head) || !body.ends_with(tail) || body.len() < head.len() + tail.len() {
         return Err(format!("{what}: bytes outside the block changed\n{after}"));
@@ -660,6 +648,7 @@ fn words<E: Embed>(session: &Session<E>, id: Id) -> String {
         let text = match node.kind {
             Kind::Text | Kind::InlineCode => node.attrs.get("value").cloned(),
             Kind::Math => node.attrs.get("source").cloned(),
+            Kind::Image => Some(node.attrs.values().cloned().collect()),
             Kind::Opaque { .. } | Kind::Locked { .. } => {
                 Some(tree.raw(n, session.flush()).into_owned())
             }

@@ -682,7 +682,7 @@ fn rst_literal_blocks_keep_their_introduction() {
 #[test]
 fn a_role_an_rst_carrier_needs_is_declared_once() {
     let mut doc = rst("Aaa.\n\nBee.\n");
-    let content = "An ![image](a.png).\n";
+    let content = "An <b>image</b>.\n";
     assert_eq!(
         put_md(&mut doc, &Kind::Paragraph, 0, content),
         Ok(PutOutcome::Written {
@@ -692,7 +692,8 @@ fn a_role_an_rst_carrier_needs_is_declared_once() {
     );
     assert_eq!(
         doc.flush(),
-        ".. role:: omega-md\n\nAn :omega-md:`IMAGE_LINK ![image](a.png)`.\n\nBee.\n"
+        ".. role:: omega-md\n\nAn :omega-md:`INLINE_HTML <b>`\\ image\\ \
+         :omega-md:`INLINE_HTML </b>`.\n\nBee.\n"
     );
     assert_eq!(put_md(&mut doc, &Kind::Paragraph, 1, content), EXACT);
     assert_eq!(doc.flush().matches(".. role::").count(), 1);

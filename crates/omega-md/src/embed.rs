@@ -135,16 +135,21 @@ impl Names {
     }
 
     /// The name the link `node` goes by, as written, if it is a link by a
-    /// name that is defined.
+    /// name that is defined, or an image by one.
     fn of_link(&self, node: &SyntaxNode) -> Option<String> {
-        if node.kind() != Md::LINK || decode::link_target(node).is_some() {
+        let text = match node.kind() {
+            Md::LINK => Md::LINK_TEXT,
+            Md::IMAGE_LINK => Md::IMAGE_ALT,
+            _ => return None,
+        };
+        if decode::link_target(node).is_some() {
             return None;
         }
         let part = |kind| node.children().find(|c| c.kind() == kind);
         let label = part(Md::LINK_REF)
             .map(|label| decode::unprefixed_text(&label))
             .filter(|label| !label.trim().is_empty())
-            .or_else(|| part(Md::LINK_TEXT).map(|text| decode::unprefixed_text(&text)))?;
+            .or_else(|| part(text).map(|text| decode::unprefixed_text(&text)))?;
         let name = collapsed(&decode::unescape(&label));
         self.known.contains(&link_key(&name)).then_some(name)
     }
@@ -197,7 +202,8 @@ struct Reads<'n> {
     /// A paragraph under an `omega:table` comment is a table, and a quote
     /// under an `omega:admonition` one an admonition.
     marked_blocks: bool,
-    /// A link by name and a definition get the text they are written as.
+    /// A link by name, a definition and an image get the text they are written
+    /// as.
     written_names: bool,
 }
 
@@ -211,6 +217,13 @@ impl Embed for Panache {
     }
 
     fn read_among(&self, source: &str, names: &[String]) -> Reading {
+        // rST's substitutions (`Tree::substitutions`) are no names here.
+        let names: Vec<String> = names
+            .iter()
+            .filter(|n| !n.starts_with(".. "))
+            .cloned()
+            .collect();
+        let names = &names[..];
         let cst = if names.is_empty() {
             parse(source, self.flavor)
         } else {
@@ -1136,6 +1149,9 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads<'_>) {
         tree.set_attr(text, "value", marker);
         return;
     }
+    if image(node, parent, tree, reads) {
+        return;
+    }
     if let Some(carried) = link_carrier(node) {
         push_carried(tree, parent, carried, span(node));
         return;
@@ -1173,6 +1189,149 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads<'_>) {
     }
 }
 
+/// Read `node` as an image, if it is one that Ω reads: an `IMAGE_LINK`, or
+/// Pandoc's `FIGURE`, a paragraph that is only an image, whose text is shown
+/// under it (README, "Images").
+fn image(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads<'_>) -> bool {
+    let figure = node.kind() == Md::FIGURE;
+    let link = if figure {
+        let mut parts = node.children().filter(|c| !decode::is_prefix(c.kind()));
+        match (parts.next(), parts.next()) {
+            (Some(only), None) => only,
+            _ => return false,
+        }
+    } else {
+        node.clone()
+    };
+    if link.kind() != Md::IMAGE_LINK {
+        return false;
+    }
+    let Some(mut attrs) = image_attrs(&link, reads) else {
+        return false;
+    };
+    let mut at = span(&link);
+    if let Some(attributes) = decode::image_attributes(&link) {
+        if reads.literal {
+            at.end = span(&attributes).start;
+        } else {
+            attrs.push(("attributes", attributes.text().to_string()));
+        }
+    }
+    let mut parent = parent;
+    if figure {
+        // An image after a checkbox isn't one to Pandoc.
+        let boxed = node.prev_sibling().is_none()
+            && node
+                .parent()
+                .is_some_and(|item| task_state(&item).is_some());
+        let shown = |key| attrs.iter().any(|(k, _)| *k == key);
+        // Markup in the text shows in the caption, which Ω has no place for.
+        if shown("description") && !boxed {
+            return false;
+        }
+        if shown("alt") && !boxed {
+            attrs.push(("caption", "alt".to_owned()));
+        }
+        parent = tree.push(parent, Kind::Paragraph, vec![span(node)]);
+    }
+    let id = tree.push(parent, Kind::Image, vec![at]);
+    write_name(&link, id, tree, reads);
+    for (key, value) in attrs {
+        tree.set_attr(id, key, value);
+    }
+    true
+}
+
+/// Where the image `node` is, its text and its title. `None` where the text
+/// holds what Ω can't say as text, or no definition says where it is.
+fn image_attrs(node: &SyntaxNode, reads: Reads<'_>) -> Option<Vec<(&'static str, String)>> {
+    let mut out = Vec::new();
+    if let Some((target, title)) = decode::link_target(node) {
+        out.push(("target", target));
+        out.extend(title.filter(|t| !t.is_empty()).map(|t| ("title", t)));
+    } else {
+        out.push(("reference", reads.names.of_link(node)?));
+    }
+    let Some(text) = node.children().find(|c| c.kind() == Md::IMAGE_ALT) else {
+        return Some(out);
+    };
+    // Its text, read as any, with the markup then left out.
+    let mut read = Tree::new(span(node).end);
+    let root = read.root();
+    inline(&text, root, &mut read, true, reads);
+    let mut alt = String::new();
+    let mut marked = false;
+    for id in read.preorder().into_iter().skip(1) {
+        let said = &read.node(id).attrs;
+        match read.node(id).kind {
+            Kind::Text => alt.push_str(&said["value"]),
+            Kind::InlineCode => alt.push_str(&said["value"]),
+            Kind::Image => alt.push_str(said.get("alt").map_or("", String::as_str)),
+            Kind::HardBreak => alt.push(' '),
+            Kind::Emphasis | Kind::Strong | Kind::Link => {}
+            _ => return None,
+        }
+        marked |= read.node(id).kind != Kind::Text;
+    }
+    let alt = collapsed(&alt);
+    if marked {
+        out.push(("description", collapsed(&decode::raw_text(&text, true))));
+    }
+    if !alt.is_empty() {
+        out.push(("alt", alt));
+    }
+    Some(out)
+}
+
+/// The image of the paragraph `node`, if a space that doesn't break follows it
+/// and nothing else: Pandoc's way to say that an image alone isn't a figure.
+fn spaced_image(node: &SyntaxNode, reads: Reads<'_>) -> Option<SyntaxNode> {
+    if reads.written_names || reads.literal {
+        return None;
+    }
+    let image = node.children().find(|c| c.kind() == Md::IMAGE_LINK)?;
+    let mut spaces = 0;
+    for element in node.children_with_tokens() {
+        match element.kind() {
+            Md::IMAGE_LINK if element.as_node() == Some(&image) => {}
+            Md::NONBREAKING_SPACE if spaces == 0 => spaces += 1,
+            Md::NEWLINE | Md::WHITESPACE => {}
+            kind if decode::is_prefix(kind) => {}
+            // A list item's indentation.
+            Md::TEXT if element.to_string().trim_matches([' ', '\t']).is_empty() => {}
+            _ => return None,
+        }
+    }
+    (spaces == 1).then_some(image)
+}
+
+/// Whether `node` is the comment that says more of the image just before it,
+/// which it is then given to.
+fn image_comment(node: &SyntaxNode, parent: NodeId, tree: &mut Tree) -> bool {
+    let said = (node.kind() == Md::INLINE_HTML)
+        .then(|| decode::decode_image_comment(&node.text().to_string()))
+        .flatten();
+    let (Some(said), Some(&last)) = (said, tree.node(parent).children.last()) else {
+        return false;
+    };
+    let image = tree.node(last);
+    let adjoins = image.kind == Kind::Image
+        && image.extent().end == span(node).start
+        && said.iter().all(|(key, _)| !image.attrs.contains_key(key));
+    if !adjoins {
+        return false;
+    }
+    let alt = image.attrs.get("alt").cloned().unwrap_or_default();
+    for (key, value) in said {
+        // The text may have been changed since the comment was written.
+        if key != "description" || omega_core::may_say(&value, &alt) {
+            tree.set_attr(last, &key, value);
+        }
+    }
+    tree.set_end(last, span(node).end);
+    true
+}
+
 /// The state of a list item's checkbox, if it begins with one. The parser
 /// takes `[ ]`, `[x]` or `[X]` followed by a space and text for one.
 fn task_state(item: &SyntaxNode) -> Option<&'static str> {
@@ -1185,7 +1344,10 @@ fn task_state(item: &SyntaxNode) -> Option<&'static str> {
 /// A mapped node's attributes and content.
 fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, reads: Reads<'_>) {
     match kind {
-        Kind::Paragraph => inline(node, id, tree, true, reads),
+        Kind::Paragraph => match spaced_image(node, reads) {
+            Some(only) => place(&only, id, tree, reads),
+            None => inline(node, id, tree, true, reads),
+        },
         Kind::Emphasis | Kind::Strong => inline(node, id, tree, false, reads),
         Kind::InlineCode => tree.set_attr(id, "value", decode::inline_code_value(node)),
         Kind::Math => set_math(tree, id, node),
@@ -1273,15 +1435,17 @@ fn fill(node: &SyntaxNode, id: NodeId, kind: &Kind, tree: &mut Tree, reads: Read
     }
 }
 
-/// Give `id`, a link by name or a definition, the text of `node`, if the
+/// Give `id`, a link by name, a definition or an image, the text of `node`, if the
 /// reader is asked for it.
 fn write_name(node: &SyntaxNode, id: NodeId, tree: &mut Tree, reads: Reads<'_>) {
     if !reads.written_names {
         return;
     }
-    let raw = decode::raw_text(node, node.kind() == Md::LINK);
+    let raw = decode::raw_text(node, matches!(node.kind(), Md::LINK | Md::IMAGE_LINK));
     // Attributes are text of their own to CommonMark.
-    let after = decode::link_attributes(node).filter(|_| reads.literal);
+    let after = decode::link_attributes(node)
+        .or(decode::image_attributes(node))
+        .filter(|_| reads.literal);
     let after = after.map(|attributes| attributes.text().to_string());
     let raw = raw
         .strip_suffix(after.as_deref().unwrap_or(""))
@@ -1341,7 +1505,9 @@ fn inline_nodes(
                 tree.push(parent, Kind::HardBreak, vec![span]);
             }
             Piece::Node(node) => {
-                if !attribute_comment(&node, parent, tree) {
+                if !attribute_comment(&node, parent, tree)
+                    && (reads.written_names || !image_comment(&node, parent, tree))
+                {
                     place(&node, parent, tree, reads);
                 }
             }

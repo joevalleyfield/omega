@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use omega_core::{Among, Embed, Kind, Tree};
 pub use omega_style::residual::{Uncovered, Value};
@@ -376,6 +377,8 @@ impl CellSource {
 
 struct Walk<'a> {
     meaning: &'a Meaning,
+    /// The nodes that are an image's, as the constructs of rST they are.
+    images: BTreeMap<usize, &'a Kind>,
     /// Each node's children.
     children: Vec<Vec<usize>>,
     /// Where each node is in the text being read.
@@ -716,6 +719,16 @@ const GAP: usize = 1 << 40;
 const BULLETS: &[&str] = &["*", "-", "+", "•", "‣", "⁃"];
 const DELIMITERS: &[&str] = &[".", ")", "()"];
 
+fn construct(name: &str) -> Kind {
+    Kind::Opaque {
+        format: "rst",
+        kind: name.to_owned(),
+    }
+}
+
+static DIRECTIVE: LazyLock<Kind> = LazyLock::new(|| construct("DIRECTIVE"));
+static REFERENCE: LazyLock<Kind> = LazyLock::new(|| construct("SUBSTITUTION_REFERENCE"));
+
 impl<'a> Walk<'a> {
     fn new(
         meaning: &'a Meaning,
@@ -732,8 +745,28 @@ impl<'a> Walk<'a> {
             }
             open.push(node);
         }
+        // An image is written as the text it is, a directive or a reference,
+        // whatever Ω reads in it (README, "Images").
+        let mut images = BTreeMap::new();
+        for (node, (_, kind, attrs)) in meaning.iter().enumerate() {
+            let held = match children[node][..] {
+                [only] => &meaning[only].1,
+                _ => kind,
+            };
+            let as_text = match kind {
+                Kind::Paragraph => attrs.contains_key("raw").then_some(&DIRECTIVE),
+                Kind::Image => Some(&REFERENCE),
+                Kind::Link if *held == Kind::Image => Some(&REFERENCE),
+                _ => None,
+            };
+            images.extend(as_text.map(|text| (node, &**text)));
+        }
+        for node in images.keys() {
+            children[*node].clear();
+        }
         Self {
             meaning,
+            images,
             children,
             spans: Vec::new(),
             cells: BTreeMap::new(),
@@ -785,7 +818,10 @@ impl<'a> Walk<'a> {
     }
 
     fn kind(&self, node: usize) -> &'a Kind {
-        &self.meaning[node].1
+        match self.images.get(&node) {
+            Some(text) => text,
+            None => &self.meaning[node].1,
+        }
     }
 
     fn attr(&self, node: usize, key: &str) -> Option<&'a str> {

@@ -122,8 +122,10 @@ pub fn forced_gap(tree: &Tree, list: NodeId, n: usize) -> bool {
         return false;
     };
     let node = tree.node(last);
-    // A displayed equation in a paragraph is a directive in rST.
+    // A displayed equation in a paragraph is a directive in rST, and so is an
+    // image that is the paragraph.
     node.kind != Kind::Paragraph
+        || tree.sole_image(last).is_some()
         || node
             .children
             .iter()

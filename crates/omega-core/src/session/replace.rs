@@ -200,7 +200,40 @@ impl<E: Embed> Session<E> {
                 .iter()
                 .eq(rows[at + len..].iter().map(|(row, _)| row)))
         .then(|| &got[at..got.len() - tail]);
+        // An edited definition of a substitution changes the images by its name.
+        let redefined = if window.is_none() {
+            let new: Vec<(Row, NodeId)> = got.iter().cloned().zip(tree.preorder()).collect();
+            let old = |rows: &[(Row, NodeId)]| -> Vec<(Row, Option<NodeId>)> {
+                let rows = rows.iter();
+                rows.map(|(row, node)| (row.clone(), Some(*node))).collect()
+            };
+            let (before, after) = (old(&rows[..at]), old(&rows[at + len..]));
+            self.with_images_defined_anew(&tree, &text, &new, &before)
+                .and_then(|(from, before)| {
+                    (from..=got.len()).find_map(|to| {
+                        let (read, after) =
+                            self.with_images_defined_anew(&tree, &text, &new[to..], &after)?;
+                        (to + read == got.len()).then_some((from..to, before.clone(), after))
+                    })
+                })
+        } else {
+            None
+        };
         let locked = locks(&tree) > locked_before;
+        if let Some((within, before, after)) = redefined
+            && let [first, rest @ ..] = &got[within]
+            && !locked
+            && first.0 == depth
+            && first.1 == was
+            && rest.iter().all(|row| row.0 > depth)
+        {
+            let mut aligned: Vec<Option<NodeId>> = before.iter().map(|(old, _)| *old).collect();
+            aligned.push(Some(target));
+            aligned.extend(std::iter::repeat_n(None, rest.len()));
+            aligned.extend(after.iter().map(|(old, _)| *old));
+            self.commit(text, tree, Write::Aligned(aligned));
+            return Ok(None);
+        }
         if let Some([first, rest @ ..]) = window
             && !locked
             && first.0 == depth

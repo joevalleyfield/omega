@@ -53,6 +53,7 @@
   #rendered blockquote { margin:.6em 0; padding-left:12px; border-left:3px solid var(--line); color:var(--muted); }
   #rendered aside { margin:.6em 0; padding:4px 12px; border:1px solid var(--line); border-left-width:3px; border-radius:5px; background:var(--card); } #rendered .atitle { font-weight:600; }
   #rendered code { font:13px ui-monospace, monospace; background:color-mix(in srgb, var(--muted) 14%, transparent); padding:0 3px; border-radius:3px; }
+  #rendered .image { padding:0 6px; border:1px solid var(--line); border-radius:3px; background:var(--card); }
   #rendered pre code { background:none; padding:0; }
   #rendered .pv { border-radius:4px; cursor:pointer; }
   /* The block the caret is in: a bar in the margin, since selection blue belongs to the blocks pane. */
@@ -1342,7 +1343,9 @@ function reveal(all) {
 // shows its blocks as text.
 // The text comes from the document, so none of it is ever read as HTML: the
 // inline marks are built as elements and their text is set (README, "Preview").
-const INLINE = /`([^`]+)`|\*\*([^*]+)\*\*|(?<=^|[\s(])\*([^*\s][^*]*)\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
+// An image is its text in a box, and nothing is fetched for it: where it is may
+// be someone else's choice.
+const INLINE = /!\[([^\]]*)\]\([^)]*\)(?:<!-- omega:image .*?-->)?|`([^`]+)`|\*\*([^*]+)\*\*|(?<=^|[\s(])\*([^*\s][^*]*)\*|\[((?:!\[[^\]]*\]\([^)]*\)|[^\]])+)\]\(([^)\s]+)\)/g;
 // Judged as the browser resolves it; a relative target takes the base's http.
 function safeLink(target) {
   try { return ['http:', 'https:', 'mailto:'].includes(new URL(target, 'http://relative.invalid/').protocol); }
@@ -1353,12 +1356,13 @@ function inlineNodes(text) {
   const el = (tag, children) => { const e = document.createElement(tag); e.append(...children); return e; };
   let done = 0;
   for (const m of text.matchAll(INLINE)) {
-    const [whole, code, strong, em, label, target] = m;
+    const [whole, image, code, strong, em, label, target] = m;
     // A refused link is left in the text that follows.
     if (target !== undefined && !safeLink(target)) continue;
     nodes.push(text.slice(done, m.index));
     done = m.index + whole.length;
-    if (code !== undefined) nodes.push(el('code', [code]));
+    if (image !== undefined) { const e = el('span', [image || 'image']); e.className = 'image'; e.title = whole; nodes.push(e); }
+    else if (code !== undefined) nodes.push(el('code', [code]));
     else if (strong !== undefined) nodes.push(el('strong', inlineNodes(strong)));
     else if (em !== undefined) nodes.push(el('em', inlineNodes(em)));
     else {
@@ -1376,7 +1380,7 @@ function previewNode(n) {
   const kids = parent => { for (const c of n.children) parent.appendChild(previewNode(c)); return parent; };
   switch (n.kind) {
     case 'section': { const e = mk('h' + Math.min(6, Math.max(1, n.level))); if (md) e.append(...inlineNodes(n.text)); else e.textContent = n.text; const f = document.createDocumentFragment(); f.append(e); for (const c of n.children) f.appendChild(previewNode(c)); return f; }
-    case 'paragraph': { const e = mk('p'); if (md) e.append(...inlineNodes(n.text)); else e.textContent = n.text; return e; }
+    case 'image': case 'paragraph': { const e = mk('p'); if (md) e.append(...inlineNodes(n.text)); else e.textContent = n.text; return e; }
     case 'code': { const e = mk('pre'); const lines = n.text.split('\n'); if (/^(```|~~~)/.test(lines[0])) lines.shift(); if (/^(```|~~~)/.test(lines[lines.length - 1] || '')) lines.pop(); const c = document.createElement('code'); c.textContent = lines.join('\n'); e.appendChild(c); return e; }
     case 'quote': return kids(mk('blockquote'));
     case 'bullet list': return kids(mk('ul'));

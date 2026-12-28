@@ -36,6 +36,9 @@
 //!   list, two block quotes, two lists of one kind) an empty comment `..`
 //!   goes between them, as rST writers do; Ω reads it as nothing. So does one
 //!   between the role declarations and a quote that begins the document.
+//! - **Images** that are a paragraph are `.. image::`, or `.. figure::` where
+//!   the text is shown as the caption. One in a line of text is `|its text|`,
+//!   with the definition in a list at the start (README, "Images").
 //! - **Opaque nodes** of rST are written as their raw text, other formats'
 //!   as carriers (see [`crate::carrier`]).
 //!
@@ -64,7 +67,9 @@ use crate::block::admonition;
 use crate::block::list::{describe_enumerator, enumerator_text};
 use crate::carrier;
 use crate::explicit::simplename_len;
+use crate::image::{self, Picture, Place};
 use crate::names;
+use crate::text::dedented;
 
 /// The rST projector.
 #[derive(Debug, Default, Clone, Copy)]
@@ -76,27 +81,37 @@ impl Project for RstProjector {
     }
 
     fn project(&self, tree: &Tree, source: &str) -> String {
-        write(tree, source, Source::Markdown)
+        write(tree, source, Source::Markdown, tree.substitutions())
     }
 
     fn project_own(&self, tree: &Tree, source: &str) -> String {
-        write(tree, source, Source::Rst)
+        write(tree, source, Source::Rst, tree.substitutions())
     }
 
-    fn declarations<'t>(&self, projected: &'t str) -> (Vec<&'t str>, &'t str) {
+    fn project_into(&self, tree: &Tree, source: &str, substitutions: &[String]) -> String {
+        write(tree, source, Source::Markdown, substitutions)
+    }
+
+    fn declarations<'t>(&self, projected: &'t str) -> (Vec<String>, &'t str) {
         let mut found = Vec::new();
         let mut rest = projected;
         while let Some((line, after)) = rest.split_once('\n') {
             if !carrier::is_role_declaration(line) || line != line.trim() {
                 break;
             }
-            found.push(line);
+            found.push(line.to_owned());
+            rest = after;
+        }
+        if !found.is_empty() {
+            rest = rest.strip_prefix('\n').unwrap_or(rest);
+        }
+        if let Some((images, after)) = declared_images(rest) {
+            found.extend(images);
             rest = after;
         }
         if found.is_empty() {
             return (found, projected);
         }
-        let rest = rest.strip_prefix('\n').unwrap_or(rest);
         // The empty comment that keeps a quote out of the declarations goes
         // with them.
         let quote = rest.strip_prefix("..\n\n").filter(|q| q.starts_with(' '));
@@ -119,6 +134,8 @@ impl Project for RstProjector {
             }
             out.push(format!("{text} ::\n"));
         }
+        // An image's directive keeps the lines that say what they said.
+        out.extend(image::respelled(replaced, blocks));
         // A link that named a target goes on doing so.
         let named = named_links(replaced);
         if !named.is_empty() {
@@ -142,7 +159,37 @@ enum Source {
     Rst,
 }
 
-fn write(tree: &Tree, source: &str, from: Source) -> String {
+/// The images that `text` begins with a list of, each with the list's first
+/// line before it, and what follows the list.
+fn declared_images(text: &str) -> Option<(Vec<String>, &str)> {
+    if !text.starts_with(image::LIST) {
+        return None;
+    }
+    let cst = crate::parse(text);
+    let raw = |node: &crate::SyntaxNode| -> String {
+        let at = node.text_range();
+        dedented(text, at.start().into(), at.end().into(), None)
+    };
+    let listed = image::listed(&cst.children().next()?, &raw);
+    let end = usize::from(listed.last()?.text_range().end());
+    let mut out = Vec::new();
+    let mut entry = String::new();
+    for node in listed {
+        entry.push_str(&raw(&node));
+        if node.kind() == crate::SyntaxKind::COMMENT {
+            entry.push('\n');
+        } else {
+            out.push(format!("{}\n\n{}", image::LIST, std::mem::take(&mut entry)));
+        }
+    }
+    let rest = &text[end..];
+    let rest = rest
+        .strip_prefix('\n')
+        .or_else(|| rest.strip_prefix("\r\n"));
+    Some((out, rest.unwrap_or(&text[end..])))
+}
+
+fn write(tree: &Tree, source: &str, from: Source, substitutions: &[String]) -> String {
     let mut projector = Projector {
         tree,
         source,
@@ -153,7 +200,12 @@ fn write(tree: &Tree, source: &str, from: Source) -> String {
         carried: Vec::new(),
         names: tree.link_names(),
         commented: Vec::new(),
+        substitutions: Vec::new(),
+        definitions: Vec::new(),
+        images: Vec::new(),
+        in_line: None,
     };
+    projector.know_substitutions(substitutions);
     projector.commented = tree
         .preorder()
         .into_iter()
@@ -178,6 +230,13 @@ fn write(tree: &Tree, source: &str, from: Source) -> String {
     }
     if projector.uses_nest_role {
         head.push(carrier::role_declaration("nest"));
+    }
+    if !projector.images.is_empty() {
+        if !head.is_empty() {
+            head.push(String::new());
+        }
+        head.extend([image::LIST.to_owned(), String::new()]);
+        head.append(&mut projector.images);
     }
     if !head.is_empty() {
         head.push(String::new());
@@ -335,6 +394,16 @@ struct Projector<'a> {
     /// The keys of those that only a comment can define, which docutils
     /// doesn't read.
     commented: Vec<String>,
+    /// The names of substitutions there are, with the images that Ω reads some
+    /// of them as, the ones written here included.
+    substitutions: Vec<(String, Option<Picture>)>,
+    /// The definitions of `substitutions`, to read a part of the text by.
+    definitions: Vec<String>,
+    /// The lines of the list of definitions that this text begins with.
+    images: Vec<String>,
+    /// The paragraph that has to be a line of text, even if it is only an
+    /// image: one with a checkbox before it.
+    in_line: Option<NodeId>,
 }
 
 /// Whether `:math:` can hold `source` so that it reads back as the same text:
@@ -370,6 +439,7 @@ fn is_inline(kind: &Kind) -> bool {
             | Kind::Strong
             | Kind::InlineCode
             | Kind::Link
+            | Kind::Image
     )
 }
 
@@ -642,7 +712,10 @@ impl Projector<'_> {
         let node = self.tree.node(id);
         let children = node.children.clone();
         match &node.kind {
-            Kind::Paragraph => self.paragraph(&children),
+            Kind::Paragraph => match self.image_block(id) {
+                Some(lines) => (lines, Prev::Other),
+                None => self.paragraph(&children),
+            },
             Kind::Section { .. } => self.section(id, ctx),
             Kind::BlockQuote => {
                 let mut lines = self.blocks(
@@ -811,6 +884,9 @@ impl Projector<'_> {
         let mut rendered: Vec<(String, Vec<String>)> = Vec::new();
         for (&item, marker) in items.iter().zip(markers) {
             let children = self.tree.node(item).children.clone();
+            if tasks {
+                self.in_line = children.first().copied();
+            }
             let mut lines = self.blocks(
                 &children,
                 Ctx {
@@ -1029,7 +1105,9 @@ impl Projector<'_> {
     /// Whether `lines` are read as the block `id` and nothing else.
     fn reads_back(&self, id: NodeId, lines: &[String]) -> bool {
         let text = lines.join("\n") + "\n";
-        let tree = omega_core::Embed::embed(&crate::Rst, &text);
+        let names = [&self.names[..], &self.definitions[..]].concat();
+        let embedder = &crate::Rst;
+        let tree = Among { embedder, names }.embed(&text);
         matches!(tree.node(tree.root()).children[..], [only]
             if tree.semantic_subtree(&text, only) == self.tree.semantic_subtree(self.source, id))
     }
@@ -1240,6 +1318,7 @@ impl Projector<'_> {
                         ));
                     }
                 }
+                Kind::Image => self.image(&mut out, id, None),
                 Kind::Link => self.link(&mut out, id),
                 Kind::Opaque { format, kind } => {
                     let raw = self.tree.raw(id, self.source).into_owned();
@@ -1291,6 +1370,7 @@ impl Projector<'_> {
             Kind::Text | Kind::InlineCode => self.attr(id, "value").unwrap_or("").to_owned(),
             Kind::Math => self.attr(id, "source").unwrap_or("").to_owned(),
             Kind::HardBreak => "\n".to_owned(),
+            Kind::Image => self.attr(id, "alt").unwrap_or("").to_owned(),
             Kind::Opaque { .. } => self.tree.raw(id, self.source).into_owned(),
             _ => node.children.iter().map(|&c| self.plain(c)).collect(),
         }
@@ -1374,6 +1454,14 @@ impl Projector<'_> {
                 let title = self.attr(id, "title").map(str::to_owned);
                 let attributes = self.attr(id, "attributes").map(str::to_owned);
                 Frag::Link(target.to_owned(), title, attributes, kids(self)?)
+            }
+            Kind::Image => {
+                let leads =
+                    node.attrs.contains_key("target") || node.attrs.contains_key("reference");
+                Frag::Image(leads.then(|| {
+                    let attrs = node.attrs.iter();
+                    attrs.map(|(k, v)| (k.clone(), v.clone())).collect()
+                })?)
             }
             Kind::Math => Frag::Math {
                 source: self.attr(id, "source")?.to_owned(),
@@ -1556,7 +1644,130 @@ impl Projector<'_> {
         }
     }
 
+    /// Take in the substitutions of the document, and those among the blocks to
+    /// be written.
+    fn know_substitutions(&mut self, document: &[String]) {
+        let mut texts: Vec<String> = document.to_vec();
+        for id in self.tree.preorder() {
+            if let Kind::Opaque {
+                format: "rst",
+                kind,
+            } = &self.tree.node(id).kind
+            {
+                let raw = self.tree.raw(id, self.source);
+                if kind == "SUBSTITUTION_DEFINITION" {
+                    texts.push(raw.into_owned());
+                } else if raw.contains(".. |") {
+                    let within = raw.match_indices(".. |").filter_map(|(at, _)| {
+                        let (name, _) = image::defined(&raw[at..])?;
+                        Some(format!(".. |{name}|"))
+                    });
+                    texts.extend(within);
+                }
+            }
+        }
+        for text in texts {
+            let read = image::definition(&text);
+            let name = match &read {
+                Some((name, _)) => name.clone(),
+                None => match image::defined(&text) {
+                    Some((name, _)) => name,
+                    None => continue,
+                },
+            };
+            let picture = read.map(|(_, picture)| picture);
+            match self.substitutions.iter_mut().find(|(n, _)| *n == name) {
+                // Two that differ are an error to docutils.
+                Some((_, had)) if *had != picture => *had = None,
+                Some(_) => {}
+                None => {
+                    self.substitutions.push((name, picture));
+                    self.definitions.push(text);
+                }
+            }
+        }
+    }
+
+    /// The paragraph `id` as a directive, if it is only an image, and one that a
+    /// directive can say.
+    fn image_block(&mut self, id: NodeId) -> Option<Vec<String>> {
+        let image = self.tree.sole_image(id)?;
+        if self.in_line == Some(id) {
+            return None;
+        }
+        let only = self.tree.node(id).children[0];
+        let picture = Picture::of(self.tree, image, (only != image).then_some(only))?;
+        let address = self.address_of(&picture);
+        let places = if picture.attrs.contains_key("caption") {
+            &[Place::Figure, Place::Block][..]
+        } else {
+            &[Place::Block]
+        };
+        // An alignment that only an image in a line of text has.
+        let align = picture.attrs.get("align");
+        if align.is_some_and(|value| ["top", "middle", "bottom"].contains(&value.as_str())) {
+            return None;
+        }
+        places
+            .iter()
+            .find_map(|&place| picture.lines(place, "", address.as_deref()))
+    }
+
+    fn address_of(&self, picture: &Picture) -> Option<String> {
+        let name = picture.attrs.get("reference")?;
+        self.tree.address_of(name)
+    }
+
+    /// The image `id` in a line of text, `link` being the link that shows it and
+    /// nothing else: a reference to a substitution. A carrier where no
+    /// definition says it.
+    fn image(&mut self, out: &mut Vec<Piece>, id: NodeId, link: Option<NodeId>) {
+        let picture = Picture::of(self.tree, id, link);
+        if let Some(name) = picture.and_then(|picture| self.substitution(&picture)) {
+            out.push(Piece::Markup(format!("|{name}|"), None));
+            return;
+        }
+        let whole = link.unwrap_or(id);
+        if let Some(frag) = self.fragment(whole) {
+            self.carry(out, whole, frag);
+        }
+    }
+
+    /// The name of a substitution that is `picture`: one that is there, or a new
+    /// one in the list.
+    fn substitution(&mut self, picture: &Picture) -> Option<String> {
+        let same = |(_, had): &&(String, Option<Picture>)| had.as_ref() == Some(picture);
+        if let Some((name, _)) = self.substitutions.iter().find(same) {
+            return Some(name.clone());
+        }
+        let address = self.address_of(picture);
+        let names = picture.names(address.as_deref());
+        let first = names.first()?.clone();
+        // docutils also finds a name whatever its letter case.
+        let taken = |name: &String| {
+            let mut all = self.substitutions.iter();
+            all.any(|(n, _)| n.to_lowercase() == name.to_lowercase())
+        };
+        let numbered = (2..).map(|n| format!("{first} {n}"));
+        let name = names
+            .into_iter()
+            .chain(numbered)
+            .find(|name| !taken(name))?;
+        let lines = picture.lines(Place::Definition, &name, address.as_deref())?;
+        self.definitions.push(lines.join("\n"));
+        self.images.extend(lines);
+        self.substitutions
+            .push((name.clone(), Some(picture.clone())));
+        Some(name)
+    }
+
     fn link(&mut self, out: &mut Vec<Piece>, id: NodeId) {
+        if let [only] = self.tree.node(id).children[..]
+            && self.tree.node(only).kind == Kind::Image
+        {
+            self.image(out, only, Some(id));
+            return;
+        }
         if self.nested(out, id) {
             return;
         }

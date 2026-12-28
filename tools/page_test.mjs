@@ -1284,6 +1284,17 @@ test('the preview shows an admonition with its kind or its title, and a title is
   await serverText(port, ADMONITIONS.replace('By the way', 'Also'), 'the title');
 }, ADMONITIONS, 'doc.rst');
 
+const IMAGES = '![A window](win.png)\n\nSee [![b](b.svg)](http://x.test) and ![g](g.png)<!-- omega:image width="3" -->.\n';
+
+test('the preview shows an image as its text, and fetches nothing for it', async ({ port }) => {
+  await loadPage(port);
+  await evaluate(`document.getElementById('v-preview').click()`);
+  await waitFor('the images', () => evaluate(`document.querySelectorAll('#rendered .image').length === 3`));
+  const said = await evaluate(`[...document.querySelectorAll('#rendered p')].map(p => p.textContent)`);
+  assert(JSON.stringify(said) === '["A window","See b and g."]', `what they say, got ${JSON.stringify(said)}`);
+  assert(await evaluate(`document.querySelector('#rendered a > .image').textContent === 'b' && !document.querySelector('#rendered img')`), 'the badge is in its link, and nothing is an img');
+}, IMAGES, 'doc.md');
+
 function assert(ok, message) { if (!ok) throw new Error(message); }
 
 // ---- run ----

@@ -20,8 +20,8 @@ use omega_rst::{Rst, RstProjector};
 /// Constructs that Markdown carries from rST, each with indentation of its
 /// own on some line.
 const RST: &[(&str, &str)] = &[
-    ("image", ".. image:: gnu.png\n   :width: 40"),
-    ("image-deep", ".. image:: gnu.png\n        :width: 40"),
+    ("image", ".. image:: gnu.png\n   :name: 40"),
+    ("image-deep", ".. image:: gnu.png\n        :name: 40"),
     (
         "code",
         ".. code-block:: python\n\n   def f():\n       return 1\n\n   print(f())",

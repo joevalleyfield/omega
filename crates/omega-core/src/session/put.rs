@@ -531,9 +531,18 @@ impl<E: Embed> Session<E> {
         );
 
         let outer = self.bullet_lists_around(self.tree.parent(target));
-        let replaced = &self.source[self.tree.node(target).extent()];
+        // The old text as it would stand outside its container.
+        let cont = self.continuation(&[target]);
+        let replaced: String = self.source[self.tree.node(target).extent()]
+            .split_inclusive('\n')
+            .enumerate()
+            .map(|(n, line)| {
+                let bare = line.strip_prefix(cont.as_str()).filter(|_| n > 0);
+                bare.unwrap_or(line)
+            })
+            .collect();
         let (texts, notes): (Vec<String>, Vec<Option<String>>) = self
-            .bodies(outer, &new.body, replaced, native)
+            .bodies(outer, &new.body, &replaced, native)
             .iter()
             .flat_map(|(body, note)| {
                 self.replacements(target, body)
@@ -699,7 +708,10 @@ impl<E: Embed> Session<E> {
         meaning: Vec<Row>,
         native: &dyn Project,
     ) -> Result<Translated, PutError> {
-        let text = ensure_newline(&native.project(alone, content));
+        let mut known = alone.clone();
+        known.know_definitions(&self.tree);
+        let text = native.project_into(&known, content, self.tree.substitutions());
+        let text = ensure_newline(&text);
         let again =
             lock::strict(&self.among(&self.embedder), &text).ok_or(PutError::Untranslatable)?;
         if meaning_of(&again, &text) != meaning {
@@ -708,7 +720,7 @@ impl<E: Embed> Session<E> {
         let (declarations, body) = native.declarations(&text);
         Ok(Translated {
             meaning,
-            declarations: declarations.into_iter().map(str::to_owned).collect(),
+            declarations,
             body: self.in_document_endings(body.to_owned()),
         })
     }
@@ -1053,11 +1065,40 @@ impl<E: Embed> Session<E> {
     }
 
     /// `text` with each of `declarations` that the document doesn't already
-    /// make before byte `before` added at its start.
-    pub(super) fn declared(&self, text: String, declarations: &[String], before: usize) -> String {
+    /// make before byte `before` added at its start, or in the list it belongs
+    /// in ([`Project::declarations`]).
+    pub(super) fn declared(
+        &self,
+        mut text: String,
+        declarations: &[String],
+        before: usize,
+    ) -> String {
+        let listed = declarations.iter().filter_map(|d| d.split_once("\n\n"));
+        let mut lists: Vec<(&str, String)> = Vec::new();
+        for (list, entry) in listed {
+            match lists.iter_mut().find(|(l, _)| *l == list) {
+                Some((_, entries)) => *entries += &format!("{entry}\n"),
+                None => lists.push((list, format!("{entry}\n"))),
+            }
+        }
+        for (list, entries) in lists {
+            // Only a list of the document's own text, not a line that says so
+            // inside a block.
+            let mut at = 0;
+            let place = text.split_inclusive('\n').find_map(|line| {
+                at += line.len();
+                let blank = text[at..].split_inclusive('\n').next()?;
+                (line.trim_end() == list && blank.trim().is_empty()).then(|| at + blank.len())
+            });
+            text = match place {
+                Some(at) => format!("{}{entries}{}", &text[..at], &text[at..]),
+                None => format!("{list}\n\n{entries}\n{text}"),
+            };
+        }
         let made = &self.source[..line_start(self.source.as_bytes(), before)];
         let missing: String = declarations
             .iter()
+            .filter(|d| !d.contains("\n\n"))
             .filter(|d| !made.lines().any(|line| line == d.as_str()))
             .map(|d| format!("{d}\n"))
             .collect();

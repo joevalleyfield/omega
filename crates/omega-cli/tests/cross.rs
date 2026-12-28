@@ -189,17 +189,17 @@ fn images_references_and_math_inside_markup_cross_through_rst_as_a_carrier() {
         for flavor in FLAVORS {
             let (rst, _) = there_and_back(markdown, flavor);
             // Footnotes and dollar math aren't read in every flavor; where
-            // the markup holds only text there is nothing to carry.
+            // the markup holds only text there is nothing to carry. An image
+            // that is all of a link has rST's own form (README, "Images").
             if markdown.contains("![") {
-                assert!(rst.contains(":omega-nest:`INLINE "), "{rst}");
+                let native = markdown.contains("[![");
+                let carried = rst.contains(":omega-nest:`INLINE ");
+                assert_eq!(carried, !native, "{rst}");
             }
         }
     }
     let (rst, back) = there_and_back("[![build](b.svg)](/ci)\n", Flavor::Gfm);
-    assert!(
-        rst.contains("<a href=\"/ci\"><md kind=\"IMAGE_LINK\">![build](b.svg)</md></a>"),
-        "{rst}"
-    );
+    assert_eq!(rst, ".. image:: b.svg\n   :alt: build\n   :target: /ci\n");
     assert_eq!(back, "[![build](b.svg)](/ci)\n");
 }
 
