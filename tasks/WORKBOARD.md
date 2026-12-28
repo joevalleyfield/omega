@@ -988,7 +988,6 @@ Markdown round trips).
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
 - **[`261226-names-that-lead-into-the-document`]** In a Markdown view such a link is a working link with readable text, and the document comes back the same.
-- **[`261227-server-end-tests-hang`]** A server that doesn't end fails its test with a message that says so, within a bounded time, and leaves no process behind.
 <!-- WORKBOARD:NOW:END -->
 
 ## 1. Relationship Tree
@@ -1022,7 +1021,6 @@ Markdown round trips).
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
   - `261226-names-that-lead-into-the-document`: In a Markdown view such a link is a working link with readable text, and the document comes back the same. (depends on `261226-named-links-as-structure`; related `261218-asciidoc-third-format`)
-  - `261227-server-end-tests-hang`: A server that doesn't end fails its test with a message that says so, within a bounded time, and leaves no process behind. (related `261129-test-run-time`, `261018-block-view-skeleton`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
 ## 2. Inbox
@@ -1035,6 +1033,7 @@ Markdown round trips).
 
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261228-images-as-structure`]** All 2026-12-28; "before" is commit 7d060e6c over the same files. The comparisons are throwaway scripts unless a tool is 
+- **[`261227-server-end-tests-hang`]** A server that doesn't end fails its test with a message that says so, within a bounded time, and leaves no process behind.
 - **[`261227-markdown-heading-links-follow-rename`]** - Law or property test: for a rename in each flavor, every same-file link that led to a heading before leads to the same
 - **[`261227-admonitions-as-structure`]** All 2026-12-27; "before" is commit 89d7b57b over the same files. The comparisons are throwaway scripts unless a tool is 
 - **[`261226-tables-as-structure`]** 2026-12-26. "Before" is commit 9aab559f; both binaries read the same files: this repository's 195 Markdown files as they
@@ -1043,5 +1042,4 @@ Markdown round trips).
 - **[`261225-view-asciidoc`]** - Tests: `crates/omega-cli/tests/view_adoc.rs` (native constructs in both views; an opaque in a sentence, over lines and
 - **[`261224-views-drop-list-spacing-and-link-names`]** A list keeps its spacing, and a link whose name is used keeps its name, both across a view and back and through a write.
 - **[`261224-three-way-merge`]** *Observed*, 2026-12-24, `merge3`, `save-view --base` and `merge-driver`:
-- **[`261224-settle-conflicts-in-block-view`]** *Observed*, 2026-12-24:
 <!-- WORKBOARD:CLOSED:END -->

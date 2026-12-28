@@ -8,7 +8,13 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// How long a server may take to start, to answer or to end. It takes well
+/// under a second; the rest is for a busy machine.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 const DOC: &str = "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n";
 
@@ -24,14 +30,15 @@ impl Server {
     }
 
     fn start_with(name: &str, text: &str, extra: &[&str]) -> Server {
-        Server::start_by(name, text, extra, |_| {})
+        Server::start_by(name, text, extra, || {
+            Command::new(env!("CARGO_BIN_EXE_omega-block-view"))
+        })
     }
 
-    /// As [`Server::start_with`], with `set_up` applied to the server's
-    /// command before it is started.
-    fn start_by(name: &str, text: &str, extra: &[&str], set_up: impl Fn(&mut Command)) -> Server {
+    /// As [`Server::start_with`], started by the command that `program` gives,
+    /// to which the server's arguments are added.
+    fn start_by(name: &str, text: &str, extra: &[&str], program: impl Fn() -> Command) -> Server {
         let file = std::env::temp_dir().join(format!("omega-wire-{}-{name}", std::process::id()));
-        std::fs::write(&file, text).unwrap();
         // A port found free by binding to 0 can be taken before the server
         // binds it, when tests run in parallel, so try a few times.
         for _ in 0..5 {
@@ -40,7 +47,8 @@ impl Server {
                 .local_addr()
                 .unwrap()
                 .port();
-            let mut command = Command::new(env!("CARGO_BIN_EXE_omega-block-view"));
+            std::fs::write(&file, text).unwrap();
+            let mut command = program();
             // The binary is built with `omega-md`'s `test-failures` feature:
             // these marks make a block holding `- - ` fail to read, so the
             // locked-block tests rest on a mark and not on a parser bug.
@@ -53,19 +61,58 @@ impl Server {
                 .args(["--port", &port.to_string()])
                 .args(extra)
                 .stdout(Stdio::piped());
-            set_up(&mut command);
-            let mut child = command.spawn().unwrap();
-            // The server prints one line once it is listening.
-            let mut line = String::new();
-            BufReader::new(child.stdout.take().unwrap())
-                .read_line(&mut line)
-                .unwrap();
-            if line.starts_with("serving") {
-                return Server { child, port, file };
+            // Dropping it kills the server and removes the file.
+            let mut server = Server {
+                child: command.spawn().unwrap(),
+                port,
+                file: file.clone(),
+            };
+            if server.first_line().starts_with("serving") {
+                return server;
             }
-            let _ = child.wait();
         }
         panic!("the server did not start");
+    }
+
+    /// The line the server prints once it is listening, or nothing if it ended
+    /// first.
+    fn first_line(&mut self) -> String {
+        let output: ChildStdout = self.child.stdout.take().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        // A read of a pipe has no time limit, so another thread does it. It
+        // ends with the server, which a panic here kills.
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let read = BufReader::new(output).read_line(&mut line);
+            let _ = sender.send(read.map(|_| line));
+        });
+        match receiver.recv_timeout(PATIENCE) {
+            Ok(line) => line.unwrap(),
+            Err(_) => panic!("the server printed nothing in {PATIENCE:?}"),
+        }
+    }
+
+    /// Wait for the server to end after `cause`. One that doesn't is killed,
+    /// and the test fails.
+    #[cfg(unix)]
+    fn ended_by(&mut self, cause: &str) -> std::process::ExitStatus {
+        self.ended_within(PATIENCE, cause)
+    }
+
+    #[cfg(unix)]
+    fn ended_within(&mut self, limit: Duration, cause: &str) -> std::process::ExitStatus {
+        let until = Instant::now() + limit;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            if Instant::now() > until {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                panic!("the server was still running {limit:?} after {cause}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn request(&self, method: &str, target: &str, body: &str) -> String {
@@ -76,6 +123,8 @@ impl Server {
     /// A request with exactly these header lines (and `Content-Length`).
     fn request_with(&self, headers: &[String], method: &str, target: &str, body: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        stream.set_write_timeout(Some(PATIENCE)).unwrap();
         let headers: String = headers.iter().map(|h| format!("{h}\r\n")).collect();
         write!(
             stream,
@@ -84,7 +133,9 @@ impl Server {
         )
         .unwrap();
         let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
+        stream
+            .read_to_string(&mut response)
+            .unwrap_or_else(|e| panic!("no whole answer to {method} {target}: {e}"));
         response
     }
 
@@ -1166,7 +1217,7 @@ fn wait_for_run(server: &Server) -> String {
         if reply.contains("\"running\":false") {
             return reply;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
     }
     panic!("the send command did not finish");
 }
@@ -1209,7 +1260,7 @@ fn the_commands_output_is_a_preview_until_it_ends() {
         if reply.contains("\"running\":false") {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(seen, ["one", "two"]);
     let after = wait_for_run(&server);
@@ -1506,11 +1557,11 @@ fn cancel_stops_the_running_command_and_its_children() {
         if up.exists() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
     }
     assert!(up.exists(), "the command did not start");
     // Let `touch` exit, so the shell is only waiting.
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(200));
     let cancelled = server.request("POST", "/cancel", "");
     assert!(ok(&cancelled), "{cancelled}");
     let twice = server.request("POST", "/cancel", "");
@@ -1535,7 +1586,7 @@ fn cancels_delayed_kill_leaves_a_later_run_alone() {
     wait_for_run(&server);
     assert!(ok(&server.request("POST", "/send", "")));
     // Past the ten seconds after which the first run would have been killed.
-    std::thread::sleep(std::time::Duration::from_millis(10_800));
+    std::thread::sleep(Duration::from_millis(10_800));
     let reply = server.request("POST", "/follow", "");
     assert!(reply.contains("\"running\":true"), "{reply}");
     assert!(ok(&server.request("POST", "/cancel", "")));
@@ -1548,7 +1599,6 @@ fn cancels_delayed_kill_leaves_a_later_run_alone() {
 mod server_end {
     use super::*;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
-    use std::time::{Duration, Instant};
 
     const INT: i32 = 2;
     const KILL: i32 = 9;
@@ -1601,12 +1651,39 @@ mod server_end {
         PathBuf::from(format!("{}.{suffix}", server.file.display()))
     }
 
-    /// A server leading a process group of its own, as one started from a
-    /// terminal does.
+    /// The server's command, leading a process group of its own and ending on
+    /// SIGINT, as one started from a terminal does.
+    ///
+    /// A shell without job control starts `cargo test &` with SIGINT ignored,
+    /// and the server would inherit that and go on, as documented. A shell
+    /// can't undo it (POSIX), nor can the standard library, so Perl does.
+    fn from_a_terminal() -> Command {
+        let mut perl = Command::new("perl");
+        perl.args([
+            "-e",
+            "$SIG{INT} = 'DEFAULT'; exec { $ARGV[0] } @ARGV or die",
+        ])
+        .arg(env!("CARGO_BIN_EXE_omega-block-view"))
+        .process_group(0);
+        perl
+    }
+
+    /// The server's command, started with `signal` ignored: SIGHUP as `nohup`
+    /// does, SIGINT as a shell does for `&`.
+    fn ignoring(signal: &str) -> Command {
+        let mut sh = Command::new("sh");
+        sh.args(["-c", &format!("trap '' {signal}; exec \"$0\" \"$@\"")])
+            .arg(env!("CARGO_BIN_EXE_omega-block-view"))
+            .process_group(0);
+        sh
+    }
+
     fn start(name: &str, command: &str) -> Server {
-        let server = Server::start_by(name, DOC, &["--send-command", command], |server| {
-            server.process_group(0);
-        });
+        start_by(name, command, from_a_terminal)
+    }
+
+    fn start_by(name: &str, command: &str, program: impl Fn() -> Command) -> Server {
+        let server = Server::start_by(name, DOC, &["--send-command", command], program);
         for suffix in ["up", "term", "late", "pid"] {
             let _ = std::fs::remove_file(beside(&server, suffix));
         }
@@ -1649,7 +1726,7 @@ mod server_end {
             let sign = if whole_group { "-" } else { "" };
             let began = Instant::now();
             assert!(kill(signal, &format!("{sign}{}", server.child.id())));
-            let status = server.child.wait().unwrap();
+            let status = server.ended_by(&format!("SIG{signal}"));
             // It ends at once, by the signal.
             assert_eq!(status.signal(), Some(number), "{name}: {status}");
             assert!(began.elapsed() < Duration::from_secs(3), "{name}");
@@ -1671,7 +1748,7 @@ mod server_end {
         let mut server = start("end-stubborn.md", command);
         let run = send_and_wait_until_up(&server);
         assert!(kill("INT", &format!("-{}", server.child.id())));
-        server.child.wait().unwrap();
+        server.ended_by("SIGINT");
         // A second Ctrl-C has no server to reach, and doesn't reach the run.
         kill("INT", &format!("-{}", server.child.id()));
         std::thread::sleep(Duration::from_secs(8));
@@ -1691,7 +1768,7 @@ mod server_end {
             assert!(ok(&server.request("POST", "/send", "")));
             std::thread::sleep(Duration::from_millis(wait));
             assert!(kill("TERM", &server.child.id().to_string()));
-            server.child.wait().unwrap();
+            server.ended_by("SIGTERM");
             servers.push((wait, server));
         }
         std::thread::sleep(Duration::from_millis(2500));
@@ -1718,7 +1795,7 @@ mod server_end {
         let left = std::fs::read_to_string(beside(&server, "pid")).unwrap();
         let left = left.trim();
         assert!(kill("TERM", &server.child.id().to_string()));
-        server.child.wait().unwrap();
+        server.ended_by("SIGTERM");
         std::thread::sleep(Duration::from_millis(1500));
         let alive = kill("0", left);
         kill("KILL", left);
@@ -1728,40 +1805,32 @@ mod server_end {
 
     #[test]
     fn a_signal_the_server_was_started_ignoring_ends_neither_it_nor_the_run() {
-        // As `nohup` does: the server is started with SIGHUP ignored.
-        let command = "echo $$ > \"$1.up\"; sleep 30";
-        let file = std::env::temp_dir().join(format!("omega-wire-{}-nohup.md", std::process::id()));
-        std::fs::write(&file, DOC).unwrap();
-        let mut child = Command::new("sh")
-            .args(["-c", "trap '' HUP; exec \"$0\" \"$@\""])
-            .arg(env!("CARGO_BIN_EXE_omega-block-view"))
-            .arg(&file)
-            .args(["--port", "0", "--send-command", command])
-            .stdout(Stdio::piped())
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let port = line
-            .trim()
-            .trim_end_matches('/')
-            .rsplit(':')
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
-        let mut server = Server { child, port, file };
-        let _ = std::fs::remove_file(beside(&server, "up"));
-        let run = send_and_wait_until_up(&server);
-        assert!(kill("HUP", &format!("-{}", server.child.id())));
-        std::thread::sleep(Duration::from_millis(1500));
-        assert!(server.child.try_wait().unwrap().is_none(), "server ended");
-        assert!(run.alive(), "the run ended");
-        assert!(server.get("/state").contains("\"format\":\"md\""));
-        let _ = std::fs::remove_file(beside(&server, "up"));
+        for signal in ["HUP", "INT"] {
+            let command = "echo $$ > \"$1.up\"; sleep 30";
+            let name = format!("end-ignoring-{signal}.md");
+            let mut server = start_by(&name, command, || ignoring(signal));
+            let run = send_and_wait_until_up(&server);
+            assert!(kill(signal, &format!("-{}", server.child.id())));
+            std::thread::sleep(Duration::from_millis(1500));
+            let ended = server.child.try_wait().unwrap();
+            assert!(ended.is_none(), "SIG{signal}: server ended");
+            assert!(run.alive(), "SIG{signal}: the run ended");
+            assert!(server.get("/state").contains("\"format\":\"md\""));
+            let _ = std::fs::remove_file(beside(&server, "up"));
+        }
+    }
+
+    #[test]
+    fn a_server_that_goes_on_fails_its_test_and_is_killed() {
+        let mut server = start("end-never.md", "true");
+        let pid = server.child.id().to_string();
+        let wait = std::panic::AssertUnwindSafe(|| {
+            server.ended_within(Duration::from_millis(100), "nothing");
+        });
+        let failure = std::panic::catch_unwind(wait).unwrap_err();
+        let said = failure.downcast_ref::<String>().unwrap();
+        assert_eq!(said, "the server was still running 100ms after nothing");
+        assert!(!kill("0", &pid), "it is still there");
     }
 
     #[test]
@@ -1770,8 +1839,10 @@ mod server_end {
             "end-stdin.md",
             DOC,
             &["--send-command", "echo \"read [$(cat)]\" >&2"],
-            |server| {
+            || {
+                let mut server = Command::new(env!("CARGO_BIN_EXE_omega-block-view"));
                 server.stdin(Stdio::piped());
+                server
             },
         );
         let mut stdin = server.child.stdin.take().unwrap();

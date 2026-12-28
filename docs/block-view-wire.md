@@ -388,9 +388,9 @@ starts. It follows that:
 - the server ends as it did before, at once, with the exit status of the signal,
   whether or not a run is going. It doesn't wait for the run, which can take up
   to ten more seconds to go. A second Ctrl-C doesn't shorten that;
-- a signal that the server was started ignoring (SIGHUP under `nohup`) ends
-  neither the server nor the run, and the command's signal handling is what it
-  was;
+- a signal that the server was started ignoring (SIGHUP under `nohup`, SIGINT
+  when a script starts it with `&`) ends neither the server nor the run, and
+  the command's signal handling is what it was;
 - the run is also stopped when the server ends in another way, including
   SIGKILL or a crash;
 - if the server is stopped after Cancel and before the run has gone, the group
