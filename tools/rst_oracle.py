@@ -9,9 +9,11 @@ omega-rst CST holds (see ``tasks/open/261011-omega-rst-parser.md``):
 
 - docutils' parser runs **without transforms**, so substitutions,
   footnote numbering and reference resolution (semantic work) don't happen.
-- **Every directive is opaque**: directive lookup is replaced so any
-  directive, known or not, becomes one ``directive`` node whose content isn't
-  parsed, matching omega-rst until a directive is specifically supported.
+- **Every directive is opaque but the admonitions**: directive lookup is
+  replaced so any other directive, known or not, becomes one ``directive`` node
+  whose content isn't parsed, matching omega-rst until a directive is
+  specifically supported. An admonition becomes one that holds its title and
+  its blocks (``tasks/closed/261227-admonitions-as-structure.md``).
   This also means ``.. include::`` doesn't pull in other files.
 - **Sections are flattened**: a section contributes a ``section_title`` at
   its own depth and its children are hoisted to that depth, matching the
@@ -56,6 +58,7 @@ sys.path.insert(0, str(ROOT / "third_party" / "docutils"))
 from docutils import frontend, nodes, utils  # noqa: E402
 from docutils.parsers import rst  # noqa: E402
 from docutils.parsers.rst import Directive, directives, roles, states  # noqa: E402
+from docutils.parsers.rst.directives import admonitions  # noqa: E402
 
 
 class directive(nodes.Element):  # noqa: N801 (docutils names nodes in lowercase)
@@ -86,13 +89,81 @@ class OpaqueDirective(Directive):
         return [directive(name=self.name)]
 
 
+ADMONITIONS = {
+    cls.__name__.lower(): cls
+    for cls in (
+        admonitions.Admonition, admonitions.Attention, admonitions.Caution,
+        admonitions.Danger, admonitions.Error, admonitions.Hint,
+        admonitions.Important, admonitions.Note, admonitions.Tip,
+        admonitions.Warning,
+    )
+}
+"""docutils' own admonition directives, the ones whose content omega-rst reads."""
+
+
+def read_admonition(cls):
+    """Subclass of an admonition directive that leaves out what Ω doesn't read.
+
+    The result is the opaque stand-in, holding the title and blocks that
+    docutils parsed; it is empty where Ω keeps the directive whole (README,
+    "Admonitions").
+
+    :param cls: one of docutils' admonition directives.
+    :returns: the directive class.
+    """
+
+    class ReadAdmonition(cls):
+        def run(self):
+            """Return the stand-in with what docutils parsed, or empty."""
+            kind = self.options.get("class", [])
+            titled = cls is admonitions.Admonition
+            read = not self.options or (
+                titled
+                and list(self.options) == ["class"]
+                and len(kind) == 1
+                and kind[0] in ADMONITIONS
+                and kind[0] != "admonition"
+            )
+            out = directive(name=self.name)
+            if not (read and self.content):
+                return [out]
+            if titled and not "".join(self.arguments).replace("\\", "").strip():
+                return [out]
+            [parsed] = super().run()
+            out["admonition"] = kind[0] if titled and kind else self.name.lower()
+            out.extend(parsed.children)
+            return [out]
+
+    return ReadAdmonition
+
+
 def opaque_lookup(directive_name, language_module, document):
-    """Directive lookup that makes every directive opaque.
+    """Directive lookup that makes every directive opaque but the admonitions.
 
     :returns: the directive class and no messages.
     :rtype: tuple
     """
-    return OpaqueDirective, []
+    cls = ADMONITIONS.get(directive_name.lower())
+    return (read_admonition(cls) if cls else OpaqueDirective), []
+
+
+_run_directive = states.Body.run_directive
+
+
+def run_directive_or_opaque(self, cls, match, type_name, option_presets):
+    """``Body.run_directive``, with a directive docutils refuses kept opaque.
+
+    :returns: nodes and whether a blank line follows, as docutils returns.
+    :rtype: tuple
+    """
+    result, blank_finish = _run_directive(self, cls, match, type_name, option_presets)
+    refused = result and all(isinstance(n, nodes.system_message) for n in result)
+    if refused and not isinstance(self, states.SubstitutionDef):
+        return [directive(name=type_name)], blank_finish
+    return result, blank_finish
+
+
+states.Body.run_directive = run_directive_or_opaque
 
 
 directives.directive = opaque_lookup
@@ -237,7 +308,7 @@ def docutils_outline(path):
                 out.append((depth, "section_title", child.line))
                 continue
             out.append((depth, child.tagname, child.line))
-            if not isinstance(child, (nodes.TextElement, nodes.table, directive)):
+            if not isinstance(child, (nodes.TextElement, nodes.table)):
                 walk(child, depth + 1)
 
     walk(docutils_tree(path.read_text(encoding="utf-8"), path), 0)
@@ -320,7 +391,7 @@ def docutils_inlines(path):
             index += 1
             if isinstance(child, nodes.TextElement):
                 out.extend(inline_entries(child, block))
-            elif not isinstance(child, (nodes.table, directive)):
+            elif not isinstance(child, nodes.table):
                 walk(child)
 
     walk(docutils_tree(path.read_text(encoding="utf-8"), path))

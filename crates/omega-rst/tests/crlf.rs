@@ -5,13 +5,13 @@ use std::path::Path;
 use omega_core::laws;
 use omega_rst::Rst;
 
-const SAMPLE: &str = "Title\n=====\n\nOne two\nthree.\n\nFour five.\n\n* a b\n* c\n  d\n\n  * e\n\n1. f\n2. g\n\n   h\n\nQuoted next.\n\n   q one\n   two\n\n.. code:: py\n\n   x = 1\n\n   y = 2\n\nLiteral::\n\n   lit\n   eral\n\n.. note::\n\n   Raw.\n\nSub\n---\n\nSix and *em\nphasis* and ``co\nde``.\n\n----\n\n.. math::\n\n   a\n\nDeep\n~~~~\n\nSeven.\n";
+const SAMPLE: &str = "Title\n=====\n\nOne two\nthree.\n\nFour five.\n\n* a b\n* c\n  d\n\n  * e\n\n1. f\n2. g\n\n   h\n\nQuoted next.\n\n   q one\n   two\n\n.. code:: py\n\n   x = 1\n\n   y = 2\n\nLiteral::\n\n   lit\n   eral\n\n.. container::\n\n   Raw.\n\nSub\n---\n\nSix and *em\nphasis* and ``co\nde``.\n\n----\n\n.. math::\n\n   a\n\nDeep\n~~~~\n\nSeven.\n";
 
 const SNIPPETS: &[&str] = &[
     "New words\nover two lines.\n",
     "* x\n* y\n",
     "::\n\n   code\n\n   more\n",
-    ".. note::\n\n   More raw.\n",
+    ".. container::\n\n   More raw.\n",
 ];
 
 #[test]

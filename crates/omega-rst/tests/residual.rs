@@ -278,6 +278,26 @@ fn a_comment_of_nothing_but_two_dots_is_a_flag_not_text() {
 }
 
 #[test]
+fn an_admonitions_own_line_is_kept_where_the_author_wrote_it_otherwise() {
+    assert_eq!(entries(".. note::\n\n   a\n"), []);
+    assert_eq!(entries(".. admonition:: T\n   :class: tip\n\n   a\n"), []);
+    assert_eq!(
+        entries(".. NOTE:: a\n"),
+        [
+            (1, Choice::DirectiveName, Value::Word("NOTE".into())),
+            (1, Choice::DirectiveSpace, Value::Layout(" ".into())),
+        ]
+    );
+    assert_eq!(
+        entries(".. note::\n  a\n"),
+        [
+            (1, Choice::DirectiveIndent, Value::Count(2)),
+            (2, Choice::DirectiveGap, Value::Count(0)),
+        ]
+    );
+}
+
+#[test]
 fn escapes_are_kept_where_the_meaning_drops_or_changes_them() {
     let found = entries("a\\*b and\\ c\n");
     assert_eq!(
@@ -365,6 +385,16 @@ fn shapes_that_used_to_be_refused_come_back() {
         ".. omega:align left none\n\n=  =\na  b\n=  =\nc  \\- d\n=  =\n",
         "- =  =\n  a  b\n  =  =\n  c  d\n  =  =\n\n      =  =\n      a  b\n      =  =\n      c  d\n         e\n      =  =\n",
         "=  =\r\na  b\r\n=  =\r\nc  d\r\n   e\r\n=  =",
+        // Admonitions: the name's case, text on the directive's line or below
+        // it, close under it or not, titles, the option, and containers.
+        ".. note:: a\n\n.. NOTE::\n   a\n\n..  Tip ::   a\n  b\n\n  c\n.. hint::\n\n\n     a\n",
+        ".. admonition:: A *b* \\- c\n   d ``e\n   f``\n\n   g\n",
+        ".. admonition::\n   T\n   :Class:  tip  \n\n\n   g\n\n\nh\n",
+        ".. admonition:: Note\n   :class: note\n\n   g\n",
+        "- .. note:: - a\n              b\n\n    c\n\n  d\n- .. tip::\n     .. note:: x\n        y\n",
+        "  .. note:: ::\n\n       code\n\n     a\n",
+        ".. note::\n\n      q\n\n   a\n\n   ..\n\n      q\n",
+        ".. warning:: a\r\n   b\r\n\r\n   c",
     ] {
         read(source);
     }
@@ -395,6 +425,7 @@ fn no_kept_value_can_hold_a_stretch_of_the_document() {
                 }
                 Value::Number(s) => s.chars().all(|c| c.is_ascii_alphanumeric() || c == '#'),
                 Value::Reference(_) => false,
+                Value::Word(s) => s.bytes().all(|b| b.is_ascii_alphabetic()),
                 Value::Border(s) => s.chars().all(|c| " |+-=".contains(c)),
             };
             assert!(fine, "{path} line {line}: {} {value}", choice.name());

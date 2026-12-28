@@ -96,7 +96,8 @@ impl Names {
                         | Md::DEFINITION_LIST
                         | Md::DEFINITION_ITEM
                         | Md::DEFINITION
-                )
+                        | Md::ALERT
+                ) || div_admonition(&n).is_some()
             });
             cst_names.push(collapsed(&decode::unescape(&label)));
             let at = (read && definition(&node).is_some()).then(|| span(&node).start);
@@ -193,8 +194,9 @@ struct Reads<'n> {
     names: &'n Names,
     /// `{…}` after a link is text, as to CommonMark and GFM.
     literal: bool,
-    /// A paragraph under an `omega:table` comment is a table.
-    marked_tables: bool,
+    /// A paragraph under an `omega:table` comment is a table, and a quote
+    /// under an `omega:admonition` one an admonition.
+    marked_blocks: bool,
     /// A link by name and a definition get the text they are written as.
     written_names: bool,
 }
@@ -219,13 +221,13 @@ impl Embed for Panache {
             let labels: Vec<String> = names.iter().cloned().chain(written).collect();
             parse_among(source, self.flavor, &labels)
         };
-        let names = Names::of(&cst, names, self.marked_tables);
+        let names = Names::of(&cst, names, self.marked_blocks);
         let mut tree = Tree::new(source.len());
         tree.set_heading_names(names.headings.clone());
         let reads = Reads {
             names: &names,
             literal: self.flavor != crate::Flavor::Pandoc,
-            marked_tables: self.marked_tables,
+            marked_blocks: self.marked_blocks,
             written_names: self.written_names,
         };
         sections(&cst, &mut tree, source.len(), reads);
@@ -467,6 +469,7 @@ fn walk_blocks(
             }
             Some(decode::Annotation::Definitions) if marked_list(&child).is_some() => continue,
             Some(decode::Annotation::Table) if marked_table(&child, reads).is_some() => continue,
+            Some(decode::Annotation::Admonition(_)) if marks_a_quote(&child, reads) => continue,
             _ => {}
         }
         let before = tree.node(parent).children.len();
@@ -664,22 +667,7 @@ fn terms(line: &SyntaxNode, item: NodeId, tree: &mut Tree, reads: Reads<'_>) {
         from = end;
         let id = tree.push(item, kind, vec![start..end]);
         inline_nodes(pieces, id, tree, true, reads);
-        on_one_line(id, tree);
-    }
-}
-
-/// Make each line break in the text under `id` a space.
-fn on_one_line(id: NodeId, tree: &mut Tree) {
-    let mut stack = tree.node(id).children.clone();
-    while let Some(at) = stack.pop() {
-        let node = tree.node(at);
-        stack.extend(&node.children);
-        if node.kind == Kind::Text
-            && let Some(value) = node.attrs.get("value").filter(|v| v.contains('\n'))
-        {
-            let value = value.replace('\n', " ");
-            tree.set_attr(at, "value", value);
-        }
+        tree.on_one_line(id);
     }
 }
 
@@ -695,7 +683,7 @@ fn marked_table(comment: &SyntaxNode, reads: Reads<'_>) -> Option<SyntaxNode> {
         .find(|n| n.kind() != Md::BLANK_LINE)
         .filter(|n| match n.kind() {
             Md::PIPE_TABLE => alignment(n, reads).is_some(),
-            Md::PARAGRAPH | Md::PLAIN => reads.marked_tables && paragraph_table(n, reads).is_some(),
+            Md::PARAGRAPH | Md::PLAIN => reads.marked_blocks && paragraph_table(n, reads).is_some(),
             _ => false,
         })
 }
@@ -918,6 +906,192 @@ fn marked_paragraph(
     true
 }
 
+/// An admonition as a quote or a div holds it (README, "Admonitions").
+struct Admonition {
+    kind: Option<&'static str>,
+    /// The paragraph or bold text that is its title or its kind's name.
+    title: Option<SyntaxNode>,
+    blocks: Vec<SyntaxNode>,
+}
+
+/// The marker of the alert `node`: `[!NOTE]`.
+fn alert_marker(node: &SyntaxNode) -> Option<String> {
+    node.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| t.kind() == Md::ALERT_MARKER)
+        .map(|t| t.text().to_owned())
+}
+
+/// The admonition that the quote `node` is: one under a comment that says so,
+/// or an alert with something in it.
+fn quote_admonition(node: &SyntaxNode, reads: Reads<'_>) -> Option<Admonition> {
+    marked_admonition(node, reads).or_else(|| {
+        let (marker, blocks) = quoted_blocks(node);
+        let kind = decode::alert_kind(&marker?);
+        (kind.is_some() && !blocks.is_empty()).then_some(Admonition {
+            kind,
+            title: None,
+            blocks,
+        })
+    })
+}
+
+/// The blocks of a quote, those of the alert it is included, with the alert's
+/// marker.
+fn quoted_blocks(quote: &SyntaxNode) -> (Option<String>, Vec<SyntaxNode>) {
+    let mut marker = None;
+    let mut blocks = Vec::new();
+    for child in quote.children() {
+        if child.kind() == Md::ALERT {
+            marker = alert_marker(&child);
+            blocks.extend(child.children());
+        } else {
+            blocks.push(child);
+        }
+    }
+    blocks.retain(|n| n.kind() != Md::BLANK_LINE);
+    (marker, blocks)
+}
+
+/// [`quote_admonition`] for a quote under an `omega:admonition` comment: the
+/// title or the kind's name in bold, and then at least one block. An alert is
+/// the one that the kind is written with.
+fn marked_admonition(node: &SyntaxNode, reads: Reads<'_>) -> Option<Admonition> {
+    if !reads.marked_blocks {
+        return None;
+    }
+    let Some(decode::Annotation::Admonition(kind)) = annotation(&previous_block(node)?) else {
+        return None;
+    };
+    let (marker, mut blocks) = quoted_blocks(node);
+    if marker.is_some_and(|marker| marker != decode::alert(kind)) || blocks.len() < 2 {
+        return None;
+    }
+    let line = blocks.remove(0);
+    if !matches!(line.kind(), Md::PARAGRAPH | Md::PLAIN) {
+        return None;
+    }
+    let strong = line.children().next()?;
+    let whole = decode::unprefixed_text(&line).trim() == decode::unprefixed_text(&strong);
+    (strong.kind() == Md::STRONG && whole && one_line(&strong)).then_some(Admonition {
+        kind,
+        title: Some(strong),
+        blocks,
+    })
+}
+
+/// Whether `comment`, an `omega:admonition` annotation, belongs to the quote
+/// after it.
+fn marks_a_quote(comment: &SyntaxNode, reads: Reads<'_>) -> bool {
+    std::iter::successors(comment.next_sibling(), SyntaxNode::next_sibling)
+        .find(|n| n.kind() != Md::BLANK_LINE)
+        .is_some_and(|n| n.kind() == Md::BLOCK_QUOTE && marked_admonition(&n, reads).is_some())
+}
+
+/// The class of the closed div `node`, if that is all its opening line says.
+fn div_class(node: &SyntaxNode) -> Option<String> {
+    let part = |kind| node.children().find(|c| c.kind() == kind);
+    part(Md::DIV_FENCE_CLOSE)?;
+    let open = part(Md::DIV_FENCE_OPEN)?;
+    let info = open.children().find(|c| c.kind() == Md::DIV_INFO)?;
+    let info = info.text().to_string();
+    let braced = info.strip_prefix('{').and_then(|i| i.strip_suffix('}'));
+    let class = match braced {
+        Some(inner) => inner.trim().strip_prefix('.')?,
+        None => info.trim(),
+    };
+    let plain = |c: char| c.is_ascii_alphanumeric();
+    class.chars().all(plain).then(|| class.to_owned())
+}
+
+/// The admonition that Pandoc's div `node` is: one with a kind, or
+/// `admonition`, as its class, whose title is in a div with the class `title`.
+fn div_admonition(node: &SyntaxNode) -> Option<Admonition> {
+    if node.kind() != Md::FENCED_DIV {
+        return None;
+    }
+    let class = div_class(node)?;
+    let kind = omega_core::ADMONITIONS.into_iter().find(|&k| k == class);
+    if kind.is_none() && class != "admonition" {
+        return None;
+    }
+    let held = |node: &SyntaxNode| -> Vec<SyntaxNode> {
+        let fence = |k| matches!(k, Md::DIV_FENCE_OPEN | Md::DIV_FENCE_CLOSE | Md::BLANK_LINE);
+        node.children().filter(|c| !fence(c.kind())).collect()
+    };
+    let mut blocks = held(node);
+    let titled = |n: &SyntaxNode| {
+        n.kind() == Md::FENCED_DIV && div_class(n).is_some_and(|class| class == "title")
+    };
+    let title = if blocks.first().is_some_and(titled) {
+        let inner = held(&blocks.remove(0));
+        let [line] = inner.as_slice() else {
+            return None;
+        };
+        let text = matches!(line.kind(), Md::PARAGRAPH | Md::PLAIN);
+        if !text || !one_line(line) || link_carrier(line).is_some() {
+            return None;
+        }
+        Some(line.clone())
+    } else {
+        None
+    };
+    ((kind.is_some() || title.is_some()) && !blocks.is_empty()).then_some(Admonition {
+        kind,
+        title,
+        blocks,
+    })
+}
+
+/// Whether nothing in `text` breaks its line on purpose.
+fn one_line(text: &SyntaxNode) -> bool {
+    !text
+        .descendants_with_tokens()
+        .any(|e| e.kind() == Md::HARD_LINE_BREAK)
+}
+
+/// Whether the title `text` is only what every reader calls the kind.
+fn is_name(text: &SyntaxNode, kind: Option<&str>) -> bool {
+    let words = decode::unprefixed_text(text);
+    let words = match text.kind() {
+        Md::STRONG => words.get(2..words.len().saturating_sub(2)),
+        _ => Some(words.trim()),
+    };
+    kind.is_some_and(|kind| words == Some(omega_core::admonition_name(kind).as_str()))
+}
+
+fn admonition(
+    node: &SyntaxNode,
+    found: Admonition,
+    parent: NodeId,
+    tree: &mut Tree,
+    reads: Reads<'_>,
+) {
+    // Its comment is part of it.
+    let marked = node.kind() == Md::BLOCK_QUOTE && found.title.is_some();
+    let start = match previous_block(node).filter(|_| marked) {
+        Some(comment) => span(&comment).start,
+        None => span(node).start,
+    };
+    let id = tree.push(parent, Kind::Admonition, vec![start..span(node).end]);
+    if let Some(kind) = found.kind {
+        tree.set_attr(id, "kind", kind);
+    }
+    if let Some(title) = found.title.filter(|title| !is_name(title, found.kind)) {
+        let text = title.text().to_string();
+        let at = span(&title);
+        let at = if title.kind() == Md::STRONG {
+            at.start + 2..at.end - 2
+        } else {
+            at.start + text.len() - text.trim_start().len()..at.end
+        };
+        let line = tree.push(id, Kind::AdmonitionTitle, vec![at]);
+        inline(&title, line, tree, true, reads);
+        tree.on_one_line(line);
+    }
+    walk_blocks(found.blocks, id, tree, reads);
+}
+
 /// Map one CST node under `parent`, by its [`Role`].
 fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads<'_>) {
     if matches!(node.kind(), Md::DEFINITION_LIST | Md::LIST) {
@@ -937,12 +1111,30 @@ fn place(node: &SyntaxNode, parent: NodeId, tree: &mut Tree, reads: Reads<'_>) {
             table(node, &align, start, parent, tree, reads);
             return;
         }
-        if reads.marked_tables
+        if reads.marked_blocks
             && mark.is_some()
             && marked_paragraph(node, start, parent, tree, reads)
         {
             return;
         }
+    }
+    let found = match node.kind() {
+        Md::BLOCK_QUOTE => quote_admonition(node, reads),
+        Md::FENCED_DIV => div_admonition(node),
+        _ => None,
+    };
+    if let Some(found) = found {
+        admonition(node, found, parent, tree, reads);
+        return;
+    }
+    if node.kind() == Md::ALERT {
+        // With nothing in it, it is the text of an ordinary quote.
+        let marker = alert_marker(node).unwrap_or_default();
+        let id = tree.push(parent, Kind::Paragraph, vec![span(node)]);
+        let start = span(node).start + node.text().to_string().find('[').unwrap_or(0);
+        let text = tree.push(id, Kind::Text, vec![start..start + marker.len()]);
+        tree.set_attr(text, "value", marker);
+        return;
     }
     if let Some(carried) = link_carrier(node) {
         push_carried(tree, parent, carried, span(node));
@@ -1370,6 +1562,9 @@ fn sections(document: &SyntaxNode, tree: &mut Tree, len: usize, reads: Reads<'_>
             }
             Some(decode::Annotation::Table) => {
                 annotations[k] = marked_table(block, reads).is_some();
+            }
+            Some(decode::Annotation::Admonition(_)) => {
+                annotations[k] = marks_a_quote(block, reads);
             }
             Some(decode::Annotation::Headings) => {
                 let first = listed(block).first().map(|n| span(n).start);

@@ -734,7 +734,7 @@ fn writes_inside_containers_and_into_crlf_documents() {
     assert_eq!(doc.flush(), "Aaa.\r\n\r\ntwo\r\nlines\r\n");
 }
 
-const NOTE: &str = ".. note::\n\n   line one\n   line two\n";
+const NOTE: &str = ".. container::\n\n   line one\n   line two\n";
 
 #[test]
 fn foreign_text_of_several_lines_in_a_crlf_document_is_carried_and_read_back() {
@@ -745,7 +745,7 @@ fn foreign_text_of_several_lines_in_a_crlf_document_is_carried_and_read_back() {
     assert_eq!(new.len(), 1);
     assert_eq!(
         doc.flush(),
-        "Aaa.\r\n\r\n<!-- omega:rst DIRECTIVE\r\n.. note::\r\n\r\n   line one\r\n   line two\r\n-->\r\n\r\nBee.\r\n"
+        "Aaa.\r\n\r\n<!-- omega:rst DIRECTIVE\r\n.. container::\r\n\r\n   line one\r\n   line two\r\n-->\r\n\r\nBee.\r\n"
     );
     let node = doc
         .tree()
@@ -755,7 +755,7 @@ fn foreign_text_of_several_lines_in_a_crlf_document_is_carried_and_read_back() {
         .unwrap();
     assert_eq!(
         doc.tree().raw(node, doc.flush()).replace("\r\n", "\n"),
-        ".. note::\n\n   line one\n   line two"
+        ".. container::\n\n   line one\n   line two"
     );
     // Over a paragraph, and through the law (PutGet by meaning or bytes).
     let mut doc = md("Aaa.\r\n\r\nBee.\r\n");
@@ -773,7 +773,7 @@ fn foreign_text_in_an_lf_or_mixed_document_is_unchanged_by_the_crlf_rule() {
     as_rst(|via| doc.put_insert(root, 1, NOTE, via, &CommonMark)).unwrap();
     assert_eq!(
         doc.flush(),
-        "Aaa.\n\n<!-- omega:rst DIRECTIVE\n.. note::\n\n   line one\n   line two\n-->\n\nBee.\n"
+        "Aaa.\n\n<!-- omega:rst DIRECTIVE\n.. container::\n\n   line one\n   line two\n-->\n\nBee.\n"
     );
     // A document that mixes endings: the write succeeds and keeps every old
     // line as it was.
@@ -793,7 +793,7 @@ fn rst_text_with_crlf_of_its_own_into_a_crlf_markdown_document() {
     as_rst(|via| doc.put_insert(root, 1, &note, via, &CommonMark)).unwrap();
     assert!(
         doc.flush()
-            .contains("<!-- omega:rst DIRECTIVE\r\n.. note::")
+            .contains("<!-- omega:rst DIRECTIVE\r\n.. container::")
     );
 }
 

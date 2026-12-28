@@ -212,7 +212,7 @@ pub struct Reading {
 pub fn residual(source: &str, style: &Config) -> Result<Reading, Uncovered> {
     check_style(style)?;
     let tree: Tree = Panache::new(Flavor::CommonMark)
-        .without_marked_tables()
+        .without_marked_blocks()
         .with_written_names()
         .embed(source);
     let meaning = tree.semantic(source);

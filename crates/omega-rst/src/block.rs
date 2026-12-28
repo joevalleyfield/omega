@@ -3,12 +3,14 @@
 //! `parsers/rst/states.py`): section titles, transitions, paragraphs,
 //! explicit markup, block quotes, literal blocks, definition lists, line
 //! blocks and doctest blocks, (in [`list`]) bullet, enumerated, field and
-//! option lists, and (in [`table`]) grid and simple tables.
+//! option lists, (in [`table`]) grid and simple tables, and (in
+//! [`admonition`]) the one family of directives whose content is read.
 //!
 //! The parser works on [`Row`]s, lines as seen from inside their enclosing
 //! block, so the same code parses the document, a block quote, a definition
 //! or a footnote body (docutils' `nested_parse`).
 
+pub(crate) mod admonition;
 pub(crate) mod list;
 pub(crate) mod table;
 
@@ -539,9 +541,55 @@ impl Parser<'_, '_> {
             let (rows, _) = self.item_rows(construct.rows.start, from, false);
             children.extend(parse_rows(&rows, false));
         }
+        if construct.kind == DIRECTIVE {
+            children.extend(self.admonition(&construct));
+        }
         let end = construct.rows.end;
         self.push(construct.kind, construct.rows, children);
         end
+    }
+
+    /// The title, option and blocks of a directive that is an admonition; none
+    /// for any other, which stays a leaf.
+    fn admonition(&self, construct: &Explicit) -> Vec<Child> {
+        let first = self.rows[construct.rows.start];
+        let mark = |kind| {
+            let marks = construct.marks.iter();
+            marks.filter(move |(k, _)| *k == kind).map(|(_, at)| at)
+        };
+        let (Some(name), Some(colons)) = (mark(DIRECTIVE_NAME).next(), mark(DOUBLE_COLON).next())
+        else {
+            return Vec::new();
+        };
+        let after = &first.body[colons.end..];
+        let from = first.body.len() - after.trim_start_matches(BLANKS).len();
+        let (rows, _) = self.item_rows(construct.rows.start, from, false);
+        let Some(parts) = admonition::parts(&first.body[name.clone()], &rows) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Some(title) = parts.title {
+            let segments: Vec<(usize, &str)> = rows[title.clone()]
+                .iter()
+                .map(|r| (r.body_at, r.body))
+                .collect();
+            let last = rows[title.end - 1];
+            out.push(Child::Node(Node {
+                kind: DIRECTIVE_ARGUMENT,
+                range: segments[0].0..last.body_at + last.body.len(),
+                children: with_inline(Vec::new(), &segments),
+            }));
+        }
+        if let Some(class) = parts.class {
+            let row = &rows[class];
+            out.push(Child::Node(Node {
+                kind: DIRECTIVE_OPTION,
+                range: row.at(0..row.body.len()),
+                children: Vec::new(),
+            }));
+        }
+        out.extend(parse_rows(&rows[parts.content], false));
+        out
     }
 }
 

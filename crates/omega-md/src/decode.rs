@@ -913,7 +913,9 @@ pub(crate) fn decode_link_carrier(target: &str, text: &str) -> Option<Carried> {
 /// `<!-- omega:enumtype KIND -->` gives an ordered list alphabetic or Roman
 /// numbering; `<!-- omega:definitions -->` makes a bullet list a definition
 /// list (README, "Definition lists"); `<!-- omega:table -->` makes a paragraph
-/// that GFM reads as a table one (README, "Tables"); `<!-- omega:headings -->`
+/// that GFM reads as a table one (README, "Tables"); `<!-- omega:admonition -->`,
+/// with a kind or without, makes a quote an admonition (README,
+/// "Admonitions"); `<!-- omega:headings -->`
 /// stands before the definitions that lead to headings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Annotation {
@@ -921,6 +923,7 @@ pub(crate) enum Annotation {
     Enumtype(&'static str),
     Definitions,
     Table,
+    Admonition(Option<&'static str>),
     Headings,
 }
 
@@ -929,6 +932,33 @@ pub(crate) const TABLE: &str = "<!-- omega:table -->";
 /// What stands before the definitions a view adds for links that go by a
 /// heading's words (README, "Links to a heading").
 pub(crate) const HEADINGS: &str = "<!-- omega:headings -->";
+
+/// What stands before a quote that is an admonition of `kind`.
+pub(crate) fn admonition_mark(kind: Option<&str>) -> String {
+    match kind {
+        Some(kind) => format!("<!-- omega:admonition {kind} -->"),
+        None => "<!-- omega:admonition -->".to_owned(),
+    }
+}
+
+/// The marker of the GitHub alert that is, or is nearest to, an admonition of
+/// `kind`.
+pub(crate) fn alert(kind: Option<&str>) -> &'static str {
+    match kind {
+        Some("tip" | "hint") => "[!TIP]",
+        Some("important") => "[!IMPORTANT]",
+        Some("warning" | "attention") => "[!WARNING]",
+        Some("caution" | "danger" | "error") => "[!CAUTION]",
+        _ => "[!NOTE]",
+    }
+}
+
+/// The kind that the alert with the marker `marker` is.
+pub(crate) fn alert_kind(marker: &str) -> Option<&'static str> {
+    ["note", "tip", "important", "warning", "caution"]
+        .into_iter()
+        .find(|kind| alert(Some(kind)) == marker)
+}
 
 /// The comments inside a definition list: what starts another definition in a
 /// marked bullet list, what says in Pandoc's syntax that there is none, and
@@ -950,6 +980,9 @@ pub(crate) fn decode_annotation(comment: &str) -> Option<Annotation> {
     if comment.trim() == HEADINGS {
         return Some(Annotation::Headings);
     }
+    if comment.trim() == admonition_mark(None) {
+        return Some(Annotation::Admonition(None));
+    }
     let body = comment
         .trim()
         .strip_prefix("<!-- omega:")?
@@ -961,6 +994,10 @@ pub(crate) fn decode_annotation(comment: &str) -> Option<Annotation> {
             .iter()
             .find(|&&t| t == value)
             .map(|&t| Annotation::Enumtype(t)),
+        "admonition" => omega_core::ADMONITIONS
+            .into_iter()
+            .find(|&kind| kind == value)
+            .map(|kind| Annotation::Admonition(Some(kind))),
         _ => None,
     }
 }

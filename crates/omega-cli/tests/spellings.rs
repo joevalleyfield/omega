@@ -125,7 +125,7 @@ fn rst_choices_are_read_from_the_source() {
 
 #[test]
 fn opaque_and_locked_text_is_not_looked_inside_and_is_counted() {
-    let inventory = rst(".. note::\n\n   * hidden\n\n- seen\n");
+    let inventory = rst(".. container::\n\n   * hidden\n\n- seen\n");
     assert_eq!(rows(&inventory), [row("bullet, depth 1", "-", 1, 5)]);
     assert_eq!((inventory.opaque(), inventory.locked()), (1, 0));
 

@@ -173,8 +173,8 @@ when the server ends is stopped (proposed;
 | Piece | State |
 |---|---|
 | Markdown front end (`omega-md`, on `panache-parser` 0.38.1, upstream `3617dd9d` plus six local fixes) | Byte-exact on 22/22 corpus Markdown files, and 136/136 with the project's own, in each of three flavors (CommonMark, GFM, Pandoc). No structural oracle yet. Observed 2026-12-09: every example of the CommonMark 0.31.2 and GFM 0.29 specs (1,324) prints back in all three flavors, and so does every one of 13,974 distinct real documents in CommonMark and GFM; Pandoc panics on 3 of those (inline punctuation, `inlines/core.rs`), and its inputs of that kind open as [locked blocks](#locked-blocks) (a panic locks the whole file). Against the references over the same documents CommonMark differs in block structure from cmark-gfm in 18: 16 where markdown-it agrees with Ω (a closing tag right after a list item's text) and 2 with lone CR line endings, which Ω does not read as line ends. GFM differs in the same 18, one alert quote, and 17 with front matter or math. Pandoc differs from `pandoc` in 15: raw HTML and rare shapes. Misreadings that print back are known and nothing contains them; among them, lone CR line endings, noted above. Text that fails the checks opens as locked blocks, which doesn't repair the parser. The tests of locked blocks fail the front end by a mark (`omega-md`'s `test-failures` feature) and don't rest on a parser bug; `crates/omega-md/tests/canary.rs` lists the real failures. Measure with `tools/md_parse_check.py` and `tools/spec_examples.py`. See `tasks/open/261126-lossy-markdown-parses.md` and `tasks/open/261013-panache-local-fixes.md`. |
-| rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Over 243 rST files (these and docutils' own documents, 2026-12-26) the 1,911 definition list items have docutils' terms, classifiers and paragraphs. Directives and roles are opaque. The [tables](#tables) that Ω reads (14 of 78 in 260 rST files, 2026-12-26) have docutils' text in every cell. Of the [links by name](#named-links) in those files Ω reads 1,981, and 1,775 definitions, each with the address docutils gives it (2026-12-26), and 1,029 [links to a heading](#links-to-a-heading), each to the section docutils finds (2026-12-27). |
-| AsciiDoc front end (`omega-adoc`, stage 0, on Ω's fork of `asciidoc-parser` 0.32.0) | Print-back, `omega tree`, `omega sem` and `omega view` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Two-line (man-page-style) headings read as sections through Ω's fork of the parser, which adds that one rule (`tasks/closed/261220-asciidoc-parser-fork.md`): over git's 852 files `omega sem` finds 3,988 section titles, where Asciidoctor counts 3,987 sections, and leaves no file unread. The semantic tree is conservative: most block kinds are opaque; inline markup is read into strong, emphasis, code, links and hard breaks, with attribute references, macros, cross references and the rest opaque piece by piece (`tasks/closed/261221-adoc-inline-structure.md`; measured against Asciidoctor's HTML for git's documentation). No structural oracle yet. `omega view` shows an AsciiDoc file [as Markdown or rST](#asciidoc-in-a-view), read only: over git's 852 files every Markdown view and 851 rST views mean what the document means, with what Ω doesn't read shown as AsciiDoc text (`tasks/closed/261225-view-asciidoc.md`). Description lists read as [definition lists](#definition-lists) (2026-12-26; all 2,616 entries that Asciidoctor's HTML for git 2.56.1 can check have its terms). Every other command refuses an `.adoc` file. |
+| rST front end (`omega-rst`, own parser) | Byte-exact on 17/17 corpus rST files. Structure matches docutils 0.23.1 (the oracle) on 17/17 files: 1150/1150 blocks, 4/4 tables' cell structure, 325/325 inline elements. One documented deviation. Over 243 rST files (these and docutils' own documents, 2026-12-26) the 1,911 definition list items have docutils' terms, classifiers and paragraphs. Directives other than [admonitions](#admonitions) are opaque, and so are roles. Of the 147 admonitions docutils finds in 295 of these and other rST files (2026-12-27) Ω reads the 143 that stand in nothing opaque, with docutils' kind, title and blocks. The [tables](#tables) that Ω reads (14 of 78 in 260 rST files, 2026-12-26) have docutils' text in every cell. Of the [links by name](#named-links) in those files Ω reads 1,981, and 1,775 definitions, each with the address docutils gives it (2026-12-26), and 1,029 [links to a heading](#links-to-a-heading), each to the section docutils finds (2026-12-27). |
+| AsciiDoc front end (`omega-adoc`, stage 0, on Ω's fork of `asciidoc-parser` 0.32.0) | Print-back, `omega tree`, `omega sem` and `omega view` (`tasks/closed/261220-omega-adoc-stage-0.md`, `tasks/closed/261220-omega-adoc-sem.md`). Byte-exact on 6/6 corpus AsciiDoc files, and on 852/852 files of git's own documentation, also with CRLF endings, a byte order mark and no final newline (each variant with the same nodes). Two-line (man-page-style) headings read as sections through Ω's fork of the parser, which adds that one rule (`tasks/closed/261220-asciidoc-parser-fork.md`): over git's 852 files `omega sem` finds 3,988 section titles, where Asciidoctor counts 3,987 sections, and leaves no file unread. The semantic tree is conservative: most block kinds are opaque; inline markup is read into strong, emphasis, code, links and hard breaks, with attribute references, macros, cross references and the rest opaque piece by piece (`tasks/closed/261221-adoc-inline-structure.md`; measured against Asciidoctor's HTML for git's documentation). No structural oracle yet. `omega view` shows an AsciiDoc file [as Markdown or rST](#asciidoc-in-a-view), read only: over git's 852 files every Markdown view and 851 rST views mean what the document means, with what Ω doesn't read shown as AsciiDoc text (`tasks/closed/261225-view-asciidoc.md`). Description lists read as [definition lists](#definition-lists) (2026-12-26; all 2,616 entries that Asciidoctor's HTML for git 2.56.1 can check have its terms), and so do admonitions as [admonitions](#admonitions) (2026-12-27; all 97 that `omega sem` had as opaque in git's files). Every other command refuses an `.adoc` file. |
 | Round-trip harness (`omega roundtrip`) | Runs any adapter over the corpus (45 files) and the project's own documents (195 files in all, 2026-12-20). |
 | Ω stage 0 (`omega-core`) | Semantic tree with span-list origins over both front ends, and sessions with IDs. Every reading is checked, and text a front end can't read faithfully is a [locked block](#locked-blocks) (all four slices; an rST view shows it as a literal block). L2 holds through Ω on the whole corpus; rST section nesting matches docutils (100/100 sections). The writes are in the next row. |
 | Cross-format projection (views) | CommonMark and rST projectors in a default spelling, with v0 carriers (see [Carriers implemented](#carriers-implemented-v0)). L3 for unedited documents: every corpus document keeps its meaning across formats except listed known mismatches. |
@@ -1624,6 +1624,88 @@ through a Markdown view, lays it out again. A row can be deleted, unless it is
 the header or the only row under it. A write through a view respells the whole
 table.
 
+### Admonitions
+
+*Decided (cycle)*, 2026-12-27 (`tasks/closed/261227-admonitions-as-structure.md`;
+tests in `crates/omega-cli/tests/admonitions.rs`). A note, a warning or a tip is
+structure in Ω: rST's admonition directives, GitHub's alerts, Pandoc's divs with
+such a class, and AsciiDoc's admonitions ([read only](#asciidoc-in-a-view)).
+Until then each was opaque, so a view in another format hid it or showed its
+source, and what it said could not be edited there.
+
+**The model.** An `Admonition` has a `kind`, one of rST's nine: `note`, `tip`,
+`hint`, `important`, `attention`, `caution`, `warning`, `danger` and `error`. It
+holds an `AdmonitionTitle` (inline content on one line) where the author gave
+one, and then one or more blocks. rST's general directive, `admonition`, is one
+with a title and no `kind`. A title that is only the kind's own name ("Note" on a
+note) is what every reader shows anyway, so it is no title.
+
+**What each format writes.**
+
+| | rST | GFM | Pandoc Markdown | CommonMark |
+|---|---|---|---|---|
+| a kind GitHub has (note, tip, important, warning, caution) | the directive | `> [!NOTE]` | a div with the kind as its class, which begins with a `title` div | a quote that begins with the kind in bold, under `<!-- omega:admonition note -->` |
+| another kind | the directive | the nearest alert, which begins with the kind in bold, under `<!-- omega:admonition danger -->` | as above | as above |
+| a title | `.. admonition:: Title`, with `:class: note` for the kind | the title in bold in place of the kind's name, under the comment | the title in the `title` div | the title in place of the kind's name |
+| a title and no kind | `.. admonition:: Title` | the same with `[!NOTE]`, under `<!-- omega:admonition -->` | a div with the class `admonition` | the same, under `<!-- omega:admonition -->` |
+
+```markdown
+<!-- omega:admonition danger -->
+
+> [!CAUTION]
+> **Danger**
+>
+> This deletes the branch on the server too.
+```
+
+- **The nearest alert.** `danger` and `error` are `[!CAUTION]`, `attention` is
+  `[!WARNING]`, `hint` is `[!TIP]`, and an admonition with no kind is `[!NOTE]`.
+  The bold line gives the reader the name that the alert can't.
+- **Only at the top level.** *Observed* (GitHub's Markdown API, 2026-12-27):
+  GitHub shows an alert only where it stands in no list or quote; elsewhere the
+  reader sees a quote with the text `[!NOTE]` in it. There the GFM view writes the
+  form that CommonMark has. Ω still reads a nested alert as one, as `pandoc` does.
+- **Pandoc's form is Pandoc's own.** *Observed* (pandoc 3.15): its readers of rST,
+  GFM and AsciiDoc make this div of an admonition, and its rST, AsciiDoc and
+  DocBook writers make an admonition of such a div, a hand-written `::: note`
+  included. So Ω reads the hand-written one too. Without the `title` div a page
+  made by `pandoc` wouldn't say what kind it is. Where Ω's reader doesn't read the
+  div back, the view has CommonMark's form.
+- **When the comment applies.** The next block has to be a quote that begins with a
+  paragraph of nothing but bold text, with at least one block after it, and an
+  alert in it has to be the one the kind is written with. Otherwise the comment is a
+  comment and the quote a quote or an alert. The comment belongs to the
+  admonition, so deleting or moving it takes the comment along.
+- **Spelling.** In rST the directive's letter case, and whether the text begins on
+  its line or below it, are trivia, and so is `.. admonition:: Note` with
+  `:class: note` for `.. note::`. The rST view writes the text below, after a
+  blank line.
+
+**What stays opaque.** In rST, a directive with nothing in it, `admonition` with no
+title or a title that says nothing (docutils reports an error for the first two),
+and one with options other than the `:class:` above. So are all inside a
+construct that is opaque itself, such as a footnote or a field list. In Pandoc, a div with
+an identifier, attributes, more than one class or a class in capitals, with nothing in it but a
+title, or `admonition` with no title. Other directives, `topic` and `sidebar`
+among them, are opaque.
+
+A thematic break in an admonition is a paragraph of dashes in rST, as in a list
+or a quote, and is reported (`rst/transition-in-container`).
+
+**What is a quote.** An alert with nothing after its marker, with text on the
+marker's line, or of a kind GitHub doesn't have is an ordinary quote that begins
+with that text, on GitHub and in Ω. *Known limits:* GitHub takes the marker in any
+letter case, and Ω's parser in capitals only, so `> [!note]` is a quote with
+its text. A quote whose text is `[!NOTE]` on a line of its own is written `\[!NOTE]`
+in a GFM view; `pandoc` and Ω read text there, but GitHub takes it for an alert
+all the same.
+
+**Writes.** The admonition is a block: it can be shown, replaced, deleted, moved,
+put through a view and merged. It is a container, as a quote is, so blocks can be
+replaced, inserted, deleted and moved in it. Its title is not written on its own
+by a command: replace the admonition. A write through a view respells the
+whole admonition.
+
 ### Named links
 
 *Decided (cycle)*, 2026-12-26 (`tasks/closed/261226-named-links-as-structure.md`;
@@ -2530,7 +2612,7 @@ walk, the entries (a choice of a node at its n-th place) and the three-way
 split of predictions (the style's value, Ω's rule, none) are those above; the
 value and refusal types are shared (`omega_style::residual`). What differs,
 because rST is not Markdown:
-- **Much of an rST document is opaque.** Directives, field lists, comments,
+- **Much of an rST document is opaque.** Directives other than admonitions, field lists, comments,
   roles and tables outside [the model](#tables) are; until 2026-12-26 definition
   lists and every table were too, and opaque nodes were 412 of the corpus's
   1,921.
@@ -2587,6 +2669,16 @@ because rST is not Markdown:
   link's address, blanks inside the address (`space-in-link-address`), and `::`
   that opens a container.
 
+- **Admonitions** (*decided (cycle)*, 2026-12-27,
+  `tasks/closed/261227-admonitions-as-structure.md`, same test). The writer
+  predicts the directive in lower case, its text below it after one blank line
+  and three columns in. Kept where the author wrote otherwise: the name's letter
+  case (`directive-name`), the blanks on the directive's lines
+  (`directive-space`), the blank lines under them (`blank-lines-in-directive`)
+  and the indentation (`directive-indent`). No style names any of these, so
+  `omega format` leaves them as they are. `rst-2` stands: no earlier prediction
+  changed. A CommonMark file's residual takes an admonition under
+  `omega:admonition` for the comment and the quote CommonMark reads.
 - **Tables** (*decided (cycle)*, 2026-12-26,
   `tasks/closed/261226-tables-as-structure.md`, same test). Each cell is written
   first, as a text of its own, with the line breaks it has in the source
@@ -3020,6 +3112,9 @@ lists](#definition-lists).
 
 **Links to a heading**: `<!-- omega:headings -->` before the definitions a Markdown view
 adds for them ([links to a heading](#links-to-a-heading)).
+
+**Admonitions**: `<!-- omega:admonition KIND -->` before a Markdown quote or
+alert, and `:class:` on rST's `admonition`, are under [admonitions](#admonitions).
 
 **Tables**: `.. omega:align` before an rST table, and `<!-- omega:table -->`
 before a pipe table in CommonMark, are under [tables](#tables). An inline
@@ -3871,6 +3966,7 @@ mismatches.
 | Bullet list | `-` `+` `*` | `-` `+` `*` `•` `‣` `⁃` | native; the bullet character is trivia (and outside a style's fixed choices) |
 | Enumerated list | arabic; `.` or `)`; start number | arabic, alpha, roman; `.` `)` `()`; `#` auto | → MD: alpha/roman and `(1)` have no syntax; arabic list plus an HTML-comment marker naming the enumerator kind |
 | Definition list | none (Pandoc/MyST extension) | native, with classifiers | *Built (2026-12-26).* → Pandoc: native. → CommonMark, GFM: a comment `<!-- omega:definitions -->` before a bullet list of terms and definitions ([definition lists](#definition-lists)) |
+| Admonition | none (GFM alert, five kinds; Pandoc div) | nine directives, and `admonition` with a title | *Built (2026-12-27).* → GFM: an alert, with a comment `<!-- omega:admonition KIND -->` where there is no such alert or a title. → Pandoc: a div. → CommonMark: a quote that begins with the kind in bold, under the comment ([admonitions](#admonitions)). Options (`:name:`, other classes) are opaque |
 | Field list | none (front matter is a flavor extension) | native | → MD: open; same family as definition lists |
 | Option list | none | native | → MD: open; candidate: the [definition-list](#definition-lists) form |
 | Line block | none (hard breaks approximate it) | native, nesting by indent | → MD: paragraph with hard breaks plus a marker (nesting via a marker attribute) |
@@ -3956,7 +4052,7 @@ Differences that are only spelling are trivia and are listed after the table.
 | Discrete heading | `[discrete]` over a heading: a title that is not a section | none | `.. rubric::` | native both ways to rST. → MD: a bold paragraph, or a heading with an HTML-comment marker. Open. |
 | Block attributes | `[#id.role%option]`, `[key=value]` on any block | none (Pandoc and MyST: `{#id .class}`) | directive options on directives only | → AD: native. → MD: Pandoc attributes where the flavor has them, else an HTML-comment marker before the block. → rST: a comment marker before the block. |
 | Block title | `.Title` line before a block | none | directive argument or caption | → MD, rST: open; same family as block attributes. |
-| Admonition | `NOTE:` paragraph, or `[NOTE]` over an example block | GFM alert (`> [!NOTE]`); none in core | `.. note::` and the other directives | native to rST. → MD: a GFM alert where the flavor has it, else a block quote with a marker. |
+| Admonition | `NOTE:` paragraph, or `[NOTE]` over an example block | GFM alert (`> [!NOTE]`); none in core | `.. note::` and the other directives | *Built (2026-12-27, reading and views).* → rST: the directive, or `admonition` where it has a title. → MD: a GFM alert or a Pandoc div, else a block quote with a comment ([admonitions](#admonitions)). |
 | Listing / source block | `----` fence, `[source,lang]`, callouts `<1>` | fenced (info string) or indented | literal block, `code` directive | native for the language. Callouts → MD, rST: a marker comment line, open. |
 | Literal block | `....` fence, or an indented paragraph | indented code | literal block | native. |
 | Example, sidebar, open, quote, verse blocks | `====` `****` `--` `____`; `[verse]` | none (quote is `>`) | none (`.. sidebar::`, `.. topic::`, block quote, line block) | → MD, rST: a marker carrier naming the kind. `[verse]` ↔ line block (rST), paragraph with hard breaks (MD). Open. |
@@ -4129,6 +4225,11 @@ opaque (`Opaque:adoc:KIND`, by the CST's kind name) rather than guess:
   text under a marker is a paragraph however it is indented; a block after a
   `+` is what it would be anywhere. Which marker is used (`::`, `:::`, `::::` or
   `;;`) is trivia, but a list with two at one level is opaque.
+- *Admonitions* are [admonitions](#admonitions) (*decided (cycle)*, 2026-12-27;
+  test `admonitions` in `crates/omega-adoc/src/embed.rs`): a `NOTE:` paragraph,
+  and `[NOTE]` over a paragraph, an example block (`====`) or an open block
+  (`--`), with a title line or none. Which form is trivia. With any other
+  attribute line, such as an anchor, it is opaque.
 - *Block quotes* delimited by `____` with no attribute line; `'''` and the
   Markdown-style breaks are thematic breaks; `//` comment paragraphs are a
   `COMMENT` opaque.
@@ -4136,7 +4237,7 @@ opaque (`Opaque:adoc:KIND`, by the CST's kind name) rather than guess:
   between two sections, in the innermost section before them.
   Inside a paragraph the paragraph is opaque, which keeps the open question
   under "Directive lines" open rather than settling it.
-- Everything else (admonitions, example, sidebar, open, verse, pass, stem and
+- Everything else (example, sidebar, open, verse, pass, stem and
   comment blocks, tables, media, breaks, attribute entries, discrete headings)
   is an opaque node of its CST kind.
 
@@ -4156,7 +4257,7 @@ other command on an `.adoc` file except `roundtrip`, `tree` and `sem`.
   `` :omega-adoc:`MACRO linkgit:git-log[1]` `` in rST, with the role declared at
   the top.
 - **An opaque block that AsciiDoc shows its reader** is shown in the view too,
-  as the AsciiDoc text it is. Stage 0 keeps titled listings, admonitions, tables
+  as the AsciiDoc text it is. Stage 0 keeps titled listings, tables
   and some lists opaque; a comment would leave a rendered view without them. In Markdown it is a fenced
   code block labeled `omega:adoc:KIND`:
 
@@ -4223,8 +4324,16 @@ the terms, grouped as the HTML groups them. docutils reports nothing on any rST
 view, and `pandoc` reads the native lists of the Pandoc views as Ω does (3,150
 entries; two files have a list in the marked form).
 
+*Measured again* with admonitions read (2026-12-27, the same 868 files): all 97
+opaque ones are read, with the kinds that Asciidoctor's HTML gives them, in its
+order, in the 46 pages of 47 that mark them. Views that mean what the document
+means: 868 in Pandoc Markdown, 867 in rST, as before, and 867 in CommonMark and
+GFM, where it was 868. The one more is `pull-fetch-param.adoc`, whose note has an
+emphasis that ends between `>` and a letter (`_<refspec>_s`), which CommonMark
+can't close there; it was hidden in the source shown, and is reported.
+
 *Limits.* A description list with a directive line between its entries is shown
-as its source, not as a list, and so are admonitions and tables. A renderer that
+as its source, not as a list, and so are tables. A renderer that
 follows links finds none at `omega:adoc:MACRO`. The document's list spacing is
 kept where a blank line stands between two items, though AsciiDoc shows both
 alike.
@@ -4344,7 +4453,7 @@ move along two separate axes, and the view keeps them separate:
 
 - **Blocks** (proposed). Sections (the title is the label), paragraphs, block
   quotes, lists and list items, definition lists with their entries, terms and
-  definitions, tables with their rows and cells, code blocks, thematic breaks
+  definitions, admonitions by their kind with their titles and blocks, tables with their rows and cells, code blocks, thematic breaks
   and opaque nodes.
   Each shows its ID, kind and attributes. A paragraph or code block also shows
   its text.

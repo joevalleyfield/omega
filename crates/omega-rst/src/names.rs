@@ -224,6 +224,8 @@ impl Names {
                         claim(label.text().trim_matches(['[', ']', '#']), None, None);
                     }
                 }
+                // What an admonition holds is among the nodes.
+                SyntaxKind::DIRECTIVE if holds_blocks(&node) => {}
                 SyntaxKind::DIRECTIVE | SyntaxKind::TABLE => {
                     for (name, address) in inside(&raw(&node)) {
                         claim(&name, address, None);
@@ -444,6 +446,7 @@ pub(crate) fn renamed_references(
                     let place = at.start + start..at.start + body.len();
                     edits.extend(renamed(&body[start..], old, new).map(|text| (place, text)));
                 }
+                SyntaxKind::DIRECTIVE if holds_blocks(&node) => {}
                 SyntaxKind::DIRECTIVE => {
                     let Some((_, head)) =
                         directive(raw).filter(|(name, _)| TEXTUAL.contains(&name.as_str()))
@@ -516,6 +519,13 @@ fn range(node: &SyntaxNode) -> Range<usize> {
     usize::from(node.text_range().start())..usize::from(node.text_range().end())
 }
 
+/// Whether the content of `directive` is read as blocks: an admonition's is.
+pub(crate) fn holds_blocks(directive: &SyntaxNode) -> bool {
+    directive
+        .children()
+        .any(|n| n.kind() != SyntaxKind::BLANK_LINE)
+}
+
 /// Whether Ω reads the blocks that `node` stands among.
 fn is_read(node: &SyntaxNode) -> bool {
     use SyntaxKind::*;
@@ -530,6 +540,8 @@ fn is_read(node: &SyntaxNode) -> bool {
                 | DEFINITION_LIST
                 | DEFINITION_LIST_ITEM
                 | DEFINITION
+                // Only one whose content is read has blocks.
+                | DIRECTIVE
         )
     })
 }

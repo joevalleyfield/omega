@@ -25,6 +25,7 @@ use omega_style::{Config, Format, Value as Set};
 use unicode_width::UnicodeWidthStr;
 
 use crate::Rst;
+use crate::block::admonition;
 use crate::block::list::enumerator_text;
 use crate::carrier;
 use crate::embed::Written;
@@ -62,6 +63,16 @@ pub enum Choice {
     DefinitionIndent,
     /// The spaces on either side of the `:` before a classifier.
     ClassifierSpace,
+    /// The name of an admonition's directive, or of its option, as written.
+    DirectiveName,
+    /// The blanks after an admonition's `..`, around the `::` and before the
+    /// option's value. After the `::` of one with no title there are some only
+    /// where its text begins on that line.
+    DirectiveSpace,
+    /// The blank lines between an admonition's first lines and what it holds.
+    DirectiveGap,
+    /// How far what an admonition holds is indented from the directive.
+    DirectiveIndent,
     /// How a literal block is introduced: `::` ending the paragraph before
     /// it, ` ::` after the paragraph's text, or a `::` line of its own.
     LiteralMarker,
@@ -119,6 +130,10 @@ impl Choice {
             Self::CodeIndent => "code-indent",
             Self::DefinitionIndent => "definition-indent",
             Self::ClassifierSpace => "spaces-around-classifier-colon",
+            Self::DirectiveName => "directive-name",
+            Self::DirectiveSpace => "directive-space",
+            Self::DirectiveGap => "blank-lines-in-directive",
+            Self::DirectiveIndent => "directive-indent",
             Self::LiteralMarker => "literal-block-marker",
             Self::LiteralSpace => "literal-block-marker-space",
             Self::EmptyComment => "empty-comment",
@@ -393,6 +408,8 @@ struct Walk<'a> {
     content_start: usize,
     /// Whether a term's line is being written.
     in_term: bool,
+    /// The next line begins where the last left off: after a directive's `::`.
+    on_the_line: bool,
 }
 
 /// What may stand just before a start-string, besides whitespace.
@@ -733,6 +750,7 @@ impl<'a> Walk<'a> {
             table: BTreeMap::new(),
             content_start: 0,
             in_term: false,
+            on_the_line: false,
         }
     }
 
@@ -996,6 +1014,8 @@ impl<'a> Walk<'a> {
         if matches!(next, Next::Starts("")) {
             predicted.clear();
         }
+        let go_on = std::mem::take(&mut self.on_the_line);
+        let predicted = if go_on { String::new() } else { predicted };
         let value = self.choose(node, Choice::LinePrefix, Value::Layout(predicted), |rest| {
             let line = line_of(rest);
             let leading = run(line, blank).len();
@@ -1179,10 +1199,15 @@ impl<'a> Walk<'a> {
 
     /// The blocks of `parent`, a section's title and content among them.
     fn blocks(&mut self, parent: usize) -> Result<(), Uncovered> {
+        self.blocks_of(&self.children[parent].clone())
+    }
+
+    /// `nodes`, which are all the blocks of their parent.
+    fn blocks_of(&mut self, nodes: &[usize]) -> Result<(), Uncovered> {
         // A section has no syntax of its own, so its blocks are written in
         // line with their neighbours.
         let mut flat = Vec::new();
-        let mut stack: Vec<usize> = self.children[parent].iter().rev().copied().collect();
+        let mut stack: Vec<usize> = nodes.iter().rev().copied().collect();
         while let Some(node) = stack.pop() {
             if matches!(self.kind(node), Kind::Section { .. }) {
                 stack.extend(self.children[node].iter().rev().copied());
@@ -1238,6 +1263,7 @@ impl<'a> Walk<'a> {
             Kind::Paragraph => self.paragraph(node, code),
             Kind::BlockQuote => self.quote(node),
             Kind::DefinitionList => self.definition_list(node),
+            Kind::Admonition => self.admonition(node),
             Kind::CodeBlock => self.code_block(node),
             Kind::ThematicBreak => self.transition(node),
             Kind::Opaque { .. } | Kind::LinkDefinition => self.opaque_block(node),
@@ -1357,6 +1383,102 @@ impl<'a> Walk<'a> {
             }
         }
         Ok(())
+    }
+
+    /// An admonition: the directive's line, with the title if there is one and
+    /// the option that says its kind, and what it holds indented under them
+    /// (README, "Admonitions").
+    fn admonition(&mut self, node: usize) -> Result<(), Uncovered> {
+        let kind = self.attr(node, "kind");
+        let children = self.children[node].clone();
+        let title = children
+            .first()
+            .copied()
+            .filter(|&c| *self.kind(c) == Kind::AdmonitionTitle);
+        self.start_line(node, 0, Next::Text)?;
+        self.emit("..")?;
+        self.directive_space(node, " ")?;
+        let name = kind.filter(|_| title.is_none());
+        self.directive_name(node, name.unwrap_or(admonition::GENERAL))?;
+        self.directive_space(node, "")?;
+        self.emit("::")?;
+        let space = self.directive_space(node, if title.is_some() { " " } else { "" })?;
+        let outer = self.continuation().len();
+        let width = self.count(node, Choice::DirectiveIndent, Some(3), |rest| {
+            rest.split_inclusive('\n')
+                .skip(1)
+                .map(line_of)
+                .filter(|line| !is_blank_line(line))
+                .map(|line| run(line, blank).len().saturating_sub(outer))
+                .take_while(|&indent| indent > 0)
+                .min()
+                .unwrap_or(3)
+        })?;
+        self.frames.push(Frame::Indent(width));
+        if let Some(title) = title {
+            if space.is_empty() {
+                // The title is on the next line.
+                self.end_line(node)?;
+                self.start_line(node, 0, Next::Text)?;
+            }
+            self.content_start = self.out.len();
+            self.inlines(title)?;
+            self.end_line(title)?;
+            if let Some(kind) = kind {
+                self.start_line(node, 0, Next::Text)?;
+                self.emit(":")?;
+                self.directive_name(node, "class")?;
+                self.emit(":")?;
+                self.directive_space(node, " ")?;
+                self.emit(kind)?;
+                self.end_line(node)?;
+            }
+        } else if space.is_empty() {
+            self.end_line(node)?;
+        } else {
+            self.on_the_line = true;
+        }
+        if !self.on_the_line {
+            self.blank_lines(node, Choice::DirectiveGap, Some(1))?;
+        }
+        self.blocks_of(&children[usize::from(title.is_some())..])?;
+        self.frames.pop();
+        Ok(())
+    }
+
+    fn directive_name(&mut self, node: usize, name: &str) -> Result<(), Uncovered> {
+        let value = self.choose(
+            node,
+            Choice::DirectiveName,
+            Value::Word(name.to_owned()),
+            |rest| {
+                let word = rest.get(..name.len())?;
+                word.eq_ignore_ascii_case(name)
+                    .then(|| Value::Word(word.to_owned()))
+            },
+        )?;
+        let Value::Word(word) = value else {
+            return Err(self.wrong_type());
+        };
+        self.emit(&word)
+    }
+
+    /// Blanks in a directive's lines, but not those that end the line.
+    fn directive_space(&mut self, node: usize, usual: &str) -> Result<String, Uncovered> {
+        let value = self.choose(
+            node,
+            Choice::DirectiveSpace,
+            Value::Layout(usual.to_owned()),
+            |rest| {
+                let line = line_of(rest).trim_end_matches(is_trailing_blank);
+                Some(Value::Layout(run(line, blank).to_owned()))
+            },
+        )?;
+        let Value::Layout(space) = value else {
+            return Err(self.wrong_type());
+        };
+        self.emit(&space)?;
+        Ok(space)
     }
 
     /// The line of a term, the first of `parts`, and its classifiers.

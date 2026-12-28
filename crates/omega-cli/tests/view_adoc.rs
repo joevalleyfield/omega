@@ -221,6 +221,23 @@ fn corpus(name: &str) -> PathBuf {
         .join(name)
 }
 
+#[test]
+fn an_admonition_is_one_in_every_view() {
+    let source = "= T\n\nNOTE: See *this*.\n\n[WARNING]\n.Mind it\n====\nOne.\n\n* two\n====\n";
+    assert_kept(source);
+    assert_eq!(
+        md(source),
+        "# T\n\n<!-- omega:admonition note -->\n\n> **Note**\n>\n> See **this**.\n\n\
+         <!-- omega:admonition warning -->\n\n> **Mind it**\n>\n> One.\n>\n> - two\n"
+    );
+    let rst = Session::open(Adoc, source.to_owned()).view(&RstProjector);
+    assert_eq!(
+        rst,
+        "T\n====\n\n.. note::\n\n   See **this**.\n\n.. admonition:: Mind it\n   \
+         :class: warning\n\n   One.\n\n   - two\n"
+    );
+}
+
 /// Found by the generated documents below (2026-12-26): in a tight list item
 /// that holds a list, Ω's Pandoc reader took a comment right after code for a
 /// paragraph.
@@ -304,6 +321,11 @@ const BLOCKS: &[&str] = &[
     "  literal\n    deeper",
     "|===\n| a | b\n|===",
     "NOTE: note",
+    "TIP: a *b*\n  :::\n[!NOTE]",
+    "[WARNING]\n.Mind the *gap*\n====\n* x\n\nNOTE: y\n====",
+    ".Titled\n[CAUTION]\nx\n. y",
+    "* a\n+\nIMPORTANT: b",
+    "[[i]]\nNOTE: anchored",
     "[[id]]",
     "[[id]]\n== Anchored",
     ":attr: value",

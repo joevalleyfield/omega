@@ -317,6 +317,7 @@ fn is_container(kind: &Kind) -> bool {
             | Kind::DefinitionItem
             | Kind::Definition
             | Kind::Table
+            | Kind::Admonition
     )
 }
 
@@ -443,7 +444,9 @@ fn cut<E: Embed + ?Sized>(reader: &E, text: &str) -> (String, Vec<Piece>) {
             counted = from;
             let last = &group[group.len() - 1];
             let node = tree.node(last.node);
-            let quoted = reader.format() == "md" && last.path.contains(&Kind::BlockQuote);
+            // An admonition may be a quote.
+            let quote = |kind: &Kind| matches!(kind, Kind::BlockQuote | Kind::Admonition);
+            let quoted = reader.format() == "md" && last.path.iter().any(quote);
             // Up to the end of the last line that isn't blank; blank lines
             // that belong to code or to text held verbatim are the piece's.
             let mut end = 0;

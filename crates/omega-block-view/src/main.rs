@@ -1069,6 +1069,12 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
         Kind::Table => ("table".to_owned(), 0, true),
         Kind::TableRow => ("row".to_owned(), 0, true),
         Kind::TableCell => ("cell".to_owned(), 0, false),
+        // Which kind it is, or for rST's general one the name of that.
+        Kind::Admonition => {
+            let kind = node.attrs.get("kind").map_or("admonition", String::as_str);
+            (kind.to_owned(), 0, true)
+        }
+        Kind::AdmonitionTitle => ("title".to_owned(), 0, false),
         Kind::CodeBlock => ("code".to_owned(), 0, false),
         Kind::ThematicBreak => ("rule".to_owned(), 0, false),
         Kind::LinkDefinition => ("link definition".to_owned(), 0, false),
@@ -1123,12 +1129,15 @@ fn block<E: Embed>(session: &Session<E>, n: NodeId, causes: &HashMap<Id, Diagnos
     };
     // What the page puts at the start of a line added by Enter, where a line
     // without it would leave the block: indentation in rST, and in code.
-    let indent =
-        if container || matches!(node.kind, Kind::Term | Kind::Classifier | Kind::TableCell) {
-            String::new()
-        } else {
-            session.continuation_prefix(id)
-        };
+    let indent = if container
+        || matches!(
+            node.kind,
+            Kind::Term | Kind::Classifier | Kind::TableCell | Kind::AdmonitionTitle
+        ) {
+        String::new()
+    } else {
+        session.continuation_prefix(id)
+    };
     let indented = !indent.is_empty()
         && indent.chars().all(|c| c == ' ' || c == '\t')
         && (session.embedder().format() == "rst" || node.kind == Kind::CodeBlock);
@@ -1622,14 +1631,18 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
                     ),
                 });
             }
-            Kind::BlockQuote | Kind::ListItem => {
+            Kind::BlockQuote | Kind::ListItem | Kind::Admonition => {
                 if g.first + g.count != g.kids.len() {
                     return Err("Only the last blocks can leave.".to_owned());
                 }
                 let outer = tree.parent(g.parent).ok_or("Nothing outside it.")?;
                 if !matches!(
                     tree.node(outer).kind,
-                    Kind::Document | Kind::Section { .. } | Kind::BlockQuote | Kind::ListItem
+                    Kind::Document
+                        | Kind::Section { .. }
+                        | Kind::BlockQuote
+                        | Kind::ListItem
+                        | Kind::Admonition
                 ) {
                     return Err("There is no block level outside this.".to_owned());
                 }
@@ -1669,7 +1682,7 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
                 return Err("Nothing above to go into.".to_owned());
             };
             let into = match tree.node(before).kind {
-                Kind::BlockQuote => before,
+                Kind::BlockQuote | Kind::Admonition => before,
                 Kind::BulletList | Kind::OrderedList => *tree
                     .node(before)
                     .children
@@ -1677,7 +1690,8 @@ fn plan<E: Embed>(session: &Session<E>, tokens: &[String], op: &str) -> Result<P
                     .ok_or("That list is empty.")?,
                 _ => {
                     return Err(
-                        "Only a heading, quote or list below can take blocks in.".to_owned()
+                        "Only a heading, quote, list or admonition below can take blocks in."
+                            .to_owned(),
                     );
                 }
             };
@@ -1725,6 +1739,7 @@ fn plan_drop<E: Embed>(
                 | Kind::BlockQuote
                 | Kind::ListItem
                 | Kind::Definition
+                | Kind::Admonition
         )
     {
         return Err("Blocks can't go inside that.".to_owned());
@@ -1745,12 +1760,22 @@ fn plan_drop<E: Embed>(
     if gap > kids.len() || gap < offset {
         return Err("Nothing goes above a section's heading.".to_owned());
     }
+    if gap == 0
+        && kids
+            .first()
+            .is_some_and(|&c| tree.node(c).kind == Kind::AdmonitionTitle)
+    {
+        return Err("Nothing goes above the title.".to_owned());
+    }
     if matches!(
         tree.node(into).kind,
-        Kind::BlockQuote | Kind::ListItem | Kind::Definition
+        Kind::BlockQuote | Kind::ListItem | Kind::Definition | Kind::Admonition
     ) && members.iter().any(|&m| is_section(session, m))
     {
-        return Err("A section can't go inside a quote, a list item or a definition.".to_owned());
+        return Err(
+            "A section can't go inside a quote, a list item, a definition or an admonition."
+                .to_owned(),
+        );
     }
     if matches!(tree.node(into).kind, Kind::ListItem) && gap == 0 {
         return Err(
@@ -1822,6 +1847,13 @@ fn plan_drop<E: Embed>(
         Kind::BlockQuote => "the quote".to_owned(),
         Kind::ListItem => "the list item".to_owned(),
         Kind::Definition => "the definition".to_owned(),
+        Kind::Admonition => format!(
+            "the {}",
+            tree.node(into)
+                .attrs
+                .get("kind")
+                .map_or("admonition", String::as_str)
+        ),
         _ => "the list".to_owned(),
     };
     let who = describe(session, members);
@@ -2079,6 +2111,8 @@ fn noun(kind: &Kind) -> (&'static str, &'static str) {
         Kind::Classifier => ("a", "classifier"),
         Kind::Table => ("a", "table"),
         Kind::TableCell => ("a", "table cell"),
+        Kind::Admonition => ("an", "admonition"),
+        Kind::AdmonitionTitle => ("a", "title"),
         Kind::CodeBlock => ("a", "code block"),
         Kind::ThematicBreak => ("a", "rule"),
         Kind::LinkDefinition => ("a", "link definition"),

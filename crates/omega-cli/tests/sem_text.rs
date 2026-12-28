@@ -101,9 +101,9 @@ fn locked_and_opaque_rows_show_a_marker_never_content() {
     let md = listing(b"Before.\n\n- - \n  quoted text\n\nAfter.\n", "l.md");
     assert!(md.contains("Locked:md 9..28 <locked>\n"), "{md}");
     assert!(!md.contains("quoted"), "{md}");
-    let rst = listing(b"Para.\n\n.. note:: secret words\n", "o.rst");
+    let rst = listing(b"Para.\n\n.. topic:: secret words\n", "o.rst");
     assert!(
-        rst.contains("Opaque:rst:DIRECTIVE 7..30 <opaque>\n"),
+        rst.contains("Opaque:rst:DIRECTIVE 7..31 <opaque>\n"),
         "{rst}"
     );
     assert!(!rst.contains("secret"), "{rst}");

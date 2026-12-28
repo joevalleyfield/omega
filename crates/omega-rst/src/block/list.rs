@@ -526,7 +526,7 @@ fn from_roman(text: &str) -> Option<u64> {
 /// docutils' field-marker pattern
 /// `:(?![: ])([^:\\]|\\.|:(?!([ `]|$)))*(?<! ):( +|$)`: the closing colon's
 /// offset and where the body starts.
-fn field_marker(body: &str) -> Option<(usize, usize)> {
+pub(super) fn field_marker(body: &str) -> Option<(usize, usize)> {
     let name = body.strip_prefix(':')?;
     if name.starts_with([':', ' ', '\t']) || name.is_empty() {
         return None;

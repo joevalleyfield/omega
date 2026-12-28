@@ -146,8 +146,12 @@ LEVELS = ("exact", "with code and em tags ignored", "as text alone")
 
 def paragraphs(page: str) -> list[set[str]]:
     """Every ``<p>`` element's content in an HTML page, normalized, at each
-    comparison level."""
-    found = [normalize(m) for m in re.findall(r"<p>(.*?)</p>", page, re.S)]
+    comparison level. An admonition's single paragraph is the text of a table
+    cell, with no ``<p>``."""
+    # The admonition's title, if it has one, comes before the text.
+    title = r'(?:<div class="title">[^\n]*</div>\n)?'
+    cells = re.findall(rf'<td class="content">\n{title}(.*?)\n?</td>', page, re.S)
+    found = [normalize(m) for m in re.findall(r"<p>(.*?)</p>", page, re.S) + cells]
     return [{loosen(p, level) for p in found} for level in range(len(LEVELS))]
 
 

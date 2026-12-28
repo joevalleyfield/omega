@@ -170,7 +170,7 @@ impl<E: Embed> Session<E> {
         );
         // A term or classifier is written as the text it is, and checked as a
         // block is.
-        let term = matches!(was, Kind::Term | Kind::Classifier);
+        let term = matches!(was, Kind::Term | Kind::Classifier | Kind::AdmonitionTitle);
         if container || !(self.is_block(target) || equation || term) {
             self.replace_in(id, raw)?;
             return Ok(None);

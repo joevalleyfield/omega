@@ -237,6 +237,49 @@ fn a_definition_list_shows_its_terms_and_takes_edits_inside() {
 }
 
 #[test]
+fn an_admonition_shows_its_kind_and_title_and_takes_edits_inside() {
+    let text =
+        ".. admonition:: Mind *it*\n   :class: danger\n\n   One.\n\nEnd.\n\n.. note:: Two.\n";
+    let server = Server::start("admonitions.rst", text);
+    let state = server.get("/state");
+    for kind in ["danger", "title", "note"] {
+        let wanted = format!("\"kind\":\"{kind}\"");
+        assert_eq!(state.matches(&wanted).count(), 1, "{kind}: {state}");
+    }
+    let title = id_of(&state, "title", 0);
+    let reply = server.op(&[("op", "replace"), ("ids", &title), ("text", "Stop")]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), text.replace("Mind *it*", "Stop"));
+    // A block goes in after what is there, and never above the title.
+    let end = id_of(&server.get("/state"), "paragraph", 1);
+    let into = |index: &str| {
+        let parent = id_of(&server.get("/state"), "danger", 0);
+        server.op(&[
+            ("op", "drop"),
+            ("ids", &end),
+            ("parent", &parent),
+            ("index", index),
+        ])
+    };
+    let reply = into("0");
+    assert!(
+        !ok(&reply) && reply.contains("Nothing goes above the title."),
+        "{reply}"
+    );
+    let reply = into("2");
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(
+        server.text(),
+        ".. admonition:: Stop\n   :class: danger\n\n   One.\n\n   End.\n\n.. note:: Two.\n"
+    );
+    // And out again.
+    let end = id_of(&server.get("/state"), "paragraph", 1);
+    let reply = server.op(&[("op", "out"), ("ids", &end)]);
+    assert!(ok(&reply), "{reply}");
+    assert_eq!(server.text(), text.replace("Mind *it*", "Stop"));
+}
+
+#[test]
 fn a_table_shows_its_cells_and_takes_edits_in_them() {
     let grid =
         "+-----+----+\n| a   | b  |\n+=====+====+\n| one | 2  |\n| two |    |\n+-----+----+\n";

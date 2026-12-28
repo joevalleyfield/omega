@@ -20,7 +20,7 @@ const BLOCKS: &[(&str, &str)] = &[
         "parsed-literal",
         ".. parsed-literal::\n\n{}  deeper\n   base",
     ),
-    ("note", ".. note::\n\n{}one\n{}two"),
+    ("note", ".. container::\n\n{}one\n{}two"),
     ("options", ".. image:: x.png\n{}:alt: y"),
     ("code-language", ".. code:: c\n\n{}  deeper\n   base"),
     ("code-bare", ".. code::\n\n{}  deeper\n   base"),

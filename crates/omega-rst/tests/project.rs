@@ -406,10 +406,10 @@ fn opaque_rst_nodes_carry_position_independent_raw_text() {
             .map(|id| tree.node(id).attrs["raw"].clone())
             .collect()
     };
-    let nested = "- .. note:: hi\n     more\n\n  x\n";
-    let flat = ".. note:: hi\n   more\n";
+    let nested = "- .. topic:: hi\n     more\n\n  x\n";
+    let flat = ".. topic:: hi\n   more\n";
     assert_eq!(raw(nested), raw(flat));
-    assert_eq!(raw(flat), [".. note:: hi\n   more"]);
+    assert_eq!(raw(flat), [".. topic:: hi\n   more"]);
     assert_eq!(raw("a [1]_\nb\n\n.. [1] c\n")[0], "[1]_");
 }
 

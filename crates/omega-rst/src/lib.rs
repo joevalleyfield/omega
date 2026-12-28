@@ -135,8 +135,13 @@ PARAGRAPH,
 SECTION_TITLE,
 TRANSITION,
 COMMENT,
-/// Opaque until a directive is specifically supported.
+/// Opaque, except that an admonition Ω reads holds its title, its option and
+/// its blocks (see `block::admonition`).
 DIRECTIVE,
+/// The title of an admonition: the directive's argument.
+DIRECTIVE_ARGUMENT,
+/// The line of an option of a directive whose content is read.
+DIRECTIVE_OPTION,
 TARGET,
 SUBSTITUTION_DEFINITION,
 FOOTNOTE,
@@ -214,6 +219,7 @@ impl SyntaxKind {
             Self::TRANSITION => Some("transition"),
             Self::COMMENT => Some("comment"),
             Self::DIRECTIVE => Some("directive"),
+            Self::DIRECTIVE_ARGUMENT => Some("title"),
             Self::TARGET => Some("target"),
             Self::SUBSTITUTION_DEFINITION => Some("substitution_definition"),
             Self::FOOTNOTE => Some("footnote"),
@@ -278,6 +284,7 @@ impl SyntaxKind {
             | Self::CITATION_REFERENCE
             | Self::PROBLEMATIC
             | Self::BLANK_LINE
+            | Self::DIRECTIVE_OPTION
             | Self::ERROR
             | Self::DOCUMENT => None,
         }

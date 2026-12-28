@@ -99,8 +99,9 @@ fn parse_among(source: &str, flavor: Flavor, labels: &[String]) -> SyntaxNode {
 pub struct Panache {
     flavor: Flavor,
     name: String,
-    /// Whether a paragraph under an `omega:table` comment is a table.
-    marked_tables: bool,
+    /// Whether a paragraph under an `omega:table` comment is a table, and a
+    /// quote under an `omega:admonition` one an admonition.
+    marked_blocks: bool,
     /// Whether links by name and their definitions get the text they are
     /// written as, too.
     written_names: bool,
@@ -113,7 +114,7 @@ impl Panache {
         Self {
             flavor,
             name: format!("panache:{}", flavor.name()),
-            marked_tables: true,
+            marked_blocks: true,
             written_names: false,
             #[cfg(feature = "test-failures")]
             failures: failures::from_environment(),
@@ -121,9 +122,10 @@ impl Panache {
     }
 
     /// This reader, taking a table under an `omega:table` comment for the
-    /// comment and the paragraph it is to CommonMark.
-    pub(crate) fn without_marked_tables(mut self) -> Self {
-        self.marked_tables = false;
+    /// comment and the paragraph it is to CommonMark, and an admonition under
+    /// an `omega:admonition` one for the comment and the quote.
+    pub(crate) fn without_marked_blocks(mut self) -> Self {
+        self.marked_blocks = false;
         self
     }
 

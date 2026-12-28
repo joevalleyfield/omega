@@ -60,10 +60,10 @@ use omega_core::{Canon, HeadingSpellings};
 use rowan::NodeOrToken;
 
 use crate::block::list::describe_enumerator;
-use crate::block::table;
+use crate::block::{admonition, table};
 use crate::carrier;
-use crate::names::{Names, address};
-use crate::project::{DEFINITION_INDENT, QUOTE_INDENT, item_columns};
+use crate::names::{Names, address, holds_blocks};
+use crate::project::{ADMONITION_INDENT, DEFINITION_INDENT, QUOTE_INDENT, item_columns};
 use crate::text::{
     column_at, dedented, dedented_untabbed, expand, is_blank_char, tab_reaches_past, unescape,
 };
@@ -275,7 +275,8 @@ impl Embed for Rst {
 
 /// The front end as it reads for the residual: a link by name and the
 /// definition of one have the text they are written as, too, in `raw` (README,
-/// "Named links").
+/// "Named links"), and an admonition has the title it is written with, line
+/// breaks and all.
 pub(crate) struct Written;
 
 impl Embed for Written {
@@ -340,7 +341,7 @@ struct Embedder<'a> {
     source: &'a str,
     /// The names of links.
     names: Names,
-    /// Whether each link by name and definition gets its text as well.
+    /// Whether the tree says how the text is written too: see [`Written`].
     written: bool,
     tree: Tree,
     /// While a paragraph with a [`carrier::hard_breaks_comment`] is read:
@@ -512,6 +513,10 @@ impl<'a> Embedder<'a> {
                     for (&item, column) in node.children.iter().zip(columns) {
                         stack.extend(self.tree.node(item).children.iter().map(|&c| (c, column)));
                     }
+                }
+                Kind::Admonition => {
+                    let column = column + ADMONITION_INDENT;
+                    stack.extend(node.children.iter().map(|&c| (c, column)));
                 }
                 Kind::DefinitionList | Kind::DefinitionItem => {
                     stack.extend(node.children.iter().map(|&c| (c, column)));
@@ -1119,6 +1124,7 @@ impl<'a> Embedder<'a> {
                     self.opaque(parent, node, false);
                 }
             }
+            DIRECTIVE if holds_blocks(node) => self.admonition(parent, node),
             DIRECTIVE => {
                 let raw = self.raw_block(node);
                 if carrier::is_role_declaration(&raw) {
@@ -1145,6 +1151,46 @@ impl<'a> Embedder<'a> {
             }
             _ => {
                 self.opaque(parent, node, false);
+            }
+        }
+    }
+
+    /// An admonition whose content the parser read (README, "Admonitions").
+    fn admonition(&mut self, parent: NodeId, node: &SyntaxNode) {
+        let id = self.tree.push(parent, Kind::Admonition, vec![range(node)]);
+        let name = node
+            .children_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .find(|t| t.kind() == SyntaxKind::DIRECTIVE_NAME);
+        let option = node
+            .children()
+            .find(|n| n.kind() == SyntaxKind::DIRECTIVE_OPTION);
+        let kind = match option {
+            Some(option) => admonition::class(&option.text().to_string()),
+            None => name.and_then(|name| admonition::kind(name.text())),
+        };
+        if let Some(kind) = kind {
+            self.tree.set_attr(id, "kind", kind);
+        }
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::DIRECTIVE_OPTION => {}
+                SyntaxKind::DIRECTIVE_ARGUMENT => {
+                    let words = collapsed(&unescape(&child.text().to_string()));
+                    let name = kind.map(omega_core::admonition_name);
+                    if !self.written && name == Some(words) {
+                        continue;
+                    }
+                    let title = self
+                        .tree
+                        .push(id, Kind::AdmonitionTitle, vec![range(&child)]);
+                    let elems: Vec<Element> = child.children_with_tokens().collect();
+                    self.inline(title, &elems, true);
+                    if !self.written {
+                        self.tree.on_one_line(title);
+                    }
+                }
+                _ => self.block(id, &child),
             }
         }
     }

@@ -317,7 +317,7 @@ fn blocks() -> BoxedStrategy<Vec<Spec>> {
         1 => Just(Spec::new(Kind::Opaque { format: "adoc", kind: "OPEN_BLOCK".into() })
             .attr("raw", "--\na\n\n b\n--\n")),
         1 => Just(Spec::new(Kind::Opaque { format: "rst", kind: "DIRECTIVE".into() })
-            .attr("raw", ".. note:: a\n\n   b")),
+            .attr("raw", ".. container:: a\n\n   b")),
     ];
     leaf.prop_recursive(3, 24, 3, |inner| {
         let some = prop::collection::vec(inner.clone(), 1..3);

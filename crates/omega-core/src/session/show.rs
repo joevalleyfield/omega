@@ -108,7 +108,7 @@ impl<E: Embed> Session<E> {
         let quoted = self
             .tree
             .parent(node)
-            .is_some_and(|p| self.tree.node(p).kind == Kind::BlockQuote);
+            .is_some_and(|p| matches!(self.tree.node(p).kind, Kind::BlockQuote | Kind::Admonition));
         if code && quoted && start > line {
             cont.truncate(cont.len().saturating_sub(visible - start));
         }

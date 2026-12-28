@@ -27,7 +27,10 @@ const RST: &[(&str, &str)] = &[
         ".. code-block:: python\n\n   def f():\n       return 1\n\n   print(f())",
     ),
     ("code-narrow", ".. code-block:: python\n\n x = 1\n  y = 2"),
-    ("note", ".. note::\n\n   Body.\n\n      Quoted in note."),
+    (
+        "note",
+        ".. container::\n\n   Body.\n\n      Quoted in note.",
+    ),
     ("comment", ".. a comment\n   second\n       third"),
     ("bare-comment", "..\n   bare comment\n     more"),
     ("substitution", ".. |x| replace::\n   long text\n     more"),
@@ -48,7 +51,10 @@ const RST: &[(&str, &str)] = &[
     ),
     ("doctest", ">>> if x:\n...     y()\n    out"),
     ("line-block", "| one\n|    two\n  three"),
-    ("tabs", ".. note::\n\n   a\tb\n\n   \tindented by a tab"),
+    (
+        "tabs",
+        ".. container::\n\n   a\tb\n\n   \tindented by a tab",
+    ),
     (
         "blank-with-spaces",
         ".. code-block:: c\n\n   a\n      \n       b",
@@ -58,8 +64,8 @@ const RST: &[(&str, &str)] = &[
         "Text :ref:`a\nlong name` and |a\nsubstitution| here.",
     ),
     // `-->` and a setext underline make the Markdown carrier use base64.
-    ("comment-end", ".. note::\n\n   x --> y\n      z"),
-    ("underline", ".. note::\n\n   T\n   ===\n      z"),
+    ("comment-end", ".. container::\n\n   x --> y\n      z"),
+    ("underline", ".. container::\n\n   T\n   ===\n      z"),
 ];
 
 /// Constructs that rST carries from Markdown. Reference definitions aren't

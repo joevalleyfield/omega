@@ -28,6 +28,9 @@ pub enum Value {
     /// What stands between two cells of a table, or beside them, on a line:
     /// spaces and the characters borders are made of, ` `, `|`, `+`, `-` and `=`.
     Border(String),
+    /// The name of an rST directive that Ω reads, or of its option, in the
+    /// letter case it is written in.
+    Word(String),
 }
 
 impl Value {
@@ -42,7 +45,8 @@ impl Value {
             | Self::Rule(s)
             | Self::Reference(s)
             | Self::Number(s)
-            | Self::Border(s) => s.len(),
+            | Self::Border(s)
+            | Self::Word(s) => s.len(),
             Self::Mark(c) => c.len_utf8(),
         }
     }
@@ -58,7 +62,8 @@ impl fmt::Display for Value {
             | Self::Rule(s)
             | Self::Reference(s)
             | Self::Number(s)
-            | Self::Border(s) => {
+            | Self::Border(s)
+            | Self::Word(s) => {
                 write!(f, "{s:?}")
             }
             Self::Mark(c) => write!(f, "{c:?}"),

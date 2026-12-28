@@ -89,7 +89,19 @@ fn empty_comment_wart_ends_at_the_blank_line() {
 }
 
 // Directives (always opaque for now).
-outline_test!(directive, ".. note:: Hi\n   more\n", ["directive"]);
+outline_test!(directive, ".. topic:: Hi\n   more\n", ["directive"]);
+outline_test!(
+    admonition,
+    ".. admonition:: T\n   :class: note\n\n   a\n\n   - b\n",
+    [
+        "directive",
+        "  title",
+        "  paragraph",
+        "  bullet_list",
+        "    list_item",
+        "      paragraph"
+    ]
+);
 outline_test!(directive_space_before_colons, ".. note ::\n", ["directive"]);
 outline_test!(
     directive_name_with_colon,

@@ -39,7 +39,7 @@ pub fn losses(tree: &Tree) -> Vec<Loss> {
             ),
             Kind::ThematicBreak if !top => lose(
                 "rst/transition-in-container",
-                "a thematic break inside a list or quote becomes a paragraph of dashes",
+                "a thematic break inside a list, quote or admonition becomes a paragraph of dashes",
             ),
             Kind::Title if has_line_break(tree, id) => lose(
                 "rst/title-line-break-joined",

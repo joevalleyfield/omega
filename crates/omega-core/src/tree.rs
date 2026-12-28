@@ -7,7 +7,7 @@ use std::ops::Range;
 /// What a node is: the vocabulary.
 ///
 /// The constructs Markdown and rST both express natively, plus sections,
-/// definition lists, tables and the definitions of links' names.
+/// definition lists, tables, admonitions and the definitions of links' names.
 /// Everything else is [`Kind::Opaque`], carried exactly and never interpreted
 /// (law L8). Payloads live in [`Node::attrs`]; the contract per kind:
 ///
@@ -24,6 +24,8 @@ use std::ops::Range;
 /// | `Table` | `align`: `left`, `center`, `right` or `none` for each column, with spaces between, where any column has one |
 /// | `TableRow` | `header` (`"true"`) on the first row |
 /// | `TableCell` | none |
+/// | `Admonition` | `kind`: one of [`ADMONITIONS`]; absent for rST's general `admonition`, which its title says all of |
+/// | `AdmonitionTitle` | none |
 /// | `Math` | `source`: the LaTeX as the author wrote it, without delimiters, after the format's own unescaping; `display` (`"true"`) for a displayed equation, absent for inline math |
 /// | `Opaque` | `raw`, when the opaque's exact text differs from its source spans: it arrived in a carrier, or its spans include container prefixes (a Markdown block quote's `> `) that aren't its own |
 ///
@@ -44,7 +46,8 @@ use std::ops::Range;
 ///    `InlineCode.value` is the code as the format defines it.
 /// 5. A `Title` holds only the title's inline content.
 /// 6. A `Term` or `Classifier` is one line: a line break in its text is a
-///    space. So is a `TableCell`, in inline code too.
+///    space. So is a `TableCell`, in inline code too, and an
+///    `AdmonitionTitle`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Kind {
     Document,
@@ -87,6 +90,13 @@ pub enum Kind {
     /// lines has a span for each, so the cells of a row can alternate in the
     /// source.
     TableCell,
+    /// A note, a warning or a tip (README, "Admonitions"): an
+    /// [`Kind::AdmonitionTitle`] if it has one, which one with no `kind`
+    /// always does, then at least one block.
+    Admonition,
+    /// What the author calls an admonition in place of its kind's name
+    /// ([`admonition_name`]; inline content).
+    AdmonitionTitle,
     CodeBlock,
     ThematicBreak,
     Emphasis,
@@ -116,6 +126,26 @@ pub enum Kind {
         format: &'static str,
         kind: String,
     },
+}
+
+/// The kinds of [`Kind::Admonition`] there are: rST's.
+pub const ADMONITIONS: [&str; 9] = [
+    "note",
+    "tip",
+    "hint",
+    "important",
+    "attention",
+    "caution",
+    "warning",
+    "danger",
+    "error",
+];
+
+/// What readers show for an admonition of the kind `kind` that has no title:
+/// `Note` for `note`. A title that is only this is none.
+pub fn admonition_name(kind: &str) -> String {
+    let (first, rest) = kind.split_at(kind.len().min(1));
+    first.to_uppercase() + rest
 }
 
 /// A node's index in its [`Tree`]. Valid only for that tree; a [`Session`]
@@ -320,6 +350,19 @@ impl Tree {
             stack.extend(node.children.iter().rev().map(|&c| (c, new)));
         }
         out
+    }
+
+    /// Make each line break in the text under `id` a space, for a node that is
+    /// one line by the conventions on [`Kind`].
+    pub fn on_one_line(&mut self, id: NodeId) {
+        for at in self.subtree(id) {
+            let node = &mut self.nodes[at.0 as usize];
+            if matches!(node.kind, Kind::Text | Kind::InlineCode)
+                && let Some(value) = node.attrs.get_mut("value")
+            {
+                *value = value.replace('\n', " ");
+            }
+        }
     }
 
     /// The names links can go by, as written: what the document defines, and

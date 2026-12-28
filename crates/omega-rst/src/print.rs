@@ -116,12 +116,19 @@ fn kept(reading: &Reading, keep_indents: bool, keep_escapes: bool) -> Residual {
                     // No style names these, and authors choose them: how far
                     // literal blocks, quotes and definitions are indented, and how items
                     // are numbered.
-                    Choice::CodeIndent | Choice::QuoteIndent | Choice::DefinitionIndent
+                    Choice::CodeIndent
+                    | Choice::QuoteIndent
+                    | Choice::DefinitionIndent
+                    | Choice::DirectiveIndent
                         if keep_indents =>
                     {
                         Some(value.clone())
                     }
                     Choice::ItemNumber => Some(value.clone()),
+                    // Nor how a directive's first line is written.
+                    Choice::DirectiveName | Choice::DirectiveSpace | Choice::DirectiveGap => {
+                        Some(value.clone())
+                    }
                     // `_` names a target and `__` doesn't, which the meaning
                     // leaves out.
                     Choice::LinkForm => Some(value.clone()),

@@ -154,7 +154,7 @@ fn what_formats_would_read_differently_stays_opaque() {
         ".. _a: /1\n\n.. note::\n   :name: a\n\n   x\n",
         ".. _a: /1\n\n.. note:: .. _a: /2\n",
         // Defined where Ω doesn't look.
-        ".. note::\n\n   .. _a: /1\n",
+        ".. container::\n\n   .. _a: /1\n",
         ":f: .. _a: /1\n",
         // To somewhere that isn't an address, or not yet.
         ".. _a:\n\nx\n",

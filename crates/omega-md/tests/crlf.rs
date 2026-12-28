@@ -323,7 +323,7 @@ fn the_added_line_rule_changes_nothing_in_a_document_that_does_not_mix() {
 /// endings"; task 261129-foreign-view-writes).
 #[test]
 fn a_carrier_in_a_crlf_document_decodes_to_the_text_it_carries() {
-    let lf = "A.\n\n<!-- omega:rst DIRECTIVE\n.. note::\n\n   one\n   two\n-->\n\nB.\n";
+    let lf = "A.\n\n<!-- omega:rst DIRECTIVE\n.. container::\n\n   one\n   two\n-->\n\nB.\n";
     let raw_of = |source: &str| {
         let session = Session::open(Panache::default(), source.to_owned());
         let tree = session.tree();
@@ -333,7 +333,7 @@ fn a_carrier_in_a_crlf_document_decodes_to_the_text_it_carries() {
             .map(|n| tree.raw(n, source).into_owned())
             .expect("a carried node")
     };
-    let expected = ".. note::\n\n   one\n   two";
+    let expected = ".. container::\n\n   one\n   two";
     assert_eq!(raw_of(lf), expected);
     assert_eq!(raw_of(&lf.replace('\n', "\r\n")), expected);
     // Retraction: the document prints back as it was.

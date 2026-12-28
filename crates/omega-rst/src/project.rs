@@ -60,6 +60,7 @@ use omega_core::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::block::admonition;
 use crate::block::list::{describe_enumerator, enumerator_text};
 use crate::carrier;
 use crate::explicit::simplename_len;
@@ -414,6 +415,9 @@ pub(crate) const QUOTE_INDENT: usize = 4;
 /// The indentation of a definition in the default spelling.
 pub(crate) const DEFINITION_INDENT: usize = 4;
 
+/// The indentation of what an admonition holds in the default spelling.
+pub(crate) const ADMONITION_INDENT: usize = 3;
+
 /// Whether a list of `count` items numbered from `start` in the kind
 /// `enumtype` names reads back as that kind: past `z` and past 4999
 /// there are no letters or numerals, and a first `c` or `x` is read as
@@ -663,6 +667,7 @@ impl Projector<'_> {
             Kind::BulletList => (self.list(id), Prev::Bullet),
             Kind::OrderedList => (self.list(id), Prev::Ordered),
             Kind::DefinitionList => (self.definition_list(id), Prev::Definitions),
+            Kind::Admonition => (self.admonition(id), Prev::Other),
             Kind::Table => (self.table(id), Prev::Other),
             // A transition is only valid between a document's or a section's
             // blocks; elsewhere it's written as a paragraph of dashes.
@@ -903,6 +908,43 @@ impl Projector<'_> {
                 out.extend(indent(body, DEFINITION_INDENT));
             }
         }
+        out
+    }
+
+    /// An admonition, its blocks under the directive (README, "Admonitions").
+    fn admonition(&mut self, id: NodeId) -> Vec<String> {
+        let children = self.tree.node(id).children.clone();
+        let titled = |c: &NodeId| self.tree.node(*c).kind == Kind::AdmonitionTitle;
+        let (title, blocks) = match children.split_first() {
+            Some((first, rest)) if titled(first) => (Some(*first), rest),
+            _ => (None, &children[..]),
+        };
+        let kind = self.attr(id, "kind").map(str::to_owned);
+        let mut out = Vec::new();
+        if let Some(title) = title {
+            let title = self.tree.node(title).children.clone();
+            let line = self.title_line(&title);
+            out.push(format!(".. {}:: {line}", admonition::GENERAL));
+            if let Some(kind) = kind {
+                out.push(format!("   :class: {kind}"));
+            }
+        } else {
+            out.push(format!(
+                ".. {}::",
+                kind.as_deref().unwrap_or(admonition::GENERAL)
+            ));
+        }
+        out.push(String::new());
+        // A quote's indentation would be the directive's.
+        if blocks.first().is_some_and(|&c| self.is_indented_quote(c)) {
+            out.extend(["   ..".to_owned(), String::new()]);
+        }
+        let ctx = Ctx {
+            titles: false,
+            depth: 0,
+        };
+        let blocks = self.blocks(blocks, ctx);
+        out.extend(indent(blocks, ADMONITION_INDENT));
         out
     }
 

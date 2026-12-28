@@ -641,6 +641,7 @@ impl Embedder<'_> {
             SyntaxKind::LIST => self.list(parent, node),
             SyntaxKind::LISTING_BLOCK | SyntaxKind::LITERAL_BLOCK => self.verbatim(parent, node),
             SyntaxKind::QUOTE_BLOCK => self.quote(parent, node),
+            SyntaxKind::ADMONITION => self.admonition(parent, node),
             SyntaxKind::THEMATIC_BREAK => {
                 let text = self.source[node_range(node)].trim();
                 if matches!(text, "'''" | "---" | "***" | "- - -" | "* * *") {
@@ -987,6 +988,89 @@ impl Embedder<'_> {
         self.emit(id, &items);
     }
 
+    /// An admonition: a `NOTE:` paragraph, or a paragraph, an example block or
+    /// an open block under `[NOTE]`, with or without a title line. With any
+    /// other attribute line it is opaque.
+    fn admonition(&mut self, parent: NodeId, node: &SyntaxNode) {
+        let whole = node_range(node);
+        let lines = self.lines_in(&whole);
+        let (mut kind, mut title) = (None, None);
+        let mut lines = lines.iter().peekable();
+        while let Some(line) = lines.peek() {
+            let content = line.content(self.source).trim_end();
+            let style = content.strip_prefix('[').and_then(|c| c.strip_suffix(']'));
+            if let Some(found) = style.and_then(admonition_kind)
+                && kind.is_none()
+            {
+                kind = Some(found);
+            } else if content.starts_with('.')
+                && !content.starts_with("..")
+                && content.len() > 1
+                && !content[1..].starts_with([' ', '\t'])
+                && title.is_none()
+            {
+                title = Some(line.start + 1..line.start + content.len());
+            } else {
+                break;
+            }
+            lines.next();
+        }
+        let Some(first) = lines.next() else {
+            self.opaque_node(parent, node);
+            return;
+        };
+        let content = first.content(self.source);
+        let mut text = first.start;
+        if kind.is_none()
+            && let Some((label, rest)) = content.split_once(':')
+            && rest.starts_with([' ', '\t'])
+        {
+            kind = admonition_kind(label);
+            text = first.start + content.len() - rest.trim_start().len();
+        }
+        let open = content.trim_end();
+        let block = text == first.start && (uniform(open, '=', 4) || open == "--");
+        let last = lines
+            .last()
+            .unwrap_or(first)
+            .content(self.source)
+            .trim_end();
+        let items = if block {
+            self.items(node, first.end, &|line| line.trim_end() == open)
+        } else {
+            Vec::new()
+        };
+        let whole_block = first.content(self.source).trim_end() == last && !items.is_empty();
+        let head = &self.source[text..first.content_end];
+        let paragraph = !head.trim().is_empty()
+            && !head.starts_with([' ', '\t'])
+            && !attribute_or_title_line(head)
+            && !head.starts_with("//")
+            && !Self::has_directive(node);
+        let Some(kind) = kind.filter(|_| if block { whole_block } else { paragraph }) else {
+            self.opaque_node(parent, node);
+            return;
+        };
+        let id = self
+            .tree
+            .push(parent, Kind::Admonition, vec![whole.clone()]);
+        self.tree.set_attr(id, "kind", kind);
+        if let Some(title) = title
+            && self.source[title.clone()] != omega_core::admonition_name(kind)
+        {
+            let line = self
+                .tree
+                .push(id, Kind::AdmonitionTitle, vec![title.clone()]);
+            self.inline(line, title);
+        }
+        if block {
+            self.emit(id, &items);
+        } else {
+            let paragraph = self.tree.push(id, Kind::Paragraph, vec![text..whole.end]);
+            self.inline(paragraph, text..whole.end);
+        }
+    }
+
     /// A `____` quote block: a block quote of its blocks.
     fn quote(&mut self, parent: NodeId, node: &SyntaxNode) {
         let range = node_range(node);
@@ -1005,6 +1089,19 @@ impl Embedder<'_> {
         let items = self.items(node, first.end, &|text| text == open);
         self.emit(quote, &items);
     }
+}
+
+/// The kind of admonition that AsciiDoc's `label` (`NOTE`) is.
+fn admonition_kind(label: &str) -> Option<&'static str> {
+    [
+        ("NOTE", "note"),
+        ("TIP", "tip"),
+        ("IMPORTANT", "important"),
+        ("WARNING", "warning"),
+        ("CAUTION", "caution"),
+    ]
+    .into_iter()
+    .find_map(|(name, kind)| (name == label).then_some(kind))
 }
 
 /// Whether `line` is a block anchor, `[[id]]` or `[[id,text]]`, alone.
@@ -1397,6 +1494,56 @@ Opaque:DIRECTIVE
     }
 
     #[test]
+    fn admonitions() {
+        let one = |kind: &str| {
+            format!("Admonition kind={kind:?}\n  Paragraph\n    Text value=\"a\\nb\"\n")
+        };
+        for source in [
+            "TIP: a\n  b\n",
+            "TIP:   a\nb\n",
+            "[TIP]\na\nb\n",
+            "[TIP]\n====\na\nb\n====\n",
+            "[TIP]\n--\na\nb\n--\n",
+            ".Tip\nTIP: a\nb\n",
+        ] {
+            assert_eq!(sem(source), one("tip"), "{source:?}");
+        }
+        assert_eq!(
+            sem("[WARNING]\n.Mind the *gap*\n=====\na\n\n* b\n=====\n\n* c\n+\nNOTE: d\n"),
+            "\
+Admonition kind=\"warning\"
+  AdmonitionTitle
+    Text value=\"Mind the \"
+    Strong
+      Text value=\"gap\"
+  Paragraph
+    Text value=\"a\"
+  BulletList
+    ListItem
+      Paragraph
+        Text value=\"b\"
+BulletList
+  ListItem
+    Paragraph
+      Text value=\"c\"
+    Admonition kind=\"note\"
+      Paragraph
+        Text value=\"d\"
+"
+        );
+        // Another attribute line, nothing in it, or a directive in its text.
+        for source in [
+            "[[id]]\nTIP: a\n",
+            "[TIP]\n[.role]\na\n",
+            "[TIP]\n====\n====\n",
+            "TIP: a\ninclude::b[]\nc\n",
+        ] {
+            let sem = sem(source);
+            assert!(sem.starts_with("Opaque:ADMONITION"), "{source:?}: {sem}");
+        }
+    }
+
+    #[test]
     fn quotes_comments_and_breaks() {
         assert_eq!(
             sem("____\nquoted\n____\n\n[quote, Ada]\n____\nq\n____\n\n// note\n\n'''\n\nNOTE: x\n"),
@@ -1407,7 +1554,9 @@ BlockQuote
 Opaque:QUOTE_BLOCK
 Opaque:COMMENT
 ThematicBreak
-Opaque:ADMONITION
+Admonition kind=\"note\"
+  Paragraph
+    Text value=\"x\"
 "
         );
     }

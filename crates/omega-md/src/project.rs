@@ -149,6 +149,7 @@ fn ends_in_unterminated_text(tree: &Tree, source: &str) -> bool {
             | Kind::DefinitionList
             | Kind::DefinitionItem
             | Kind::Definition
+            | Kind::Admonition
     ) {
         match tree.node(last).children.last() {
             Some(&child) => last = child,
@@ -237,7 +238,8 @@ struct Writer<'t> {
     /// The block on a list marker's line. A term there could be read with the
     /// marker as a term of a definition list before it.
     opener: Cell<Option<NodeId>>,
-    /// Whether a definition list may be written in Pandoc's own syntax.
+    /// Whether a definition list or an admonition may be written in Pandoc's
+    /// own syntax.
     native: Cell<bool>,
     /// Whether what is being written is inside a block of the document or of a
     /// section.
@@ -325,6 +327,9 @@ impl<'t> Writer<'t> {
         let id = next;
         let next = self.tree.node(id);
         if self.has_definitions(before) || next.kind == Kind::DefinitionList {
+            return false;
+        }
+        if self.has(before, &Kind::Admonition) || next.kind == Kind::Admonition {
             return false;
         }
         // A line after a table can be one more row of it, and the parser takes
@@ -427,8 +432,9 @@ impl<'t> Writer<'t> {
         self.nested.set(true);
         let mut lines = self.block_lines(id, alternate);
         // Ω's reader takes some blocks for something else inside Pandoc's
-        // definitions inside other containers.
-        if self.native.get() && self.has_definitions(id) && !self.reads_back(id, &lines) {
+        // definitions and divs inside other containers.
+        let own = self.has_definitions(id) || self.has(id, &Kind::Admonition);
+        if self.native.get() && own && !self.reads_back(id, &lines) {
             self.native.set(false);
             lines = self.block_lines(id, alternate);
             self.native.set(true);
@@ -513,6 +519,7 @@ impl<'t> Writer<'t> {
             Kind::DefinitionList => self
                 .native_definitions(id)
                 .unwrap_or_else(|| self.marked_list(id)),
+            Kind::Admonition => self.admonition(id),
             Kind::Table if self.dollars => self.pipe_table(id),
             Kind::Table => {
                 // CommonMark has no tables: GFM's, under a comment that says so.
@@ -959,6 +966,104 @@ impl<'t> Writer<'t> {
             out.push(c);
         }
         out
+    }
+
+    /// An admonition: Pandoc's div, GitHub's alert, or a quote under an
+    /// `omega:admonition` comment (README, "Admonitions").
+    fn admonition(&self, id: NodeId) -> Vec<String> {
+        let children = &self.tree.node(id).children;
+        let title = |c: &&NodeId| self.tree.node(**c).kind == Kind::AdmonitionTitle;
+        let title = children.first().filter(title).copied();
+        let blocks = &children[usize::from(title.is_some())..];
+        let kind = self.attr(id, "kind");
+        // GitHub shows an alert only where nothing holds it.
+        let top = self.tree.parent(id).is_none_or(|p| {
+            matches!(
+                self.tree.node(p).kind,
+                Kind::Document | Kind::Section { .. }
+            )
+        });
+        let name = kind.map(omega_core::admonition_name);
+        if self.native.get() {
+            let body = self.blocks(blocks);
+            let mut out = vec!["::: title".to_owned()];
+            out.push(match title {
+                Some(title) => self.admonition_title(title, false),
+                None => name.unwrap_or_default(),
+            });
+            out.extend([":::".to_owned(), String::new()]);
+            out.extend(body);
+            // The fences of what a div holds are shorter than its own.
+            let colons = |line: &String| line.len() - line.trim_start_matches(':').len();
+            let fence = ":".repeat(out.iter().map(colons).max().unwrap_or(0).max(3) + 1);
+            out.insert(0, format!("{fence} {}", kind.unwrap_or("admonition")));
+            out.push(fence);
+            return out;
+        }
+        let mut quoted = Vec::new();
+        let alert = decode::alert(kind);
+        let own = title.is_none() && decode::alert_kind(alert) == kind;
+        if self.gfm && top {
+            quoted.push(alert.to_owned());
+        }
+        if !(self.gfm && top && own) {
+            quoted.push(match title {
+                Some(title) => self.admonition_title(title, true),
+                None => format!("**{}**", name.unwrap_or_default()),
+            });
+            quoted.push(String::new());
+        } else if !matches!(
+            blocks.first().map(|&c| &self.tree.node(c).kind),
+            Some(Kind::Paragraph)
+        ) {
+            quoted.push(String::new());
+        }
+        let marked = !(self.gfm && top && own);
+        quoted.extend(self.blocks(blocks));
+        let quoted = quoted.into_iter().map(|line| match line.is_empty() {
+            true => ">".to_owned(),
+            false => format!("> {line}"),
+        });
+        if marked {
+            [decode::admonition_mark(kind), String::new()]
+                .into_iter()
+                .chain(quoted)
+                .collect()
+        } else {
+            quoted.collect()
+        }
+    }
+
+    /// The title `id` on its line, all of it bold or as it is. It is spelled as
+    /// the paragraph it is in the view.
+    fn admonition_title(&self, id: NodeId, bold: bool) -> String {
+        let node = self.tree.node(id);
+        let mut tree = Tree::new(self.source.len());
+        tree.set_heading_names(self.tree.link_names());
+        let paragraph = tree.push(tree.root(), Kind::Paragraph, node.spans.clone());
+        let holder = if bold {
+            tree.push(paragraph, Kind::Strong, node.spans.clone())
+        } else {
+            paragraph
+        };
+        let mut stack: Vec<_> = node.children.iter().rev().map(|&c| (c, holder)).collect();
+        while let Some((from, parent)) = stack.pop() {
+            let node = self.tree.node(from);
+            let new = tree.push(parent, node.kind.clone(), node.spans.clone());
+            for (key, value) in &node.attrs {
+                tree.set_attr(new, key, value.clone());
+            }
+            stack.extend(node.children.iter().rev().map(|&c| (c, new)));
+        }
+        let writer = Writer::new(&tree, self.source, self.from, self.dollars, self.gfm);
+        let render = || {
+            writer.paragraph.set(true);
+            let text = writer.inlines(&writer.tree.node(paragraph).children);
+            vec![text.replace('\n', " ")]
+        };
+        writer
+            .respell(paragraph, render, |lines| lines.join("\n"))
+            .join(" ")
     }
 
     /// The bullet list that stands for a definition list in CommonMark and
@@ -1787,13 +1892,13 @@ fn escape_markers(text: &str, start: LineStart) -> String {
 }
 
 /// Where a backslash stops `line` from starting with a Pandoc marker: `:` of a
-/// definition, and (if `list`) the markers of a fancy or an example list, such
+/// definition, `:::` of a div, and (if `list`) the markers of a fancy or an example list, such
 /// as `a)`, `iv.`, `(1)` or `(@)`. The decimal and `#` forms without a leading
 /// parenthesis are escaped by [`escape`] already.
 fn pandoc_marker(line: &str, list: bool) -> Option<usize> {
     let ends = |rest: &str| rest.is_empty() || rest.starts_with([' ', '\t']);
     if let Some(rest) = line.strip_prefix(':') {
-        return ends(rest).then_some(0);
+        return (ends(rest) || rest.starts_with("::")).then_some(0);
     }
     if !list {
         return None;

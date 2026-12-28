@@ -2144,6 +2144,7 @@ pub fn line_endings<E: Embed + Clone + 'static>(
                 | Kind::BlockQuote
                 | Kind::ListItem
                 | Kind::Definition
+                | Kind::Admonition
         )
     });
     let lists = places(&|k| matches!(k, Kind::BulletList | Kind::OrderedList));

@@ -87,7 +87,7 @@ fn a_cause_found_twice_is_one_line_with_a_count() {
     assert_eq!(
         said,
         "omega: FILE:3: rst/transition-in-container: \
-         a thematic break inside a list or quote becomes a paragraph of dashes (and 1 more)\n"
+         a thematic break inside a list, quote or admonition becomes a paragraph of dashes (and 1 more)\n"
     );
 }
 

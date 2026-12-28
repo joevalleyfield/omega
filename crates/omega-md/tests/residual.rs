@@ -353,7 +353,7 @@ fn a_kept_value_is_layout_a_mark_or_a_number() {
                 // A section adornment's character: rST's, not Markdown's.
                 Value::Mark(_) => false,
                 // What stands around an rST table's cells.
-                Value::Border(_) => false,
+                Value::Border(_) | Value::Word(_) => false,
             };
             assert!(allowed, "{path}:{line}: {choice:?} {value:?}");
         }

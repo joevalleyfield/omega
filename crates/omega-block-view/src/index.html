@@ -51,6 +51,7 @@
   #rendered h1, #rendered h2, #rendered h3, #rendered h4, #rendered h5, #rendered h6 { font-family:system-ui, sans-serif; line-height:1.25; margin:1.1em 0 .4em; }
   #rendered p { margin:.5em 0; } #rendered pre { margin:.6em 0; padding:8px 10px; background:var(--card); border:1px solid var(--line); border-radius:5px; max-height:none; }
   #rendered blockquote { margin:.6em 0; padding-left:12px; border-left:3px solid var(--line); color:var(--muted); }
+  #rendered aside { margin:.6em 0; padding:4px 12px; border:1px solid var(--line); border-left-width:3px; border-radius:5px; background:var(--card); } #rendered .atitle { font-weight:600; }
   #rendered code { font:13px ui-monospace, monospace; background:color-mix(in srgb, var(--muted) 14%, transparent); padding:0 3px; border-radius:3px; }
   #rendered pre code { background:none; padding:0; }
   #rendered .pv { border-radius:4px; cursor:pointer; }
@@ -1388,6 +1389,13 @@ function previewNode(n) {
     case 'cell': { const e = mk('td'); if (md) e.append(...inlineNodes(n.text)); else e.textContent = n.text; return e; }
     case 'term': case 'classifier': { const e = mk('dt', n.kind); if (md) e.append(...inlineNodes(n.text)); else e.textContent = n.text; return e; }
     case 'rule': return mk('hr');
+    case 'note': case 'tip': case 'hint': case 'important': case 'attention': case 'caution': case 'warning': case 'danger': case 'error': case 'admonition': {
+      // The kind's name is shown where the admonition has no title of its own.
+      const e = mk('aside');
+      if (n.children[0]?.kind !== 'title') { const p = document.createElement('p'); p.className = 'atitle'; p.textContent = n.kind[0].toUpperCase() + n.kind.slice(1); e.append(p); }
+      return kids(e);
+    }
+    case 'title': { const e = mk('p', 'atitle'); if (md) e.append(...inlineNodes(n.text)); else e.textContent = n.text; return e; }
     default: { if (n.container) return kids(mk('div')); const e = mk('pre', 'opaque'); e.textContent = n.text; if (n.lock) e.title = 'Locked text, shown as it is written'; return e; }
   }
 }

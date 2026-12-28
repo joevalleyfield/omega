@@ -958,7 +958,6 @@ Markdown round trips).
 - **[`261222-edit-journal`]** Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
 - **[`261223-attributes-and-escapes-still-unread`]** Each of the above is read as the format's reference reader reads it, and held or reported.
 - **[`261226-names-that-lead-into-the-document`]** In a Markdown view such a link is a working link with readable text, and the document comes back the same.
-- **[`261227-admonitions-as-structure`]** Acceptance criteria: The model has admonitions: which kind, a title where the author gave one, and the blocks in it. `omega sem` shows them for rST, G...
 - **[`261227-server-end-tests-hang`]** A server that doesn't end fails its test with a message that says so, within a bounded time, and leaves no process behind.
 <!-- WORKBOARD:NOW:END -->
 
@@ -993,7 +992,6 @@ Markdown round trips).
   - `261222-edit-journal`: Either a journal with a stated need, or a recorded decision that commits plus session undo are enough.
   - `261223-attributes-and-escapes-still-unread`: Each of the above is read as the format's reference reader reads it, and held or reported. (depends on `261222-md-text-missing-from-meaning`; related `261205-rst-view-silent-meaning-changes`)
   - `261226-names-that-lead-into-the-document`: In a Markdown view such a link is a working link with readable text, and the document comes back the same. (depends on `261226-named-links-as-structure`; related `261218-asciidoc-third-format`)
-  - `261227-admonitions-as-structure`: Acceptance criteria: The model has admonitions: which kind, a title where the author gave one, and the blocks in it. `omega sem` shows them for rST, G... (related `261218-asciidoc-third-format`, `261226-definition-lists`, `261226-tables-as-structure`)
   - `261227-server-end-tests-hang`: A server that doesn't end fails its test with a message that says so, within a bounded time, and leaves no process behind. (related `261129-test-run-time`, `261018-block-view-skeleton`)
 <!-- WORKBOARD:RELATIONSHIP_TREE:END -->
 
@@ -1007,6 +1005,7 @@ Markdown round trips).
 
 <!-- WORKBOARD:CLOSED:START -->
 - **[`261227-markdown-heading-links-follow-rename`]** - Law or property test: for a rename in each flavor, every same-file link that led to a heading before leads to the same
+- **[`261227-admonitions-as-structure`]** All 2026-12-27; "before" is commit 89d7b57b over the same files. The comparisons are throwaway scripts unless a tool is 
 - **[`261226-tables-as-structure`]** 2026-12-26. "Before" is commit 9aab559f; both binaries read the same files: this repository's 195 Markdown files as they
 - **[`261226-named-links-as-structure`]** 2026-12-26. "Before" is commit a9719709; both binaries read the same files: this repository's 196 Markdown files as they
 - **[`261226-definition-lists`]** Slice 1 (2026-12-26; rST, Pandoc, CommonMark and GFM; before is commit 2cc67acb, over the same files):
@@ -1015,5 +1014,4 @@ Markdown round trips).
 - **[`261224-three-way-merge`]** *Observed*, 2026-12-24, `merge3`, `save-view --base` and `merge-driver`:
 - **[`261224-settle-conflicts-in-block-view`]** *Observed*, 2026-12-24:
 - **[`261224-rst-unicode-blank-lines`]** *Observed*, 2026-12-25:
-- **[`261224-print-in-style`]** Built 2026-12-24. README, "Printing a document in a style".
 <!-- WORKBOARD:CLOSED:END -->

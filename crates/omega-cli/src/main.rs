@@ -628,6 +628,10 @@ fn sem(args: &[String]) -> ExitCode {
                     omega_core::Kind::Section { level } => format!("Section:{level}"),
                     omega_core::Kind::Opaque { format, kind } => format!("Opaque:{format}:{kind}"),
                     omega_core::Kind::Locked { format } => format!("Locked:{format}"),
+                    omega_core::Kind::Admonition => match attrs.get("kind") {
+                        Some(kind) => format!("Admonition:{kind}"),
+                        None => "Admonition".to_owned(),
+                    },
                     other => format!("{other:?}"),
                 };
                 let spans: Vec<String> = spans
@@ -685,7 +689,8 @@ fn row_excerpt(
         | Kind::DefinitionItem
         | Kind::Definition
         | Kind::Table
-        | Kind::TableRow => return String::new(),
+        | Kind::TableRow
+        | Kind::Admonition => return String::new(),
         _ => {}
     }
     let mut bytes: Vec<u8> = Vec::new();

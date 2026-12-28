@@ -1267,6 +1267,23 @@ test('a table shows its cells, in the preview as a table, and a cell is edited i
   await serverText(port, TABLE.replace('one', '1  '), 'the cell in its column');
 }, TABLE, 'doc.rst');
 
+const ADMONITIONS = '.. warning:: Mind it.\n\n.. admonition:: By the way\n\n   One.\n';
+
+test('the preview shows an admonition with its kind or its title, and a title is edited in place', async ({ port }) => {
+  await loadPage(port);
+  await evaluate(`document.getElementById('v-preview').click()`);
+  await waitFor('the admonitions', () => evaluate(`document.querySelectorAll('#rendered aside').length === 2`));
+  const said = await evaluate(`[...document.querySelectorAll('#rendered aside > p')].map(p => p.textContent)`);
+  assert(JSON.stringify(said) === '["Warning","Mind it.","By the way","One."]', `what they say, got ${JSON.stringify(said)}`);
+  await evaluate(`(() => {
+    const title = [...document.querySelectorAll('.tree .block')].find(b => byId.get(b.dataset.id)?.kind === 'title');
+    title.querySelector('.text.editable').focus();
+    document.execCommand('selectAll');
+  })()`);
+  await type('Also');
+  await serverText(port, ADMONITIONS.replace('By the way', 'Also'), 'the title');
+}, ADMONITIONS, 'doc.rst');
+
 function assert(ok, message) { if (!ok) throw new Error(message); }
 
 // ---- run ----

@@ -692,12 +692,13 @@ impl<E: Embed> Session<E> {
         if !self.is_block(target) {
             return Err(WriteError::NotABlock(id));
         }
-        // The only child of a quote, list item or definition would leave an empty
-        // container; delete the container instead.
+        // The only block of a quote, list item, definition or admonition would
+        // leave an empty container; delete the container instead.
         let parent = self.tree.parent(target).expect("a block has a parent");
         let siblings = &self.tree.node(parent).children;
         let last_of_several = siblings.len() > 1 && siblings.last() == Some(&target);
-        if siblings.len() == 1
+        let title = self.has_admonition_title(parent);
+        if siblings.len() == 1 + usize::from(title)
             && matches!(
                 self.tree.node(parent).kind,
                 Kind::BlockQuote
@@ -706,6 +707,7 @@ impl<E: Embed> Session<E> {
                     | Kind::OrderedList
                     | Kind::DefinitionList
                     | Kind::Definition
+                    | Kind::Admonition
             )
         {
             return Err(WriteError::Inexpressible(id));
@@ -2875,7 +2877,7 @@ impl<E: Embed> Session<E> {
     }
 
     /// A node whose children are blocks: the document, a section, a block
-    /// quote, a list item or a definition.
+    /// quote, a list item, a definition or an admonition.
     fn is_container(&self, node: NodeId) -> bool {
         matches!(
             self.tree.node(node).kind,
@@ -2884,12 +2886,38 @@ impl<E: Embed> Session<E> {
                 | Kind::BlockQuote
                 | Kind::ListItem
                 | Kind::Definition
+                | Kind::Admonition
         )
     }
 
-    /// The first child position that holds blocks: a section's title is 0.
+    /// The first child position that holds blocks: the title of a section or
+    /// an admonition is 0.
     fn first_block(&self, node: NodeId) -> usize {
-        usize::from(matches!(self.tree.node(node).kind, Kind::Section { .. }))
+        let section = matches!(self.tree.node(node).kind, Kind::Section { .. });
+        usize::from(section || self.has_admonition_title(node))
+    }
+
+    fn has_admonition_title(&self, node: NodeId) -> bool {
+        let first = self.tree.node(node).children.first();
+        first.is_some_and(|&c| self.tree.node(c).kind == Kind::AdmonitionTitle)
+    }
+
+    /// What the lines of the admonition `node` start with after its first. In
+    /// rST the first of its blocks can begin on the directive's own line, so
+    /// the least indented of the lines under it says how far in they are.
+    fn admonition_cont(&self, node: NodeId) -> String {
+        let held = self.tree.node(node);
+        if self.embedder.format() != "rst" {
+            let last = held.children.last();
+            return last.map_or_else(String::new, |&c| self.line_prefix(c));
+        }
+        let blank = |c: char| matches!(c, ' ' | '\t');
+        let under = self.source[held.extent()].lines().skip(1);
+        under
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| &line[..line.len() - line.trim_start_matches(blank).len()])
+            .min_by_key(|lead| lead.len())
+            .map_or_else(|| format!("{}   ", self.cont_of(node)), str::to_owned)
     }
 
     /// What a container's continuation lines start with, learned from its
@@ -2917,6 +2945,15 @@ impl<E: Embed> Session<E> {
         if flow {
             return String::new();
         }
+        match self.tree.parent(node) {
+            Some(p) if self.tree.node(p).kind == Kind::Admonition => self.admonition_cont(p),
+            _ => self.line_prefix(node),
+        }
+    }
+
+    /// The start of the line `node` starts on, up to `node`, with list markers
+    /// turned into spaces.
+    fn line_prefix(&self, node: NodeId) -> String {
         let bytes = self.source.as_bytes();
         let mut start = self.tree.node(node).extent().start;
         // A list item's later blocks start their span at the line's start,
@@ -3465,8 +3502,8 @@ impl<E: Embed> Session<E> {
     }
 
     /// Whether `node` is a block among blocks: the kinds that stand alone in
-    /// a container (the document, a section, a quote, a list item or a
-    /// definition), the items of lists and the rows of tables.
+    /// a container (the document, a section, a quote, a list item, a
+    /// definition or an admonition), the items of lists and the rows of tables.
     fn is_block(&self, node: NodeId) -> bool {
         let kind = &self.tree.node(node).kind;
         let Some(parent) = self.tree.parent(node) else {
@@ -3485,6 +3522,7 @@ impl<E: Embed> Session<E> {
                 | Kind::DefinitionItem
                 | Kind::Table
                 | Kind::TableRow
+                | Kind::Admonition
                 | Kind::CodeBlock
                 | Kind::ThematicBreak
                 | Kind::LinkDefinition
@@ -3501,6 +3539,7 @@ impl<E: Embed> Session<E> {
                 | Kind::DefinitionList
                 | Kind::Definition
                 | Kind::Table
+                | Kind::Admonition
         )
     }
 
