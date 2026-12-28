@@ -1,9 +1,23 @@
 # Ω Workboard
 
-> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists, simple tables, notes and warnings, and links by name or to a heading are read and written across formats, and a renamed heading takes its links along; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
+> **Status:** Stage 0 implementation: front ends, semantic tree, sessions, checked writes (also to the file itself), cross-format views and loss codes on view output are built; AsciiDoc files can be viewed as Markdown and rST; definition lists, simple tables, notes and warnings, images, and links by name or to a heading are read and written across formats, and a renamed heading takes its links along; two community styles are built in, `omega style` reports how far a file is from them, a project can choose a style that writes then follow, and `omega format` prints a file in a style
 > **Last Sync:** 2026-12-28
 
 ## Current Focus (manual triage)
+
+*PM, 2026-12-28, thirty-second scheduled cycle (images).*
+
+**A picture in a Markdown file now shows as a picture in an rST view, and the other way round.** Before, the rST view of `![A pic](a.png)` showed its raw source, and an rST `.. image::` was hidden in a comment in Markdown. Now images that stand alone, images inside a sentence, heading or table cell, and the badges at the top of a README are ordinary images in both formats, with their alt text. You can edit an image or the text beside it through either view, and the rest of the file stays as it was. Plain AsciiDoc images show too; AsciiDoc files are still never changed. Chosen because an image was the one common piece of Markdown that Ω could not read, and it is far more common in the files at hand than `.. code-block::`, last cycle's suggestion.
+
+**How far it reaches:** every image Ω reads in 260 rST files has the address, text and link that docutils gives it. It reads 99 of docutils' 180; most of the others are in figures, tables and other blocks Ω does not read. In 513 Markdown files, 363 of the 395 images read show as pictures in the rST view; the other 32 are inside emphasis or beside text in a link and show as notation. No file's views lost meaning compared with before.
+
+**Choices you might overturn (decided (cycle)), README "Images":** a badge now uses rST's own form instead of the `omega-nest` role you chose on 2026-12-07, because it now shows as a picture; images inside a sentence are defined in a list at the very top of the rST file, above its title; a size goes into a comment in Markdown, so the picture shows there at full size; and the block view's preview shows an image's text and never fetches the picture.
+
+**Cost:** deleting an rST definition that an image uses is now refused. Two people who each add an image inside a sentence of an rST file get a merge conflict in the list at its top. **Left:** figures with a caption of their own, images with a `:name:`, and AsciiDoc images with attributes stay as source or in a comment. The AsciiDoc reading was not compared with Asciidoctor, which is not installed here, and git's documentation has no images to try it on.
+
+**Next in line (an idea of mine):** `.. code-block::` in rST, because the code is still hidden in a Markdown view and `.. code::` already works, so it should be a small step. After that, figures with captions.
+
+Task `261228-images-as-structure`, closed. Parser fork did not move; nothing pushed. Maintenance count: 3.
 
 *PM, 2026-12-27, thirty-first scheduled cycle (notes and warnings).*
 
